@@ -4,7 +4,7 @@ Versão 0.1 · 28/11/2026 · Designer de Produto · issue #103, parte 1 (só
 desenho; sem código)
 
 Referências: `AGENTS.md`, `docs/adr/0048-auth-emissor-proprio-login.md`
-(§5, §7, §8, §9, §10, §15), `docs/contracts/auth-login-v1.md`,
+(§5, §7, §8, §9, §10, §11, §15), `docs/contracts/auth-login-v1.md`,
 `docs/qa/auth-01c-evidencias.md` (§"Cache offline de permissões", confirma
 que o snapshot assinado é escopo da AUTH-01D), `docs/adr/0049-i18n-localizacao.md`
 e `docs/contracts/i18n-v1.md`, `docs/design/MOCKUPS.md`,
@@ -31,7 +31,8 @@ dado real, nenhum token real, nenhuma senha real.
   libera por omissão.
 - **Código de erro decide; texto só exibe.** A tela nunca ramifica lógica
   pelo texto traduzido — só pelo `code` do contrato (`docs/contracts/i18n-v1.md`
-  §3).
+  §4: "`code` é a chave de decisão de qualquer cliente; `message` é só
+  exibição").
 - **Pouco clique, linguagem humana** — mesmo princípio do `entitlement-ux.md`:
   quem está logando é um atendente no balcão, não um administrador de TI.
 - **Tenant/plataforma são superfícies visualmente distintas.** O painel
@@ -176,8 +177,8 @@ dependa de autenticação (não há "contatar suporte logado", por exemplo).
 ```
 
 O login do cliente web **não tem modo offline** (quem precisa operar sem
-rede usa o servidor da loja/relay, AGENTS.md §9, ou o desktop — fora de
-escopo aqui). A frase "isso não afeta o atendimento já aberto" existe
+rede usa o servidor da loja/relay, AGENTS.md §2 item 4 "A operação não
+para" e §8 "Offline e sincronização", ou o desktop — fora de escopo aqui). A frase "isso não afeta o atendimento já aberto" existe
 porque, no modelo deste produto, uma sessão já autenticada antes de cair a
 rede continua operando local via relay — a tela de login não pode sugerir
 o contrário.
@@ -414,10 +415,13 @@ descrita no ADR (envelope assinado Ed25519, versão monotônica, TTL,
    fluxo do refresh silencioso, §3.1) — não exige logout/login de novo só
    porque ficou offline.
 
-**O que nunca acontece:** continuar liberado indefinidamente sem rede
-(AGENTS.md é claro: "fail-closed" é regra transversal, `AI-AGENT-GOVERNANCE.md`);
-a tela nunca mostra uma permissão "talvez" — é "autorizado pelo snapshot
-válido" ou "bloqueado", sem estado intermediário.
+**O que nunca acontece:** continuar liberado indefinidamente sem rede. O
+próprio ADR 0048 §15 já determina isso para este snapshot ("expirado o TTL
+sem renovação, bloqueia (fail-closed)"); `docs/AI-AGENT-GOVERNANCE.md:20`
+lista "fail-closed fiscal" entre os critérios transversais de qualquer
+entrega (não um "fail-closed" genérico de `AGENTS.md`, que não usa esse
+termo). A tela nunca mostra uma permissão "talvez" — é "autorizado pelo
+snapshot válido" ou "bloqueado", sem estado intermediário.
 
 ---
 
@@ -470,7 +474,7 @@ vira uma chave no catálogo (`docs/contracts/i18n-v1.md` §3), por exemplo:
   tela não depender de o usuário "descobrir" o erro visualmente.
 - **Contraste:** mensagens de erro usam texto + ícone (nunca só a cor
   vermelha) e contraste mínimo 4.5:1 sobre o fundo, mesma régua de
-  `entitlement-ux.md` §1.
+  `entitlement-ux.md` §8 ("Acessibilidade e LGPD").
 - **TOTP (painel SaaS):** campo numérico com `inputmode="numeric"` e
   `autocomplete="one-time-code"` (ajuda leitores de SMS/app autenticador
   em navegadores que suportam, sem depender de clipboard).
@@ -494,7 +498,7 @@ vira uma chave no catálogo (`docs/contracts/i18n-v1.md` §3), por exemplo:
    testável comparando o snapshot dos dois casos byte a byte no texto
    renderizado.
 3. Nenhuma tela de login/sessão contém texto fixo fora do catálogo —
-   testável pelo gate de cobertura de chaves do CI (i18n-v1 §8), aplicado
+   testável pelo gate de cobertura de chaves do CI (i18n-v1 §9), aplicado
    também às telas desta fatia.
 4. Access token nunca é escrito em `localStorage`; refresh token nunca é
    escrito em `localStorage` — testável por um teste de integração de UI

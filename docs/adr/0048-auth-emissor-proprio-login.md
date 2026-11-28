@@ -498,18 +498,45 @@ teste positivo e um negativo (ex.: `operator` nunca alcança
 0 linhas visíveis cruzadas, documentado com o comando reproduzível (DSN
 descartável) no PR.
 
-### AUTH-01D — clientes (telas web/painel e desktop)
+### AUTH-01D — clientes (telas web/painel; desktop em fatia futura)
 
-Entrega: tela de login e estados (credencial inválida, conta bloqueada,
-sessão expirada, troca de empresa) no painel SaaS (`/admin/v1`, com TOTP) e
-no cliente web (`/v1`); no cliente desktop Rust, login online e cache offline
-de permissões assinado com TTL e fail-closed (§15).
+Desenho de UX completo em `docs/design/auth-01d-telas-login.md`, dividido em
+sub-fatias para implementação:
+
+- **AUTH-01D.1 — web**: tela de login e estados (credencial inválida, conta
+  bloqueada, sessão expirada, troca de empresa) no cliente web (`/v1`),
+  ciclo de sessão (armazenamento de token, refresh silencioso, logout) e
+  guarda de rota protegida. Não exige backend novo — consome
+  `docs/contracts/auth-login-v1.md` já implementado em AUTH-01B/C.
+- **AUTH-01D.2 — painel SaaS**: tela de login do painel (`/admin/v1`, com
+  TOTP). A tela fica pronta nesta sub-fatia, mas a rota só "liga" quando
+  `/admin/v1/auth/login` deixar de responder `503` (TOTP real implementado,
+  §9) — não publicada sem MFA real, como já determinado acima.
+- **AUTH-01D.3 — permissões e visibilidade**: ocultar/exibir por papel a
+  partir de `claims.roles` do access token; não exige backend novo.
+- **AUTH-01D.4 — snapshot offline (desenho → desktop)**: o **cliente
+  desktop Rust fica fora desta entrega**, numa fatia futura separada,
+  **bloqueada por um contrato ainda não desenhado**: o endpoint/envelope
+  do snapshot assinado de permissões (§15) não existe hoje — confirmado em
+  `docs/qa/auth-01c-evidencias.md` ("Cache offline de permissões, §15, ADR
+  0048"), que registra que AUTH-01C explicitamente não o implementou. A
+  fatia D.4 documenta só o **comportamento esperado** na tela (fail-closed
+  na expiração do TTL, ver §15); a implementação real de login online +
+  cache offline no desktop depende de um ADR/contrato dedicado do
+  snapshot antes de haver código.
+- **AUTH-01D.5 — i18n aplicado**: chaves de catálogo das telas acima
+  (`docs/adr/0049-i18n-localizacao.md`); textos `pt-BR` não dependem de
+  nada além desta fatia, mas `pt-PT`/`es-419` reais dependem de I18N-01B/C
+  estarem na fila e da tradução revisada por falante nativo.
 
 Critérios de aceite testáveis: cada estado de erro do contrato
 (`docs/contracts/auth-login-v1.md`) tem uma tela/mensagem correspondente,
-verificável por teste de interface ou snapshot; o desktop nega operação
-offline após o TTL do snapshot expirar, com teste automatizado reproduzindo a
-expiração (relógio controlado, sem depender de esperar o TTL real).
+verificável por teste de interface ou snapshot (D.1/D.2); visibilidade por
+papel nunca é o único controle de acesso, sempre revalidada pelo backend
+(D.3); o desktop (D.4, fatia futura) nega operação offline após o TTL do
+snapshot expirar, com teste automatizado reproduzindo a expiração (relógio
+controlado, sem depender de esperar o TTL real) — testável só depois que o
+contrato do snapshot existir.
 
 ## Lacunas e decisões (resolvidas por Ronaldo em 27/11/2026)
 

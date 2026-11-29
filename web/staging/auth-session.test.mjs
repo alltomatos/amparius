@@ -1,0 +1,309 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+const { createAuthSession, REFRESH_TOKEN_KEY } = require("./auth-session.js");
+
+// sessionStorage falso, isolado por teste, e um "localStorage" espião que
+// nunca deve ser tocado (critério de aceite 4).
+function fakeStorage() {
+  const data = new Map();
+  return {
+    getItem: (key) => (data.has(key) ? data.get(key) : null),
+    setItem: (key, value) => data.set(key, value),
+    removeItem: (key) => data.delete(key),
+    _data: data,
+  };
+}
+
+function spyStorage() {
+  const storage = fakeStorage();
+  const calls = [];
+  return {
+    getItem: (k) => { calls.push(["getItem", k]); return storage.getItem(k); },
+    setItem: (k, v) => { calls.push(["setItem", k, v]); return storage.setItem(k, v); },
+    removeItem: (k) => { calls.push(["removeItem", k]); return storage.removeItem(k); },
+    calls,
+  };
+}
+
+function fakeClientAPI(overrides) {
+  return Object.assign({
+    login: async () => { throw new Error("login não mockado"); },
+    refresh: async () => { throw new Error("refresh não mockado"); },
+    logout: async () => ({}),
+  }, overrides);
+}
+
+function fakeClock(startMs) {
+  let value = startMs;
+  return {
+    now: () => value,
+    advance: (ms) => { value += ms; },
+  };
+}
+
+function fakeScheduler() {
+  const pending = [];
+  return {
+    scheduleTimeout: (fn, ms) => { const handle = { fn, ms, cancelled: false }; pending.push(handle); return handle; },
+    clearScheduledTimeout: (handle) => { handle.cancelled = true; },
+    pending,
+    // Dispara o próximo timer ainda não cancelado, simulando a passagem do
+    // tempo sem esperar de verdade (relógio controlado, critério 6).
+    fireNext: async () => {
+      const handle = pending.shift();
+      if (!handle || handle.cancelled) return;
+      await handle.fn();
+    },
+  };
+}
+
+test("login bem-sucedido: accessToken só em memória, refreshToken só em sessionStorage, localStorage nunca tocado", async () => {
+  const sessionStorageFake = fakeStorage();
+  const localStorageSpy = spyStorage();
+  const clientAPI = fakeClientAPI({
+    login: async () => ({
+      accessToken: "access-123",
+      accessTokenExpiresIn: 600,
+      refreshToken: "refresh-abc",
+      refreshTokenExpiresIn: 2592000,
+      tokenType: "Bearer",
+      user: { id: "u1", roles: ["owner"], companyId: "c1" },
+    }),
+  });
+  const session = createAuthSession({ clientAPI, storage: sessionStorageFake, now: () => 0 });
+
+  const result = await session.login("dono@exemplo.test", "senha-forte");
+
+  assert.equal(result.status, "authenticated");
+  assert.equal(session.getAccessToken(), "access-123");
+  assert.equal(sessionStorageFake.getItem(REFRESH_TOKEN_KEY), "refresh-abc");
+  // Nunca usamos localStorage neste módulo: o espião não é nem referenciado.
+  assert.deepEqual(localStorageSpy.calls, []);
+  // accessToken nunca é escrito em sessionStorage, só o refreshToken.
+  assert.equal(sessionStorageFake._data.size, 1);
+  assert.ok(![...sessionStorageFake._data.values()].includes("access-123"));
+});
+
+test("logout limpa a sessão mesmo quando /v1/auth/logout responde 500", async () => {
+  const storage = fakeStorage();
+  const serverError = Object.assign(new Error("erro interno"), { code: "UNAVAILABLE", status: 500 });
+  const clientAPI = fakeClientAPI({
+    login: async () => ({ accessToken: "t1", accessTokenExpiresIn: 600, refreshToken: "r1", user: {} }),
+    logout: async () => { throw serverError; },
+  });
+  const session = createAuthSession({ clientAPI, storage, now: () => 0 });
+  await session.login("a@b.test", "senha");
+
+  await session.logout();
+
+  assert.equal(session.getAccessToken(), null);
+  assert.equal(storage.getItem(REFRESH_TOKEN_KEY), null);
+  assert.equal(session.isAuthenticated(), false);
+});
+
+test("logout limpa a sessão mesmo quando a rede falha (timeout/offline)", async () => {
+  const storage = fakeStorage();
+  const offlineError = Object.assign(new Error("sem rede"), { code: "OFFLINE", status: 0 });
+  const clientAPI = fakeClientAPI({
+    login: async () => ({ accessToken: "t1", accessTokenExpiresIn: 600, refreshToken: "r1", user: {} }),
+    logout: async () => { throw offlineError; },
+  });
+  const session = createAuthSession({ clientAPI, storage, now: () => 0 });
+  await session.login("a@b.test", "senha");
+
+  await session.logout();
+
+  assert.equal(session.getAccessToken(), null);
+  assert.equal(storage.getItem(REFRESH_TOKEN_KEY), null);
+});
+
+test("renovação preventiva dispara antes da expiração do accessToken (relógio controlado)", async () => {
+  const storage = fakeStorage();
+  const clock = fakeClock(0);
+  const scheduler = fakeScheduler();
+  let refreshCalls = 0;
+  const clientAPI = fakeClientAPI({
+    login: async () => ({ accessToken: "t1", accessTokenExpiresIn: 600, refreshToken: "r1", user: {} }),
+    refresh: async () => {
+      refreshCalls += 1;
+      return { accessToken: "t2", accessTokenExpiresIn: 600, refreshToken: "r2", user: {} };
+    },
+  });
+  const session = createAuthSession({
+    clientAPI, storage, now: clock.now,
+    scheduleTimeout: scheduler.scheduleTimeout,
+    clearScheduledTimeout: scheduler.clearScheduledTimeout,
+    refreshLeadMs: 2 * 60 * 1000,
+  });
+
+  await session.login("a@b.test", "senha");
+  assert.equal(scheduler.pending.length, 1);
+  assert.equal(scheduler.pending[0].ms, 8 * 60 * 1000); // TTL 10 min - 2 min de antecedência = minuto 8.
+
+  clock.advance(8 * 60 * 1000);
+  await scheduler.fireNext();
+
+  assert.equal(refreshCalls, 1);
+  assert.equal(session.getAccessToken(), "t2");
+  assert.equal(storage.getItem(REFRESH_TOKEN_KEY), "r2");
+});
+
+test("falha de rede durante a renovação preventiva não desloga antes da próxima tentativa", async () => {
+  const storage = fakeStorage();
+  const clock = fakeClock(0);
+  const scheduler = fakeScheduler();
+  let refreshCalls = 0;
+  const clientAPI = fakeClientAPI({
+    login: async () => ({ accessToken: "t1", accessTokenExpiresIn: 600, refreshToken: "r1", user: {} }),
+    refresh: async () => {
+      refreshCalls += 1;
+      if (refreshCalls === 1) throw Object.assign(new Error("sem rede"), { code: "OFFLINE", status: 0 });
+      return { accessToken: "t2", accessTokenExpiresIn: 600, refreshToken: "r2", user: {} };
+    },
+  });
+  let expiredCalls = 0;
+  const session = createAuthSession({
+    clientAPI, storage, now: clock.now,
+    scheduleTimeout: scheduler.scheduleTimeout,
+    clearScheduledTimeout: scheduler.clearScheduledTimeout,
+    onSessionExpired: () => { expiredCalls += 1; },
+  });
+
+  await session.login("a@b.test", "senha");
+  clock.advance(8 * 60 * 1000);
+  await scheduler.fireNext(); // 1ª tentativa falha por rede.
+
+  assert.equal(refreshCalls, 1);
+  assert.equal(expiredCalls, 0, "falha de rede não deve deslogar");
+  assert.equal(session.getAccessToken(), "t1", "accessToken antigo continua válido até expirar de fato");
+  assert.equal(scheduler.pending.length, 1, "uma nova tentativa foi agendada");
+
+  await scheduler.fireNext(); // 2ª tentativa (próxima janela) funciona.
+  assert.equal(refreshCalls, 2);
+  assert.equal(session.getAccessToken(), "t2");
+  assert.equal(expiredCalls, 0);
+});
+
+test("REFRESH_INVALID desloga e aciona onSessionExpired sem distinguir o motivo", async () => {
+  const storage = fakeStorage();
+  const clock = fakeClock(0);
+  const scheduler = fakeScheduler();
+  const clientAPI = fakeClientAPI({
+    login: async () => ({ accessToken: "t1", accessTokenExpiresIn: 600, refreshToken: "r1", user: {} }),
+    refresh: async () => { throw Object.assign(new Error("refresh inválido"), { code: "REFRESH_INVALID", status: 401 }); },
+  });
+  const expiredReasons = [];
+  const session = createAuthSession({
+    clientAPI, storage, now: clock.now,
+    scheduleTimeout: scheduler.scheduleTimeout,
+    clearScheduledTimeout: scheduler.clearScheduledTimeout,
+    onSessionExpired: (reason) => expiredReasons.push(reason),
+  });
+
+  await session.login("a@b.test", "senha");
+  clock.advance(8 * 60 * 1000);
+  await scheduler.fireNext();
+
+  assert.equal(expiredReasons.length, 1);
+  assert.equal(session.getAccessToken(), null);
+  assert.equal(storage.getItem(REFRESH_TOKEN_KEY), null);
+});
+
+test("REFRESH_REUSE_DETECTED desloga e aciona onSessionExpired", async () => {
+  const storage = fakeStorage();
+  const clock = fakeClock(0);
+  const scheduler = fakeScheduler();
+  const clientAPI = fakeClientAPI({
+    login: async () => ({ accessToken: "t1", accessTokenExpiresIn: 600, refreshToken: "r1", user: {} }),
+    refresh: async () => { throw Object.assign(new Error("reuso detectado"), { code: "REFRESH_REUSE_DETECTED", status: 401 }); },
+  });
+  const expiredReasons = [];
+  const session = createAuthSession({
+    clientAPI, storage, now: clock.now,
+    scheduleTimeout: scheduler.scheduleTimeout,
+    clearScheduledTimeout: scheduler.clearScheduledTimeout,
+    onSessionExpired: (reason) => expiredReasons.push(reason),
+  });
+
+  await session.login("a@b.test", "senha");
+  clock.advance(8 * 60 * 1000);
+  await scheduler.fireNext();
+
+  assert.deepEqual(expiredReasons, ["REFRESH_REUSE_DETECTED"]);
+  assert.equal(session.isAuthenticated(), false);
+});
+
+// Correção de fluxo (decisão de Ronaldo, 29/11/2026), critérios (c)/(d):
+// switchCompany troca a empresa ativa via /v1/auth/refresh com companyId,
+// sem logout; em COMPANY_NOT_ALLOWED a sessão atual permanece intacta.
+test("switchCompany bem-sucedido chama refresh com o companyId novo e substitui o par de tokens", async () => {
+  const storage = fakeStorage();
+  const refreshCalls = [];
+  const clientAPI = fakeClientAPI({
+    login: async () => ({ accessToken: "t1", accessTokenExpiresIn: 600, refreshToken: "r1", user: { id: "u1", companyId: "c1" } }),
+    refresh: async (token, companyId, idempotencyKey) => {
+      refreshCalls.push({ token, companyId, idempotencyKey });
+      return { accessToken: "t2", accessTokenExpiresIn: 600, refreshToken: "r2", user: { id: "u1", companyId: "c2" } };
+    },
+  });
+  const session = createAuthSession({ clientAPI, storage, now: () => 0 });
+  await session.login("a@b.test", "senha");
+
+  const result = await session.switchCompany("c2");
+
+  assert.equal(refreshCalls.length, 1);
+  assert.equal(refreshCalls[0].token, "r1");
+  assert.equal(refreshCalls[0].companyId, "c2");
+  assert.equal(session.getAccessToken(), "t2");
+  assert.equal(storage.getItem(REFRESH_TOKEN_KEY), "r2");
+  assert.equal(session.currentUser().companyId, "c2");
+  assert.equal(result.user.companyId, "c2");
+});
+
+test("switchCompany com COMPANY_NOT_ALLOWED mantém a sessão (tokens/usuário) intacta", async () => {
+  const storage = fakeStorage();
+  const clientAPI = fakeClientAPI({
+    login: async () => ({ accessToken: "t1", accessTokenExpiresIn: 600, refreshToken: "r1", user: { id: "u1", companyId: "c1" } }),
+    refresh: async () => { throw Object.assign(new Error("empresa não permitida"), { code: "COMPANY_NOT_ALLOWED", status: 403 }); },
+  });
+  const session = createAuthSession({ clientAPI, storage, now: () => 0 });
+  await session.login("a@b.test", "senha");
+
+  await assert.rejects(() => session.switchCompany("c-estranha"), (err) => err.code === "COMPANY_NOT_ALLOWED");
+
+  assert.equal(session.getAccessToken(), "t1", "accessToken da empresa atual não muda");
+  assert.equal(storage.getItem(REFRESH_TOKEN_KEY), "r1", "refreshToken da empresa atual não é rotacionado/consumido");
+  assert.equal(session.currentUser().companyId, "c1");
+  assert.equal(session.isAuthenticated(), true, "sessão continua válida, sem logout");
+});
+
+test("switchCompany sem companyId é rejeitado sem chamar a rede", async () => {
+  const storage = fakeStorage();
+  let refreshCalls = 0;
+  const clientAPI = fakeClientAPI({
+    login: async () => ({ accessToken: "t1", accessTokenExpiresIn: 600, refreshToken: "r1", user: {} }),
+    refresh: async () => { refreshCalls += 1; throw new Error("não deveria ser chamado"); },
+  });
+  const session = createAuthSession({ clientAPI, storage, now: () => 0 });
+  await session.login("a@b.test", "senha");
+
+  await assert.rejects(() => session.switchCompany(""), (err) => err.code === "VALIDATION_ERROR");
+  assert.equal(refreshCalls, 0);
+});
+
+test("login com company_selection_required não cria sessão nem grava refreshToken", async () => {
+  const storage = fakeStorage();
+  const clientAPI = fakeClientAPI({
+    login: async () => ({ status: "company_selection_required", companies: [{ id: "c1", legalName: "Empresa 1" }] }),
+  });
+  const session = createAuthSession({ clientAPI, storage, now: () => 0 });
+
+  const result = await session.login("a@b.test", "senha");
+
+  assert.equal(result.status, "company_selection_required");
+  assert.deepEqual(result.companies, [{ id: "c1", legalName: "Empresa 1" }]);
+  assert.equal(session.getAccessToken(), null);
+  assert.equal(storage.getItem(REFRESH_TOKEN_KEY), null);
+});

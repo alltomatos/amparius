@@ -1,0 +1,147 @@
+/* Estilos da tela de login/sessão (AUTH-01D.1).
+ *
+ * Erros nunca usam só cor: sempre texto + ícone (glifo Unicode) + o mesmo
+ * peso de fonte, para manter 4,5:1 de contraste e não depender de percepção
+ * de cor (docs/design/auth-01d-telas-login.md §5.2).
+ */
+.auth-shell {
+  max-width: 420px;
+  margin: 10vh auto 0;
+  padding: 0 16px 48px;
+  display: grid;
+  gap: 16px;
+}
+
+.auth-panel {
+  display: grid;
+  gap: 16px;
+}
+
+.auth-field {
+  display: grid;
+  gap: 4px;
+}
+
+.auth-field label {
+  font-weight: 600;
+}
+
+.auth-field input {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid #5b6472;
+  border-radius: 4px;
+  font-size: 1rem;
+}
+
+.auth-field input:focus-visible {
+  outline: 3px solid #1b4f91;
+  outline-offset: 1px;
+}
+
+.auth-field-error {
+  color: #8a1f11;
+  font-weight: 600;
+}
+
+.auth-alert {
+  display: none;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px;
+  border: 2px solid #8a1f11;
+  border-radius: 4px;
+  color: #5c140b;
+  background: #fdeceb;
+  font-weight: 600;
+}
+
+.auth-alert[data-visible="true"] {
+  display: flex;
+}
+
+.auth-alert .auth-alert-icon {
+  flex: none;
+}
+
+.auth-submit {
+  min-height: 44px;
+  font-weight: 600;
+  border: none;
+  border-radius: 4px;
+  background: #1b4f91;
+  color: #fff;
+  cursor: pointer;
+}
+
+.auth-submit:disabled {
+  background: #7c8794;
+  cursor: wait;
+}
+
+.auth-link {
+  color: #1b4f91;
+  text-decoration: underline;
+}
+
+.auth-company-list {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.auth-company-list label {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 8px;
+  border: 1px solid #5b6472;
+  border-radius: 4px;
+}
+
+/* Controle "Trocar de empresa" da tela principal (correção de fluxo,
+ * decisão de Ronaldo em 29/11/2026). Reaproveita .auth-alert para o erro de
+ * COMPANY_NOT_ALLOWED e um estilo de lista em cartão igual ao da seleção de
+ * empresa do login (.auth-company-list), para manter o mesmo padrão visual.
+ */
+.company-switch {
+  position: relative;
+}
+
+.company-switch-panel,
+#company-switch-panel {
+  position: absolute;
+  z-index: 10;
+  margin-top: 4px;
+  padding: 12px;
+  min-width: 260px;
+  border: 1px solid #5b6472;
+  border-radius: 4px;
+  background: #fff;
+  display: grid;
+  gap: 8px;
+}
+
+#company-switch-list {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+#company-switch-list button {
+  width: 100%;
+  text-align: left;
+  padding: 8px;
+  border: 1px solid #5b6472;
+  border-radius: 4px;
+  background: none;
+  cursor: pointer;
+}
+
+[hidden] {
+  display: none !important;
+}

@@ -7,9 +7,15 @@
     <link rel="icon" href="/assets/brand/amparius-logo.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/styles.css">
     <link rel="stylesheet" href="/staging.css">
+    <link rel="stylesheet" href="/auth.css">
     <script src="/client-api.js" defer></script>
     <script src="/client-demo.js" defer></script>
     <script src="/client-live.js" defer></script>
+    <script src="/auth-catalog.js" defer></script>
+    <script src="/auth-session.js" defer></script>
+    <script src="/route-guard.js" defer></script>
+    <script src="/company-switch.js" defer></script>
+    <script src="/company-switch-ui.js" defer></script>
   </head>
   <body class="store-preview">
     <a class="skip-link" href="#screen-title">Pular para o conteúdo</a>
@@ -33,6 +39,19 @@
         <div>
           <h1 id="screen-title" tabindex="-1">Painel do dia</h1>
           <p class="muted" id="store-context">Unidade Demonstração · Dados sintéticos</p>
+          <div class="company-switch" id="company-switch" hidden>
+            <p class="muted" id="company-switch-active"></p>
+            <button type="button" id="company-switch-button"></button>
+            <div id="company-switch-panel" hidden>
+              <p class="auth-alert" id="company-switch-alert" role="alert" aria-live="assertive" data-visible="false">
+                <span class="auth-alert-icon" aria-hidden="true">⚠</span>
+                <span id="company-switch-alert-text"></span>
+              </p>
+              <p class="muted" id="company-switch-hint"></p>
+              <ul id="company-switch-list"></ul>
+              <button type="button" id="company-switch-cancel"></button>
+            </div>
+          </div>
         </div>
         <p class="status status-loading" id="connection" role="status">Offline simulado</p>
       </header>

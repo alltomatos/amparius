@@ -1,0 +1,114 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+const { createCompanySwitch } = require("./company-switch.js");
+
+// Correção de fluxo (decisão de Ronaldo, 29/11/2026) para a AUTH-01D.1:
+// critérios de aceite (c), (d) e (e) do controle "Trocar de empresa" da tela
+// principal, verificados contra orquestração real (session/clientAPI
+// mockados, mas o módulo sob teste é o de produção).
+
+function fakeSession(overrides) {
+  return Object.assign({
+    switchCompany: async () => { throw new Error("switchCompany não mockado"); },
+  }, overrides);
+}
+
+function fakeClientAPI(overrides) {
+  return Object.assign({
+    listCompanies: async () => { throw new Error("listCompanies não mockado"); },
+  }, overrides);
+}
+
+test("(c) switchTo bem-sucedido aciona onSwitched com o resultado da troca (novo companyId)", async () => {
+  const switchCalls = [];
+  const session = fakeSession({
+    switchCompany: async (companyId) => {
+      switchCalls.push(companyId);
+      return { accessToken: "t2", refreshToken: "r2", user: { id: "u1", companyId } };
+    },
+  });
+  let switchedWith = null;
+  let blockedCalls = 0;
+  const switcher = createCompanySwitch({
+    session,
+    clientAPI: fakeClientAPI(),
+    onSwitched: (result) => { switchedWith = result; },
+    onBlocked: () => { blockedCalls += 1; },
+  });
+
+  const outcome = await switcher.switchTo("c2");
+
+  assert.deepEqual(outcome, { ok: true });
+  assert.deepEqual(switchCalls, ["c2"]);
+  assert.equal(switchedWith.user.companyId, "c2");
+  assert.equal(blockedCalls, 0, "troca bem-sucedida não deve acionar o caminho de bloqueio");
+});
+
+test("(d) switchTo com COMPANY_NOT_ALLOWED aciona onBlocked e NUNCA onSwitched (sessão atual preservada)", async () => {
+  const session = fakeSession({
+    switchCompany: async () => { throw Object.assign(new Error("empresa não permitida"), { code: "COMPANY_NOT_ALLOWED", status: 403 }); },
+  });
+  let switchedCalls = 0;
+  let blockedWith = null;
+  const switcher = createCompanySwitch({
+    session,
+    clientAPI: fakeClientAPI(),
+    onSwitched: () => { switchedCalls += 1; },
+    onBlocked: (err) => { blockedWith = err; },
+  });
+
+  const outcome = await switcher.switchTo("c-estranha");
+
+  assert.deepEqual(outcome, { ok: false, code: "COMPANY_NOT_ALLOWED" });
+  assert.equal(switchedCalls, 0, "a troca bloqueada nunca deve recarregar/descartar o contexto da empresa atual");
+  assert.equal(blockedWith.code, "COMPANY_NOT_ALLOWED");
+});
+
+test("(d) um erro diferente de COMPANY_NOT_ALLOWED propaga (não é tratado como bloqueio silencioso)", async () => {
+  const session = fakeSession({
+    switchCompany: async () => { throw Object.assign(new Error("sem rede"), { code: "OFFLINE", status: 0 }); },
+  });
+  const switcher = createCompanySwitch({ session, clientAPI: fakeClientAPI() });
+  await assert.rejects(() => switcher.switchTo("c2"), (err) => err.code === "OFFLINE");
+});
+
+test("(e) a lista de empresas carregada fica só em memória do módulo, nunca em storage", async () => {
+  const storageTouches = [];
+  const originalSessionStorage = globalThis.sessionStorage;
+  const originalLocalStorage = globalThis.localStorage;
+  const spy = {
+    getItem: (k) => { storageTouches.push(["get", k]); return null; },
+    setItem: (k, v) => { storageTouches.push(["set", k, v]); },
+    removeItem: (k) => { storageTouches.push(["remove", k]); },
+  };
+  globalThis.sessionStorage = spy;
+  globalThis.localStorage = spy;
+  try {
+    const clientAPI = fakeClientAPI({
+      listCompanies: async () => ({
+        items: [
+          { id: "c1", legalName: "Empresa 1", cnpj: "11.222.333/**-81" },
+          { id: "c2", legalName: "Empresa 2", cnpj: "44.555.666/**-10" },
+        ],
+        nextCursor: null,
+      }),
+    });
+    const switcher = createCompanySwitch({ session: fakeSession(), clientAPI });
+
+    const loaded = await switcher.loadCompanies();
+
+    assert.equal(loaded.length, 2);
+    assert.deepEqual(switcher.listCompanies(), loaded);
+    assert.deepEqual(storageTouches, [], "carregar/listar empresas não deve tocar sessionStorage/localStorage");
+  } finally {
+    globalThis.sessionStorage = originalSessionStorage;
+    globalThis.localStorage = originalLocalStorage;
+  }
+});
+
+test("createCompanySwitch exige session.switchCompany e clientAPI.listCompanies", () => {
+  assert.throws(() => createCompanySwitch({ clientAPI: fakeClientAPI() }), /options\.session/);
+  assert.throws(() => createCompanySwitch({ session: fakeSession() }), /options\.clientAPI/);
+});

@@ -67,7 +67,7 @@ O control plane **não** guarda dado de negócio. Se ele cair, as células conti
 
 ## 4. Roteamento
 
-1. Cliente acessa `cliente.amparius.com.br`.
+1. Cliente acessa `app.amparius.com`.
 2. Edge resolve o tenant (subdomínio; fallback por header assinado).
 3. Edge consulta o mapeamento em cache (origem: control plane) e encaminha para a célula.
 4. Relay recebe o endpoint da célula no provisionamento e atualiza via control plane.

@@ -237,21 +237,24 @@ disponível. Na raiz do checkout da VPS, execute:
 
 ```sh
 image=caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
-release=/etc/amparius-staging/preview-$(git rev-parse --short HEAD)
+sha=$(git rev-parse --short HEAD)
+release=/etc/amparius-staging/preview-$sha
 sh deploy/staging/prepare-preview.sh "$release"
-install -D -m 644 deploy/staging/Caddyfile /etc/amparius-staging/Caddyfile
+install -D -m 644 deploy/staging/Caddyfile "/etc/amparius-staging/Caddyfile.$sha"
 docker run --rm --network none \
-  -v /etc/amparius-staging/Caddyfile:/etc/caddy/Caddyfile:ro \
+  -v "/etc/amparius-staging/Caddyfile.$sha:/etc/caddy/Caddyfile:ro" \
   "$image" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 ufw allow 443/tcp comment 'amparius-staging-https'
 docker run -d --name amparius-staging-https --restart unless-stopped --network host \
-  -v /etc/amparius-staging/Caddyfile:/etc/caddy/Caddyfile:ro \
+  -v "/etc/amparius-staging/Caddyfile.$sha:/etc/caddy/Caddyfile:ro" \
   -v "$release:/srv/amparius-preview:ro" \
   -v amparius-staging-caddy-data:/data \
   -v amparius-staging-caddy-config:/config "$image"
 ```
 
-Se o edge já estiver instalado, salve a configuração e o caminho da versão
+O Caddyfile é versionado por commit (`Caddyfile.<sha>`), como a VPS usa de
+fato, para que cada container parado de rollback mantenha a sua própria
+configuração. Se o edge já estiver instalado, salve a configuração e o caminho da versão
 anterior. Valide a nova configuração e os arquivos antes de substituir o
 container do edge, preservando o estado ACME. Para voltar, recrie somente
 o edge com a configuração e o diretório anteriores.
@@ -366,3 +369,43 @@ serviço. Preserve os volumes do Caddy para reutilizar o estado do ACME.
   montado com preview-0d22237 e Caddyfile.a0e0ed7. Para restaurar, pare e
   renomeie o edge novo, devolva o nome amparius-staging-https ao anterior,
   inicie-o e repita os probes e a verificação pública dos arquivos.
+
+### Evidência da publicação do hostname definitivo (29/11/2026)
+
+- Decisão de Ronaldo: `hml.amparius.com` é o hostname definitivo de
+  homologação; `hml.amparius.com.br` foi aposentado. O PR #113 (merge
+  `6e87b3d`) removeu o bloco `.com.br` de `deploy/staging/Caddyfile` e trocou o
+  hostname nos documentos vivos. As menções ao `.com.br` nas evidências de
+  26/11 acima são histórico.
+- O edge da VPS foi recriado com o Caddyfile do merge `6e87b3d` (SHA-256
+  `42f0b835…074bed`, instalado como `/etc/amparius-staging/Caddyfile.6e87b3d`).
+  Contra o `Caddyfile.a0e0ed7` que rodava antes, a única diferença era a
+  remoção do bloco `.com.br`. A prévia continuou `preview-0f6a057`.
+- A validação usou a imagem do Caddy fixada por digest, com `--network none`, e
+  retornou `Valid configuration`. Os volumes `amparius-staging-caddy-data` e
+  `amparius-staging-caddy-config` foram preservados.
+- Só o container do edge foi substituído. API, PostgreSQL, Redis, RabbitMQ,
+  outros projetos da VPS, migrações e DNS não foram alterados.
+- Probes após a troca: `hml.amparius.com` `/`, `/healthz` e `/readyz` em `200`;
+  `/_dev/`, `/v1/context` e `/painel/` em `404`. `manager.amparius.com` `/`,
+  `/healthz` e `/readyz` em `200`; `/v1/context` em `404`.
+  `hml.amparius.com.br` falha no handshake TLS (`curl` com código 35), sem
+  certificado e sem resposta HTTP; antes respondia `404` em `/` e `200` em
+  `/healthz`. Os probes saíram da rede do Ronaldo, não de uma rede externa
+  independente, e o erro do `.com.br` foi visto só pelo `curl`.
+- Rollback: o container parado `amparius-staging-https-pre-6e87b3d` mantém o
+  `Caddyfile.a0e0ed7` e o bloco `.com.br`. **Não testado.** Comandos:
+
+  ```sh
+  docker stop amparius-staging-https
+  docker rename amparius-staging-https amparius-staging-https-after-6e87b3d
+  docker rename amparius-staging-https-pre-6e87b3d amparius-staging-https
+  docker start amparius-staging-https
+  ```
+
+- Pendências: (1) o registro A de `hml.amparius.com.br` ainda resolve para
+  `147.93.176.59`; removê-lo na Cloudflare é decisão do Ronaldo. (2) O
+  certificado Let's Encrypt antigo do `.com.br` segue no volume ACME e expira
+  sozinho. (3) O `/etc/amparius-staging/Caddyfile` genérico da VPS ainda tem o
+  conteúdo antigo, mas o edge não o monta. (4) Não houve smoke de login nem
+  teste funcional além dos probes.

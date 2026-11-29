@@ -247,9 +247,11 @@ funcionário) depende de um blocklist com TTL ≤ TTL do access token e é
 
 ### 8. Escopo tenant×empresa
 
-Login exige `companyId` explícito no corpo (não existe "sessão sem empresa"):
-validado contra `identity.user_company` antes de emitir o primeiro token,
-igual ao que `auth.Service.Authenticate` já faz hoje para token OIDC. Troca de
+Login não exige mais `companyId` explícito no corpo desde AUTH-01D.0 (§16):
+quando informado, continua validado contra `identity.user_company` antes de
+emitir o primeiro token, igual ao que `auth.Service.Authenticate` já faz hoje
+para token OIDC; quando ausente, o servidor resolve pela senha e pelo vínculo
+persistido (§16) — nunca existe "sessão sem empresa". Troca de
 empresa **não exige novo login**: `POST /v1/auth/refresh` aceita
 `companyId` opcional; o servidor valida o novo `companyId` contra
 `identity.user_company` e emite um access token para a nova empresa mantendo
@@ -376,6 +378,76 @@ nunca continua liberado indefinidamente. Dinheiro/fiscal feito offline segue
 as regras gerais de idempotência e conflito já fixadas em `AGENTS.md` §4/§8 e
 não são reabertas aqui.
 
+### 16. AUTH-01D.0 — `companyId` opcional no login (Lacuna 1 do desenho de telas)
+
+`docs/design/auth-01d-telas-login.md` §8.1 (Lacuna 1) aponta uma contradição:
+o contrato de `POST /v1/auth/login` (§5/§8 acima) exige `companyId` no
+primeiro `POST`, mas a tela só conhece as empresas do usuário **depois** de
+autenticar — não há como preencher esse campo antes do primeiro envio quando
+o usuário tem mais de uma empresa vinculada.
+
+**Decisão:** `companyId` passa a ser **opcional** em `POST /v1/auth/login`
+(mesmo padrão já usado por `POST /v1/auth/refresh`, §8). Ausente, o servidor
+só resolve a empresa **depois** de validar a senha: com exatamente uma
+empresa vinculada, autentica direto nela (sem mudança perceptível para o
+caso comum); com mais de uma, devolve `200` com a lista real de empresas
+(`{"status":"company_selection_required","companies":[...]}`, nenhum token
+emitido) para o cliente reenviar o mesmo login com o `companyId` escolhido.
+
+**Por que esta opção, não um endpoint `GET /v1/auth/companies?email=`
+pré-autenticado (justificativa em 5 linhas):**
+
+1. Qualquer endpoint que devolva "empresas deste e-mail" antes da senha abre
+   um oráculo de enumeração novo: o formato/tamanho de uma lista real varia
+   por conta, e disfarçar isso de forma indistinguível de um e-mail
+   inexistente (mesmo número, mesmo "formato" de nomes plausíveis) é mais
+   difícil de manter correto no tempo do que simplesmente não revelar nada.
+2. A opção escolhida não introduz rota nova nem reforça lockout/rate-limit
+   em paralelo: reaproveita exatamente o mesmo `POST /v1/auth/login` e a
+   mesma defesa já descrita em §5 (hash decoy, `failed_attempts`,
+   `locked_until`, rate-limit por IP+e-mail).
+3. A lista de empresas só é revelada a quem **já provou** a senha correta
+   para exatamente um tenant — nunca antes, nunca para outro tenant com o
+   mesmo e-mail (§5, item 3) — consistente com o princípio geral deste ADR de
+   que "o backend resolve pela senha e nunca expõe ambiguidade" (§5).
+4. É estritamente aditivo ao contrato existente: um cliente que já envia
+   `companyId` (app atual, integrações) continua funcionando sem alteração;
+   só quem omite o campo passa a poder receber a resposta de seleção.
+5. Não precisa de nenhuma infraestrutura nova (sem Redis adicional, sem
+   tabela nova) — é lógica inteira dentro de `LoginService.afterPasswordMatch`
+   mais uma função de leitura (`ListUserCompanies`) que já existe desde o
+   AUTH-01A/B para `GET /v1/companies` pós-login.
+
+**Mecanismo:** em `afterPasswordMatch` (depois de `ResolveSubject`, antes da
+validação de `companyAllowed`), `companyID == uuid.Nil` (não informado) é
+tratado assim: zero empresas vinculadas → `ErrCompanyNotAllowed` (mesmo erro
+de hoje); uma empresa → resolve sozinho; mais de uma → grava
+`RecordLoginSuccess` (a senha foi provada) e `login_audit` com o resultado
+dedicado `company_selection_required` (migration 0043, que estende o
+`CHECK` de `identity.login_audit.result`), e devolve
+`*CompanySelectionRequiredError{Companies}` — nunca um erro de credencial,
+nunca um `SessionResult` com token.
+
+**Anti-enumeração preservada:** o novo ramo só é alcançado depois do mesmo
+laço de verificação de senha do §5 (incluindo o hash decoy para e-mail
+inexistente); e-mail inexistente ou senha errada continuam devolvendo o
+mesmo `ErrInvalidCredentials` de sempre, com ou sem `companyId` informado —
+a ambiguidade de empresas nunca é revelada antes da senha correta.
+
+**Impacto no contrato:** `docs/contracts/auth-login-v1.md` documenta
+`companyId` como opcional em `POST /v1/auth/login` e a nova forma de
+resposta `200 company_selection_required`, cross-referenciando esta seção.
+
+**Critério de aceite de teste (PostgreSQL descartável, AUTH-01D.0):** (a)
+usuário com uma única empresa autentica com sucesso sem informar
+`companyId`; (b) usuário com duas empresas, senha correta, `companyId`
+ausente recebe a lista real das duas empresas, nenhum token, e uma linha de
+auditoria `company_selection_required`; (c) senha errada ou e-mail
+inexistente, `companyId` ausente, continuam devolvendo o sentinel genérico,
+nunca a lista de seleção; (d) dois tenants com o mesmo e-mail, cada um
+tornado ambíguo independentemente, nunca cruzam empresas na lista devolvida
+para a senha de cada um.
+
 ## Consequências e limites
 
 - Nenhuma interface do ADR 0024/0040 muda; o custo de ter desenhado a costura
@@ -420,6 +492,12 @@ não são reabertas aqui.
   descartado porque o usuário com múltiplas empresas (ADR 0007 §6) trocaria de
   senha a cada troca de contexto; o refresh com `companyId` opcional resolve
   sem token adicional.
+- **`GET /v1/auth/companies?email=` pré-autenticado para resolver a Lacuna 1
+  (AUTH-01D.0)**: descartado em favor de `companyId` opcional no próprio
+  `POST /v1/auth/login` (§16) — um endpoint que lista empresas a partir só do
+  e-mail cria um oráculo de enumeração novo (a lista real varia em formato e
+  tamanho por conta) que é mais difícil de disfarçar corretamente do que
+  simplesmente nunca revelar nada antes da senha.
 
 ## Critérios de aceite
 
@@ -459,6 +537,13 @@ não são reabertas aqui.
     continua sem `BYPASSRLS` — provado em PostgreSQL descartável (§5).
 11. `git diff --check` limpo nesta entrega e nenhuma migration aplicada é
     editada (forward-only, AGENTS.md §2.8).
+12. `companyId` ausente em `POST /v1/auth/login` (§16): com uma empresa
+    vinculada, autentica igual a informar o único `companyId`; com mais de
+    uma, devolve a lista real só depois da senha correta, sem emitir token,
+    com auditoria `company_selection_required`; senha errada ou e-mail
+    inexistente, com ou sem `companyId`, continuam indistinguíveis; a lista
+    nunca cruza tenants com o mesmo e-mail — provado em PostgreSQL
+    descartável.
 
 ## Fatias (B/C/D)
 

@@ -36,6 +36,28 @@ var (
 	ErrRefreshReuseDetected = errors.New("reuso de refresh token detectado")
 )
 
+// maxCompanySelectionItems limita quantas empresas a resposta de seleção
+// (AUTH-01D.0) devolve quando companyId não foi informado. Suficiente para o
+// piloto (ADR 0048/desenho de telas não preveem usuário com dezenas de
+// empresas); acima disso as demais só aparecem informando companyId
+// explicitamente, como hoje.
+const maxCompanySelectionItems = 100
+
+// CompanySelectionRequiredError carrega a lista real de empresas vinculadas
+// ao usuário quando a senha já foi validada mas o cliente não informou
+// companyId e há mais de uma opção (AUTH-01D.0, Lacuna 1 de
+// docs/design/auth-01d-telas-login.md §8.1). Não é erro de credencial: a
+// camada HTTP devolve 200 com a lista, nunca 4xx — revelar esses nomes não
+// amplia a superfície de enumeração porque só chega aqui quem já provou a
+// senha correta para exatamente um tenant.
+type CompanySelectionRequiredError struct {
+	Companies []Company
+}
+
+func (e *CompanySelectionRequiredError) Error() string {
+	return "seleção de empresa necessária"
+}
+
 // AccessTokenIssuer é satisfeito por *platformauth.TenantIssuer. Roles entra
 // no token só como claim informativo (contrato); a autorização de cada
 // requisição sempre revalida papéis no banco via ResolveSubject.
@@ -91,6 +113,10 @@ func companyAllowed(allowed []uuid.UUID, companyID uuid.UUID) bool {
 // Login resolve o(s) tenant(s) do e-mail, verifica a senha contra cada
 // candidato (decoy quando não há nenhum, para igualar custo de CPU) e só
 // prossegue com exatamente um tenant resolvido pela senha correta.
+// companyID == uuid.Nil significa "não informado" (AUTH-01D.0): resolvido
+// sozinho quando há uma única empresa vinculada, ou devolve
+// *CompanySelectionRequiredError com a lista real quando há mais de uma —
+// nunca antes de confirmar a senha.
 func (s *LoginService) Login(ctx context.Context, email, password string, companyID uuid.UUID, clientIP string) (SessionResult, error) {
 	if !s.rate.Allow(clientIP + "|" + normalizeEmail(email)) {
 		return SessionResult{}, ErrInvalidCredentials
@@ -175,6 +201,30 @@ func (s *LoginService) afterPasswordMatch(ctxTenant context.Context, matched Log
 	if err != nil {
 		return SessionResult{}, err
 	}
+
+	// companyID == uuid.Nil: cliente não informou a empresa (AUTH-01D.0).
+	// Senha já comprovada: resolve sozinho com uma única empresa vinculada;
+	// com mais de uma, devolve a lista real só agora, nunca antes da senha,
+	// para não abrir uma superfície de enumeração nova.
+	if companyID == uuid.Nil {
+		switch len(subject.CompanyIDs) {
+		case 0:
+			return SessionResult{}, ErrCompanyNotAllowed
+		case 1:
+			companyID = subject.CompanyIDs[0]
+		default:
+			page, err := s.repo.ListUserCompanies(ctxTenant, matched.UserID, "", maxCompanySelectionItems)
+			if err != nil {
+				return SessionResult{}, err
+			}
+			if err := s.repo.RecordLoginSuccess(ctxTenant, matched.UserID, rehash); err != nil {
+				return SessionResult{}, err
+			}
+			_ = s.repo.WriteLoginAudit(ctxTenant, matched.UserID, LoginAuditCompanySelectionRequired)
+			return SessionResult{}, &CompanySelectionRequiredError{Companies: page.Items}
+		}
+	}
+
 	if !companyAllowed(subject.CompanyIDs, companyID) {
 		return SessionResult{}, ErrCompanyNotAllowed
 	}

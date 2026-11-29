@@ -27,14 +27,21 @@ essencial. `Cache-Control: no-store` em toda resposta de `/v1/auth/*` e
 Corpo:
 
 ```json
-{"email":"dono@exemplo.com","password":"...","companyId":"uuid","tenantHint":"slug-opcional"}
+{"email":"dono@exemplo.com","password":"...","companyId":"uuid-opcional","tenantHint":"slug-opcional"}
 ```
 
-`companyId` é obrigatório: não existe sessão "sem empresa". `tenantHint` é
+`companyId` é **opcional** desde AUTH-01D.0 (Lacuna 1 de
+`docs/design/auth-01d-telas-login.md` §8.1; decisão completa e justificativa
+em `docs/adr/0048-auth-emissor-proprio-login.md` §16): não existe sessão "sem
+empresa", mas a tela de login não conhece as empresas do usuário antes de
+autenticar, então o servidor resolve pela senha. `tenantHint` é
 **opcional** e usado só por fluxos que já sabem o tenant (ex.: link de
 convite/onboarding) — a maioria das chamadas não envia. Sem `tenantHint`, o
 servidor resolve o tenant pelo e-mail (ver "Resolução de tenant" abaixo antes
-da tabela de erros). Resposta `200`:
+da tabela de erros).
+
+Com `companyId` informado (ou resolvido sozinho, por haver apenas uma
+empresa vinculada), resposta `200`:
 
 ```json
 {
@@ -46,6 +53,25 @@ da tabela de erros). Resposta `200`:
   "user": {"id": "uuid", "roles": ["owner"], "companyId": "uuid"}
 }
 ```
+
+Com `companyId` ausente e senha correta, se o usuário tem **mais de uma**
+empresa vinculada, o servidor nunca revela essa ambiguidade antes de validar
+a senha (§16); validada a senha, resposta `200` com um discriminador
+`status` próprio, distinto do envelope de sucesso (sem `accessToken`) e do
+envelope de erro (sem `code`/`message`) — nenhum token é emitido:
+
+```json
+{
+  "status": "company_selection_required",
+  "companies": [
+    {"id": "uuid", "legalName": "Empresa Um", "cnpj": "**.***.***/0001-**"},
+    {"id": "uuid", "legalName": "Empresa Dois", "cnpj": "**.***.***/0002-**"}
+  ]
+}
+```
+
+O cliente reenvia o mesmo `POST /v1/auth/login` com `companyId` preenchido
+com o `id` escolhido dessa lista.
 
 ### Resolução de tenant (sem `tenantHint`)
 
@@ -76,14 +102,20 @@ Erros:
 | 401 | `INVALID_CREDENTIALS` | e-mail inexistente, senha incorreta ou resolução de tenant ambígua sem candidato único (mesma resposta em todos os casos — nunca revelar qual) |
 | 403 | `ACCOUNT_LOCKED` | `locked_until` no futuro (só depois de um tenant já resolvido) |
 | 403 | `ACCOUNT_PENDING_AUTH` | usuário existe mas não concluiu bootstrap (ADR 0048 §12) |
-| 403 | `COMPANY_NOT_ALLOWED` | `companyId` não vinculado ao usuário (`identity.user_company`) |
-| 400 | `VALIDATION_ERROR` | corpo malformado/campo ausente |
+| 403 | `COMPANY_NOT_ALLOWED` | `companyId` informado não vinculado ao usuário (`identity.user_company`); ou `companyId` ausente e o usuário não tem empresa nenhuma vinculada |
+| 400 | `VALIDATION_ERROR` | corpo malformado/campo ausente, ou `companyId` presente mas não é um UUID válido |
 | 503 | `AUTHENTICATION_UNAVAILABLE` | emissor/cofre de chave indisponível |
 
+`200 company_selection_required` (acima) não é um erro: não entra nesta
+tabela, não emite token e é a única resposta de sucesso sem claims de sessão.
+
 Toda tentativa com exatamente um tenant resolvido grava
-`identity.login_audit` com `user_id` e `result`; tentativa com e-mail
-desconhecido ou resolução ambígua sem candidato único não grava (não há um
-único tenant a escopar) e só alimenta o rate-limit por IP+e-mail.
+`identity.login_audit` com `user_id` e `result` — incluindo
+`company_selection_required` (migration 0043, AUTH-01D.0 §16) quando a senha
+confere mas a resposta é a lista de seleção, nem sucesso nem falha de
+credencial; tentativa com e-mail desconhecido ou resolução ambígua sem
+candidato único não grava (não há um único tenant a escopar) e só alimenta o
+rate-limit por IP+e-mail.
 
 ### `POST /v1/auth/refresh`
 
@@ -244,3 +276,16 @@ bloquear login legítimo quando o Redis está fora do ar.
   verificador de plataforma e vice-versa (chaves/`iss` disjuntos).
 - Nenhuma linha de auditoria com e-mail, senha ou token em nenhum caminho,
   inclusive de erro — teste que varre colunas persistidas.
+
+## Testes de contrato mínimos (AUTH-01D.0, `companyId` opcional)
+
+- `companyId` ausente, uma única empresa vinculada: autentica igual a
+  informar o único `companyId` (sem mudança perceptível no caso comum).
+- `companyId` ausente, mais de uma empresa vinculada, senha correta: `200
+  company_selection_required` com a lista real, nenhum token, auditoria
+  `company_selection_required` gravada.
+- `companyId` ausente, senha errada ou e-mail inexistente: `401
+  INVALID_CREDENTIALS` igual a sempre — nunca a lista de seleção.
+- Dois tenants com o mesmo e-mail, cada um tornado ambíguo
+  independentemente: a lista de seleção devolvida para a senha de um nunca
+  contém empresa do outro tenant (PostgreSQL descartável).

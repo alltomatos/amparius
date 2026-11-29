@@ -20,6 +20,11 @@ const (
 	LoginAuditRefreshReuseDetect LoginAuditResult = "refresh_reuse_detected"
 	LoginAuditLogout             LoginAuditResult = "logout"
 	LoginAuditRevoke             LoginAuditResult = "revoke"
+	// LoginAuditCompanySelectionRequired é gravado quando a senha confere e
+	// o cliente não informou companyId, mas o usuário tem mais de uma
+	// empresa vinculada (AUTH-01D.0, migration 0043): nem sucesso (nenhum
+	// token emitido), nem falha de credencial.
+	LoginAuditCompanySelectionRequired LoginAuditResult = "company_selection_required"
 )
 
 // WriteLoginAudit grava uma linha de auditoria sem PII. ctx precisa carregar

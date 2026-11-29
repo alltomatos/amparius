@@ -71,23 +71,35 @@ func (h loginHandler) available(next http.HandlerFunc) http.Handler {
 type loginPayload struct {
 	Email      string  `json:"email"`
 	Password   string  `json:"password"`
-	CompanyID  string  `json:"companyId"`
+	CompanyID  *string `json:"companyId"`
 	TenantHint *string `json:"tenantHint"`
 }
 
 func (h loginHandler) login(w http.ResponseWriter, r *http.Request) {
 	payload, err := decodeAuthBody[loginPayload](w, r)
-	if err != nil {
+	if err != nil || strings.TrimSpace(payload.Email) == "" || payload.Password == "" {
 		writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "corpo inválido")
 		return
 	}
-	companyID, err := uuid.Parse(strings.TrimSpace(payload.CompanyID))
-	if err != nil || companyID == uuid.Nil || strings.TrimSpace(payload.Email) == "" || payload.Password == "" {
-		writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "corpo inválido")
-		return
+	// companyId omitido/vazio é uuid.Nil: significa "não informado"
+	// (AUTH-01D.0) — o serviço resolve sozinho ou devolve a lista de
+	// seleção. Um companyId presente mas inválido continua VALIDATION_ERROR.
+	var companyID uuid.UUID
+	if payload.CompanyID != nil && strings.TrimSpace(*payload.CompanyID) != "" {
+		parsed, err := uuid.Parse(strings.TrimSpace(*payload.CompanyID))
+		if err != nil || parsed == uuid.Nil {
+			writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "corpo inválido")
+			return
+		}
+		companyID = parsed
 	}
 	result, err := h.service.Login(r.Context(), payload.Email, payload.Password, companyID, clientIPFrom(r, h.trusted))
 	if err != nil {
+		var selection *CompanySelectionRequiredError
+		if errors.As(err, &selection) {
+			writeAuthJSON(w, http.StatusOK, companySelectionResponse(selection.Companies))
+			return
+		}
 		writeAuthServiceError(w, r, err)
 		return
 	}
@@ -245,6 +257,23 @@ func (h loginHandler) invite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeAuthJSON(w, http.StatusCreated, map[string]any{"bootstrapToken": bootstrapToken})
+}
+
+// companySelectionResponse é a resposta 200 de AUTH-01D.0 quando a senha
+// confere mas companyId não foi informado e há mais de uma empresa
+// vinculada: nunca accessToken (não é sessão), nunca code/message (não é
+// erro) — um discriminador próprio (status) para o cliente distinguir das
+// outras duas formas do mesmo endpoint.
+func companySelectionResponse(companies []Company) map[string]any {
+	items := make([]map[string]any, 0, len(companies))
+	for _, company := range companies {
+		items = append(items, map[string]any{
+			"id":        company.ID.String(),
+			"legalName": company.Name,
+			"cnpj":      MaskDocument(company.Document),
+		})
+	}
+	return map[string]any{"status": "company_selection_required", "companies": items}
 }
 
 func sessionResponse(result SessionResult) map[string]any {

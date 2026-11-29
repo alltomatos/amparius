@@ -16,7 +16,7 @@ O cliente (estação→relay, loopback) já resolveu o problema análogo no
 ADR 0035 com `reqwest = { version = "0.12", default-features = false,
 features = ["json"] }`, sem TLS porque o relay escuta em loopback ou atrás de
 TLS local. A perna relay→SaaS desta vez cruza rede real até uma célula de
-homologação com TLS Let's Encrypt (`hml.amparius.com.br`, Caddy/ACME —
+homologação com TLS Let's Encrypt (`hml.amparius.com`, Caddy/ACME —
 `docs/userguide/operacao-staging.md`), então TLS é obrigatório no cliente.
 
 ## Decisão

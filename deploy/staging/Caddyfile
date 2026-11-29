@@ -68,11 +68,3 @@ manager.amparius.com {
 		respond 404
 	}
 }
-
-hml.amparius.com.br {
-	import staging_api
-
-	handle {
-		respond 404
-	}
-}

@@ -8,7 +8,7 @@ Migrar a zona DNS para Cloudflare preservando a separação:
 | --- | --- |
 | `manager.amparius.com` | control plane e superadmin |
 | `app.amparius.com` | SaaS dos clientes |
-| `hml.amparius.com.br` | homologação |
+| `hml.amparius.com` | homologação |
 
 A migração de DNS não autoriza trocar origem, banco, TLS ou regras de roteamento sem evidência separada.
 
@@ -37,11 +37,11 @@ Registrar data/hora UTC, resolvedores usados e resultado de:
 ```powershell
 Resolve-DnsName manager.amparius.com -Type A
 Resolve-DnsName app.amparius.com -Type A
-Resolve-DnsName hml.amparius.com.br -Type A
+Resolve-DnsName hml.amparius.com -Type A
 Resolve-DnsName amparius.com -Type NS
 curl.exe -I https://manager.amparius.com
 curl.exe -I https://app.amparius.com
-curl.exe -I https://hml.amparius.com.br
+curl.exe -I https://hml.amparius.com
 ```
 
 Critério de sucesso: os três hosts resolvem para as origens esperadas, HTTPS apresenta certificado válido para o hostname, health/readiness responde conforme o ambiente e nenhum endpoint administrativo fica publicamente cacheado.

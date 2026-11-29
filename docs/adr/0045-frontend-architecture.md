@@ -42,7 +42,7 @@ Critério: a operação permitida continua disponível offline, fica explicitame
 
 - O backend precisa estabilizar os contratos HTTP antes da implementação visual definitiva.
 - A entrega será sequencial por fatia, com QA de contrato e atualização do Userguide após cada aceite.
-- O DNS deve manter separados `manager.amparius.com`, `app.amparius.com` e `hml.amparius.com.br`; a migração para Cloudflare não altera essa fronteira.
+- O DNS deve manter separados `manager.amparius.com`, `app.amparius.com` e `hml.amparius.com`; a migração para Cloudflare não altera essa fronteira.
 
 ## Rejeitado
 

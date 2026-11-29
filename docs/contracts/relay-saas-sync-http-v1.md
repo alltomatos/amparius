@@ -19,7 +19,7 @@ do roadmap — "sync reconcilia" — não têm evidência real de rede).
 
 ## Escopo
 
-Definir, para UM ciclo real em homologação (`hml.amparius.com.br`), o
+Definir, para UM ciclo real em homologação (`hml.amparius.com`), o
 protocolo HTTP entre o relay (cliente) e `cmd/api` (servidor) para:
 
 1. **push** da fila pendente do relay (`SyncEnvelope`, protocolo v1/evento v1
@@ -213,7 +213,7 @@ ter timeout curto para não travar `sync_once` em uma única operação lenta.
 Testes determinísticos com um servidor HTTP de teste local (igual ao padrão do
 ADR 0035 para a perna cliente→relay), cobrindo cada linha das tabelas acima,
 mais os cenários do plano de caos (`docs/qa/relay-saas-chaos-plan.md`). Nenhum
-teste desta fatia depende de `hml.amparius.com.br` real nem de banco
+teste desta fatia depende de `hml.amparius.com` real nem de banco
 PostgreSQL de homologação — isso fica para a homologação manual do ciclo
 completo, registrada em `docs/qa/homologacao-*.md` quando o adaptador existir.
 

@@ -95,9 +95,13 @@ go test ./internal/platform/readiness -run 'TestS3ChecksHeadBucketAgainstGeneric
 ## Homologação na Omniroute
 
 A API do Compose escuta em `127.0.0.1:18080`. A homologação pública usa
-`https://hml.amparius.com` e `https://hml.amparius.com.br`, com certificados
+`https://hml.amparius.com`, com certificado
 Let's Encrypt. O Caddy escuta em TCP 443 e usa ACME TLS-ALPN-01. A porta 80
 continua com o nginx dos demos, portanto use URLs com `https://`.
+
+> **Hostname definitivo (29/11/2026):** a homologação usa somente `hml.amparius.com`.
+> O host `hml.amparius.com.br` foi aposentado do Caddyfile; as menções a ele nas
+> evidências datadas abaixo são histórico e não devem ser reaplicadas.
 
 O [Caddyfile](../../deploy/staging/Caddyfile) encaminha somente `GET` e
 `HEAD` de `/healthz` e `/readyz` para a API. O edge serve duas superfícies públicas com dados sintéticos:
@@ -117,8 +121,7 @@ separadas: o cliente web não tem link para o painel e `hml.amparius.com` não
 serve `/painel/`.
 
 A fila e as mutações são isoladas por aba e reiniciam ao recarregar. A
-política de conteúdo impede conexões da aplicação com API ou relay. A
-versão `.com.br` continua com os probes públicos. Para testar rotas de
+política de conteúdo impede conexões da aplicação com API ou relay. Os probes públicos ficam em `hml.amparius.com`. Para testar rotas de
 desenvolvimento com banco, abra o túnel a partir de uma estação autorizada:
 
 ```sh
@@ -256,7 +259,7 @@ o edge com a configuração e o diretório anteriores.
 Verifique de uma rede externa, com validação normal de certificado TLS:
 
 ```sh
-for host in hml.amparius.com hml.amparius.com.br; do
+for host in hml.amparius.com; do
   curl -fsS "https://$host/healthz"
   curl -fsS "https://$host/readyz"
   curl -sS -o /dev/null -w '%{http_code}\n' "https://$host/_dev/"

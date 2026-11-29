@@ -153,7 +153,7 @@ reiniciado entre o incremento de `seq` e a persistência — cenário de borda).
 
 ## O que este plano não prova
 
-- Não prova TLS real contra `hml.amparius.com.br` (isso é homologação manual,
+- Não prova TLS real contra `hml.amparius.com` (isso é homologação manual,
   registrada em `docs/qa/homologacao-*.md`, depois que o cliente existir).
 - Não prova comportamento sob carga (benchmark é item separado de
   AGENTS.md §5).

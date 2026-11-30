@@ -120,6 +120,22 @@ a superfície administrativa definida no ADR 0040. As duas superfícies são
 separadas: o cliente web não tem link para o painel e `hml.amparius.com` não
 serve `/painel/`.
 
+### Client web por módulos em `/app` (30/11/2026)
+
+O cliente web passou a ter uma segunda superfície, em beta:
+`https://hml.amparius.com/app/` (Preact, navegação por módulos). A home antiga
+continua na raiz e traz o link **Nova interface (beta)**; `/app` sem barra
+final redireciona com `308` para `/app/`. O login é o mesmo das duas telas.
+
+- O guia do usuário da interface nova é
+  [client-web-navegacao-modulos.md](client-web-navegacao-modulos.md).
+- O runbook da publicação (build, migração 44→45, CSP, verificação, rollback e
+  o incidente de deploy concorrente) é
+  [hml-app-publicacao.md](../operations/hml-app-publicacao.md).
+- A borda libera apenas `GET /v1/users/me/visible-modules` e `GET/PUT
+  /v1/users/me/ui-preference` além das rotas de login e empresas. As rotas
+  financeiras que as abas do módulo usam ainda respondem `404` em hml.
+
 A fila e as mutações são isoladas por aba e reiniciam ao recarregar. A
 política de conteúdo impede conexões da aplicação com API ou relay. Os probes públicos ficam em `hml.amparius.com`. Para testar rotas de
 desenvolvimento com banco, abra o túnel a partir de uma estação autorizada:

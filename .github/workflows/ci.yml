@@ -90,6 +90,16 @@ jobs:
       - name: Compilar
         run: go build ./...
 
+      # Prova que a integração de visible-modules rodou como PASS, não SKIP:
+      # sem os DSNs admin o teste volta a pular em silêncio.
+      - name: Prova PASS do visible-modules (não SKIP)
+        run: |
+          set -euo pipefail
+          go test ./internal/modules/controlplane \
+            -run '^TestVisibleModulesEndpointWithControlPlanePostgres$' \
+            -count=1 -v | tee /tmp/visible-modules.log
+          grep -q -- '--- PASS: TestVisibleModulesEndpointWithControlPlanePostgres' /tmp/visible-modules.log
+
       - name: Testes
         run: go test ./... -count=1 -p 1 -timeout 20m
 
@@ -115,6 +125,14 @@ jobs:
       - name: Testes
         run: npm test
 
+      - name: Validar Caddyfile (imagem pinada)
+        run: |
+          set -euo pipefail
+          docker run --rm --network none \
+            -v "$GITHUB_WORKSPACE/deploy/staging/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
       - name: Build
         run: npm run build
 
@@ -132,6 +150,11 @@ jobs:
           # A prévia pública não leva sourcemap nem o módulo de vendas removido.
           if find /tmp/amparius-preview -name '*.map' | grep -q .; then
             echo "sourcemap não deve ir para a prévia" >&2
+            exit 1
+          fi
+          # O bundle não pode apontar para um .map que não é publicado (404 no console).
+          if grep -q 'sourceMappingURL' /tmp/amparius-preview/app/dist/*.js; then
+            echo "bundle não deve referenciar sourcemap" >&2
             exit 1
           fi
           if grep -rqi 'vendas' /tmp/amparius-preview/app/dist; then

@@ -17,7 +17,9 @@ await build({
   format: "esm",
   outdir: "dist",
   minify: true,
-  sourcemap: true,
+  // Sem sourcemap: o .map nao e publicado na previa (CSP e superficie minima)
+  // e o comentario //# sourceMappingURL gerava 404 no console do navegador.
+  sourcemap: false,
   jsxFactory: "h",
   logLevel: "info",
   metafile: true,

@@ -87,10 +87,12 @@ recarregar a página ou compartilhar o endereço abre a mesma aba.
 | Contas a pagar | em breve | Não chama a rede |
 | Contas a receber | em breve | Não chama a rede |
 
-Nesta publicação de homologação, as listas de **Caixa/sessões** e **Parcelas**
-mostram "Não foi possível carregar. Tentar novamente?" porque as rotas de
-dados financeiros ainda não estão liberadas na borda de hml. A navegação está
-publicada; os dados financeiros chegam em fatia própria.
+Desde a rodada 2 de 30/11/2026, as abas **Caixa/sessões** e **Parcelas**
+consultam a API: `GET /v1/finance/cash-sessions` e `GET /v1/finance/titles`
+estão liberados na borda (sem token, respondem 401). **Abrir ou fechar caixa e
+registrar pagamento ainda não fazem parte desta versão** — essas rotas
+continuam fora do `/app`, então as telas são de consulta. Se a consulta
+falhar, a aba mostra "Não foi possível carregar. Tentar novamente?".
 
 Os demais módulos (Funerário, Cadastros) abrem a mesma moldura e, nesta versão,
 mostram **em breve** — a migração das telas deles para a interface nova é
@@ -164,8 +166,9 @@ barra.
 - **Vendas** não aparece: não existe módulo de vendas nem código de licença
   nesta versão.
 - **Pagamentos**, **Contas a pagar** e **Contas a receber** estão **em breve**.
-- O login, a troca de empresa e a preferência de navegação são reais; os dados
-  financeiros ainda não estão liberados na borda de homologação (§3).
+- O login, a troca de empresa e a preferência de navegação são reais; as
+  listas financeiras (Caixa/sessões e Parcelas) já leem da API. Escrita
+  financeira (abrir/fechar caixa, pagar) ainda não está nesta versão (§3).
 
 ## 8. Erros e o que fazer
 
@@ -176,7 +179,7 @@ barra.
 | "Não foi possível carregar os módulos." | Falha ao consultar a lista de módulos | **Tentar novamente**; se persistir, acionar o suporte |
 | "Este módulo não está disponível para seu acesso nesta empresa." | Link direto para módulo sem licença/permissão | Voltar à home; pedir ajuste de licença ou papel |
 | "Não foi possível abrir este módulo." | Falha ao baixar o código do módulo | Recarregar a página; se persistir, acionar o suporte |
-| "Não foi possível carregar. Tentar novamente?" | Falha na lista de uma aba | **Tentar novamente**; em hml, é o estado conhecido das abas financeiras |
+| "Não foi possível carregar. Tentar novamente?" | Falha na lista de uma aba | **Tentar novamente**; se persistir, acionar o suporte |
 | Empresa não troca e mostra um código | Troca recusada pelo servidor | A empresa anterior segue ativa; informar o código ao suporte |
 
 ## 9. Acessibilidade e privacidade

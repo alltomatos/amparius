@@ -1,0 +1,31 @@
+# caddy validate (imagem pinada caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0)
+{"level":"info","ts":1796002047.6629348,"msg":"using config from file","file":"/etc/caddy/Caddyfile"}
+{"level":"info","ts":1796002047.6661377,"msg":"adapted config to JSON","adapter":"caddyfile"}
+{"level":"info","ts":1796002047.6671681,"logger":"http.auto_https","msg":"server is listening only on the HTTPS port but has no TLS connection policies; adding one to enable TLS","server_name":"srv0","https_port":443}
+{"level":"info","ts":1796002047.6672246,"logger":"http.auto_https","msg":"automatic HTTP->HTTPS redirects are disabled","server_name":"srv0"}
+{"level":"info","ts":1796002047.6673152,"logger":"tls.cache.maintenance","msg":"started background certificate maintenance","cache":"0x35cf435c7c00"}
+{"level":"info","ts":1796002047.6690774,"logger":"tls.cache.maintenance","msg":"stopped background certificate maintenance","cache":"0x35cf435c7c00"}
+{"level":"info","ts":1796002047.669124,"logger":"http","msg":"servers shutting down with eternal grace period"}
+Valid configuration
+exit=0
+  {
+  	admin off
+  	auto_https disable_redirects
+  	servers {
+  		protocols h1 h2
+  		strict_sni_host
+  	}
+  }
+  
+  (staging_api) {
+  	tls {
+  		issuer acme {
+  			disable_http_challenge
+  		}
+  	}
+  
+  	@health {
+  		method GET HEAD
+  		path /healthz /readyz
+  	}
+fmt-diff-exit=0

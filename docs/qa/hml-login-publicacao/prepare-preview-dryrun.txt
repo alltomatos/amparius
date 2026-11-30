@@ -1,0 +1,25 @@
+# dry-run prepare-preview.sh -> <tmp>
+exit=0
+./assets/brand/amparius-logo.svg
+./auth-catalog.js
+./auth-session.js
+./auth.css
+./client-api.js
+./client-demo.js
+./client-live.js
+./company-switch-ui.js
+./company-switch.js
+./index.html
+./login.html
+./login.js
+./manager/app.js
+./manager/assets/brand/amparius-logo.svg
+./manager/helpers.js
+./manager/index.html
+./manager/panel-demo.js
+./manager/staging.css
+./manager/styles.css
+./route-guard.js
+./staging.css
+./styles.css
+total: 22 arquivos

@@ -69,6 +69,24 @@ jobs:
           goose -dir migrations postgres "$AMPA_TEST_POSTGRES_ADMIN_DSN" status
           goose -dir migrations/control postgres "$AMPA_CONTROL_POSTGRES_ADMIN_DSN" status
 
+      # Privilégios exclusivos da preparação de dados de teste. Eles não
+      # existem no runtime (nem em hml): as migrations continuam concedendo o
+      # mínimo ao amparius_app/amparius_control_app. Sem estes GRANTs vários
+      # testes de integração criam tenants/módulos e limpam fixtures com o
+      # próprio papel de aplicação e falham com SQLSTATE 42501. Nenhum GRANT
+      # toca as tabelas financeiras, cujos testes verificam justamente que
+      # UPDATE/DELETE continuam negados.
+      - name: Privilégios de fixture (somente CI)
+        env:
+          PGCONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          psql() { docker exec -i "$PGCONTAINER" psql -v ON_ERROR_STOP=1 -U amparius "$@"; }
+          psql -d amparius -c "GRANT INSERT ON identity.tenant, identity.company, identity.establishment TO amparius_app;"
+          psql -d amparius_control -c "GRANT INSERT, DELETE ON entitlement.module TO amparius_control_app;"
+          psql -d amparius_control -c "GRANT DELETE ON entitlement.license_assignment, entitlement.license_pool, entitlement.user_quota, entitlement.entitlement_event, entitlement.quota_event TO amparius_control_app;"
+          psql -d amparius_control -c "GRANT UPDATE ON entitlement.entitlement_event, entitlement.quota_event TO amparius_control_app;"
+
       - name: Compilar
         run: go build ./...
 

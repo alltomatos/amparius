@@ -287,8 +287,11 @@ cliente — nunca para `platform_admin`. Consequência prática para AUTH-01B:
 **se o TOTP (emissão, verificação, matrícula de semente) não entrar junto com
 o emissor próprio, `/admin/v1/auth/login` não é publicado** — continua
 respondendo `503`, exatamente como hoje. Não há adaptador que force
-`MFA == true` sem TOTP real nem relaxamento de `RequirePlatform` para
-contornar a ausência de MFA nesta fatia.
+`MFA == true` sem TOTP real, nem relaxamento de `RequirePlatform` para
+contornar a ausência de MFA nesta fatia — **exceto a válvula de ambiente da
+emenda de 30/11/2026** (ver "Emenda de 30/11/2026" abaixo), fail-closed por
+padrão e em produção, e removida como gatilho antes de qualquer cliente
+real.
 
 ### 10. Bloqueio por tentativas e rate-limit
 
@@ -519,7 +522,9 @@ para a senha de cada um.
 6. `/admin/v1/auth/login` exige TOTP válido além de senha; token de tenant
    nunca é aceito por `auth.PlatformService` e vice-versa (chaves/`iss`
    disjuntos), provado por teste de contrato. Se o TOTP não estiver
-   implementado, a rota permanece `503` — nunca é publicada sem MFA real (§9).
+   implementado, a rota permanece `503` — nunca é publicada sem MFA real
+   (§9), **exceto na válvula de MVP/homologação da emenda de 30/11/2026**,
+   fail-closed por padrão e em produção.
 7. `identity.login_audit`/`admin_login_audit` nunca contêm e-mail, senha ou
    token em nenhuma linha, inclusive em falha — provado por teste que varre
    as colunas persistidas.
@@ -595,8 +600,9 @@ sub-fatias para implementação:
   `docs/contracts/auth-login-v1.md` já implementado em AUTH-01B/C.
 - **AUTH-01D.2 — painel SaaS**: tela de login do painel (`/admin/v1`, com
   TOTP). A tela fica pronta nesta sub-fatia, mas a rota só "liga" quando
-  `/admin/v1/auth/login` deixar de responder `503` (TOTP real implementado,
-  §9) — não publicada sem MFA real, como já determinado acima.
+  `/admin/v1/auth/login` deixar de responder `503` — TOTP real implementado
+  (§9) ou, em homologação, a válvula de MVP da emenda de 30/11/2026 ligada —
+  nunca publicada sem MFA real em produção, como já determinado acima.
 - **AUTH-01D.3 — permissões e visibilidade**: ocultar/exibir por papel a
   partir de `claims.roles` do access token; não exige backend novo.
 - **AUTH-01D.4 — snapshot offline (desenho → desktop)**: o **cliente

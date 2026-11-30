@@ -1,0 +1,17 @@
+{
+  "name": "amparius-client-web-app",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Navegação por módulos do client web (CW-01..CW-06), Preact + esbuild, sem React (ADR 0050).",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0"
+  },
+  "dependencies": {
+    "preact": "^10.24.3"
+  }
+}

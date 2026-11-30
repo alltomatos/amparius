@@ -365,6 +365,15 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 		selfServiceRoutes = identity.SelfServiceLoginRoutes(loginService)
 		authenticatedRoutes = append(authenticatedRoutes, identity.InviteRoutes(loginService)...)
 	}
+	// AUTH-01D §10.1 (docs/design/ux-navegacao-modulos-client-web.md): a
+	// preferência de navegação é dado pessoal do usuário, não depende do
+	// emissor próprio de tenant estar configurado, então fica fora do
+	// `if loginService != nil` acima — disponível sempre que a identidade
+	// tiver repositório, com o mesmo Authenticator das demais rotas (fail
+	// closed via auth.RequireAuthenticated quando ele ainda não existe).
+	if identityRepository != nil {
+		selfServiceRoutes = append(selfServiceRoutes, identity.SelfServiceUIPreferenceRoutes(identityRepository)...)
+	}
 
 	options := httpserver.Options{
 		Readiness: readinessChecker,

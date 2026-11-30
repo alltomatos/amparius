@@ -31,7 +31,7 @@ Ambiente: imagem Caddy pinada `caddy@sha256:003a9780…6836f0` (v2.11.9) com `Ca
 
 Verificado (somente leitura) na tarefa anterior: a imagem `amparius-api:staging` em execução é anterior ao 588287f e **não** tem as rotas `/v1/auth/*` nem a migração de identidade. O ambiente da API (`deploy/staging/.env.example`) não define `AUTH_*` nem o DSN do control plane. Sem `AUTH_SIGNING_KEY_SEED`, as rotas `/v1/auth/*` respondem 503; sem `AMPA_CONTROL_POSTGRES_DSN`, `/v1/companies` não é registrada.
 
-Só publicar o patch do edge sem trocar a API deixaria o login respondendo 404/503. Ordem proposta (**exige ordem explícita do líder com commit identificado**):
+Só publicar o patch do edge sem trocar a API deixaria o login respondendo 404/503. Ordem seguida no rollout de 30/11/2026 UTC (ordem explícita do líder, commit 0ce5173; resultado na seção 8):
 
 1. Backup das duas bases (`amparius` e `amparius_control`) com SHA-256 e restore de teste em instância isolada (`scripts/homolog-backup-restore.ps1`).
 2. Ensaiar as migrações numa cópia restaurada; confirmar `amparius_app` NOSUPERUSER NOBYPASSRLS e RLS ativo.
@@ -64,7 +64,7 @@ Recomendação: A, em fatia própria com revisão do Analista.
 
 ## 5. Riscos de expor `/v1/auth/*` publicamente
 
-1. **Sem rate limit por IP na borda.** A imagem Caddy pinada não traz módulo de rate limit; só há limite de corpo (4 KB). A proteção fica no limitador por IP em Redis e no bloqueio de 5 falhas/15 min em Postgres (ADR 0048 §10). Se `AUTH_TRUSTED_PROXY_CIDRS` estiver errado, o limitador enxerga o IP do edge e vira limite global (negação de serviço de login) ou, se confiar demais, aceita XFF forjado. O Caddy sobrescreve o XFF (testado).
+1. **Sem rate limit por IP na borda.** (Hoje o limitador da API é em memória por processo, chave IP+e-mail, 20 tentativas/15 min, e responde o mesmo 401 genérico, sem 429; ver `ratelimit.go`.) A imagem Caddy pinada não traz módulo de rate limit; só há limite de corpo (4 KB). A proteção fica no limitador por IP em Redis e no bloqueio de 5 falhas/15 min em Postgres (ADR 0048 §10). Se `AUTH_TRUSTED_PROXY_CIDRS` estiver errado, o limitador enxerga o IP do edge e vira limite global (negação de serviço de login) ou, se confiar demais, aceita XFF forjado. O Caddy sobrescreve o XFF (testado).
 2. **Força bruta e credential stuffing** continuam possíveis dentro dos limites; o bloqueio por conta pode ser usado para travar um usuário legítimo.
 3. **Chave de assinatura em variável de ambiente** (sem cofre/KMS, lacuna já registrada no ADR 0048). Vazamento do `.env` permite forjar tokens. Rotação via `AUTH_PREVIOUS_*`.
 4. **API de homologação roda com `APP_ENV=development`; `ENABLE_DEV_ONBOARDING` passa a `false` (decisão do líder, 29/11/2026).** Achado do ensaio em cópia: com `true` a API usa o ramo de desenvolvimento (`cmd/api/main.go`), que **não registra** `GET /v1/companies`, `GET /v1/context` nem as rotas de entitlement (404) e só avisa se o control plane falha; com `false` essas rotas existem (401 sem token), o DSN do control plane passa a ser obrigatório na partida e as rotas `/_dev/*` deixam de existir, inclusive no loopback 18080. `APP_ENV=development` foi mantido; não mudar para `production` sem fatia própria. Ver `docs/qa/hml-login-publicacao/ensaio-rollout-copia.md`.
@@ -76,14 +76,32 @@ Recomendação: A, em fatia própria com revisão do Analista.
 
 ## 6. Não verificado
 
-- ~~Comportamento real da API 588287f atrás do edge (usou-se upstream falso)~~: verificado por HTTPS na validação do rollout (ver `rollout-validacao-https.md`).
-- ~~Aplicação real das migrações~~: ensaiada em cópia restaurada (duas vezes); a aplicação em hml real consta em `rollout-validacao-https.md`.
+- ~~Comportamento real da API 588287f atrás do edge (usou-se upstream falso)~~: verificado por HTTPS na validação do rollout (ver `docs/qa/hml-login-publicacao/rollout-validacao-https.md`).
+- ~~Aplicação real das migrações~~: ensaiada em cópia restaurada (duas vezes); a aplicação em hml real consta em `docs/qa/hml-login-publicacao/rollout-validacao-https.md`.
 - ~~IP de origem~~: medido (`172.20.0.1`, §7).
 - Senha errada de usuário existente: sem usuário em hml, só coberto por teste Go (login_integration_test).
 
-## 7. Pré-requisitos verificados na VPS (29/11/2026, nada alterado no ar)
+## 7. Pré-requisitos verificados na VPS (29/11/2026, antes do rollout; superado pela seção 8)
 
 - **Backup** das duas bases com SHA-256 e restore de teste comprovado; migrações 0037–0043 e control 0004 ensaiadas **só numa cópia descartável (já removida)**: ver `docs/qa/hml-login-publicacao/ensaio-backup-restore.md`.
 - **IP de origem visto pela API:** `172.20.0.1` (gateway de `staging_default`; o edge em host network chega pelo docker-proxy de `127.0.0.1:18080`). Medido com `ss` dentro do namespace de rede de `staging-api-1` durante uma conexão local. Logo `AUTH_TRUSTED_PROXY_CIDRS=172.20.0.1/32`. Os logs da API não registram o endereço de origem.
 - **Semente de assinatura:** gerada na VPS em `/etc/amparius-staging/auth.env` (0600, root:root; variáveis `AUTH_SIGNING_KEY_SEED`, `AUTH_SIGNING_KEY_ID` = `hml-20261130`, `AUTH_TRUSTED_PROXY_CIDRS`). Nenhum compose ou container lê esse arquivo hoje; o valor nunca foi impresso.
 - **Control plane:** `AMPA_CONTROL_POSTGRES_DSN` **não** foi criado. Existem só os papéis `amparius` (administrativo) e `amparius_app`. As migrações do control esperam o papel `amparius_control_app` (GRANTs condicionais nas 0002–0004, que ficaram sem efeito por o papel não existir). `amparius_app` conecta ao banco mas não tem USAGE no schema `entitlement`. Com DSN configurado, a API **falha na partida** se a conexão ao control não funcionar. Falta, em ordem posterior: criar `amparius_control_app` (NOSUPERUSER NOBYPASSRLS, senha no cofre/`.env`), conceder os mesmos GRANTs das migrações 0002–0004 e acrescentar as variáveis `AUTH_*` e `AMPA_CONTROL_POSTGRES_DSN` ao `docker-compose.yml` (hoje o ambiente da API não as repassa).
+
+## 8. Rollout executado em hml (30/11/2026, UTC)
+
+Ordem do líder para o commit **0ce5173** (PR #118 mesclado). Evidências completas e saída bruta em `docs/qa/hml-login-publicacao/` (`rollout-validacao-https.md` e `rollout-saida-*.txt`).
+
+| Etapa | Resultado |
+| --- | --- |
+| Compose `ENABLE_DEV_ONBOARDING=false` (achado do ensaio: o ramo de desenvolvimento não registra `/v1/companies`) | mesclado no PR #118 |
+| Imagem `amparius-api:staging-0ce5173` (`docker build --check` sem avisos, linux/amd64, usuário `amparius`) | construída; `amparius-api:staging-6947bf1` mantida para rollback |
+| Smoke em cópia nova restaurada (readyz 200, login genérico 401, `/v1/companies` 401, `/_dev/` 404) | passou (1ª rodada com readyz 503 por corrida do próprio ensaio: o rabbit abriu o listener depois; refeita) |
+| Backup novo antes do goose, `sha256sum -c` | OK |
+| `control-app-role.sh apply` no Postgres real | papel `amparius_control_app` sem superuser/BYPASSRLS; semente preservada |
+| goose célula 35→43 e control 3→4 | OK; sem 0036; sem `goose down` |
+| Troca só da `api` | `readyz` 200; porta só em `127.0.0.1:18080` |
+| Prévia `preview-0ce5173` e edge recriado | `Caddyfile.0ce5173` validado; contêiner anterior parado como `amparius-staging-https-pre-0ce5173` |
+| Validação por HTTPS | ver `rollout-validacao-https.md` |
+
+Rollback (não acionado): `API_IMAGE=amparius-api:staging-6947bf1` no `.env` (cópia de antes em `/opt/amparius-staging-backups/before-0ce5173-deploy.*/env.staging.bak`) e `docker compose --env-file .env up -d --no-deps api`; edge: parar `amparius-staging-https`, renomear e iniciar `amparius-staging-https-pre-0ce5173`. Sem `goose down`; restore do backup só se o schema ficar incompatível com a imagem anterior.

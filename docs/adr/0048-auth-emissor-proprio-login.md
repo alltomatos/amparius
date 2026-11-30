@@ -689,6 +689,204 @@ contrato do snapshot existir.
    está (função dedicada, nunca papel geral com `BYPASSRLS`); `tenantHint`
    só entra em uso quando um fluxo concreto (convite) precisar.
 
+## Emenda de 30/11/2026 — válvula de MVP para login de plataforma sem TOTP
+
+**Decisão de Ronaldo, 30/11/2026:** para destravar a validação do MVP em
+homologação, o login simples usuário+senha (sem TOTP) passa a ser aceito
+também para `platform_admin` (`manager.amparius.com`) — até aqui só o login
+comum de tenant tinha esse adiamento (§9). Isto **não revoga** a decisão 3
+do §9 nem a entrada correspondente em "Alternativas descartadas": o TOTP
+obrigatório **volta como requisito explícito de produção**, com gatilho
+reafirmado — antes de qualquer cliente real ou ambiente de produção,
+`/admin/v1/auth/login` exige TOTP de novo, sem excepcionalidade. O que muda
+é só a janela de homologação/MVP, e só enquanto uma flag de ambiente
+explícita estiver ligada.
+
+### Mecanismo: `AUTH_PLATFORM_PASSWORD_ONLY_MVP`
+
+- Nova variável de ambiente booleana, **desligada por padrão**
+  (`false`/ausente preserva o comportamento atual do §9: sem TOTP,
+  `/admin/v1/auth/login` responde `503`).
+- `cmd/api/main.go` valida a flag na partida, não em tempo de requisição:
+  - `APP_ENV=production` e a flag ligada → a API **recusa subir**
+    (`log.Fatal`/saída não-zero antes de abrir o listener), nunca um 503 em
+    runtime — fail-closed na inicialização, mesmo padrão de "falha fechada"
+    já usado pelo `Authenticator == nil` do §1/ADR 0038. Nenhum código de
+    autenticação é alcançado com a combinação proibida.
+  - `APP_ENV` de homologação (`staging`/`hml`, nome exato a confirmar com
+    Especialista CI/CD e Deploy) e a flag ligada → `PlatformService` aceita
+    `identity.MFA == false` para `platform_admin`, permitindo
+    `/admin/v1/auth/login` ser publicado mesmo sem TOTP implementado.
+  - Qualquer outro valor de `APP_ENV` (inclusive `development`) com a flag
+    ligada é tratado como homologação para este efeito (mesma política de
+    `cfg.Env == "development"` já usada por `DevelopmentMode`, §14) — nunca
+    como produção por omissão.
+- **Log/aviso de partida:** quando a flag está ligada e a API sobe, um log
+  estruturado de nível `warn` é emitido uma vez na inicialização (ex.:
+  `platform_mfa_bypass_active`, com `app_env`), igual em formato ao
+  `http_request` existente (`internal/platform/http/middleware.go`), para
+  que o estado fique visível em qualquer coletor de log já em uso — não é
+  um alerta novo, é visibilidade mínima de que a válvula está aberta.
+- **Teste que prova a recusa:** teste de unidade/integração em `cmd/api`
+  (ou pacote de config) que constrói a configuração com
+  `APP_ENV=production` e `AUTH_PLATFORM_PASSWORD_ONLY_MVP=true` e afirma que
+  a inicialização retorna erro/encerra sem abrir o servidor HTTP — nunca que
+  o servidor sobe e rejeita só a rota depois.
+
+### O que muda em `/admin/v1/auth/login`
+
+Com a flag ligada em homologação: `auth.PlatformService.Authenticate` para
+`platform_admin` passa a aceitar a mesma política `auth.MFAPolicy` já
+desenhada para tenant nas Consequências do corpo deste ADR
+(`Disabled|Optional|Required`) — plataforma usa `Required` por padrão
+(inalterado) e só comuta para o equivalente de `Disabled` quando a flag e o
+ambiente de homologação coincidem. Login aceita e-mail/senha sem campo de
+TOTP na requisição; a rota deixa de responder `503` **somente** nessa
+combinação de ambiente.
+
+### O que **não** muda
+
+- **RLS**: inalterado — `platform.*` continua no control plane, sem RLS por
+  tenant (não aplicável, ADR 0040 decisão 1); nenhuma tabela de tenant é
+  tocada por esta emenda.
+- **Bloqueio por tentativas**: `failed_attempts`/`locked_until` em
+  `platform.admin_user` (§2/§10) continuam ativos e obrigatórios — 5
+  tentativas inválidas em 15 minutos bloqueiam a conta igual a hoje, com ou
+  sem a flag.
+- **Anti-enumeração**: a resposta a e-mail inexistente/senha errada segue o
+  mesmo sentinel genérico do §5/§9 — a flag não altera nenhuma mensagem de
+  erro nem o tempo de resposta decoy.
+- Fora da combinação ligada+homologação, o comportamento é **idêntico** ao
+  já especificado no §9: sem TOTP, sem flag, a rota continua `503`.
+
+### Critérios de aceite testáveis desta emenda
+
+1. `APP_ENV=production` + `AUTH_PLATFORM_PASSWORD_ONLY_MVP=true` → a API não
+   sobe (erro na inicialização, nenhum listener aberto) — provado por teste
+   automatizado, não por inspeção manual.
+2. `APP_ENV` de homologação + flag `true` → `POST /admin/v1/auth/login` com
+   e-mail/senha corretos e sem TOTP autentica com sucesso; log
+   `platform_mfa_bypass_active` emitido uma vez na partida.
+3. Flag ausente/`false`, em qualquer `APP_ENV` → comportamento idêntico ao
+   §9 hoje (`503` sem TOTP implementado) — teste de regressão garante que o
+   default não muda nada do comportamento já aceito.
+4. Com a flag ligada em homologação, um teste de bloqueio (5 tentativas
+   inválidas) e um teste de anti-enumeração (e-mail inexistente vs. senha
+   errada, mesma resposta) continuam passando sem alteração de asserção.
+5. `git grep AUTH_PLATFORM_PASSWORD_ONLY_MVP` em qualquer manifesto de
+   deploy de produção (`docs/ops`, pipelines) não aparece ligada — checagem
+   textual simples que complementa o fail-closed em código, não o substitui.
+
+### Por que isto não é "adiar MFA" (decisão 3, §9, reafirmada)
+
+A entrada em "Alternativas descartadas" descartou adiar MFA de plataforma
+como escolha permanente de arquitetura. Esta emenda não reabre essa escolha:
+é uma válvula de ambiente, fail-closed por padrão e impossível de ligar em
+produção por construção (recusa subir), destinada só a desbloquear a
+validação do MVP antes de TOTP estar implementado. O gatilho de remoção é
+explícito — **antes de qualquer cliente real/produção, a flag é removida do
+código**, não apenas desligada; manter uma flag morta "desligada por
+padrão" indefinidamente é o mesmo risco de bypass institucionalizado que a
+alternativa descartada original.
+
+## Lacunas rastreáveis adicionais (achadas em homologação, 30/11/2026)
+
+> Itens de código abaixo são **achados**, não implementação: nenhuma mudança
+> de produção é feita por este ADR; AUTH-01B.x corrige.
+
+### Lacuna A — `IssueCredentialToken`/`CompleteCredential` não invalidam tokens anteriores nem checam status do usuário
+
+**Achado:** `identity.Repository.IssueCredentialToken`
+(`internal/modules/identity/credentials.go:172`) insere um novo
+`identity.credential_token` sem revogar/consumir tokens anteriores ainda
+válidos da mesma `(user_id, purpose)`. A função SQL
+`identity.complete_credential` (`migrations/0041_identity_auth_credentials.sql:165`)
+valida `consumed_at`/`expires_at`/`purpose`, mas não lê nem valida
+`identity.app_user.status` antes de aceitar o token. Consequência: um token
+de bootstrap vazado (ex.: logado por engano, copiado para o lugar errado)
+continua redimível até expirar, mesmo que (a) um novo convite tenha gerado
+outro token para o mesmo usuário, ou (b) o usuário tenha sido suspenso nesse
+intervalo.
+
+**Correção proposta (desenho, sem código nesta entrega):**
+
+1. `IssueCredentialToken` passa a marcar `consumed_at = now()` em qualquer
+   token existente não consumido da mesma `(tenant_id, user_id, purpose)`
+   antes de inserir o novo — mesma transação, mesmo padrão de "só um token
+   ativo por finalidade" já citado em `HasUsableCredentialToken`
+   (`credentials.go:252`). Não precisa de migration nova: é mudança de
+   `UPDATE` adicional dentro da transação já existente.
+2. `identity.complete_credential` passa a receber/validar
+   `identity.app_user.status`: `status NOT IN ('pending_auth', 'active')`
+   (ex. `suspended`) faz a função levantar uma exceção dedicada
+   (`'credential_token para usuario inativo'`), tratada no Go como um novo
+   erro sentinel (`ErrCredentialTokenUserInactive`) — mesma técnica de
+   `classifyCredentialTokenError` (`credentials.go:211`). Migration
+   forward-only, próximo número livre em `migrations/`, hoje `0044`.
+
+**Critérios de aceite testáveis (PostgreSQL descartável):**
+
+- (a) Emitir um segundo token de bootstrap para o mesmo usuário invalida o
+  primeiro: `complete_credential` com o token antigo devolve o erro de "já
+  consumido", nunca ativa a senha.
+- (b) Usuário com status alterado para `suspended` entre a emissão do token
+  e a conclusão: `complete_credential` recusa com o novo erro dedicado,
+  mesmo com token válido e não expirado.
+- (c) Teste de regressão do fluxo feliz (bootstrap único, usuário
+  `pending_auth`) continua passando sem alteração de contrato HTTP.
+
+### Lacuna B — log `http_request` não registra o caminho da requisição
+
+**Achado:** `internal/platform/http/middleware.go:65-72` loga `method`,
+`status`, `bytes`, `duration_ms`, `request_id`, `trace_id` — nunca o path
+(`r.URL.Path`). Sem o caminho, não é possível auditar por log quem chamou
+`/v1/auth/bootstrap/complete` ou `/v1/auth/recovery/complete` (ou distinguir
+essas chamadas de qualquer outra rota), o que é exatamente o tipo de
+chamada que a Lacuna A torna sensível a auditar.
+
+**Correção proposta:** adicionar `slog.String("path", r.URL.Path)` ao mesmo
+`LogAttrs` existente. Não é necessário normalizar/mascarar o path — rotas
+de auth não carregam PII na URL (token vai no corpo, não na query string,
+conforme §6/§12/§13); confirmar essa premissa no PR como parte da revisão,
+não como item separado.
+
+**Critério de aceite testável:** teste de middleware que faz uma requisição
+a uma rota conhecida e verifica, no log capturado, o atributo `path` com o
+valor exato de `r.URL.Path` (incluindo query string ausente/descartada,
+nunca incluída se contiver segredo — ver nota acima).
+
+### Lacuna C — divergência ADR 0048 §5/§10 (limitador em memória, não Redis)
+
+**Achado:** `internal/modules/identity/ratelimit.go:8-13` já documenta, em
+comentário, que o rate-limit por IP+e-mail é **em memória** (`sync.Mutex` +
+mapa), não Redis como §10 (e o contrato `auth-login-http-v1`) descrevem —
+"não persiste entre reinícios e não é compartilhado entre réplicas do
+processo". Isto é um desvio real de implementação vs. ADR, não um erro de
+código: o comentário já assume a divergência como conhecida, mas o ADR
+nunca foi corrigido para refletir isso.
+
+**Correção proposta:** esta emenda corrige o texto do §10 (ver abaixo) para
+descrever o estado real como decisão aceita no MVP/piloto single-instance,
+não como pendência de implementação. Nenhuma mudança de código é proposta
+aqui — introduzir Redis é decisão de infraestrutura fora do escopo desta
+fatia (mesma lógica já usada pela Lacuna 4 original: não tornar Redis
+obrigatório sem necessidade comprovada).
+
+**Texto corrigido do §10 (substitui "Rate-limit complementar por IP/e-mail
+em Redis (sliding window)..."):** "Rate-limit complementar por IP/e-mail é
+implementado em memória do processo (`internal/modules/identity/ratelimit.go`),
+não em Redis — desvio documentado e aceito enquanto a API roda em instância
+única (MVP/piloto); o contador em Postgres por usuário (`failed_attempts`)
+permanece a defesa autoritativa e não depende dessa escolha. Migrar para
+Redis (ou outro armazenamento compartilhado) é pré-requisito antes de
+qualquer topologia com múltiplas réplicas da API, não uma pendência deste
+MVP."
+
+**Critério de aceite testável:** teste existente de rate-limit (se houver)
+continua verde sem alteração de comportamento; o PR desta emenda só altera
+texto do ADR, confirmável por `git diff --stat` mostrando apenas
+`docs/adr/0048-auth-emissor-proprio-login.md`.
+
 ## Verificação
 
 ```text
@@ -698,4 +896,6 @@ go test -p 1 ./... -count=1
 
 Nenhum teste automatizado é entregue nesta fatia (ADR + contrato apenas); os
 comandos acima são os que AUTH-01B deve manter verdes ao final, reproduzindo
-o padrão já usado pelo ADR 0024/0038.
+o padrão já usado pelo ADR 0024/0038. A emenda de 30/11/2026 acrescenta os
+critérios de aceite testáveis listados em cada item acima, a implementar em
+AUTH-01B.x — nenhum código de produção é alterado por este ADR.

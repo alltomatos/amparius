@@ -1,2 +1,4 @@
 deploy/staging/prepare-preview.sh text eol=lf
 deploy/staging/scripts/*.sh text eol=lf
+web/staging/app/src/*.css text eol=lf
+web/staging/app/src/*.js text eol=lf

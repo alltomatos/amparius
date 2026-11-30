@@ -134,7 +134,7 @@ Mesmo padrão se replica para os demais módulos: toda aba sem contrato HTTP ain
 
 **Layout (desktop ≥960px), da esquerda para a direita:**
 1. Logo Amparius (reduzida), clicável → CW-02.
-2. Fileira de ícones de módulo (os mesmos SVG da grade, versão compacta 22px), cada um com rótulo abaixo em telas ≥960px ou só tooltip em 600–959px — módulo ativo destacado em `--color-brand-500`.
+2. Fileira de ícones de módulo (os mesmos SVG da grade, versão compacta 22px), cada um com rótulo abaixo em telas ≥960px ou só tooltip em 600–959px — módulo ativo destacado em `--color-brand-500`. Mesma regra de visibilidade do requisito 6 (§4): módulo sem licença ou sem permissão **não aparece** na barra — ausente, nunca em estado desabilitado/cinza.
 3. Espaço flexível.
 4. **Canto direito (requisito 7):** `TenantSwitcher` (empresa/tenant ativos, reaproveitando `/v1/context`+`/v1/companies` já existentes) → avatar/nome do usuário → botão "Sair". Trocar de empresa não desloga: revalida contexto via `GET /v1/context` e recarrega apenas os módulos/entitlements daquela empresa, mantendo a sessão.
 
@@ -156,7 +156,7 @@ Mesmo padrão se replica para os demais módulos: toda aba sem contrato HTTP ain
 
 ## 7. CW-06 — Barra superior em mobile/tela estreita (requisito 8)
 
-**Layout (<600px):** barra de ícones de módulo passa a ocupar uma faixa horizontal abaixo do cabeçalho com `overflow-x: auto`, scroll-snap por ícone, cada ícone com rótulo abaixo (não só tooltip, porque não há hover em touch). Logo e `TenantSwitcher`/usuário/sair migram para um cabeçalho compacto acima da faixa rolável (nunca somem).
+**Layout (<600px):** barra de ícones de módulo passa a ocupar uma faixa horizontal abaixo do cabeçalho com `overflow-x: auto`, scroll-snap por ícone, cada ícone com rótulo abaixo (não só tooltip, porque não há hover em touch). Logo e `TenantSwitcher`/usuário/sair migram para um cabeçalho compacto acima da faixa rolável (nunca somem). Mesma regra de visibilidade do requisito 6 (§4): módulo sem licença ou sem permissão **não aparece** na faixa rolável — ausente, nunca em estado desabilitado/cinza.
 
 **Estados:** mesmos de CW-05; adicionalmente, indicador visual sutil (gradiente nas bordas da faixa) quando há módulos fora da área visível, para sinalizar que dá para rolar.
 

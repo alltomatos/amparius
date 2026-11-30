@@ -79,6 +79,32 @@ test("busca sem resultados retorna lista vazia (estado vazio)", async () => {
   assert.deepEqual(await api.searchServices("nada"), []);
 });
 
+// Correção de fluxo (decisão de Ronaldo, 29/11/2026): listCompanies é a
+// fonte autenticada do controle "Trocar de empresa" da tela principal
+// (GET /v1/companies, escopado por identity.user_company no backend). O cnpj
+// já chega mascarado do backend (controlplane/http.go companyResponse) — o
+// cliente não faz mascaramento próprio, só repassa o campo.
+test("listCompanies bearer usa GET /v1/companies com Authorization e repassa legalName/cnpj mascarado", async () => {
+  const fetch = captureFetch([
+    mockResponse(200, {
+      items: [
+        { id: "c1", tenantId: "t1", legalName: "Empresa 1", cnpj: "11.222.333/**-81", kind: "company", status: "active" },
+        { id: "c2", tenantId: "t1", legalName: "Empresa 2", cnpj: "44.555.666/**-10", kind: "company", status: "active" },
+      ],
+      nextCursor: null,
+    }),
+  ]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  const page = await api.listCompanies();
+  assert.equal(fetch.calls[0].url, "http://api/v1/companies?limit=50");
+  assert.equal(fetch.calls[0].init.headers.Authorization, "Bearer tok");
+  assert.deepEqual(page.items, [
+    { id: "c1", legalName: "Empresa 1", cnpj: "11.222.333/**-81" },
+    { id: "c2", legalName: "Empresa 2", cnpj: "44.555.666/**-10" },
+  ]);
+  assert.equal(page.nextCursor, null);
+});
+
 test("401 mapeia para AUTHENTICATION_REQUIRED", async () => {
   const fetch = captureFetch([mockResponse(401, { code: "AUTHENTICATION_REQUIRED", message: "sem token" })]);
   const api = createClientAPI({ accessToken: "tok", fetch });

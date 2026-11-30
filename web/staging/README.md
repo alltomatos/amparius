@@ -41,6 +41,32 @@ scripts. O Painel do dia consulta a janela configurada, usa o fuso informado
 para exibir horários e mostra um aviso se a configuração estiver ausente
 ou inválida. Atualize a data no bootstrap para trocar o dia.
 
+## Login, sessão e troca de empresa (AUTH-01D.1)
+
+`login.html` consome `POST /v1/auth/login` e `POST /v1/auth/refresh`
+(`docs/contracts/auth-login-v1.md`) através de `client-api.js` +
+`auth-session.js` + `route-guard.js`; todo texto vem de `auth-catalog.js`
+(sem texto fixo). Desenho completo em
+`docs/design/auth-01d-telas-login.md` (§1, §3).
+
+- O formulário de login pede só e-mail e senha — nunca um campo de
+  empresa, nunca `companyId` no primeiro envio.
+- Se o backend responder `company_selection_required`, a tela mostra um
+  card por empresa (`legalName` + CNPJ mascarado); escolher um card
+  reenvia o login com o `companyId` daquele card. Com uma única empresa,
+  o backend já devolve a sessão completa, sem card.
+- `accessToken` fica só em memória (fechamento de `auth-session.js`,
+  nunca serializado); `refreshToken` fica só em `sessionStorage` (chave
+  `amparius.auth.refreshToken`), nunca em `localStorage`.
+- Na tela principal (`index.html`), `company-switch-ui.js` monta sua
+  própria sessão/guarda (independente do `client-live.js`, que usa um
+  cliente Bearer fixo construído uma vez a partir de
+  `window.AMPARIUS_CONFIG`): mostra a empresa ativa e um controle "Trocar
+  de empresa", lendo a lista de `GET /v1/companies` (autenticado, já
+  escopado a `identity.user_company`). Trocar de empresa chama `POST
+  /v1/auth/refresh` com o `companyId` novo e recarrega a página — sem
+  logout; `COMPANY_NOT_ALLOWED` mostra o erro e mantém a sessão atual.
+
 ## Contratos consumidos
 
 - PF: `POST /v1/parties`, `GET /v1/parties` (e `/_dev/parties`) —
@@ -62,12 +88,17 @@ ou inválida. Atualize a data no bootstrap para trocar o dia.
 
 ```bash
 node --test --test-concurrency=1 web/staging/client-api.test.mjs web/control-plane/tests/contract.test.mjs web/control-plane/tests/staging-demo.test.mjs
+node --test web/staging/*.test.mjs
 ```
 
 O harness Node usa transporte e DOM simulados. Exercita a configuração de
 data e fuso, os estados de carregamento, vazio, offline, erro, `401`, `403`,
 `503` e licença bloqueada, bem como respostas fora de ordem, filtros,
-cursor, precisão dos centavos e a prévia sem rede.
+cursor, precisão dos centavos e a prévia sem rede. Os testes de
+login/sessão/troca de empresa (`login.test.mjs`, `auth-session.test.mjs`,
+`route-guard.test.mjs`, `company-switch.test.mjs`,
+`company-switch-ui.test.mjs`) usam o mesmo padrão de DOM falso, sem jsdom,
+rodado via `node:vm`.
 
 ## Limites
 

@@ -50,7 +50,7 @@ dado real, nenhum token real, nenhuma senha real.
 |---|---|---|---|
 | E-mail | texto | sim | normalizado em minúsculas no cliente antes de enviar (espelha `lower(btrim(...))` do backend, só para evitar erro óbvio de digitação — o backend normaliza de novo, é a fonte de verdade) |
 | Senha | senha (mascarada, botão mostrar/ocultar) | sim | sem indicador de força nesta tela (política fica no bootstrap/recuperação de senha) |
-| Empresa | seletor | só aparece **depois** da senha validar | ver §1.3 — não existe como campo antes do login, porque o backend resolve tenant pela senha primeiro (ADR 0048 §5) |
+| Empresa | não é um campo do formulário de login | — | ver §1.3 (decidido, correção de fluxo de 29/11/2026): a tela de login pede só e-mail e senha; a escolha de empresa, quando existe, é uma tela separada de cards que aparece **depois** da senha validar, nunca um campo/seletor dentro do formulário de credenciais |
 
 Não há campo de tenant/subdomínio: `app.amparius.com` é domínio único (ADR
 0048 §5); o usuário nunca digita ou escolhe o tenant diretamente.
@@ -87,39 +87,49 @@ Não há campo de tenant/subdomínio: `app.amparius.com` é domínio único (ADR
   convenção de `entitlement-ux.md` §3.1. Login **exige rede**; ver §1.6
   para o estado offline.
 
-### 1.3 Resolução de tenant/empresa — por que o seletor de empresa vem depois
+### 1.3 Resolução de tenant/empresa — decidido (correção de fluxo, Ronaldo, 29/11/2026)
 
 O backend só sabe a qual tenant o usuário pertence depois de validar a
 senha contra os candidatos de `identity.resolve_login_candidates` (ADR 0048
-§5). Logo:
+§5). A Lacuna 1 (opção a vs. heurística b) está **decidida**: nenhuma
+heurística de "última empresa usada neste navegador", nenhum campo/seletor
+de empresa antes das credenciais. O fluxo é:
 
-1. Usuário envia e-mail + senha. `companyId` ainda não existe no primeiro
-   envio — o contrato exige `companyId` no corpo de `/v1/auth/login`, então
-   a tela faz essa chamada em **dois passos visíveis como um só fluxo**:
-   a. Um `POST` de pré-checagem (mesmo endpoint, ver Lacuna 1 — decisão
-      pendente) ou, alternativa sem mudar contrato: a tela pede e-mail e
-      senha, envia com uma **empresa provisória** (a única vinculada, se o
-      backend puder informar isso sem token — ver Lacuna 1) e, se a conta
-      tiver mais de uma empresa, o backend recusa com um código dedicado e a
-      tela mostra o seletor.
-   b. **Recomendação desta entrega** (compatível com o contrato atual sem
-      mudança): a tela sempre envia a **última empresa usada neste
-      navegador** (guardada só como preferência de UI, nunca como
-      autoridade — mesmo princípio de `frontend-spec.md` linha 29 para
-      `X-Tenant-Id`) ou, na primeira vez, omite heurística e deixa
-      `companyId` vazio; o backend responde `VALIDATION_ERROR` se exigir o
-      campo sempre, ou autentica direto se o usuário só tiver uma empresa.
-      Ver Lacuna 1 para a decisão de contrato que falta para fechar o passo
-      "primeira vez, múltiplas empresas, zero contexto prévio" sem UI
-      adivinhar.
-2. Se a conta pertence a mais de um tenant com o mesmo e-mail (ADR 0048 §5,
-   caso N>1), o fluxo é **transparente para o usuário**: a tela não pergunta
-   "qual tenant", porque o próprio usuário não sabe (nem deve saber) que
-   tenant é esse — o backend resolve pela senha e nunca expõe a ambiguidade.
-3. Depois do primeiro login bem-sucedido, a sessão fixa `companyId`; trocar
-   de empresa (para quem tem mais de uma) usa `POST /v1/auth/refresh` com
-   `companyId` novo (ADR 0048 §8) — **não é uma nova tela de login**, é um
-   seletor de empresa dentro do app já autenticado (§3).
+1. A tela de login pede **só e-mail e senha**. O primeiro `POST
+   /v1/auth/login` nunca envia `companyId` — não existe campo de empresa no
+   formulário de credenciais (ver §1.1). Isso é possível sem mudar o
+   contrato porque AUTH-01D.0 (#103) tornou `companyId` opcional no corpo
+   de `/v1/auth/login` (`docs/contracts/auth-login-v1.md`,
+   `docs/qa/auth-01d0-evidencias.md`).
+2. Depois de validar e-mail/senha, o backend responde de duas formas
+   (contrato `auth-login-v1`):
+   - **Uma única empresa vinculada:** o backend já resolve e devolve a
+     sessão completa (`accessToken`/`refreshToken`/`user`) — a pessoa entra
+     direto, sem nenhuma tela intermediária; ela continua vendo qual é a
+     empresa ativa na tela principal (§3).
+   - **Mais de uma empresa vinculada:** `200 {"status":
+     "company_selection_required", "companies": [...]}`. A tela mostra um
+     **card por empresa** (`legalName` + CNPJ mascarado, exatamente como
+     vem do contrato — nunca o CNPJ completo) e, ao escolher um card,
+     reenvia o mesmo `POST /v1/auth/login` com o `companyId` daquele card.
+     Essa lista de empresas fica **só em memória** durante a escolha —
+     nunca em `localStorage`/`sessionStorage`.
+3. `COMPANY_NOT_ALLOWED` só pode aparecer nesta etapa de escolha de card
+   (nunca na tela de e-mail/senha) — ver §1.4.
+4. Se a conta pertence a mais de um tenant com o mesmo e-mail (ADR 0048 §5,
+   caso N>1), o fluxo continua **transparente para o usuário**: a tela
+   nunca pergunta "qual tenant", só "qual empresa" quando há ambiguidade de
+   empresa dentro do tenant já resolvido pela senha.
+5. Depois do primeiro login bem-sucedido, a sessão fixa `companyId` ativo.
+   Trocar de empresa (para quem tem mais de uma) acontece **na tela
+   principal, a qualquer momento, sem logout** — nunca voltando à tela de
+   login: um controle "Trocar de empresa" no cabeçalho lista as empresas do
+   usuário (lidas de `GET /v1/companies`, já corretamente escopado a
+   `identity.user_company` e com CNPJ mascarado — confirmado em código,
+   sem lacuna de backend) e, ao escolher outra, reenvia `POST
+   /v1/auth/refresh` com o `companyId` novo (ADR 0048 §8), substituindo o
+   par de tokens e recarregando a tela para descartar qualquer estado/cache
+   da empresa anterior (detalhe de implementação em §3.1).
 
 ### 1.4 Estados de erro (mapeados 1:1 ao contrato)
 
@@ -128,7 +138,7 @@ senha contra os candidatos de `identity.resolve_login_candidates` (ADR 0048
 | Credencial inválida | `401 INVALID_CREDENTIALS` | "E-mail ou senha incorretos." | tentar de novo; após a 3ª tentativa, aviso sutil "restam poucas tentativas" sem citar o número exato (evita dar ao atacante o contador exato) |
 | Conta bloqueada | `403 ACCOUNT_LOCKED` | "Conta temporariamente bloqueada por tentativas incorretas. Tente novamente em alguns minutos." | sem contagem regressiva exata no corpo da mensagem (o backend não devolve `locked_until` ao cliente não autenticado, por design anti-enumeração); botão "Tentar de novo" habilita após um tempo fixo de UI (ex. 60s) só para não deixar a tela morta, mas a tentativa real pode continuar bloqueada pelo backend |
 | Cadastro pendente | `403 ACCOUNT_PENDING_AUTH` | "Esta conta ainda não concluiu a ativação. Veja seu convite para definir a senha." | link "Já tenho um convite" → tela de bootstrap (`/v1/auth/bootstrap/complete`) |
-| Empresa não permitida | `403 COMPANY_NOT_ALLOWED` | "Esta conta não tem acesso a esta empresa." | só aparece depois do seletor de empresa (§3); nunca na primeira tela de e-mail/senha |
+| Empresa não permitida | `403 COMPANY_NOT_ALLOWED` | "Esta conta não tem acesso a esta empresa." | aparece na escolha de card da empresa (login, §1.3 item 2) ou na troca de empresa na tela principal (§3.1) — nunca na primeira tela de e-mail/senha; na troca, a sessão atual permanece intacta (o backend nunca roda a rotação de refresh nesse ramo) |
 | Campo inválido | `400 VALIDATION_ERROR` | "Preencha e-mail e senha." | validação no próprio campo, inline, antes de habilitar o botão |
 | Emissor/cofre indisponível | `503 AUTHENTICATION_UNAVAILABLE` | "Não foi possível entrar agora. Tente novamente em alguns minutos." | ver §1.5 — estado de página inteira, não erro de campo |
 
@@ -289,9 +299,22 @@ login ──> access token (10 min) ──> expira ──> refresh automático (
   vencendo. Uma falha de rede nesse refresh preventivo não desloga
   imediatamente: a UI tenta de novo na próxima chamada normal antes de
   declarar sessão expirada.
-- **Troca de empresa** (§1.3 item 3) usa o mesmo endpoint de refresh com
-  `companyId` novo — visualmente é um seletor no cabeçalho do app (mesmo
-  padrão de `entitlement-ux.md` §3.1), nunca uma tela de login nova.
+- **Troca de empresa** (§1.3 item 5, decidido): um controle "Trocar de
+  empresa" fica disponível a qualquer momento no cabeçalho da tela
+  principal, nunca exigindo logout. A lista de empresas vem de `GET
+  /v1/companies` autenticado (fonte preferida, por já estar escopada a
+  `identity.user_company` e trazer o CNPJ mascarado, igual ao card do
+  login) — a lista recebida no login (`company_selection_required`) só
+  existe quando houve ambiguidade de empresa e não é reusada aqui. Ao
+  escolher outra empresa, a tela reenvia `POST /v1/auth/refresh` com o
+  `companyId` novo (ADR 0048 §8): sucesso substitui o par de tokens
+  (access em memória, refresh em `sessionStorage`) e recarrega a tela, que
+  é a forma mais simples de garantir que nenhum estado/cache da empresa
+  anterior sobrevive à troca, sem precisar enumerar cada pedaço de estado
+  da aplicação. `COMPANY_NOT_ALLOWED` nessa troca mostra o erro e mantém a
+  sessão/empresa atual — o backend verifica o acesso à empresa **antes**
+  de rotacionar o refresh token, então a falha nunca consome a sessão em
+  curso.
 - **Logout** chama `/v1/auth/logout` com o refresh token atual, limpa tudo
   do armazenamento do cliente (§3.2) e volta para a tela de login — mesmo
   se a chamada ao servidor falhar (logout é fail-safe do lado do cliente:
@@ -522,6 +545,29 @@ vira uma chave no catálogo (`docs/contracts/i18n-v1.md` §3), por exemplo:
    chamada de API de negócio ser disparada quando não há access token
    válido — testável interceptando chamadas de rede e confirmando zero
    chamadas de negócio antes do redirect.
+10. (a) O primeiro `POST /v1/auth/login` nunca contém `companyId` e o
+    formulário de login não tem nenhum campo/seletor de empresa —
+    testável inspecionando o corpo da primeira chamada e o markup do
+    formulário.
+11. (b) `company_selection_required` renderiza um card por empresa
+    (`legalName` + CNPJ mascarado) e escolher um card reenvia o login com
+    o `companyId` daquele card, nunca o primeiro da lista por padrão —
+    testável simulando a escolha de uma empresa que não é a primeira do
+    array e confirmando que o `companyId` reenviado corresponde à
+    escolhida.
+12. (c) Trocar de empresa na tela principal chama `POST /v1/auth/refresh`
+    com o `companyId` novo, sem logout, e nenhuma chamada subsequente usa
+    tokens/estado da empresa anterior — testável confirmando a chamada de
+    refresh com o `companyId` esperado e que a troca bem-sucedida dispara
+    o descarte de estado (recarregamento da tela).
+13. (d) `COMPANY_NOT_ALLOWED` na troca de empresa mantém a sessão atual
+    (nenhum logout, nenhum descarte de tokens) e mostra o erro —
+    testável simulando a resposta 403 na troca e confirmando que a sessão
+    permanece autenticada e nenhum recarregamento ocorre.
+14. (e) A lista de empresas usada para a escolha de card (login) e para a
+    troca (tela principal) existe só em memória — testável inspecionando
+    `localStorage`/`sessionStorage` após ambos os fluxos e confirmando a
+    ausência de qualquer chave com a lista de empresas.
 
 ---
 
@@ -539,22 +585,18 @@ vira uma chave no catálogo (`docs/contracts/i18n-v1.md` §3), por exemplo:
 
 ## 8. Lacunas e decisões pendentes (Ronaldo)
 
-1. **Como a tela resolve `companyId` no primeiro envio de login quando a
-   conta tem mais de uma empresa e não há contexto prévio no navegador**
-   (§1.3). O contrato atual exige `companyId` já no corpo de
-   `/v1/auth/login`, mas a UI só sabe quais empresas existem **depois** de
-   autenticar. Falta decidir entre: (a) o backend aceitar login sem
-   `companyId` e devolver a lista de empresas permitidas para a UI escolher
-   antes de pedir o access token definitivo (muda o contrato,
-   provavelmente um novo endpoint `GET /v1/auth/companies?email=...` pré-
-   autenticado ou um token intermediário de curta vida), ou (b) a UI usar
-   heurística de "última empresa usada neste navegador" e tratar o caso
-   raro de primeira vez com múltiplas empresas como erro orientando o
-   usuário a contatar o administrador para saber o nome da empresa.
-   **Default proposto (Designer):** opção (a), um passo intermediário
-   explícito — é a experiência mais clara para o usuário e evita heurística
-   frágil — mas é mudança de contrato HTTP, fora do que esta entrega pode
-   fechar sozinha.
+1. **(Decidida — Ronaldo, 29/11/2026)** Como a tela resolve `companyId` no
+   primeiro envio de login quando a conta tem mais de uma empresa (§1.3):
+   nenhuma heurística de "última empresa usada neste navegador"; a tela
+   pede só e-mail/senha, e a ambiguidade de empresa é resolvida **depois**
+   de autenticar, via `company_selection_required` (cards) no login para a
+   primeira vez, e via o controle "Trocar de empresa" (lendo `GET
+   /v1/companies` autenticado) na tela principal para qualquer troca
+   posterior, sem logout. Não houve necessidade de mudança de contrato
+   HTTP (`companyId` opcional em `/v1/auth/login` já veio de AUTH-01D.0,
+   #103) nem de endpoint novo — `GET /v1/companies` já existia e já estava
+   corretamente escopado a `identity.user_company` com CNPJ mascarado,
+   verificado em código nesta fatia (AUTH-01D.1).
 2. **Recuperação de senha e matrícula de TOTP do painel de plataforma.**
    `/admin/v1/auth` não tem autoatendimento de recuperação nem de primeiro
    cadastro de TOTP (contrato confirma: provisionamento é fora de banda).

@@ -377,6 +377,23 @@
       });
     }
 
+    // GET /v1/companies (identity.user_company, não todas as empresas do
+    // tenant — ver controlplane/http.go Companies + Repository.ListUserCompanies).
+    // Fonte autenticada para o controle "Trocar de empresa" da tela principal
+    // (correção de fluxo, decisão de Ronaldo em 29/11/2026, §1.3/§3). cnpj já
+    // vem mascarado do backend (companyResponse -> identity.MaskDocument),
+    // igual ao que acontece em company_selection_required do login.
+    function companyFrom(raw) {
+      raw = raw || {};
+      return { id: raw.id, legalName: raw.legalName || "", cnpj: raw.cnpj || "" };
+    }
+
+    async function listCompanies(opts) {
+      opts = opts || {};
+      const payload = await privateRead("/v1/companies", { cursor: opts.cursor, limit: opts.limit || 50 });
+      return { items: pickItems(payload, ["items"]).map(companyFrom), nextCursor: payload.nextCursor || null };
+    }
+
     async function listTitles({ status, direction, dueFrom, dueTo, cursor } = {}) {
       const payload = await privateRead("/v1/finance/titles", {
         status, direction, due_from: dueFrom, due_to: dueTo, cursor, limit: 50,
@@ -389,12 +406,90 @@
       return { items: payload.items, nextCursor: payload.next_cursor || null };
     }
 
+    // --- AUTH-01D.1: login/refresh/logout do emissor próprio de tenant ---
+    //
+    // Estas três funções não dependem de `mode`/`configured`: o login ocorre
+    // antes de existir qualquer accessToken configurado. Por isso montam o
+    // próprio cabeçalho em vez de usar `buildHeaders()`/`request()`, que
+    // capturam o `accessToken` fixo da config no momento da construção do
+    // cliente (ver `createClientAPI`). `logout` recebe o access token vigente
+    // como parâmetro porque ele vive apenas em memória no módulo de sessão
+    // (nunca em `config`), nunca no fechamento deste módulo.
+    async function authRequest(path, { method, headers, body } = {}) {
+      if (!fetchImpl) {
+        const err = new Error("Sem transporte de rede disponível.");
+        err.code = "OFFLINE";
+        err.status = 0;
+        throw err;
+      }
+      const init = {
+        method: method || "POST",
+        headers: Object.assign({ Accept: "application/json" }, headers || {}),
+        cache: "no-store",
+      };
+      if (body !== undefined) {
+        init.headers["Content-Type"] = "application/json";
+        init.body = JSON.stringify(body);
+      }
+      let response;
+      try {
+        response = await fetchImpl(apiBase + path, init);
+      } catch (cause) {
+        const err = new Error("Sem conexão com o servidor.");
+        err.code = "OFFLINE";
+        err.status = 0;
+        err.cause = cause;
+        throw err;
+      }
+      let payload = {};
+      try {
+        payload = await response.json();
+      } catch (_) {
+        payload = {};
+      }
+      if (!response.ok) {
+        throw normalizeError(payload, response.status);
+      }
+      return payload;
+    }
+
+    // login devolve ou a sessão completa (accessToken/refreshToken/user) ou
+    // `{status:"company_selection_required", companies:[...]}` (contrato
+    // auth-login-v1) — nunca um erro para o caso de ambiguidade de empresa.
+    async function login(email, password, companyId) {
+      const body = { email: String(email || ""), password: String(password || "") };
+      if (companyId) body.companyId = String(companyId);
+      return authRequest("/v1/auth/login", { body });
+    }
+
+    // refresh sempre roda os dois tokens (contrato). idempotencyKey evita que
+    // uma nova tentativa com o mesmo refreshToken dispare
+    // REFRESH_REUSE_DETECTED por engano (retry de rede).
+    async function refresh(refreshToken, companyId, idempotencyKey) {
+      const body = { refreshToken: String(refreshToken || "") };
+      if (companyId) body.companyId = String(companyId);
+      const headers = {};
+      if (idempotencyKey) headers["Idempotency-Key"] = String(idempotencyKey);
+      return authRequest("/v1/auth/refresh", { body, headers });
+    }
+
+    // logout é tolerante a falha no chamador (módulo de sessão): aqui só se
+    // propaga o erro real da rede/servidor, quem decide ignorar é quem chama.
+    async function logout(accessToken, refreshToken) {
+      const headers = {};
+      if (accessToken) headers.Authorization = "Bearer " + String(accessToken);
+      return authRequest("/v1/auth/logout", { body: { refreshToken: String(refreshToken || "") }, headers });
+    }
+
     return {
       configured,
       mode,
       apiBase,
       isOfflineError,
       normalizeError,
+      login,
+      refresh,
+      logout,
       searchParties,
       createParty,
       createDeceased,
@@ -409,6 +504,7 @@
       searchPriceLists,
       listAgenda,
       listTitles,
+      listCompanies,
     };
   }
 

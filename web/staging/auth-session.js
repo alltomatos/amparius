@@ -1,0 +1,239 @@
+/* Ciclo de sessão do login do emissor próprio de tenant (AUTH-01D.1).
+ *
+ * docs/design/auth-01d-telas-login.md §3 (ciclo) e §3.2 (armazenamento):
+ *
+ *   - accessToken  -> só em memória (variável deste módulo). Nunca é
+ *                     serializado, nunca vai para localStorage/sessionStorage.
+ *   - refreshToken -> só em sessionStorage (nunca localStorage). Some ao
+ *                     fechar a aba, igual ao accessToken em memória.
+ *
+ * Renovação preventiva: agenda um refresh antes do accessToken expirar
+ * (minuto 8 de 10 por padrão, configurável). Falha de rede durante a
+ * renovação preventiva NÃO desloga — tenta de novo na próxima janela.
+ * REFRESH_INVALID/REFRESH_REUSE_DETECTED deslogam e notificam
+ * `onSessionExpired` (tela de sessão expirada, §1.7), sem distinguir os dois
+ * motivos no texto exibido ao usuário (anti-enumeração).
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) {
+    module.exports = api;
+  }
+  if (root) {
+    root.AmpariusAuthSession = api;
+  }
+})(typeof self !== "undefined" ? self : (typeof globalThis !== "undefined" ? globalThis : this), function () {
+  "use strict";
+
+  const REFRESH_TOKEN_KEY = "amparius.auth.refreshToken";
+  const DEFAULT_REFRESH_LEAD_MS = 2 * 60 * 1000; // renova no minuto 8 de um TTL de 10 min.
+
+  function memoryStorage() {
+    const data = new Map();
+    return {
+      getItem: (key) => (data.has(key) ? data.get(key) : null),
+      setItem: (key, value) => data.set(key, value),
+      removeItem: (key) => data.delete(key),
+    };
+  }
+
+  function randomToken() {
+    if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+      const bytes = crypto.getRandomValues(new Uint8Array(16));
+      return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    }
+    return "idk-" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+  }
+
+  function createAuthSession(options) {
+    options = options || {};
+    const api = options.clientAPI;
+    if (!api || typeof api.login !== "function") {
+      throw new Error("createAuthSession requer options.clientAPI com login/refresh/logout (client-api.js).");
+    }
+    const storage = options.storage
+      || (typeof sessionStorage !== "undefined" ? sessionStorage : memoryStorage());
+    const now = options.now || (() => Date.now());
+    const scheduleTimeout = options.scheduleTimeout || ((fn, ms) => {
+      const handle = setTimeout(fn, ms);
+      // Em Node (testes), evita que o timer de renovação preventiva mantenha
+      // o processo vivo até disparar; em navegador, setTimeout não tem
+      // unref, então este é um no-op ali.
+      if (handle && typeof handle.unref === "function") handle.unref();
+      return handle;
+    });
+    const clearScheduledTimeout = options.clearScheduledTimeout || ((handle) => clearTimeout(handle));
+    const onSessionExpired = options.onSessionExpired || function () {};
+    const refreshLeadMs = options.refreshLeadMs != null ? options.refreshLeadMs : DEFAULT_REFRESH_LEAD_MS;
+
+    let accessToken = null; // em memória, nunca persistido.
+    let accessTokenExpiresAt = 0;
+    let user = null;
+    let refreshTimerHandle = null;
+    let refreshInFlight = null;
+    let lastRefreshIdempotencyKey = { forToken: null, key: null };
+
+    function setRefreshToken(token) {
+      if (token) storage.setItem(REFRESH_TOKEN_KEY, token);
+      else storage.removeItem(REFRESH_TOKEN_KEY);
+    }
+
+    function getRefreshToken() {
+      return storage.getItem(REFRESH_TOKEN_KEY) || null;
+    }
+
+    function clearTimer() {
+      if (refreshTimerHandle !== null) {
+        clearScheduledTimeout(refreshTimerHandle);
+        refreshTimerHandle = null;
+      }
+    }
+
+    function clearSession() {
+      accessToken = null;
+      accessTokenExpiresAt = 0;
+      user = null;
+      setRefreshToken(null);
+      clearTimer();
+    }
+
+    function applySession(sessionResult) {
+      accessToken = sessionResult.accessToken;
+      const ttlSeconds = Number(sessionResult.accessTokenExpiresIn) || 0;
+      accessTokenExpiresAt = now() + ttlSeconds * 1000;
+      user = sessionResult.user || null;
+      setRefreshToken(sessionResult.refreshToken || null);
+      scheduleRefresh();
+    }
+
+    function scheduleRefresh() {
+      clearTimer();
+      if (!accessToken) return;
+      const delay = Math.max(0, (accessTokenExpiresAt - now()) - refreshLeadMs);
+      // Devolve a própria promise (em vez de só disparar e ignorar) para que
+      // um scheduler de teste com relógio controlado consiga aguardar o
+      // ciclo inteiro de uma renovação preventiva de forma determinística.
+      refreshTimerHandle = scheduleTimeout(() => preventiveRefresh(), delay);
+    }
+
+    async function preventiveRefresh() {
+      if (!getRefreshToken()) return;
+      try {
+        await doRefresh();
+      } catch (err) {
+        if (err && (err.code === "REFRESH_INVALID" || err.code === "REFRESH_REUSE_DETECTED")) {
+          clearSession();
+          onSessionExpired(err.code);
+          return;
+        }
+        // Falha de rede (OFFLINE) ou indisponibilidade: não desloga agora.
+        // Tenta de novo na próxima janela, mantendo a sessão atual válida
+        // até o accessToken expirar de fato.
+        scheduleRefresh();
+      }
+    }
+
+    async function doRefresh(companyId) {
+      if (refreshInFlight) return refreshInFlight;
+      const token = getRefreshToken();
+      if (!token) {
+        const err = new Error("Sem sessão para renovar.");
+        err.code = "REFRESH_INVALID";
+        throw err;
+      }
+      if (lastRefreshIdempotencyKey.forToken !== token) {
+        lastRefreshIdempotencyKey = { forToken: token, key: randomToken() };
+      }
+      const idempotencyKey = lastRefreshIdempotencyKey.key;
+      refreshInFlight = api.refresh(token, companyId || null, idempotencyKey)
+        .then((result) => {
+          applySession(result);
+          return result;
+        })
+        .finally(() => {
+          refreshInFlight = null;
+        });
+      return refreshInFlight;
+    }
+
+    // Troca de empresa na tela principal (correção de fluxo, decisão de
+    // Ronaldo em 29/11/2026, §1.3/§3): reusa /v1/auth/refresh com companyId
+    // novo (ADR 0048 §8). Em ErrCompanyNotAllowed o backend nunca roda o
+    // refresh token (login_service.go: a checagem de acesso à empresa ocorre
+    // antes de RotateRefreshToken) — então aqui também, como applySession só
+    // é chamado no `then` de sucesso, a sessão atual permanece intacta e o
+    // erro só precisa ser mostrado pelo chamador, sem deslogar.
+    function switchCompany(companyId) {
+      const target = String(companyId || "").trim();
+      if (!target) {
+        const err = new Error("Empresa é obrigatória para troca.");
+        err.code = "VALIDATION_ERROR";
+        return Promise.reject(err);
+      }
+      return doRefresh(target);
+    }
+
+    async function login(email, password, companyId) {
+      const payload = await api.login(email, password, companyId);
+      if (payload && payload.status === "company_selection_required") {
+        return { status: "company_selection_required", companies: payload.companies || [] };
+      }
+      applySession(payload);
+      return { status: "authenticated", user: payload.user || null };
+    }
+
+    async function logout() {
+      const tokenAtLogout = accessToken;
+      const refreshTokenAtLogout = getRefreshToken();
+      // Limpa o armazenamento ANTES de chamar a rede: logout precisa encerrar
+      // a sessão local mesmo que /v1/auth/logout responda 500 ou dê timeout.
+      clearSession();
+      if (tokenAtLogout && refreshTokenAtLogout) {
+        try {
+          await api.logout(tokenAtLogout, refreshTokenAtLogout);
+        } catch (_) {
+          // Falha de rede/servidor no logout é tolerada: a sessão local já
+          // está encerrada, que é a garantia exigida pelo critério de aceite.
+        }
+      }
+    }
+
+    function getAccessToken() {
+      return accessToken;
+    }
+
+    function hasRefreshToken() {
+      return !!getRefreshToken();
+    }
+
+    function isAuthenticated() {
+      return !!accessToken && now() < accessTokenExpiresAt;
+    }
+
+    function currentUser() {
+      return user;
+    }
+
+    // refreshNow expõe doRefresh para o guarda de rota (route-guard.js)
+    // tentar uma renovação silenciosa antes de decidir redirecionar.
+    function refreshNow() {
+      return doRefresh();
+    }
+
+    return {
+      login,
+      logout,
+      refreshNow,
+      switchCompany,
+      getAccessToken,
+      hasRefreshToken,
+      isAuthenticated,
+      currentUser,
+      // Expostos só para teste com relógio controlado (critério de aceite 6):
+      _scheduleRefresh: scheduleRefresh,
+      _preventiveRefresh: preventiveRefresh,
+    };
+  }
+
+  return { createAuthSession, REFRESH_TOKEN_KEY };
+});

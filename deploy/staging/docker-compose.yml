@@ -50,6 +50,13 @@ services:
       args:
         SERVICE: api
     restart: unless-stopped
+    # Segredos de autenticacao e do control plane ficam so neste arquivo da VPS (0600, root),
+    # fora do git: AUTH_SIGNING_KEY_SEED, AUTH_SIGNING_KEY_ID, AUTH_TRUSTED_PROXY_CIDRS e
+    # AMPA_CONTROL_POSTGRES_DSN. Opcional (required: false) para quem sobe o compose fora da VPS;
+    # sem a semente a API responde 503 em /v1/auth/* (ADR 0048).
+    env_file:
+      - path: ${AUTH_ENV_FILE:-/etc/amparius-staging/auth.env}
+        required: false
     depends_on:
       postgres:
         condition: service_healthy

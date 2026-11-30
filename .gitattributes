@@ -1,1 +1,2 @@
 deploy/staging/prepare-preview.sh text eol=lf
+deploy/staging/scripts/*.sh text eol=lf

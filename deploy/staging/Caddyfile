@@ -23,18 +23,58 @@
 	}
 }
 
+# Superficie publica minima do login do cliente web (ADR 0048 secoes 5 e 6,
+# AUTH-01D.1). Importada SOMENTE em hml.amparius.com: manager.amparius.com nao
+# a recebe. Encaminha apenas login, refresh e logout (POST) e a lista de
+# empresas do usuario (GET). Nenhuma outra rota /v1/*, nenhuma /_dev/* e
+# nenhuma rota de plataforma passa por aqui. O corpo e limitado no edge; o
+# bloqueio por tentativas e o rate-limit por IP vivem no handler da API
+# (ADR 0048 secao 10). O Caddy da imagem pinada nao traz modulo de rate limit.
+(tenant_auth_api) {
+	# Barra dupla no caminho original (//v1/auth/login, /v1//auth/login ...) nao
+	# chega a API: o edge responde 404 antes de qualquer outro handler do site.
+	@dslash expression `{http.request.orig_uri.path}.contains("//")`
+	handle @dslash {
+		respond 404
+	}
+
+	@auth_post {
+		method POST
+		path_regexp ^/v1/auth/(login|refresh|logout)$
+	}
+	handle @auth_post {
+		request_body {
+			max_size 4KB
+		}
+		reverse_proxy 127.0.0.1:18080 {
+			header_down Cache-Control "no-store"
+		}
+	}
+
+	@companies {
+		method GET
+		path_regexp ^/v1/companies$
+	}
+	handle @companies {
+		reverse_proxy 127.0.0.1:18080 {
+			header_down Cache-Control "no-store"
+		}
+	}
+}
+
 hml.amparius.com {
 	import staging_api
+	import tenant_auth_api
 
 	@preview {
 		method GET HEAD
-		path / /assets/brand/amparius-logo.svg /staging.css /client-demo.js /styles.css
+		path / /index.html /login.html /login.js /auth.css /auth-catalog.js /auth-session.js /route-guard.js /company-switch.js /company-switch-ui.js /client-api.js /client-live.js /assets/brand/amparius-logo.svg /staging.css /client-demo.js /styles.css
 	}
 	handle @preview {
 		root * /srv/amparius-preview
 		header {
 			Cache-Control "no-store"
-			Content-Security-Policy "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+			Content-Security-Policy "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 			X-Content-Type-Options "nosniff"
 			Referrer-Policy "no-referrer"
 			X-Robots-Tag "noindex, nofollow"

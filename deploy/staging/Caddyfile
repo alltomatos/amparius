@@ -112,15 +112,22 @@ hml.amparius.com {
 	import staging_api
 	import tenant_auth_api
 
-	@preview {
+	# Raiz de hml.amparius.com = client web por modulos (CW-01..CW-06, Preact).
+	# O conteudo vem de /srv/amparius-preview/app (config.js, dist/*). A home
+	# antiga (index.html, client-demo.js, client-live.js) foi aposentada aqui:
+	# `/` entrega a tela de login nova, sem depender de /app na URL. Metodos
+	# restritos a GET/HEAD; mutacoes vao para as rotas /v1 de (tenant_auth_api).
+	# CSP estrita: sem 'unsafe-inline' em style-src (o client web nao usa
+	# <style>, style= nem element.style).
+	@client_root {
 		method GET HEAD
-		path / /index.html /login.html /login.js /auth.css /auth-catalog.js /auth-session.js /route-guard.js /company-switch.js /company-switch-ui.js /client-api.js /client-live.js /assets/brand/amparius-logo.svg /staging.css /client-demo.js /styles.css
+		path / /index.html /config.js /dist/*
 	}
-	handle @preview {
-		root * /srv/amparius-preview
+	handle @client_root {
+		root * /srv/amparius-preview/app
 		header {
 			Cache-Control "no-store"
-			Content-Security-Policy "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+			Content-Security-Policy "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 			X-Content-Type-Options "nosniff"
 			Referrer-Policy "no-referrer"
 			X-Robots-Tag "noindex, nofollow"
@@ -128,28 +135,24 @@ hml.amparius.com {
 		file_server
 	}
 
-	# Client web por modulos (CW-01..CW-06) em /app/, ao lado da home antiga.
-	# A configuracao vem de /app/config.js (arquivo estatico, sem script inline);
-	# a API e a mesma origem, por isso connect-src 'self'. Metodos restritos a
-	# GET/HEAD: as chamadas de mutacao vao para as rotas /v1 ja liberadas em
-	# (tenant_auth_api), nunca para /app/*.
-	@root_app {
-		path /app
+	# Compatibilidade: o caminho antigo /app e /app/* redireciona para a raiz.
+	@legacy_app {
+		path /app /app/*
 	}
-	redir @root_app /app/ 308
+	redir @legacy_app / 308
 
-	@app_assets {
+	# Scripts classicos compartilhados com o client web (mesmo conteudo do
+	# diretorio app/), logo da marca e o login legado (/login.html, caminho de
+	# rollback; ainda usa styles.css e staging.css).
+	@preview {
 		method GET HEAD
-		path /app/*
+		path /login.html /login.js /auth.css /auth-catalog.js /auth-session.js /route-guard.js /company-switch.js /company-switch-ui.js /client-api.js /assets/brand/amparius-logo.svg /staging.css /styles.css
 	}
-	handle @app_assets {
-		uri strip_prefix /app
-		root * /srv/amparius-preview/app
+	handle @preview {
+		root * /srv/amparius-preview
 		header {
 			Cache-Control "no-store"
-			# /app nao usa style= nem .style. nos componentes nem nos scripts
-			# reaproveitados (icones sao atributos SVG): style-src 'self' basta.
-			Content-Security-Policy "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+			Content-Security-Policy "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 			X-Content-Type-Options "nosniff"
 			Referrer-Policy "no-referrer"
 			X-Robots-Tag "noindex, nofollow"

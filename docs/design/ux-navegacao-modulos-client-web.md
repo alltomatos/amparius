@@ -1,6 +1,6 @@
 # UX — Navegação por módulos do client web (Preact)
 
-- **Status:** proposta, aguardando aprovação de Ronaldo
+- **Status:** implementado e publicado em hml (`/app/`, beta) em 30/11/2026; o desenho abaixo foi a referência da implementação.
 - **Escopo:** `web/staging` / `app.amparius.com`, navegação por ícones de módulo substituindo sidebar, ADR 0050.
 - **Fora de escopo:** offline/contingência (fica no client Rust, ADR 0036/0046), control plane (ADR 0045/0046 cobrem `manager.amparius.com`), contrato HTTP novo (usa `/v1/context`, `/v1/companies` já existentes; preferência de menu precisa de endpoint/migration novos, listados em "Dependências").
 - **Requisitos fechados com Ronaldo (não reabertos aqui):** os 10 itens do brief — grade de ícones na home, módulo com abas internas, barra fixa no topo, opção de sidebar em Configurações, preferência salva no servidor por usuário/tenant com RLS, módulos ocultos por licença+papel, troca de empresa à direita sem logout, barra rolável no mobile com rótulo, ícones SVG com paleta da logo em linguagem Apple-like, login redesenhado no mesmo padrão.
@@ -78,6 +78,12 @@ CW-05 não é uma tela isolada: é o componente `AppShell` que envolve CW-02/CW-
 
 **Regra de visibilidade (requisito 6):** um módulo só aparece se **licença do tenant** (`entitlement` ativo para aquele módulo, código `active`) **e** papel do usuário permitirem. Módulo sem licença ou sem permissão **não aparece** — não aparece desabilitado nem em cinza. Configurações sempre aparece (não depende de entitlement).
 
+**Status em 30/11/2026:** a regra é aplicada no servidor por
+`GET /v1/users/me/visible-modules`; a UI só traduz o código. Na publicação de
+hml, a grade lista Financeiro, Funerário, Cadastros e Configurações. **Estoque**
+está definido no registro, mas não sai do servidor porque não existe permissão
+de leitura de estoque na política; **Vendas** não existe nesta fatia.
+
 **Estados obrigatórios:**
 | Estado | Comportamento |
 | --- | --- |
@@ -110,6 +116,13 @@ CW-05 não é uma tela isolada: é o componente `AppShell` que envolve CW-02/CW-
 | Contas a receber | — | **"em breve"**, mesmo tratamento |
 
 Mesmo padrão se replica para os demais módulos: toda aba sem contrato HTTP ainda existente entra como "em breve", nunca escondida (para o usuário entender o que está vindo) e nunca com aparência de quebrado.
+
+**Status em 30/11/2026:** na implementação publicada, **Pagamentos** também
+entrou como "em breve", porque esta fatia só tem `POST /v1/finance/payments`
+(sem `GET`) — a aba não pode ficar `ready` nem chamar a rede. Caixa/sessões e
+Parcelas estão habilitadas e apenas listam; as rotas de dados ainda não estão
+liberadas na borda de hml. Ver
+[publicação em hml](../operations/hml-app-publicacao.md) §10.
 
 **Estados obrigatórios (por aba, reaproveitando `DataTable`/`StatePanel` já descritos em §7.2 da spec):**
 | Estado | Comportamento |
@@ -174,6 +187,11 @@ Mesmo padrão se replica para os demais módulos: toda aba sem contrato HTTP ain
 
 **Persistência (requisito 5):** `PUT /v1/users/me/ui-preference` (endpoint novo, ver Dependências) grava em tabela `ui_preference(tenant_id, user_id, nav_mode, updated_at)` com RLS por `tenant_id` — nunca só `localStorage`. `localStorage` pode cachear para evitar flash entre navegação, mas o valor autoritativo é sempre o do servidor; ao logar em outro dispositivo, a preferência segue o usuário.
 
+**Status em 30/11/2026:** a implementação não tem botão "Salvar" — a opção é
+aplicada e gravada ao clique, e em erro a seleção volta para o valor anterior.
+A tabela é chaveada por `(tenant_id, user_id)`: a preferência é do usuário no
+grupo econômico, então trocar de empresa dentro do mesmo tenant não a altera.
+
 **Estados obrigatórios:**
 | Estado | Comportamento |
 | --- | --- |
@@ -236,4 +254,7 @@ nesta fatia.
 9. Ícones SVG, paleta da logo, linguagem Apple-like (§1, todas as telas) — ✅ §1.
 10. Login redesenhado no mesmo padrão visual (CW-01) — ✅ §3.
 
-Nenhuma implementação de código foi feita nesta entrega — este documento é o desenho para aprovação de Ronaldo e posterior implementação pelo Engenheiro de Segurança Go.
+A implementação desta entrega está em `web/staging/app` e foi publicada em
+`https://hml.amparius.com/app/` (beta) em 30/11/2026. O runbook está em
+[hml-app-publicacao.md](../operations/hml-app-publicacao.md) e o guia do
+usuário em [client-web-navegacao-modulos.md](../userguide/client-web-navegacao-modulos.md).

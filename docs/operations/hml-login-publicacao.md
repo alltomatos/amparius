@@ -1,6 +1,10 @@
 # Publicação do login do cliente web em hml.amparius.com (AUTH-01D.1)
 
-Estado: **plano e patch para revisão**. Nada foi publicado na VPS. Referências: ADR 0048 (§5, §6, §10, §12, §14), issue #103, commit base 588287f.
+Estado: **rollout executado em hml em 30/11/2026** (§8). As seções 1 a 7
+mantêm o registro do plano e da execução; a interface por módulos publicada no
+mesmo dia em `/app/` tem runbook próprio em
+[hml-app-publicacao.md](hml-app-publicacao.md). Referências: ADR 0048 (§5, §6,
+§10, §12, §14), issue #103, commit base 588287f.
 
 ## 1. O que o patch muda
 
@@ -105,3 +109,24 @@ Ordem do líder para o commit **0ce5173** (PR #118 mesclado). Evidências comple
 | Validação por HTTPS | ver `rollout-validacao-https.md` |
 
 Rollback (não acionado): `API_IMAGE=amparius-api:staging-6947bf1` no `.env` (cópia de antes em `/opt/amparius-staging-backups/before-0ce5173-deploy.*/env.staging.bak`) e `docker compose --env-file .env up -d --no-deps api`; edge: parar `amparius-staging-https`, renomear e iniciar `amparius-staging-https-pre-0ce5173`. Sem `goose down`; restore do backup só se o schema ficar incompatível com a imagem anterior.
+
+## 9. Interface por módulos em `/app` (30/11/2026)
+
+A mesma API do login passou a servir a interface nova do client web em
+`https://hml.amparius.com/app/` (Preact, PR #126 e #127). Do lado da borda,
+este runbook ganhou dois endpoints de autosserviço no bloco `(tenant_auth_api)`:
+
+- `GET /v1/users/me/visible-modules` — grade e barra de módulos, já filtradas
+  por licença ativa e permissão de leitura no servidor;
+- `GET/PUT /v1/users/me/ui-preference` — preferência de navegação por usuário
+  (migration 0044, grant por coluna na 0045).
+
+`GET /v1/companies/{id}/entitlements` continua **fechada** no edge: a
+navegação não a usa e `manager`/`operator` não têm `entitlement:read`. Sem
+`AMPA_CONTROL_POSTGRES_DSN` (papel `amparius_control_app`), a rota de módulos
+visíveis não é montada e o `/app` cai no estado de erro da grade.
+
+Build, migração 44→45, CSP, verificação, rollback e o incidente do deploy
+concorrente estão em [hml-app-publicacao.md](hml-app-publicacao.md). O guia do
+usuário da interface é
+[client-web-navegacao-modulos.md](../userguide/client-web-navegacao-modulos.md).

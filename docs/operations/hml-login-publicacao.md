@@ -22,7 +22,7 @@ Ambiente: imagem Caddy pinada `caddy@sha256:003a9780…6836f0` (v2.11.9) com `Ca
   - `POST login/refresh/logout` e `GET /v1/companies`, `/healthz`, `/readyz`: 200 (chegam ao upstream).
   - 404: `GET /v1/auth/login`, `POST /v1/companies`, `/v1/companies/`, `/v1/companies/x/entitlements`, `bootstrap/complete`, `recovery/request`, `recovery/complete`, `revoke`, `invite`, todas as `/_dev/*`, `/v1/context`, `/v1/parties`, `/v1/finance/titles`, `/painel/`.
   - Contornos: `/v1/auth/login/../../_dev/onboarding`, `/v1/auth/login/`, `/V1/AUTH/LOGIN`, `%2f..%2f_dev`, `%0a`: 404.
-  - **Achado:** `POST //v1/auth/login` (barra dupla) é aceito e o upstream recebe `//v1/auth/login`. Só alcança o mesmo handler de login já público; não abre rota nova. A API (Go) deve normalizar ou redirecionar; confirmar na validação pós-deploy.
+  - **Hardening (parecer do Analista):** `//v1/auth/login`, `/v1//auth/login`, `/v1/auth//login`, `//v1/auth/refresh`, `//v1/auth/logout`, `//v1/companies` e `//login.html` respondem 404 no edge (matcher `@dslash` sobre `orig_uri.path`); o upstream só recebeu caminhos normalizados. Antes, `//v1/auth/login` chegava à API (que respondia 301 pelo ServeMux). Evidências: `edge-functional-test-hardening.txt`, `caddy-validate-hardening.txt`.
   - Corpo de 5000 B em `/v1/auth/login`: 413.
   - `X-Forwarded-For` forjado pelo cliente (`6.6.6.6`) é sobrescrito pelo Caddy (upstream vê o IP da conexão).
   - manager: `/`, `/healthz`, `/readyz` 200; `/v1/auth/login`, `/v1/companies`, `/login.html`, `/v1/context` 404.
@@ -68,7 +68,7 @@ Recomendação: A, em fatia própria com revisão do Analista.
 2. **Força bruta e credential stuffing** continuam possíveis dentro dos limites; o bloqueio por conta pode ser usado para travar um usuário legítimo.
 3. **Chave de assinatura em variável de ambiente** (sem cofre/KMS, lacuna já registrada no ADR 0048). Vazamento do `.env` permite forjar tokens. Rotação via `AUTH_PREVIOUS_*`.
 4. **API de homologação roda com `APP_ENV=development` e `ENABLE_DEV_ONBOARDING=true`.** As rotas `/_dev` ficam só em loopback e o edge responde 404; qualquer mudança que exponha a porta 18080 ou passe `/_dev` anula isso. Nunca levar essa configuração a produção.
-5. **`//v1/auth/login`** passa o matcher e chega ao mesmo handler (sem rota nova).
+5. **Barra dupla:** rejeitada no edge (404) depois do hardening; a API também não chama o handler (301 do ServeMux).
 6. **Cloudflare:** hoje DNS-only. Se o proxy for ativado, o IP real do cliente e o XFF precisam ser reavaliados e `AUTH_TRUSTED_PROXY_CIDRS` revisto.
 7. **Pós-login os dados continuam sintéticos** (sem `AMPARIUS_CONFIG`); o login em hml prova o fluxo, não o ERP.
 8. `GET /v1/companies` depende do control plane e do DSN; sem ele a troca de empresa não funciona.

@@ -1,0 +1,18 @@
+diff --git a/deploy/staging/Caddyfile b/deploy/staging/Caddyfile
+index 61c052c..5d5ea4c 100644
+--- a/deploy/staging/Caddyfile
++++ b/deploy/staging/Caddyfile
+@@ -31,6 +31,13 @@
+ # bloqueio por tentativas e o rate-limit por IP vivem no handler da API
+ # (ADR 0048 secao 10). O Caddy da imagem pinada nao traz modulo de rate limit.
+ (tenant_auth_api) {
++	# Barra dupla no caminho original (//v1/auth/login, /v1//auth/login ...) nao
++	# chega a API: o edge responde 404 antes de qualquer outro handler do site.
++	@dslash expression `{http.request.orig_uri.path}.contains("//")`
++	handle @dslash {
++		respond 404
++	}
++
+ 	@auth_post {
+ 		method POST
+ 		path_regexp ^/v1/auth/(login|refresh|logout)$

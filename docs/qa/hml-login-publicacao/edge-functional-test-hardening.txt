@@ -1,0 +1,80 @@
+﻿# estaticos (hml)
+GET /                                                => 200
+GET /login.html                                      => 200
+GET /login.js                                        => 200
+GET /auth.css                                        => 200
+GET /auth-catalog.js                                 => 200
+GET /auth-session.js                                 => 200
+GET /route-guard.js                                  => 200
+GET /company-switch.js                               => 200
+GET /company-switch-ui.js                            => 200
+GET /client-api.js                                   => 200
+GET /client-live.js                                  => 200
+GET /client-demo.js                                  => 200
+GET /staging.css                                     => 200
+GET /styles.css                                      => 200
+GET /assets/brand/amparius-logo.svg                  => 200
+# API permitida (deve chegar ao upstream)
+POST /v1/auth/login                                  => 200
+POST /v1/auth/refresh                                => 200
+POST /v1/auth/logout                                 => 200
+GET  /v1/companies?limit=5                           => 200
+GET  /healthz                                        => 200
+GET  /readyz                                         => 200
+# deve ser 404 no edge
+GET  /v1/auth/login                                  => 404
+POST /v1/companies                                   => 404
+GET  /v1/companies/x/entitlements                    => 404
+GET  /v1/companies/                                  => 404
+POST /v1/auth/bootstrap/complete                     => 404
+POST /v1/auth/recovery/request                       => 404
+POST /v1/auth/recovery/complete                      => 404
+POST /v1/auth/revoke                                 => 404
+POST /v1/auth/invite                                 => 404
+POST /_dev/onboarding                                => 404
+GET  /_dev/                                          => 404
+GET  /_dev/onboarding                                => 404
+GET  /_dev/parties                                   => 404
+GET  /v1/context                                     => 404
+GET  /v1/parties                                     => 404
+GET  /v1/finance/titles                              => 404
+GET  /admin/v1/auth/login                            => 404
+GET  /painel/                                        => 404
+# contornos de caminho (todos devem ser 404)
+POST /v1/auth/login/../../_dev/onboarding            => 404
+POST //v1/auth/login                                 => 404
+POST /v1//auth/login                                 => 404
+POST /v1/auth//login                                 => 404
+POST //v1/auth/refresh                               => 404
+POST //v1/auth/logout                                => 404
+GET  //v1/companies                                  => 404
+GET  //login.html                                    => 404
+POST /v1/auth/login/                                 => 404
+POST /V1/AUTH/LOGIN                                  => 404
+POST /v1/auth/login%2f..%2f_dev                      => 404
+POST /v1/auth/login%0a                               => 404
+# limite de corpo 4KB
+POST login corpo 5000B (413)                         => 413
+# manager (sem regressao e sem auth)
+manager GET /                                        => 200
+manager GET /healthz                                 => 200
+manager GET /readyz                                  => 200
+manager GET /v1/context                              => 404
+manager POST /v1/auth/login                          => 404
+manager GET /v1/companies                            => 404
+manager GET /login.html                              => 404
+# cabecalhos
+hml /login.html : Content-Security-Policy: default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+manager /       : Content-Security-Policy: default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+login Cache-Control (upstream mandava max-age=60): Cache-Control: no-store
+# upstream recebeu (XFF forjado 6.6.6.6 na ultima linha deve vir sobrescrito)
+{"m":"POST","u":"/v1/auth/login","xff":"172.17.0.1","bytes":24}
+{"m":"POST","u":"/v1/auth/refresh","xff":"172.17.0.1","bytes":24}
+{"m":"POST","u":"/v1/auth/logout","xff":"172.17.0.1","bytes":24}
+{"m":"GET","u":"/v1/companies?limit=5","xff":"172.17.0.1","bytes":0}
+{"m":"GET","u":"/healthz","xff":"172.17.0.1","bytes":0}
+{"m":"GET","u":"/readyz","xff":"172.17.0.1","bytes":0}
+{"m":"GET","u":"/healthz","xff":"172.17.0.1","bytes":0}
+{"m":"GET","u":"/readyz","xff":"172.17.0.1","bytes":0}
+{"m":"POST","u":"/v1/auth/login","xff":"172.17.0.1","bytes":24}
+{"m":"POST","u":"/v1/auth/login","xff":"172.17.0.1","bytes":24}

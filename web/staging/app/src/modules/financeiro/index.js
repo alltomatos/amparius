@@ -1,11 +1,16 @@
-// Módulo Financeiro (CW-03 §5): três abas habilitadas (Caixa/sessões,
-// Pagamentos, Parcelas) e duas "em breve" (Contas a pagar/receber), sem
-// nenhuma chamada de rede para as últimas.
+// Módulo Financeiro (CW-03 §5): duas abas habilitadas (Caixa/sessões,
+// Parcelas) e três "em breve" (Pagamentos, Contas a pagar/receber), sem
+// nenhuma chamada de rede para as últimas. Pagamentos não tem GET no backend
+// nesta fatia (B5), então nunca chama /v1/finance/payments.
+//
+// N4: cada aba visitada continua montada (wrapper `hidden`), então trocar de
+// aba e voltar preserva o estado do painel (critério CW-03 #1). A montagem é
+// preguiçosa: uma aba só faz sua busca quando é aberta pela primeira vez.
 import { h } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { TabBar, ComingSoonPanel } from "../../TabBar.js";
 import { authorizedFetch } from "../../session.js";
-import { FINANCEIRO_TABS, defaultTabId } from "./tabs.js";
+import { FINANCEIRO_TABS, defaultTabId, recordVisited } from "./tabs.js";
 
 function useAsyncList(loader, deps) {
   const [state, setState] = useState({ status: "loading", items: [] });
@@ -38,16 +43,6 @@ function CaixaPanel({ ctx }) {
   return renderList(state, (item) => `Sessão #${item.id || item.sessionId} — ${item.status || ""}`);
 }
 
-function PagamentosPanel({ ctx }) {
-  const state = useAsyncList(async () => {
-    const res = await authorizedFetch(ctx, "/v1/finance/payments");
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const payload = await res.json();
-    return payload.payments || payload.items || [];
-  }, [ctx]);
-  return renderList(state, (item) => `Pagamento #${item.id} — ${item.amount || ""}`);
-}
-
 function ParcelasPanel({ ctx }) {
   const state = useAsyncList(async () => {
     const result = await ctx.clientAPI.listTitles({});
@@ -77,27 +72,36 @@ function renderList(state, formatItem) {
   );
 }
 
+function panelFor(tabId, ctx) {
+  switch (tabId) {
+    case "caixa":
+      return h(CaixaPanel, { ctx });
+    case "parcelas":
+      return h(ParcelasPanel, { ctx });
+    default:
+      return h(ComingSoonPanel, null);
+  }
+}
+
 export default function FinanceiroModule({ ctx, activeTab, onTabChange }) {
   const tab = activeTab || defaultTabId();
-  let content;
-  switch (tab) {
-    case "caixa":
-      content = h(CaixaPanel, { ctx });
-      break;
-    case "pagamentos":
-      content = h(PagamentosPanel, { ctx });
-      break;
-    case "parcelas":
-      content = h(ParcelasPanel, { ctx });
-      break;
-    default:
-      content = h(ComingSoonPanel, null);
-  }
+  // Só monta painel de aba já visitada; nunca desmonta o que já foi aberto.
+  const [visited, setVisited] = useState(() => [tab]);
+  useEffect(() => {
+    setVisited((current) => recordVisited(current, tab));
+  }, [tab]);
+
   return h(
     "section",
     { class: "cw-module", "aria-label": "Financeiro" },
     h(TabBar, { tabs: FINANCEIRO_TABS, activeTab: tab, onSelect: onTabChange }),
-    h("div", { class: "cw-module-content" }, content),
+    h(
+      "div",
+      { class: "cw-module-content" },
+      FINANCEIRO_TABS.filter((t) => visited.includes(t.id)).map((t) =>
+        h("div", { key: t.id, hidden: t.id !== tab }, panelFor(t.id, ctx)),
+      ),
+    ),
   );
 }
 

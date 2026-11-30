@@ -1,0 +1,383 @@
+package controlplane
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/alltomatos/amparius/internal/modules/entitlement"
+	platformauth "github.com/alltomatos/amparius/internal/platform/auth"
+	"github.com/google/uuid"
+)
+
+// contractEntitlementsPayload reproduz o payload real do contrato
+// docs/contracts/control-plane-context-v1.md
+// (GET /v1/companies/{companyId}/entitlements), copiado do contrato, não um
+// objeto inventado. A empresa tem licenças ativas de funeral e inventory
+// (estoque), fiscal e ai; cemetery está inativa.
+const contractEntitlementsPayload = `{
+  "items": [
+    {
+      "id": null,
+      "tenantId": "0192f0aa-1111-7a2b-8c3d-4e5f60718293",
+      "companyId": "0192f0aa-2222-7a2b-8c3d-4e5f60718293",
+      "module": "identity",
+      "moduleName": "Identity",
+      "kind": "core",
+      "status": "active",
+      "quota": 0,
+      "quotaConfigured": false,
+      "used": 1,
+      "validFrom": null,
+      "validTo": null,
+      "updatedAt": null
+    },
+    {
+      "id": null,
+      "tenantId": "0192f0aa-1111-7a2b-8c3d-4e5f60718293",
+      "companyId": "0192f0aa-2222-7a2b-8c3d-4e5f60718293",
+      "module": "party",
+      "moduleName": "Party",
+      "kind": "core",
+      "status": "active",
+      "quota": 0,
+      "quotaConfigured": false,
+      "used": 1,
+      "validFrom": null,
+      "validTo": null,
+      "updatedAt": null
+    },
+    {
+      "id": null,
+      "tenantId": "0192f0aa-1111-7a2b-8c3d-4e5f60718293",
+      "companyId": "0192f0aa-2222-7a2b-8c3d-4e5f60718293",
+      "module": "catalog",
+      "moduleName": "Catalog",
+      "kind": "core",
+      "status": "active",
+      "quota": 0,
+      "quotaConfigured": false,
+      "used": 1,
+      "validFrom": null,
+      "validTo": null,
+      "updatedAt": null
+    },
+    {
+      "id": null,
+      "tenantId": "0192f0aa-1111-7a2b-8c3d-4e5f60718293",
+      "companyId": "0192f0aa-2222-7a2b-8c3d-4e5f60718293",
+      "module": "finance",
+      "moduleName": "Financeiro",
+      "kind": "core",
+      "status": "active",
+      "quota": 0,
+      "quotaConfigured": false,
+      "used": 1,
+      "validFrom": null,
+      "validTo": null,
+      "updatedAt": null
+    },
+    {
+      "id": null,
+      "tenantId": "0192f0aa-1111-7a2b-8c3d-4e5f60718293",
+      "companyId": "0192f0aa-2222-7a2b-8c3d-4e5f60718293",
+      "module": "fiscal",
+      "moduleName": "Fiscal",
+      "kind": "core",
+      "status": "active",
+      "quota": 0,
+      "quotaConfigured": false,
+      "used": 1,
+      "validFrom": null,
+      "validTo": null,
+      "updatedAt": null
+    },
+    {
+      "id": "0192f0aa-3333-7a2b-8c3d-4e5f60718293",
+      "tenantId": "0192f0aa-1111-7a2b-8c3d-4e5f60718293",
+      "companyId": "0192f0aa-2222-7a2b-8c3d-4e5f60718293",
+      "module": "funeral",
+      "moduleName": "Funerária",
+      "kind": "optional",
+      "status": "active",
+      "quota": 1,
+      "quotaConfigured": true,
+      "used": 1,
+      "validFrom": "2026-11-01",
+      "validTo": null,
+      "updatedAt": "2026-11-25T12:00:00Z"
+    },
+    {
+      "id": "0192f0aa-4444-7a2b-8c3d-4e5f60718293",
+      "tenantId": "0192f0aa-1111-7a2b-8c3d-4e5f60718293",
+      "companyId": "0192f0aa-2222-7a2b-8c3d-4e5f60718293",
+      "module": "inventory",
+      "moduleName": "Estoque",
+      "kind": "optional",
+      "status": "active",
+      "quota": 1,
+      "quotaConfigured": true,
+      "used": 1,
+      "validFrom": "2026-11-01",
+      "validTo": null,
+      "updatedAt": "2026-11-25T12:00:00Z"
+    },
+    {
+      "id": "0192f0aa-5555-7a2b-8c3d-4e5f60718293",
+      "tenantId": "0192f0aa-1111-7a2b-8c3d-4e5f60718293",
+      "companyId": "0192f0aa-2222-7a2b-8c3d-4e5f60718293",
+      "module": "cemetery",
+      "moduleName": "Cemitério",
+      "kind": "optional",
+      "status": "inactive",
+      "quota": 0,
+      "quotaConfigured": false,
+      "used": 0,
+      "validFrom": null,
+      "validTo": null,
+      "updatedAt": "2026-11-25T12:00:00Z"
+    }
+  ],
+  "nextCursor": null
+}`
+
+type contractEntitlement struct {
+	Module string `json:"module"`
+	Status string `json:"status"`
+}
+
+// contractItems transforma o payload real de contrato em Entitlement, como
+// entitlement.Service.ListForCompany devolveria.
+func contractItems(t *testing.T) []entitlement.Entitlement {
+	t.Helper()
+	var payload struct {
+		Items []contractEntitlement `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(contractEntitlementsPayload), &payload); err != nil {
+		t.Fatalf("payload do contrato inválido: %v", err)
+	}
+	items := make([]entitlement.Entitlement, 0, len(payload.Items))
+	for _, item := range payload.Items {
+		items = append(items, entitlement.Entitlement{ModuleCode: item.Module, Status: item.Status})
+	}
+	return items
+}
+
+// rolePolicyGate aplica a política viva (DefaultRolePolicy), a mesma instância
+// usada pelo middleware.
+type rolePolicyGate struct {
+	policy platformauth.RolePolicy
+}
+
+func (g rolePolicyGate) Allows(principal platformauth.Principal, permission platformauth.Permission) bool {
+	return g.policy.Allows(principal.Roles, permission)
+}
+
+func defaultPolicyGate(t *testing.T) rolePolicyGate {
+	t.Helper()
+	policy, err := platformauth.DefaultRolePolicy()
+	if err != nil {
+		t.Fatalf("DefaultRolePolicy: %v", err)
+	}
+	return rolePolicyGate{policy: policy}
+}
+
+func principalWithRoles(roles ...string) platformauth.Principal {
+	return platformauth.Principal{
+		Subject: "subject", UserID: uuid.New(), TenantID: uuid.New(), CompanyID: uuid.New(),
+		Roles: roles, MFAAuthenticated: true,
+	}
+}
+
+func TestVisibleModulesPerRoleWithContractPayload(t *testing.T) {
+	items := contractItems(t)
+	gate := defaultPolicyGate(t)
+
+	cases := map[string]struct {
+		roles []string
+		want  []string
+	}{
+		"owner":    {roles: []string{"owner"}, want: []string{"identity", "party", "catalog", "finance", "funeral"}},
+		"admin":    {roles: []string{"admin"}, want: []string{"identity", "party", "catalog", "finance", "funeral"}},
+		"manager":  {roles: []string{"manager"}, want: []string{"party", "catalog", "finance", "funeral"}},
+		"operator": {roles: []string{"operator"}, want: []string{"party", "catalog", "finance", "funeral"}},
+		"auditor":  {roles: []string{"auditor"}, want: []string{"identity", "party", "catalog", "finance", "funeral"}},
+		"unknown":  {roles: []string{"convidado"}, want: []string{}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := VisibleModules(items, principalWithRoles(tc.roles...), gate)
+			if len(got) != len(tc.want) {
+				t.Fatalf("papel %s: módulos %v, esperado %v", name, got, tc.want)
+			}
+			for i := range tc.want {
+				if got[i] != tc.want[i] {
+					t.Fatalf("papel %s: módulos %v, esperado %v", name, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestVisibleModulesNeverExposesModulesWithoutReadPermission(t *testing.T) {
+	items := contractItems(t)
+	gate := defaultPolicyGate(t)
+	got := VisibleModules(items, principalWithRoles("owner"), gate)
+	for _, forbidden := range []string{entitlement.ModuleInventory, entitlement.ModuleFiscal, entitlement.ModuleCemetery} {
+		for _, module := range got {
+			if module == forbidden {
+				t.Fatalf("módulo %q sem permissão de leitura na política não pode ser visível: %v", forbidden, got)
+			}
+		}
+	}
+}
+
+func TestVisibleModulesFailsClosedWithoutGate(t *testing.T) {
+	items := contractItems(t)
+	if got := VisibleModules(items, principalWithRoles("owner"), nil); len(got) != 0 {
+		t.Fatalf("gate nil deve ocultar tudo (fail-closed), obtido %v", got)
+	}
+}
+
+// TestEntitlementEndpointPolicyByRole documenta que o endpoint de licença
+// (GET /v1/companies/{id}/entitlements) segue exigindo entitlement:read:
+// owner/admin continuam com acesso; manager/operator recebem 403 — por isso a
+// UI usa o endpoint de autosserviço, não um afrouxamento do contrato.
+func TestEntitlementEndpointPolicyByRole(t *testing.T) {
+	gate := defaultPolicyGate(t)
+	for role, allowed := range map[string]bool{
+		"owner": true, "admin": true, "auditor": true,
+		"manager": false, "operator": false,
+	} {
+		if got := gate.Allows(principalWithRoles(role), platformauth.PermissionEntitlementRead); got != allowed {
+			t.Fatalf("papel %s: entitlement:read=%v, esperado %v", role, got, allowed)
+		}
+	}
+}
+
+// fakeVisibleModulesReader devolve a fotografia de contrato (ou erro) para o
+// teste HTTP, sem banco.
+type fakeVisibleModulesReader struct {
+	items []entitlement.Entitlement
+	err   error
+}
+
+func (f fakeVisibleModulesReader) ListForCompany(context.Context, uuid.UUID, time.Time, string, int) (entitlement.EntitlementPage, error) {
+	if f.err != nil {
+		return entitlement.EntitlementPage{}, f.err
+	}
+	return entitlement.EntitlementPage{Items: f.items}, nil
+}
+
+type fixedGate struct {
+	principal platformauth.Principal
+	err       error
+	policy    *platformauth.RolePolicy
+}
+
+func (g fixedGate) Authenticate(_ context.Context, authorization string) (platformauth.Principal, error) {
+	if g.err != nil {
+		return platformauth.Principal{}, g.err
+	}
+	if authorization == "" {
+		return platformauth.Principal{}, platformauth.ErrInvalidBearer
+	}
+	return g.principal, nil
+}
+
+func (g fixedGate) Allows(principal platformauth.Principal, permission platformauth.Permission) bool {
+	if g.policy == nil {
+		return true
+	}
+	return g.policy.Allows(principal.Roles, permission)
+}
+
+func visibleModulesMux(t *testing.T, reader VisibleModulesReader, gate platformauth.Gate) http.Handler {
+	t.Helper()
+	mux := http.NewServeMux()
+	for _, route := range SelfServiceVisibleModulesRoutes(reader, gate) {
+		mux.Handle(route.Pattern, platformauth.RequireAuthenticated(gate, nil)(route.Handler))
+	}
+	return mux
+}
+
+func TestVisibleModulesHTTP(t *testing.T) {
+	principal := principalWithRoles("manager")
+	policy, err := platformauth.DefaultRolePolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := fixedGate{principal: principal, policy: &policy}
+	mux := visibleModulesMux(t, fakeVisibleModulesReader{items: contractItems(t)}, gate)
+
+	t.Run("401 sem token", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/users/me/visible-modules", nil))
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status %d, esperado 401: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("405 método inválido", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/users/me/visible-modules", nil))
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("status %d, esperado 405: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("403 escopo fail-closed sem empresa", func(t *testing.T) {
+		scopeless := principalWithRoles("manager")
+		scopeless.CompanyID = uuid.Nil
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/v1/users/me/visible-modules", nil)
+		req.Header.Set("Authorization", "Bearer token")
+		visibleModulesMux(t, fakeVisibleModulesReader{items: contractItems(t)}, fixedGate{principal: scopeless}).
+			ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status %d, esperado 403: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("200 manager recebe só os módulos do papel", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/v1/users/me/visible-modules", nil)
+		req.Header.Set("Authorization", "Bearer token")
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+		}
+		var payload struct {
+			Modules []string `json:"modules"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if len(payload.Modules) != 4 || payload.Modules[0] != "party" || payload.Modules[3] != "funeral" {
+			t.Fatalf("módulos do manager: %v", payload.Modules)
+		}
+	})
+
+	t.Run("503 quando o entitlement está indisponível", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/v1/users/me/visible-modules", nil)
+		req.Header.Set("Authorization", "Bearer token")
+		visibleModulesMux(t, fakeVisibleModulesReader{err: entitlement.ErrEntitlementUnavailable}, gate).
+			ServeHTTP(rec, req)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status %d, esperado 503: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("401 handler direto sem principal", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		handler := http.HandlerFunc(visibleModulesHandler{reader: fakeVisibleModulesReader{items: contractItems(t)}, gate: gate}.get)
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/users/me/visible-modules", nil))
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status %d, esperado 401: %s", rec.Code, rec.Body.String())
+		}
+	})
+}

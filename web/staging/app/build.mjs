@@ -3,8 +3,11 @@
 // módulo em chunks separados (um arquivo por `import()` dinâmico em
 // src/modules.js), em vez de um bundle único.
 import { build } from "esbuild";
-import { cpSync, mkdirSync } from "node:fs";
+import { cpSync, mkdirSync, rmSync } from "node:fs";
 
+// Limpa dist: sem isso um chunk de módulo removido (ex.: vendas) continuaria
+// publicado e poderia ser servido por engano.
+rmSync("dist", { recursive: true, force: true });
 mkdirSync("dist", { recursive: true });
 
 await build({

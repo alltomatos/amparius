@@ -154,6 +154,10 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 	// Inject the approved tenant privacy policy when a provider is available.
 	var policyProvider audit.PolicyProvider
 	var identityRepository *identity.Repository
+	// entitlementService carrega o control plane quando o DSN está configurado
+	// (caminho de produção/homologação). Fora do bloco para a rota de
+	// autosserviço GET /v1/users/me/visible-modules poder ser montada depois.
+	var entitlementService *entitlement.Service
 	if devOnboardingEnabled {
 		database, err := db.New(ctx, cfg.PostgresDSN)
 		if err != nil {
@@ -269,7 +273,8 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 				return nil, func() {}, fmt.Errorf("criar verificador de entitlement: %w", checkerErr)
 			}
 			checker = controlChecker
-			entitlementService, entitlementErr := entitlement.NewService(controlDatabase, entitlement.WithCompanyResolver(repository))
+			var entitlementErr error
+			entitlementService, entitlementErr = entitlement.NewService(controlDatabase, entitlement.WithCompanyResolver(repository))
 			if entitlementErr != nil {
 				closeAll()
 				return nil, func() {}, fmt.Errorf("criar serviço de entitlement: %w", entitlementErr)
@@ -373,6 +378,14 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 	// closed via auth.RequireAuthenticated quando ele ainda não existe).
 	if identityRepository != nil {
 		selfServiceRoutes = append(selfServiceRoutes, identity.SelfServiceUIPreferenceRoutes(identityRepository)...)
+	}
+	// Módulos visíveis (CW-02/05/06, §10.3 do desenho): endpoint agregado de
+	// autosserviço porque manager/operator não têm entitlement:read. A licença
+	// continua vindo do control plane; a rota só é montada quando o serviço
+	// de entitlement existe. Sem Authenticator ela responde 503 (fail-closed
+	// via auth.RequireAuthenticated), nunca 404.
+	if entitlementService != nil {
+		selfServiceRoutes = append(selfServiceRoutes, controlplane.SelfServiceVisibleModulesRoutes(entitlementService, tenantAuthenticator)...)
 	}
 
 	options := httpserver.Options{

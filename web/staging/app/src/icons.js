@@ -53,12 +53,8 @@ export const IconEstoque = svg([
   "M12 12v8.5",
 ]);
 
-// vendas: carrinho
-export const IconVendas = svg([
-  "M3.5 4.5h2l2 11h10l1.8-7.5H6.4",
-  "M8.5 19.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z",
-  "M15.5 19.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z",
-]);
+// vendas: carrinho REMOVIDO da grade (30/11/2026): não existe código de
+// entitlement nem módulo backend para vendas.
 
 // configurações: engrenagem
 export const IconConfiguracoes = svg([
@@ -71,6 +67,5 @@ export const MODULE_ICONS = {
   funerario: IconFunerario,
   cadastros: IconCadastros,
   estoque: IconEstoque,
-  vendas: IconVendas,
   configuracoes: IconConfiguracoes,
 };

@@ -1,12 +1,38 @@
 // CW-05/CW-06 (AppShell): envolve home/módulo/configurações. `navMode`
 // decide topo×sidebar (CW-04); a barra permanece fixa (sticky) ao rolar.
+//
+// `modulesLoading` esmaece a barra de módulos enquanto a troca de empresa
+// recarrega visible-modules (§6, estado `loading` de CW-05), sem travar o
+// seletor. `onCompanyChanged` propaga a troca para o App recarregar módulos e
+// preferência da nova empresa; `onLogout` liga o botão "Sair" à sessão real.
 import { h } from "preact";
 import { ModuleIconBar } from "./ModuleIconBar.js";
 import { TenantSwitcher } from "./TenantSwitcher.js";
 
-export function AppShell({ modules, activeModule, navMode, onSelectModule, onGoHome, switcher, user, children }) {
+export function AppShell({
+  modules,
+  activeModule,
+  navMode,
+  onSelectModule,
+  onGoHome,
+  switcher,
+  user,
+  activeCompanyId,
+  onCompanyChanged,
+  onLogout,
+  modulesLoading,
+  children,
+}) {
   const barMode = navMode === "sidebar" ? "sidebar" : "top";
   const bar = h(ModuleIconBar, { modules, activeModule, mode: barMode, onSelect: onSelectModule });
+  const switcherNode = h(TenantSwitcher, {
+    controller: switcher,
+    user,
+    activeCompanyId,
+    onCompanyChanged,
+    onLogout,
+  });
+  const barClass = modulesLoading ? "cw-modules-loading" : "";
 
   if (barMode === "sidebar") {
     return h(
@@ -16,8 +42,8 @@ export function AppShell({ modules, activeModule, navMode, onSelectModule, onGoH
         "aside",
         { class: "cw-sidebar" },
         h("button", { type: "button", class: "cw-logo-button", onClick: onGoHome, "aria-label": "Início" }, "Amparius"),
-        h(TenantSwitcher, { controller: switcher, user }),
-        bar,
+        switcherNode,
+        h("div", { class: barClass }, bar),
       ),
       h("main", { class: "cw-content" }, children),
     );
@@ -30,9 +56,9 @@ export function AppShell({ modules, activeModule, navMode, onSelectModule, onGoH
       "header",
       { class: "cw-topbar" },
       h("button", { type: "button", class: "cw-logo-button", onClick: onGoHome, "aria-label": "Início" }, "Amparius"),
-      h("div", { class: "cw-topbar-scroller" }, bar),
+      h("div", { class: `cw-topbar-scroller ${barClass}`.trim() }, bar),
       h("div", { class: "cw-topbar-spacer" }),
-      h(TenantSwitcher, { controller: switcher, user }),
+      switcherNode,
     ),
     h("main", { class: "cw-content" }, children),
   );

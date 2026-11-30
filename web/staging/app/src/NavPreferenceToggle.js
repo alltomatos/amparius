@@ -1,19 +1,17 @@
 // CW-04 (§8): preferência de navegação (ícones no topo × sidebar).
 //
-// Integração pendente: o endpoint `GET/PUT /v1/users/me/ui-preference` e a
-// migration `ui_preference(tenant_id, user_id, nav_mode)` (§10.1 do desenho)
-// ainda não existem no backend nesta data. Este componente já fala o
-// contrato alvo e, se a chamada real falhar com 404 (endpoint inexistente),
-// cai para um mock local (não é otimista: some para `localStorage`
-// explicitamente rotulado como cache, nunca fonte de verdade) até o
-// Engenheiro de Segurança Go publicar a rota — ver nota no README do app.
+// O endpoint `GET/PUT /v1/users/me/ui-preference` existe desde AUTH-01D
+// (migration 0044, autocorreção de grant na 0045) e é a fonte autoritativa.
+// O fallback de localStorage abaixo só permanece para uma instalação antiga
+// que ainda responda 404: é cache explicitamente rotulado, nunca fonte de
+// verdade.
 import { h } from "preact";
 import { useState } from "preact/hooks";
 import { authorizedFetch } from "./session.js";
 
 const CACHE_KEY = "amparius.nav-preference.cache";
 const PENDING_BACKEND_NOTE =
-  "Preferência salva localmente (mock): o endpoint do servidor ainda não está publicado.";
+  "Preferência salva localmente (cache): este servidor ainda não publicou o endpoint de preferência.";
 
 export async function fetchNavPreference(ctx) {
   try {

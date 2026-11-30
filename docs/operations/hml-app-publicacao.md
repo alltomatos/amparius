@@ -22,7 +22,7 @@ Referências: PR [#126](https://github.com/alltomatos/amparius/pull/126),
 | Redirecionamento | `/app` → `308` para `/app/` |
 | Home antiga | continua na raiz `https://hml.amparius.com/`, com o link "Nova interface (beta)" |
 | Login antigo | `https://hml.amparius.com/login.html` segue publicado (caminho de rollback) |
-| Código publicado | `e4d13cf` (PR #127) + rodada 2 `a27937c` (PR #129, ainda não mesclado na `main`) |
+| Código publicado | `e4d13cf` (PR #127) + rodada 2 `a27937c` (PR #129) |
 | Imagem da API | `amparius-api:staging-e4d13cf` (`linux/amd64`, usuário `amparius`); a rodada 2 não troca a API |
 | Migrações | célula `45` (0044 + 0045); control plane `4` (inalterado) |
 | Edge | `amparius-staging-https` recriado na rodada 2 com o `Caddyfile` do PR #129; `Caddyfile`/prévia com o sha do registro do deploy |
@@ -458,9 +458,10 @@ resultados da §7 no mesmo lugar — é isso que permite rollback sem adivinhaç
 - **Verificação com login real nesta rodada:** não feita. O runbook não afirma
   que as listas renderizaram para um usuário autenticado; prova só que a rota
   está montada (401 sem token) e que o bundle é o publicado.
-- A `main` ainda não tem o PR #129; até o merge, o `Caddyfile` versionado não
-  reflete a borda da rodada 2 (as rotas de finance e a CSP sem `unsafe-inline`
-  entram com o merge).
+- Se o PR #129 ainda não estiver na `main` no momento da leitura, o
+  `Caddyfile` versionado não reflete a borda da rodada 2 (as rotas de finance
+  e a CSP sem `unsafe-inline` entram com o merge); a referência do que está no
+  ar é o commit `a27937c`.
 - A home antiga continua na raiz; aposentá-la é decisão de produto, não deste
   runbook.
 - `favicon.ico` não é publicado de propósito (404).

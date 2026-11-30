@@ -83,6 +83,29 @@
 			header_down Cache-Control "no-store"
 		}
 	}
+
+	# B6 (rodada 2): abas Caixa/sessoes e Parcelas do modulo Financeiro do /app.
+	# GET exatos que o client web chama; POST e as demais rotas de finance
+	# continuam 404 na borda. Tenant, empresa e papel vem do token na API.
+	@finance_cash_sessions {
+		method GET
+		path /v1/finance/cash-sessions
+	}
+	handle @finance_cash_sessions {
+		reverse_proxy 127.0.0.1:18080 {
+			header_down Cache-Control "no-store"
+		}
+	}
+
+	@finance_titles {
+		method GET
+		path /v1/finance/titles
+	}
+	handle @finance_titles {
+		reverse_proxy 127.0.0.1:18080 {
+			header_down Cache-Control "no-store"
+		}
+	}
 }
 
 hml.amparius.com {
@@ -124,7 +147,9 @@ hml.amparius.com {
 		root * /srv/amparius-preview/app
 		header {
 			Cache-Control "no-store"
-			Content-Security-Policy "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+			# /app nao usa style= nem .style. nos componentes nem nos scripts
+			# reaproveitados (icones sao atributos SVG): style-src 'self' basta.
+			Content-Security-Policy "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 			X-Content-Type-Options "nosniff"
 			Referrer-Policy "no-referrer"
 			X-Robots-Tag "noindex, nofollow"

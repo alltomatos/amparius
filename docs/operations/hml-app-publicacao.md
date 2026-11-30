@@ -4,8 +4,11 @@ Estado: **publicado em 30/11/2026 e verificado por HTTPS**. Este runbook cobre a
 rota `/app/`, o build/empacotamento da prévia, a migração 44→45, a CSP, a
 verificação pós-deploy, o rollback e a lição do deploy concorrente.
 
-Referências: PR [#126](https://github.com/alltomatos/amparius/pull/126) e
-[#127](https://github.com/alltomatos/amparius/pull/127), `main` em `1087039`,
+Referências: PR [#126](https://github.com/alltomatos/amparius/pull/126),
+[#127](https://github.com/alltomatos/amparius/pull/127) e
+[#129](https://github.com/alltomatos/amparius/pull/129) (rodada 2, branch
+`ops/hml-app-b6-finance-csp`, commit `a27937c`), `main` em `cdd7b3c` (merge do
+#128; código base do `/app` em `e4d13cf`),
 [ADR 0050](../adr/0050-frontend-client-web-stack.md),
 [contrato de módulos visíveis](../contracts/control-plane-visible-modules-v1.md),
 [desenho CW](../design/ux-navegacao-modulos-client-web.md) e
@@ -19,14 +22,21 @@ Referências: PR [#126](https://github.com/alltomatos/amparius/pull/126) e
 | Redirecionamento | `/app` → `308` para `/app/` |
 | Home antiga | continua na raiz `https://hml.amparius.com/`, com o link "Nova interface (beta)" |
 | Login antigo | `https://hml.amparius.com/login.html` segue publicado (caminho de rollback) |
-| Código publicado | `e4d13cf` (branch `ops/hml-app-route-publicacao`, mesclada no PR #127); `main` depois do merge: `1087039`, que só acrescenta o ajuste de CI |
-| Imagem da API | `amparius-api:staging-e4d13cf` (`linux/amd64`, usuário `amparius`) |
+| Código publicado | `e4d13cf` (PR #127) + rodada 2 `a27937c` (PR #129) |
+| Imagem da API | `amparius-api:staging-e4d13cf` (`linux/amd64`, usuário `amparius`); a rodada 2 não troca a API |
 | Migrações | célula `45` (0044 + 0045); control plane `4` (inalterado) |
-| Edge | `amparius-staging-https`, `Caddyfile.e4d13cf`, prévia `preview-e4d13cf` |
+| Edge | `amparius-staging-https` recriado na rodada 2 com o `Caddyfile` do PR #129; `Caddyfile`/prévia com o sha do registro do deploy |
 | Estado do produto | `/app` é **beta**; a home antiga não foi substituída |
 
-A API é a mesma do login (AUTH-01D.1). O que muda nesta publicação é a camada
-estática `/app` e dois endpoints de autosserviço já liberados na borda.
+A API é a mesma do login (AUTH-01D.1). A base publicada em 30/11/2026
+acrescentou a camada estática `/app` e dois endpoints de autosserviço; a
+rodada 2 acrescentou dois `GET` de leitura do Financeiro. As rotas são
+exatamente as da §2 — nada além delas passa pela borda.
+
+A **rodada 2** (B6, PR #129) publicada em 30/11/2026 acrescentou os dois `GET`
+de leitura do Financeiro na borda, endureceu a CSP do `/app` (`style-src
+'self'`, sem `unsafe-inline`) e removeu o sourcemap do build. Não houve
+migração, troca de API nem mudança em `manager.amparius.com`.
 
 ## 2. Rotas no edge
 
@@ -43,7 +53,14 @@ O arquivo é [`deploy/staging/Caddyfile`](../../deploy/staging/Caddyfile), site
 | `GET /v1/companies` | GET | proxy para a API |
 | `GET /v1/users/me/visible-modules` | GET | proxy para a API (grade/barra) |
 | `GET/PUT /v1/users/me/ui-preference` | GET/PUT | proxy para a API (preferência de navegação) |
-| `/_dev/*`, `/v1/context`, `/painel/`, demais `/v1/*` | qualquer | 404 na borda |
+| `GET /v1/finance/cash-sessions` | GET | proxy para a API, `Cache-Control: no-store` (aba Caixa/sessões) |
+| `GET /v1/finance/titles` | GET | proxy para a API, `Cache-Control: no-store` (aba Parcelas) |
+| `/_dev/*`, `/v1/context`, `/painel/` e demais `/v1/*` não listados acima, incluindo `POST /v1/finance/cash-sessions`, `POST /v1/finance/payments`, `GET /v1/finance/titles/{id}` e `GET /v1/finance/cash-sessions/{id}` | qualquer | 404 na borda |
+
+Os dois `GET` de finance usam `path` **exato** (sem barra final e sem
+subcaminho) e só o método GET: detalhe e escrita continuam fechados. Tenant,
+empresa e papel vêm do token validado na API; a borda não filtra nem decide
+licença.
 
 `/app/` é estático: nenhuma chamada de mutação do cliente vai para `/app/*`;
 tudo passa pelas rotas `/v1` acima. Barra dupla no caminho (`//v1/...`) é
@@ -116,10 +133,14 @@ O que o script faz para `/app`:
    `window.AMPARIUS_CONFIG = { apiBase: "", environment: "hml" };`.
 
 O build apaga `dist/` antes de compilar (`build.mjs`), então um módulo removido
-(ex.: Vendas) não continua publicado por engano. O job `web` da CI
+(ex.: Vendas) não continua publicado por engano. Desde o PR #129 o build usa
+`sourcemap: false`: não sai `.map` e o bundle também não carrega o comentário
+`//# sourceMappingURL` — era esse comentário que fazia o navegador pedir um
+`.map` inexistente e registrar 404 no console. O job `web` da CI
 ([`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)) repete
-`npm ci`, `npm test`, `npm run build` e o empacotamento, e **falha** se a
-prévia contiver qualquer `.map` ou a palavra `vendas`.
+`npm ci`, `npm test`, `npm run build` e o empacotamento, valida o `Caddyfile`
+com a imagem pinada e **falha** se a prévia contiver qualquer `.map`, se
+algum `.js` citar `sourceMappingURL` ou se aparecer a palavra `vendas`.
 
 Nada de script inline: a configuração é o `config.js` externo e o CSP é
 `script-src 'self'`. Nenhum `.env` é copiado para a prévia.
@@ -127,12 +148,15 @@ Nada de script inline: a configuração é o `config.js` externo e o CSP é
 Evidência local desta auditoria (30/11/2026, Node 22.22.3):
 
 ```text
-npm test  -> 20 testes, 20 pass, 0 fail
-npm run build -> dist/app.js 13.044 B, app.css 5.182 B e 8 chunks (10 .js no total)
-prepare-preview.sh -> exit 0; app/ com index.html, config.js, 4 scripts, dist/ com 10 .js + 1 .css
-sourcemaps na prévia: 0
-ocorrências de "vendas" no dist: 0
+origin/main (cdd7b3c, sem o #129): npm test -> 20 testes, 20 pass, 0 fail
+a27937c (PR #129): npm test -> 20 testes, 20 pass, 0 fail
+a27937c: npm run build -> dist com 10 .js + app.css; 0 arquivos .map; 0 sourceMappingURL
+a27937c: prepare-preview.sh -> exit 0; app/ com index.html, config.js, 4 scripts, dist/ com 10 .js + 1 .css
+          0 sourcemaps | 0 sourceMappingURL | 0 ocorrências de "vendas" | config.js apiBase: ""
 ```
+
+O build da `main` sem o #129 ainda gera `.map`; é justamente o que o PR #129
+remove. Por isso o runbook só considera a publicação válida com o `a27937c`.
 
 ## 5. Migração 44 → 45
 
@@ -210,34 +234,64 @@ Procedimento:
 
 ## 6. CSP e superfície
 
-Cabeçalho aplicado em `/app/*` (e na prévia da raiz):
+A rodada 2 endureceu **somente** o `/app`. A home na raiz e o
+`manager.amparius.com` mantêm o cabeçalho anterior.
+
+### 6.1 `/app/*`
+
+Cabeçalho no ar:
 
 ```text
-default-src 'none'; script-src 'self'; img-src 'self';
-style-src 'self' 'unsafe-inline'; connect-src 'self';
-base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self';
+connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
 ```
 
 - `script-src 'self'`: nenhum script inline, nenhum `eval`; o `config.js` é
   arquivo externo servido da mesma origem.
 - `connect-src 'self'`: a API é a mesma origem de `hml.amparius.com`, então
   `apiBase: ""` funciona sem liberar domínio externo.
-- `style-src` mantém `'unsafe-inline'` no cabeçalho (igual à prévia da raiz),
-  mas o app atual usa só a folha externa `dist/app.css`: não há `<style>` nem
-  atributo `style` no HTML servido.
+- `style-src 'self'` (sem `'unsafe-inline'`): o `/app` não usa `<style>`, nem
+  atributo `style`, nem `element.style`; os ícones são atributos SVG. Foi por
+  isso que o `unsafe-inline` saiu só deste site.
 - `form-action 'none'`: formulários não navegam para fora; o login é `fetch`.
-- `manager.amparius.com` continua com `connect-src 'none'` e não serve `/app`.
 
-Validar o cabeçalho depois do deploy:
+### 6.2 Home (`/`) e `manager.amparius.com`
+
+```text
+# raiz de hml.amparius.com
+default-src 'none'; script-src 'self'; img-src 'self';
+style-src 'self' 'unsafe-inline'; connect-src 'self';
+base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+
+# manager.amparius.com
+default-src 'none'; script-src 'self'; img-src 'self';
+style-src 'self' 'unsafe-inline'; connect-src 'none';
+base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+```
+
+- A home antiga mantém `style-src 'unsafe-inline'`; ela não foi tocada nesta
+  rodada.
+- O painel do manager precisa de `unsafe-inline` em `style-src` porque desenha
+  o medidor de uso com `style="width:N%"` (`web/control-plane/app.js`).
+  `connect-src 'none'` continua: o painel é sintético e não chama API.
+- `manager.amparius.com` não serve `/app` (404) e não recebe o bloco
+  `(tenant_auth_api)`.
+
+### 6.3 Validar
 
 ```sh
-curl -sSI https://hml.amparius.com/app/ | grep -i content-security-policy
+curl -sSI https://hml.amparius.com/app/ \
+  | grep -i content-security-policy        # sem 'unsafe-inline' em style-src
+curl -sSI https://hml.amparius.com/ \
+  | grep -i content-security-policy        # mantém 'unsafe-inline' em style-src
+curl -sSI https://manager.amparius.com/ \
+  | grep -i content-security-policy        # unsafe-inline em style-src, connect-src 'none'
 ```
 
 ## 7. Verificação pós-deploy
 
 Execute de fora da VPS. A coluna "observado" é a checagem feita em 30/11/2026,
-16:43 (America/Fortaleza, 19:43 UTC).
+17:00 (America/Fortaleza, 20:00 UTC), já com a rodada 2 no ar.
 
 | Verificação | Comando | Esperado | Observado |
 | --- | --- | --- | --- |
@@ -246,18 +300,28 @@ Execute de fora da VPS. A coluna "observado" é a checagem feita em 30/11/2026,
 | Home antiga | `curl -o /dev/null -w '%{http_code}' https://hml.amparius.com/` | 200 | 200 |
 | Config externa | `.../app/config.js` | 200, `apiBase: ""` | 200 |
 | Bundle | `.../app/dist/app.js` | 200 | 200 |
-| Chunk de módulo | comando em §7.1 | 200 | 200 (`financeiro-TZZ72RSB.js`) |
-| Sourcemap fora da prévia | `.../app/dist/app.js.map` | 404 | 404 |
+| Chunk de módulo | comando em §7.1 | 200 | 200 (`financeiro-SUHMWFMN.js`) |
+| Sourcemap | `.../app/dist/app.js.map` e `grep sourceMappingURL` no bundle | 404 e 0 ocorrências | 404 e 0 |
 | Módulos visíveis sem token | `.../v1/users/me/visible-modules` | 401 | 401 |
 | Preferência sem token | `.../v1/users/me/ui-preference` | 401 | 401 |
+| Financeiro — caixa (GET) | `.../v1/finance/cash-sessions` | 401 sem token (rota montada) | 401 |
+| Financeiro — parcelas (GET) | `.../v1/finance/titles` | 401 sem token (rota montada) | 401 |
+| Financeiro — escrita/detalhe | `POST .../cash-sessions`, `POST .../payments`, `GET .../titles/<id>`, `GET .../cash-sessions/<id>` | 404 | 404 |
 | Dev fechado | `.../_dev/` | 404 | 404 |
 | Contexto fechado | `.../v1/context` | 404 | 404 |
 | Entitlements fechados | `.../v1/companies/<id>/entitlements` | 404 | 404 |
 | Manager sem `/app` | `https://manager.amparius.com/app/` | 404 | 404 |
 | Login legado | `.../login.html` | 200 | 200 |
-| CSP | cabeçalho de `/app/` | `script-src 'self'`, `connect-src 'self'` | igual |
+| CSP do `/app` | cabeçalho de `/app/` | `script-src 'self'`, `connect-src 'self'`, `style-src 'self'` | igual, sem `unsafe-inline` |
+| CSP da raiz | cabeçalho de `/` | `style-src 'self' 'unsafe-inline'` | igual |
+| CSP do manager | cabeçalho de `manager.amparius.com/` | `unsafe-inline` em style, `connect-src 'none'` | igual |
 
-### 7.1 Chunk de módulo
+401 nas duas rotas de finance **não** é falha: sem token a API responde
+`401 AUTHENTICATION_REQUIRED`. A rota está montada e a aba consulta a lista
+quando há sessão; o teste com login real nesta rodada não foi feito (§10). O
+detalhe e a escrita continuam em 404 porque não estão na borda (§2).
+
+### 7.1 Chunk e sourcemap
 
 O hash do chunk muda a cada build; não fixe o nome no runbook. Extraia do
 `app.js` publicado e peça o arquivo:
@@ -272,9 +336,19 @@ Esperado: `200`. Se o chunk responder `404` e `app.js` responder `200`, a
 prévia está incompleta — repita o empacotamento (§4) antes de investigar a
 aplicação.
 
+O bundle não pode apontar para um `.map` que a prévia não publica:
+
+```sh
+curl -s https://hml.amparius.com/app/dist/app.js | grep -c sourceMappingURL
+```
+
+Esperado: `0` (e `grep -c` sai 1 quando a contagem é zero; leia o número, não o
+código de saída). `app.js.map` deve responder `404`.
+
 Com login real (usuário dono), a home deve ir para `/app/#/home` e a grade deve
-mostrar **apenas** os módulos da licença ativa com permissão de leitura. A
-verificação funcional com login de 30/11/2026 está descrita em
+mostrar **apenas** os módulos da licença ativa com permissão de leitura. **O
+teste com login real nesta rodada não foi feito**; a verificação funcional
+anterior de 30/11/2026 está descrita em
 `docs/qa/hml-cw-publicacao/evidencias-2026-11-30.md`, ainda **não versionado
 na `main`** (o arquivo existe só na branch de evidência do deploy).
 
@@ -290,7 +364,7 @@ a 0044) e o grant por coluna não impede leitura.
 
    ```sh
    docker stop amparius-staging-https
-   docker rename amparius-staging-https amparius-staging-https-e4d13cf   # preserva para reinspeção
+   docker rename amparius-staging-https amparius-staging-https-rodada2   # preserva para reinspeção
    docker start amparius-staging-https-pre-<sha-anterior>
    ```
 
@@ -299,10 +373,12 @@ a 0044) e o grant por coluna não impede leitura.
    `docker ps -a`). Se ele não existir, recrie com o `Caddyfile.<sha>` e a
    prévia `preview-<sha>` da revisão desejada.
 
-2. Revisões disponíveis: `preview-0ce5173` (login de 30/11 pela manhã) e
-   `preview-4192442` (base do PR #126). A prévia é um diretório; se ele já
-   tiver sido sobrescrito, gere de novo a partir do commit pinado com
-   `prepare-preview.sh` (§4).
+2. Revisões disponíveis: a da rodada 1 (`preview-e4d13cf`) e a anterior ao
+   login (`preview-0ce5173`). A prévia é um diretório; se ele já tiver sido
+   sobrescrito, gere de novo a partir do commit pinado com
+   `prepare-preview.sh` (§4). Para voltar só a CSP/build da rodada 1, basta
+   usar o `Caddyfile`/prévia de `e4d13cf`; para voltar antes do `/app`, use
+   `0ce5173`.
 
 3. Novo conteúdo publicado não sai por "desfazer arquivo": o caminho é
    religar o contêiner com a prévia da revisão correta.
@@ -367,15 +443,25 @@ resultados da §7 no mesmo lugar — é isso que permite rollback sem adivinhaç
 
 ## 10. Pendências e o que não foi verificado
 
-- Alinhar o checkout da VPS (`/opt/amparius-staging`) ao commit publicado
-  (`e4d13cf`); a evidência de 30/11 registra `5bfeff0`.
+- Alinhar o checkout da VPS (`/opt/amparius-staging`) ao código em execução
+  (`e4d13cf` + `a27937c`); a evidência de 30/11 registra o checkout em
+  `5bfeff0`.
 - A troca de empresa com **mais de uma** empresa não foi exercitada (o tenant
   de hml tem uma).
-- **Dados financeiros no beta:** `/app` abre Financeiro, mas a borda só libera
-  `visible-modules` e `ui-preference`. As abas Caixa/sessões e Parcelas fazem
-  `GET /v1/finance/cash-sessions` e `GET /v1/finance/titles`, que hoje
-  respondem **404** no edge → a tela mostra "Não foi possível carregar. Tentar
-  novamente?". Publicar essas rotas é fatia própria, com contrato e revisão.
+- **Dados financeiros no beta:** desde a rodada 2 (PR #129), `GET
+  /v1/finance/cash-sessions` e `GET /v1/finance/titles` estão na borda e
+  respondem **401** sem token; a intenção é que as abas Caixa/sessões e
+  Parcelas consultem a lista com sessão válida. **Abrir/fechar caixa** (`POST
+  /v1/finance/cash-sessions`), **pagamentos** (`POST /v1/finance/payments`) e
+  o **detalhe** (`GET .../{id}`) seguem **404** no edge: essas operações não
+  fazem parte do `/app` nesta fatia.
+- **Verificação com login real nesta rodada:** não feita. O runbook não afirma
+  que as listas renderizaram para um usuário autenticado; prova só que a rota
+  está montada (401 sem token) e que o bundle é o publicado.
+- Se o PR #129 ainda não estiver na `main` no momento da leitura, o
+  `Caddyfile` versionado não reflete a borda da rodada 2 (as rotas de finance
+  e a CSP sem `unsafe-inline` entram com o merge); a referência do que está no
+  ar é o commit `a27937c`.
 - A home antiga continua na raiz; aposentá-la é decisão de produto, não deste
   runbook.
 - `favicon.ico` não é publicado de propósito (404).
@@ -384,20 +470,24 @@ resultados da §7 no mesmo lugar — é isso que permite rollback sem adivinhaç
 
 ## 11. Evidências desta auditoria
 
-Executado em 30/11/2026, a partir de `D:\dev\amparius` (branch de documentação
-sobre `1087039`):
+Executada em 30/11/2026, primeiro sobre `1087039` (publicação) e depois sobre
+`origin/main` em `cdd7b3c` + PR #129 (`a27937c`) para a rodada 2:
 
 ```text
-git log -1 --oneline           -> 1087039 Merge pull request #127 ...
-git ls-remote --heads origin   -> sem ops/hml-app-route-publicacao
+git log -1 --oneline           -> cdd7b3c Merge pull request #128 ...
+git log --oneline -1 a27937c   -> a27937c ops(staging): expoe GET de finance no /app, CSP...
 cd web/staging/app; npm test   -> tests 20, pass 20, fail 0
-npm run build                  -> dist gerado (app.js, app.css, 10 .js no total)
+npm run build                  -> dist com 10 .js + app.css; 0 .map; 0 sourceMappingURL
 sh deploy/staging/prepare-preview.sh <tmp> -> exit 0
-  maps na prévia: 0 | "vendas" no dist: 0 | dist: 10 .js + 1 .css
-curl (HTTPS público): /app/ 200; /app 308; raiz 200; config.js 200;
-  dist/app.js 200; financeiro-TZZ72RSB.js 200; app.js.map 404;
-  visible-modules 401; ui-preference 401; _dev/ 404; /v1/context 404;
-  entitlements 404; cash-sessions 404; finance/titles 404; manager /app/ 404
+  maps na prévia: 0 | sourceMappingURL: 0 | "vendas" no dist: 0 | 10 .js + 1 .css
+curl (HTTPS público, rodada 2):
+  /app/ 200; /app 308; raiz 200; financeiro-SUHMWFMN.js 200; app.js.map 404;
+  bundle sem sourceMappingURL; visible-modules 401; ui-preference 401;
+  GET cash-sessions 401; GET titles 401; POST cash-sessions 404;
+  POST payments 404; GET titles/{id} 404; GET cash-sessions/{id} 404;
+  _dev/ 404; /v1/context 404; entitlements 404; manager /app/ 404
+curl -sSI (CSP): /app sem 'unsafe-inline' em style-src; raiz e manager com
+  'unsafe-inline'; manager com connect-src 'none'
 ```
 
 O `Caddyfile` e a migração 0045 foram lidos do commit publicado; a validação

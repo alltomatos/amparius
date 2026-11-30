@@ -120,9 +120,9 @@ Mesmo padrão se replica para os demais módulos: toda aba sem contrato HTTP ain
 **Status em 30/11/2026:** na implementação publicada, **Pagamentos** também
 entrou como "em breve", porque esta fatia só tem `POST /v1/finance/payments`
 (sem `GET`) — a aba não pode ficar `ready` nem chamar a rede. Caixa/sessões e
-Parcelas estão habilitadas e apenas listam; as rotas de dados ainda não estão
-liberadas na borda de hml. Ver
-[publicação em hml](../operations/hml-app-publicacao.md) §10.
+Parcelas estão habilitadas e apenas listam; as rotas de leitura (`GET`) foram
+liberadas na borda na rodada 2 (PR #129), mas abrir/fechar caixa e pagar
+seguem fora. Ver [publicação em hml](../operations/hml-app-publicacao.md) §10.
 
 **Estados obrigatórios (por aba, reaproveitando `DataTable`/`StatePanel` já descritos em §7.2 da spec):**
 | Estado | Comportamento |

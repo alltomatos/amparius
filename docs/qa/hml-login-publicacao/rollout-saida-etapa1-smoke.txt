@@ -1,0 +1,264 @@
+# Saida bruta do rollout em hml (29-30/11/2026, UTC)
+
+Comandos executados com saida real. Nenhum segredo: DSN e senhas mascarados pelo proprio script; o IP publico do operador foi removido.
+
+## Etapa 1 - repo da VPS ate 0ce5173, build --check e imagem
+## repo antes: e5fb5e6 clean=0 alteracoes
+## repo depois: 0ce5173 (origin/main 0ce5173)
+0ce5173 Merge pull request #118 from alltomatos/ops/hml-login-rollout-evidencias
+## docker build --check
+#4 [internal] load metadata for docker.io/library/golang:1.24-alpine
+#4 DONE 0.4s
+
+#6 [internal] load .dockerignore
+#6 transferring context:
+#6 transferring context: 165B 0.0s done
+#6 DONE 0.2s
+Check complete, no warnings found.
+## docker build (linux/amd64, Dockerfile tem 2 estagios: build -> final; sem alvos test/debug)
+#18 exporting attestation manifest sha256:05c8f7dd6dd336a8ad71b5b757a3cc8f5ab97f36d40917e9f421f3e873c2d353 0.1s done
+#18 exporting manifest list sha256:7f9ceca440e2991c9c085d40c98e39f3bb67ec6bbaa3fb270f1e17d9b52cc425
+#18 exporting manifest list sha256:7f9ceca440e2991c9c085d40c98e39f3bb67ec6bbaa3fb270f1e17d9b52cc425 0.0s done
+#18 naming to docker.io/library/amparius-api:staging-0ce5173 done
+#18 unpacking to docker.io/library/amparius-api:staging-0ce5173 0.0s done
+#18 DONE 0.3s
+## imagem
+id=sha256:7f9ceca440e2991c9c085d40c98e39f3bb67ec6bbaa3fb270f1e17d9b52cc425 arch=linux/amd64 user=amparius size=9377276 entrypoint=[/usr/local/bin/service]
+amparius-api:staging-0ce5173 7f9ceca440e2 34.3MB
+amparius-api:staging-e5fb5e6 ac917091b482 34.3MB
+amparius-api:staging 7a84e2065b88 32.7MB
+amparius-api:staging-6947bf1 7a84e2065b88 32.7MB
+amparius-api:staging-previous-a06c964 a98aaeed5b5f 32.5MB
+amparius-staging-https 003a97808e78 Up 11 hours
+staging-api-1 amparius-api:staging Up 3 days
+staging-rabbitmq-1 rabbitmq:3.13-management-alpine Up 4 days (healthy)
+staging-redis-1 redis:7-alpine Up 4 days (healthy)
+staging-postgres-1 postgres:16-alpine Up 5 days (healthy)
+
+## Etapa 1 - smoke em copia nova (1a rodada: readyz 503 por corrida do ensaio; ver 2a rodada)
+## smoke em COPIA NOVA restaurada de /opt/amparius-staging-backups/before-e5fb5e6-ensaio.JYvkjolh (backup de hoje, sha256 abaixo)
+amparius.dump: OK
+amparius_control.dump: OK
+globals.sql: OK
+portas publicadas: 0
+restore amparius: ok
+restore amparius_control: ok
+senha efemera de amparius_app definida na COPIA
+######## SCRIPT papel: status ANTES
+-- atributos do papel (sem senha)
+ rolname | rolsuper | rolbypassrls | rolcreatedb | rolcreaterole | rolcanlogin | rolreplication | rolconnlimit 
+---------+----------+--------------+-------------+---------------+-------------+----------------+--------------
+(0 rows)
+
+-- env file: AMPA_CONTROL_POSTGRES_DSN ausente em /tmp/amparius-ensaio.F2wc6A/auth.env
+######## SCRIPT papel: apply (1a execucao)
+-- atributos do papel (sem senha)
+       rolname        | rolsuper | rolbypassrls | rolcreatedb | rolcreaterole | rolcanlogin | rolreplication | rolconnlimit 
+----------------------+----------+--------------+-------------+---------------+-------------+----------------+--------------
+ amparius_control_app | f        | f            | f           | f             | t           | f              |           20
+(1 row)
+
+-- privilegios em amparius_control
+ table_schema |      table_name      |     privilegios      
+--------------+----------------------+----------------------
+ entitlement  | entitlement_action   | SELECT
+ entitlement  | entitlement_event    | INSERT,SELECT
+ entitlement  | entitlement_origin   | SELECT
+ entitlement  | license_assignment   | INSERT,SELECT,UPDATE
+ entitlement  | license_pool         | INSERT,SELECT,UPDATE
+ entitlement  | license_status       | SELECT
+ entitlement  | module               | SELECT
+ entitlement  | module_kind          | SELECT
+ entitlement  | mutation_idempotency | INSERT,SELECT,UPDATE
+ entitlement  | quota_event          | INSERT,SELECT
+ entitlement  | user_quota           | INSERT,SELECT,UPDATE
+(11 rows)
+
+-- env file: AMPA_CONTROL_POSTGRES_DSN presente em /tmp/amparius-ensaio.F2wc6A/auth.env (valor nao exibido)
+rc=0
+auth.env da copia: 600 root
+AUTH_SIGNING_KEY_SEED= AUTH_SIGNING_KEY_ID= AUTH_TRUSTED_PROXY_CIDRS= AMPA_CONTROL_POSTGRES_DSN= 
+######## SCRIPT papel: apply (2a execucao, idempotencia)
+rc=0
+env file inalterado na reexecucao (senha nao rotacionada)
+######## GOOSE celula status ANTES
+2026/11/30 02:19:05     Thu Nov 26 16:32:35 2026 -- 0033_audit_privacy.sql
+2026/11/30 02:19:05     Thu Nov 26 16:32:35 2026 -- 0034_fiscal_emission_persistence.sql
+2026/11/30 02:19:05     Thu Nov 26 16:32:35 2026 -- 0035_fiscal_authorized_xml_guard.sql
+2026/11/30 02:19:05     Pending                  -- 0037_finance_payment_idempotent_balance.sql
+2026/11/30 02:19:05     Pending                  -- 0038_party_legal_entity.sql
+2026/11/30 02:19:05     Pending                  -- 0039_fiscal_tax_rule_grants.sql
+2026/11/30 02:19:05     Pending                  -- 0040_finance_cash_session_close.sql
+2026/11/30 02:19:05     Pending                  -- 0041_identity_auth_credentials.sql
+2026/11/30 02:19:05     Pending                  -- 0042_identity_onboarding_owner_company_link.sql
+2026/11/30 02:19:05     Pending                  -- 0043_identity_login_audit_company_selection.sql
+######## GOOSE celula up
+2026/11/30 02:19:07 OK   0037_finance_payment_idempotent_balance.sql (20.75ms)
+2026/11/30 02:19:07 OK   0038_party_legal_entity.sql (100.18ms)
+2026/11/30 02:19:07 OK   0039_fiscal_tax_rule_grants.sql (6.62ms)
+2026/11/30 02:19:08 OK   0040_finance_cash_session_close.sql (65.11ms)
+2026/11/30 02:19:08 OK   0041_identity_auth_credentials.sql (163.57ms)
+2026/11/30 02:19:08 OK   0042_identity_onboarding_owner_company_link.sql (16.23ms)
+2026/11/30 02:19:08 OK   0043_identity_login_audit_company_selection.sql (6.47ms)
+2026/11/30 02:19:08 goose: successfully migrated database to version: 43
+######## GOOSE celula status DEPOIS
+2026/11/30 02:19:09     Thu Nov 26 16:32:35 2026 -- 0033_audit_privacy.sql
+2026/11/30 02:19:09     Thu Nov 26 16:32:35 2026 -- 0034_fiscal_emission_persistence.sql
+2026/11/30 02:19:09     Thu Nov 26 16:32:35 2026 -- 0035_fiscal_authorized_xml_guard.sql
+2026/11/30 02:19:09     Mon Nov 30 02:19:07 2026 -- 0037_finance_payment_idempotent_balance.sql
+2026/11/30 02:19:09     Mon Nov 30 02:19:07 2026 -- 0038_party_legal_entity.sql
+2026/11/30 02:19:09     Mon Nov 30 02:19:07 2026 -- 0039_fiscal_tax_rule_grants.sql
+2026/11/30 02:19:09     Mon Nov 30 02:19:07 2026 -- 0040_finance_cash_session_close.sql
+2026/11/30 02:19:09     Mon Nov 30 02:19:08 2026 -- 0041_identity_auth_credentials.sql
+2026/11/30 02:19:09     Mon Nov 30 02:19:08 2026 -- 0042_identity_onboarding_owner_company_link.sql
+2026/11/30 02:19:09     Mon Nov 30 02:19:08 2026 -- 0043_identity_login_audit_company_selection.sql
+######## GOOSE control status ANTES
+2026/11/30 02:19:11     Applied At                  Migration
+2026/11/30 02:19:11     =======================================
+2026/11/30 02:19:11     Wed Nov 25 01:25:49 2026 -- 0001_entitlement.sql
+2026/11/30 02:19:11     Wed Nov 25 01:25:50 2026 -- 0002_entitlement_activation.sql
+2026/11/30 02:19:11     Thu Nov 26 16:32:35 2026 -- 0003_entitlement_cp06.sql
+2026/11/30 02:19:11     Pending                  -- 0004_reporting_platform_views.sql
+######## GOOSE control up
+2026/11/30 02:19:12 OK   0004_reporting_platform_views.sql (35.87ms)
+2026/11/30 02:19:12 goose: successfully migrated database to version: 4
+######## GOOSE control status DEPOIS
+2026/11/30 02:19:14     Applied At                  Migration
+2026/11/30 02:19:14     =======================================
+2026/11/30 02:19:14     Wed Nov 25 01:25:49 2026 -- 0001_entitlement.sql
+2026/11/30 02:19:14     Wed Nov 25 01:25:50 2026 -- 0002_entitlement_activation.sql
+2026/11/30 02:19:14     Thu Nov 26 16:32:35 2026 -- 0003_entitlement_cp06.sql
+2026/11/30 02:19:14     Mon Nov 30 02:19:12 2026 -- 0004_reporting_platform_views.sql
+######## SCRIPT papel: status DEPOIS do goose (grants da 0004 vieram da migracao)
+-- atributos do papel (sem senha)
+       rolname        | rolsuper | rolbypassrls | rolcreatedb | rolcreaterole | rolcanlogin | rolreplication | rolconnlimit 
+----------------------+----------+--------------+-------------+---------------+-------------+----------------+--------------
+ amparius_control_app | f        | f            | f           | f             | t           | f              |           20
+(1 row)
+
+-- privilegios em amparius_control
+ table_schema |         table_name          |     privilegios      
+--------------+-----------------------------+----------------------
+ entitlement  | entitlement_action          | SELECT
+ entitlement  | entitlement_event           | INSERT,SELECT
+ entitlement  | entitlement_origin          | SELECT
+ entitlement  | license_assignment          | INSERT,SELECT,UPDATE
+ entitlement  | license_pool                | INSERT,SELECT,UPDATE
+ entitlement  | license_status              | SELECT
+ entitlement  | module                      | SELECT
+ entitlement  | module_kind                 | SELECT
+ entitlement  | mutation_idempotency        | INSERT,SELECT,UPDATE
+ entitlement  | quota_event                 | INSERT,SELECT
+ entitlement  | user_quota                  | INSERT,SELECT,UPDATE
+ reporting    | platform_entitlement_event  | SELECT
+ reporting    | platform_license_assignment | SELECT
+ reporting    | platform_license_pool       | SELECT
+ reporting    | platform_tenant_summary     | SELECT
+(15 rows)
+
+-- env file: AMPA_CONTROL_POSTGRES_DSN presente em /tmp/amparius-ensaio.F2wc6A/auth.env (valor nao exibido)
+######## SCRIPT papel: apply apos migracoes (reexecucao)
+rc=0
+######## pg_roles na copia
+       rolname        | rolsuper | rolbypassrls | rolcreatedb | rolcreaterole | rolcanlogin 
+----------------------+----------+--------------+-------------+---------------+-------------
+ amparius             | t        | t            | t           | t             | t
+ amparius_app         | f        | f            | f           | f             | t
+ amparius_control_app | f        | f            | f           | f             | t
+(3 rows)
+
+goose_cel=43
+goose_control=4
+curl ok
+portas publicadas nos containers da copia:
+rt-curl 
+rt-api 8080/tcp
+rt-rabbit 4369/tcp, 5671-5672/tcp, 15671-15672/tcp, 15691-15692/tcp, 25672/tcp
+rt-redis 6379/tcp
+amparius-staging-restoretest 5432/tcp
+######## API estado
+rt-api Up 10 seconds
+{"time":"2026-11-30T02:19:23.994636029Z","level":"INFO","msg":"api ouvindo","addr":":8080","env":"development"}
+######## SMOKE 4 criterios (API 0ce5173, ENABLE_DEV_ONBOARDING=false, APP_ENV=development)
+rt-api Up 10 seconds
+1) readyz=503 (esperado 200)
+{"code":"INVALID_CREDENTIALS","details":{},"message":"credenciais inválidas","traceId":"c2281bf2e1f94466a762c5750877bd58"}
+ -> 2) login generico 401 (esperado 401)
+{"code":"AUTHENTICATION_REQUIRED","details":{},"message":"credencial inválida","traceId":"4b56dd98ee9f4ada9bb162943766a559"}
+ -> 3) GET /v1/companies sem token 401 (esperado 401)
+4) /_dev/ -> 404 (esperado 404)
+   /v1/context -> 401 (esperado 401)
+   healthz -> 200
+## papeis na copia
+amparius super=true bypassrls=true
+amparius_app super=false bypassrls=false
+amparius_control_app super=false bypassrls=false
+## logs da API
+{"time":"2026-11-30T02:19:34.659731811Z","level":"INFO","msg":"http_request","method":"GET","status":503,"bytes":212,"duration_ms":211,"request_id":"80e4ab7b4c229bc49d2b9cc8895c4eb7","trace_id":"9d81e83319ef48a6af771a587
+{"time":"2026-11-30T02:19:35.005437617Z","level":"INFO","msg":"http_request","method":"POST","status":401,"bytes":124,"duration_ms":178,"request_id":"ee7a5182caef91500bd1defed654f421","trace_id":"c2281bf2e1f94466a762c575
+{"time":"2026-11-30T02:19:35.123942747Z","level":"INFO","msg":"auth_decision","event":"auth_decision","method":"GET","permission":"context:read","result":"AUTHENTICATION_REQUIRED","trace_id":"4b56dd98ee9f4ada9bb162943766
+{"time":"2026-11-30T02:19:35.124147648Z","level":"INFO","msg":"http_request","method":"GET","status":401,"bytes":126,"duration_ms":0,"request_id":"80c5a2709f36c3425fcb8cf4e0e919f2","trace_id":"4b56dd98ee9f4ada9bb16294376
+{"time":"2026-11-30T02:19:35.257856443Z","level":"INFO","msg":"http_request","method":"GET","status":404,"bytes":19,"duration_ms":0,"request_id":"78bd8c87de47a13e35a7f3fd2ab336c1","trace_id":"06b77c55efa74a668048541a09fc
+{"time":"2026-11-30T02:19:35.43612115Z","level":"INFO","msg":"auth_decision","event":"auth_decision","method":"GET","permission":"context:read","result":"AUTHENTICATION_REQUIRED","trace_id":"906837f5f4ae44e2b4b80296b81c3
+{"time":"2026-11-30T02:19:35.436313788Z","level":"INFO","msg":"http_request","method":"GET","status":401,"bytes":126,"duration_ms":0,"request_id":"72fbf2ef31c81744b9725f10c6e10379","trace_id":"906837f5f4ae44e2b4b80296b81
+{"time":"2026-11-30T02:19:35.588023249Z","level":"INFO","msg":"http_request","method":"GET","status":200,"bytes":16,"duration_ms":0,"request_id":"e731a086d8c43c92b04c3d82a9c44712","trace_id":"9c34cbee4c31421b98ce272744fa
+
+## Etapa 1 - diagnostico (rabbit abriu o listener AMQP depois do readyz)
+## readyz agora
+{"status":"ready","checks":{"object_storage":{"status":"ok","latency_ms":111},"postgres":{"status":"ok","latency_ms":1},"rabbitmq":{"status":"ok","latency_ms":5},"redis":{"status":"ok","latency_ms":2}}}
+
+-> 200
+## rabbit
+rt-rabbit Up 36 seconds
+Ping succeeded
+2026-11-30 02:19:42.331821+00:00 [info] <0.804.0> Prometheus metrics: HTTP (non-TLS) listener started on port 15692[0m
+2026-11-30 02:19:42.332088+00:00 [info] <0.690.0> Ready to start client connection listeners[0m
+2026-11-30 02:19:42.334551+00:00 [info] <0.848.0> started TCP listener on [::]:5672[0m
+2026-11-30 02:19:42.498585+00:00 [info] <0.690.0> Server startup complete; 5 plugins started.[0m
+## redis
+PONG
+
+## Etapa 1 - smoke 2a rodada (4 criterios) e limpeza
+######## SMOKE 4 criterios (API 0ce5173, ENABLE_DEV_ONBOARDING=false, APP_ENV=development)
+rt-api Up 45 seconds
+1) readyz=200 (esperado 200)
+{"code":"INVALID_CREDENTIALS","details":{},"message":"credenciais inválidas","traceId":"41766310e8a74f70a86c6f500fc8c538"}
+ -> 2) login generico 401 (esperado 401)
+{"code":"AUTHENTICATION_REQUIRED","details":{},"message":"credencial inválida","traceId":"8f651e0a5cc348dcbad90ce7e890f0ac"}
+ -> 3) GET /v1/companies sem token 401 (esperado 401)
+4) /_dev/ -> 404 (esperado 404)
+   /v1/context -> 401 (esperado 401)
+   healthz -> 200
+## papeis na copia
+
+## limpeza e hml inalterado
+## confirmacao de remocao da copia
+containers da copia: 0 (rotulo) / 0
+redes da copia: 0
+tmp: 0 diretorios
+## hml no ar (inalterado)
+amparius-staging-https	Up 11 hours
+staging-api-1	Up 3 days
+staging-rabbitmq-1	Up 4 days (healthy)
+staging-redis-1	Up 4 days (healthy)
+staging-postgres-1	Up 5 days (healthy)
+nginx_demos_alltomatos	Up 4 weeks
+postumos_frontend.1.pl3jq33zubsmavbeijhfcvyt5	Up 5 weeks (healthy)
+postumos_frontend.2.auda79cjnn13cvlok24vpeqhd	Up 5 weeks (healthy)
+postumos_postgres.1.xv3tyivts39c53s9ynvyox35b	Up 5 weeks (healthy)
+superkuma	Up 5 weeks (healthy)
+superkuma-mariadb	Up 5 weeks
+buildx_buildkit_builder-7e93ea03-4689-4976-b60a-ee9af8f665250	Up 5 weeks
+prometheus	Up 5 weeks
+cadvisor	Up 5 weeks (healthy)
+35
+3
+amparius super=true bypassrls=true
+amparius_app super=false bypassrls=false
+healthz=200
+readyz=200
+login.html=404
+api image=amparius-api:staging id=sha256:7a84e2065b88d6b55e408b496550e05ab0ec8cde81add2cca0314c9484fc7e2d
+-rw------- root 253
+# Gerado na VPS em 2026-11-30T01:49:39Z. NAO versionar. NAO imprimir. Ver docs/operations/hml-login-publicacao.md AUTH_SIGNING_KEY_SEED AUTH_SIGNING_KEY_ID AUTH_TRUSTED_PROXY_CIDRS 
+repo VPS: 0ce5173 clean=0

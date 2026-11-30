@@ -1,0 +1,142 @@
+# Saida bruta do rollout em hml - etapa 5 (validacao por HTTPS)
+
+## 5a - bateria por HTTPS (a secao 4 abaixo devolveu 400: corpo perdeu aspas no PowerShell 5.1; refeita em 5b)
+# 1. estaticos hml (15)
+GET /                                            => 200
+GET /login.html                                  => 200
+GET /login.js                                    => 200
+GET /auth.css                                    => 200
+GET /auth-catalog.js                             => 200
+GET /auth-session.js                             => 200
+GET /route-guard.js                              => 200
+GET /company-switch.js                           => 200
+GET /company-switch-ui.js                        => 200
+GET /client-api.js                               => 200
+GET /client-live.js                              => 200
+GET /client-demo.js                              => 200
+GET /staging.css                                 => 200
+GET /styles.css                                  => 200
+GET /assets/brand/amparius-logo.svg              => 200
+# 2. health
+GET /healthz                                     => 200
+GET /readyz                                      => 200
+# 3. deve ser 404
+GET /_dev/                                       => 404
+GET /_dev/onboarding                             => 404
+GET /_dev/parties                                => 404
+GET /v1/context                                  => 404
+GET /v1/parties                                  => 404
+GET /admin/v1/auth/login                         => 404
+POST /_dev/onboarding                            => 404
+POST //v1/auth/login                             => 404
+POST /v1/auth/login/../../_dev/onboarding        => 404
+GET /v1/companies/x/entitlements                 => 404
+# 4. dois logins invalidos (emails inexistentes distintos)
+{"code":"VALIDATION_ERROR","details":{},"message":"corpo inválido","traceId":"<id>"}
+|400|0.903380s
+{"code":"VALIDATION_ERROR","details":{},"message":"corpo inválido","traceId":"<id>"}
+|400|1.057966s
+# 5. companies sem token / corpo grande
+GET /v1/companies (sem token) 401                => 401
+POST login corpo 5000B (413)                     => 413
+# 6. cabecalhos
+login Cache-Control: Cache-Control: no-store
+CSP hml /login.html: Content-Security-Policy: default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+CSP manager /     : Content-Security-Policy: default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+# 7. XFF forjado (uma requisicao marcada)
+enviado XFF=6.6.6.6 em 02:24:46Z
+# 8. manager (sem regressao)
+manager GET /                                    => 200
+manager GET /healthz                             => 200
+manager GET /readyz                              => 200
+manager GET /login.html (404)                    => 404
+manager POST /v1/auth/login (404)                => 404
+manager GET /v1/companies (404)                  => 404
+manager GET /v1/context (404)                    => 404
+
+## 5b - dois logins invalidos e XFF (corpo em arquivo)
+# 4. dois logins invalidos (emails inexistentes distintos)
+{"code":"INVALID_CREDENTIALS","details":{},"message":"credenciais inválidas","traceId":"<id>"}
+|401|1.256021s
+{"code":"INVALID_CREDENTIALS","details":{},"message":"credenciais inválidas","traceId":"<id>"}
+|401|0.455761s
+# 7. XFF forjado
+XFF=6.6.6.6 email=xff-forjado -> 401 as 02:25:04Z
+sem XFF email=xff-limpo -> 401 as 02:25:04Z
+
+## 5c - XFF forjado: 25 tentativas, mesmo e-mail, XFF diferente a cada uma (status)
+sequencia (25 tentativas, cada uma com XFF forjado diferente): 401 401 401 401 401 401 401 401 401 401 401 401 401 401 401 401 401 401 401 401 401 401 401 401 401
+resumo: 401x25
+primeira resposta 429 na tentativa: nenhuma
+
+## 5d - XFF forjado: tempos no cliente (ruido de rede) e controle
+A) mesmo e-mail, XFF forjado diferente a cada tentativa (tempo s):
+0,41 0,44 0,40 0,43 0,42 0,61 1,16 0,42 0,53 0,42 0,40 0,56 0,50 1,57 0,52 0,42 0,39 0,42 0,55 0,39 0,57 1,51 0,49 0,35 0,36 0,37
+B) controle: e-mails novos (chave nova), sem XFF (tempo s):
+0,52 0,41 1,11 0,68
+media A tentativas 1-20: 0,55s ; 21-26: 0,61s
+
+## 5e - tempo no servidor (status:duration_ms) dos POST /v1/auth/login dos ultimos 10 min
+401:167 400:0 400:0 400:0 400:0 401:96 401:81 401:107 401:61 401:53 401:48 401:50 401:52 401:48 401:41 401:42 401:45 401:44 401:44 401:46 401:42 401:41 401:43 401:64 401:43 401:43 401:44 401:44 401:50 401:0 401:0 401:0 401:0 401:0 401:51 401:49 401:47 401:67 401:55 401:44 401:89 401:49 401:48 401:49 401:43 401:46 401:39 401:43 401:45 401:51 401:48 401:46 401:40 401:49 401:0 401:0 401:0 401:0 401:0 401:0 401:43 401:43 401:43 401:49 
+total POST: 64
+
+## 5f - estado final da VPS
+## goose
+amparius=43
+amparius_control=4
+## papeis
+amparius super=true bypassrls=true
+amparius_app super=false bypassrls=false
+amparius_control_app super=false bypassrls=false
+## 18080: docker port + sockets
+8080/tcp -> 127.0.0.1:18080
+LISTEN 0      1024                               127.0.0.1:18080      0.0.0.0:*   
+LISTEN 0      1024                               127.0.0.1:15432      0.0.0.0:*   
+## containers (uptime)
+amparius-staging-https	003a97808e78	Up 2 minutes
+staging-api-1	amparius-api:staging-0ce5173	Up 2 minutes
+staging-rabbitmq-1	rabbitmq:3.13-management-alpine	Up 4 days (healthy)
+staging-redis-1	redis:7-alpine	Up 4 days (healthy)
+staging-postgres-1	postgres:16-alpine	Up 5 days (healthy)
+nginx_demos_alltomatos	nginx:alpine	Up 4 weeks
+postumos_frontend.1	postumos-frontend:latest	Up 5 weeks (healthy)
+postumos_frontend.2	postumos-frontend:latest	Up 5 weeks (healthy)
+postumos_postgres.1	postgis/postgis:16-3.4	Up 5 weeks (healthy)
+superkuma	ronaldodavi/superkuma:2	Up 5 weeks (healthy)
+superkuma-mariadb	mariadb:11	Up 5 weeks
+buildx_buildkit_builder-7e93ea03-4689-4976-b60a-ee9af8f665250	moby/buildkit:buildx-stable-1	Up 5 weeks
+prometheus	prom/prometheus:latest	Up 5 weeks
+cadvisor	gcr.io/cadvisor/cadvisor:latest	Up 5 weeks (healthy)
+## api
+amparius-api:staging-0ce5173 restarts=0 started=2026-11-30T02:23:02.437759398Z
+5xx nos logs da api: 0
+linhas 503 em /readyz: 0
+## IP/XFF: o que a api registra do 6.6.6.6 e do remoto?
+ocorrencias de 6.6.6.6 nos logs da api: 0
+ocorrencias de 6.6.6.6 nos logs do edge: 0
+## scripts na VPS que usam /_dev (busca em locais do Amparius, cron e bins; sem tocar em outros projetos)
+achado: /etc/amparius-staging/Caddyfile.0ce5173
+achado: /etc/amparius-staging/preview-0ce5173/client-api.js
+achado: /opt/amparius-staging/deploy/staging/Caddyfile
+achado: /opt/amparius-staging/deploy/staging/docker-compose.yml
+(fim da busca)
+crontab root com _dev: 0
+## residuos
+backup: /opt/amparius-staging-backups/before-0ce5173-deploy.YjTzr9i2
+backup: /opt/amparius-staging-backups/before-588287f-login.fVKE16yG
+backup: /opt/amparius-staging-backups/before-6947bf1.mQBqb29F
+backup: /opt/amparius-staging-backups/before-e5fb5e6-ensaio.JYvkjolh
+tmp: /tmp/s5a.sh
+tmp: /tmp/s5b.sh
+tmp: /tmp/s5c.sh
+tmp: /tmp/s5d.sh
+tmp: /tmp/s5e.sh
+tmp: /tmp/s5e0.sh
+tmp: /tmp/s5f.sh
+imagem: amparius-api:staging-e5fb5e6 ac917091b482
+imagem: amparius-api:staging-0ce5173 7f9ceca440e2
+imagem: amparius-api:staging 7a84e2065b88
+imagem: amparius-api:staging-6947bf1 7a84e2065b88
+imagem: amparius-api:staging-previous-a06c964 a98aaeed5b5f
+amparius-staging-https-pre-0ce5173|Exited (0) 2 minutes ago
+amparius-staging-https-pre-6e87b3d|Exited (0) 11 hours ago

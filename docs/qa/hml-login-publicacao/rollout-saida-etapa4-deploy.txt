@@ -1,0 +1,218 @@
+# Saida bruta do rollout em hml - etapa 4 (backup, papel, goose, api, edge)
+
+## 4a - backup novo imediatamente antes do goose
+## pre-checagens
+amparius super=true bypassrls=true
+amparius_app super=false bypassrls=false
+goose amparius=35
+goose amparius_control=3
+API_IMAGE no .env: API_IMAGE=amparius-api:staging
+/dev/sda1       193G   95G   98G  50% /
+BK=/opt/amparius-staging-backups/before-0ce5173-deploy.YjTzr9i2
+amparius.dump: OK
+amparius_control.dump: OK
+globals.sql: OK
+env.staging.bak: OK
+auth.env.bak: OK
+total  
+-rw------- 407 SHA256SUMS
+-rw------- 336262 amparius.dump
+-rw------- 30877 amparius_control.dump
+-rw------- 253 auth.env.bak
+-rw------- 1531 counts-source-amparius.txt
+-rw------- 347 counts-source-amparius_control.txt
+-rw------- 663 env.staging.bak
+-rw------- 948 globals.sql
+linhas amparius: 191 em 65 tabelas
+linhas amparius_control: 28 em 12 tabelas
+
+## 4b - control-app-role.sh apply no Postgres real
+## antes: auth.env 600 root 253 B; nomes: AUTH_SIGNING_KEY_SEED= AUTH_SIGNING_KEY_ID= AUTH_TRUSTED_PROXY_CIDRS= 
+## status ANTES
+-- atributos do papel (sem senha)
+ rolname | rolsuper | rolbypassrls | rolcreatedb | rolcreaterole | rolcanlogin | rolreplication | rolconnlimit 
+---------+----------+--------------+-------------+---------------+-------------+----------------+--------------
+(0 rows)
+
+-- env file: AMPA_CONTROL_POSTGRES_DSN ausente em /etc/amparius-staging/auth.env
+## apply
+-- atributos do papel (sem senha)
+       rolname        | rolsuper | rolbypassrls | rolcreatedb | rolcreaterole | rolcanlogin | rolreplication | rolconnlimit 
+----------------------+----------+--------------+-------------+---------------+-------------+----------------+--------------
+ amparius_control_app | f        | f            | f           | f             | t           | f              |           20
+(1 row)
+
+-- privilegios em amparius_control
+ table_schema |      table_name      |     privilegios      
+--------------+----------------------+----------------------
+ entitlement  | entitlement_action   | SELECT
+ entitlement  | entitlement_event    | INSERT,SELECT
+ entitlement  | entitlement_origin   | SELECT
+ entitlement  | license_assignment   | INSERT,SELECT,UPDATE
+ entitlement  | license_pool         | INSERT,SELECT,UPDATE
+ entitlement  | license_status       | SELECT
+ entitlement  | module               | SELECT
+ entitlement  | module_kind          | SELECT
+ entitlement  | mutation_idempotency | INSERT,SELECT,UPDATE
+ entitlement  | quota_event          | INSERT,SELECT
+ entitlement  | user_quota           | INSERT,SELECT,UPDATE
+(11 rows)
+
+-- env file: AMPA_CONTROL_POSTGRES_DSN presente em /etc/amparius-staging/auth.env (valor nao exibido)
+rc=0
+## depois: auth.env 600 root 407 B; nomes: AUTH_SIGNING_KEY_SEED= AUTH_SIGNING_KEY_ID= AUTH_TRUSTED_PROXY_CIDRS= AMPA_CONTROL_POSTGRES_DSN= 
+demais linhas do auth.env (semente etc.) inalteradas
+## papeis (rolsuper/rolbypassrls)
+       rolname        | rolsuper | rolbypassrls | rolcreatedb | rolcreaterole | rolcanlogin | rolconnlimit 
+----------------------+----------+--------------+-------------+---------------+-------------+--------------
+ amparius             | t        | t            | t           | t             | t           |           -1
+ amparius_app         | f        | f            | f           | f             | t           |           -1
+ amparius_control_app | f        | f            | f           | f             | t           |           20
+(3 rows)
+
+## goose nao mexido: cel=35 ctl=3
+
+## 4c - goose celula 35->43 e control 3->4
+## 0036 presente no repo? 0 (esperado 0)
+## HEAD 0ce5173; ultimos arquivos: 0043_identity_login_audit_company_selection.sql control  control: 0004_reporting_platform_views.sql
+######## CELULA status ANTES
+2026/11/30 02:22:32     Thu Nov 26 16:32:35 2026 -- 0033_audit_privacy.sql
+2026/11/30 02:22:32     Thu Nov 26 16:32:35 2026 -- 0034_fiscal_emission_persistence.sql
+2026/11/30 02:22:32     Thu Nov 26 16:32:35 2026 -- 0035_fiscal_authorized_xml_guard.sql
+2026/11/30 02:22:32     Pending                  -- 0037_finance_payment_idempotent_balance.sql
+2026/11/30 02:22:32     Pending                  -- 0038_party_legal_entity.sql
+2026/11/30 02:22:32     Pending                  -- 0039_fiscal_tax_rule_grants.sql
+2026/11/30 02:22:32     Pending                  -- 0040_finance_cash_session_close.sql
+2026/11/30 02:22:32     Pending                  -- 0041_identity_auth_credentials.sql
+2026/11/30 02:22:32     Pending                  -- 0042_identity_onboarding_owner_company_link.sql
+2026/11/30 02:22:32     Pending                  -- 0043_identity_login_audit_company_selection.sql
+######## CELULA up
+2026/11/30 02:22:33 OK   0037_finance_payment_idempotent_balance.sql (12.11ms)
+2026/11/30 02:22:33 OK   0038_party_legal_entity.sql (89.06ms)
+2026/11/30 02:22:33 OK   0039_fiscal_tax_rule_grants.sql (3.39ms)
+2026/11/30 02:22:33 OK   0040_finance_cash_session_close.sql (47.73ms)
+2026/11/30 02:22:34 OK   0041_identity_auth_credentials.sql (116ms)
+2026/11/30 02:22:34 OK   0042_identity_onboarding_owner_company_link.sql (13.84ms)
+2026/11/30 02:22:34 OK   0043_identity_login_audit_company_selection.sql (6.56ms)
+2026/11/30 02:22:34 goose: successfully migrated database to version: 43
+######## CELULA status DEPOIS
+2026/11/30 02:22:35     Thu Nov 26 16:32:35 2026 -- 0033_audit_privacy.sql
+2026/11/30 02:22:35     Thu Nov 26 16:32:35 2026 -- 0034_fiscal_emission_persistence.sql
+2026/11/30 02:22:35     Thu Nov 26 16:32:35 2026 -- 0035_fiscal_authorized_xml_guard.sql
+2026/11/30 02:22:35     Mon Nov 30 02:22:33 2026 -- 0037_finance_payment_idempotent_balance.sql
+2026/11/30 02:22:35     Mon Nov 30 02:22:33 2026 -- 0038_party_legal_entity.sql
+2026/11/30 02:22:35     Mon Nov 30 02:22:33 2026 -- 0039_fiscal_tax_rule_grants.sql
+2026/11/30 02:22:35     Mon Nov 30 02:22:33 2026 -- 0040_finance_cash_session_close.sql
+2026/11/30 02:22:35     Mon Nov 30 02:22:33 2026 -- 0041_identity_auth_credentials.sql
+2026/11/30 02:22:35     Mon Nov 30 02:22:34 2026 -- 0042_identity_onboarding_owner_company_link.sql
+2026/11/30 02:22:35     Mon Nov 30 02:22:34 2026 -- 0043_identity_login_audit_company_selection.sql
+######## CONTROL status ANTES
+2026/11/30 02:22:36     Applied At                  Migration
+2026/11/30 02:22:36     =======================================
+2026/11/30 02:22:36     Wed Nov 25 01:25:49 2026 -- 0001_entitlement.sql
+2026/11/30 02:22:36     Wed Nov 25 01:25:50 2026 -- 0002_entitlement_activation.sql
+2026/11/30 02:22:36     Thu Nov 26 16:32:35 2026 -- 0003_entitlement_cp06.sql
+2026/11/30 02:22:36     Pending                  -- 0004_reporting_platform_views.sql
+######## CONTROL up
+2026/11/30 02:22:37 OK   0004_reporting_platform_views.sql (51.84ms)
+2026/11/30 02:22:37 goose: successfully migrated database to version: 4
+######## CONTROL status DEPOIS
+2026/11/30 02:22:38     Applied At                  Migration
+2026/11/30 02:22:38     =======================================
+2026/11/30 02:22:38     Wed Nov 25 01:25:49 2026 -- 0001_entitlement.sql
+2026/11/30 02:22:38     Wed Nov 25 01:25:50 2026 -- 0002_entitlement_activation.sql
+2026/11/30 02:22:38     Thu Nov 26 16:32:35 2026 -- 0003_entitlement_cp06.sql
+2026/11/30 02:22:38     Mon Nov 30 02:22:37 2026 -- 0004_reporting_platform_views.sql
+######## pos-checagens
+goose amparius=43
+goose amparius_control=4
+amparius super=true bypassrls=true
+amparius_app super=false bypassrls=false
+amparius_control_app super=false bypassrls=false
+API ainda na imagem: amparius-api:staging sha256:7a84e2065b88d6b55e408b496550e05ab0ec8cde81add2cca0314c9484fc7e2d  healthz=200 readyz=200
+
+## 4d - troca somente da api
+API_IMAGE agora: API_IMAGE=amparius-api:staging-0ce5173
+## compose config (somente servico api, nomes/valores nao secretos)
+      APP_ENV: development
+      ENABLE_DEV_ONBOARDING: "false"
+    image: amparius-api:staging-0ce5173
+        host_ip: 127.0.0.1
+        published: "18080"
+## up -d --no-deps api
+ Container staging-api-1 Recreate 
+ Container staging-api-1 Recreated 
+ Container staging-api-1 Starting 
+ Container staging-api-1 Started 
+healthz=200 readyz=200
+{"status":"ready","checks":{"object_storage":{"status":"ok","latency_ms":109},"postgres":{"status":"ok","latency_ms":0},"rabbitmq":{"status":"ok","latency_ms":5},"redis":{"status":"ok","latency_ms":2}}}
+
+api: amparius-api:staging-0ce5173 running restarts=0
+8080/tcp -> 127.0.0.1:18080
+## logs da api (sem DSN)
+{"time":"2026-11-30T02:23:02.923544942Z","level":"INFO","msg":"api ouvindo","addr":":8080","env":"development"}
+{"time":"2026-11-30T02:23:05.173951987Z","level":"INFO","msg":"http_request","method":"GET","status":200,"bytes":204,"duration_ms":225,"request_id":"9da133fd1f9b736187560b60da6e6c2d","trace_id":"8d059ca5c1984442ab9f31193c869bad"}
+{"time":"2026-11-30T02:23:05.189964126Z","level":"INFO","msg":"http_request","method":"GET","status":200,"bytes":16,"duration_ms":0,"request_id":"03c76c93edb37f9e37fc9b7e12a87fc5","trace_id":"7efbce4c58b24c8ca24363396e301d56"}
+{"time":"2026-11-30T02:23:05.327909064Z","level":"INFO","msg":"http_request","method":"GET","status":200,"bytes":203,"duration_ms":120,"request_id":"a72492328525dfb4bc1fb917bdf81d54","trace_id":"f69a98b8d7184d09b36b1a9953fdbc5e"}
+{"time":"2026-11-30T02:23:05.460687772Z","level":"INFO","msg":"http_request","method":"GET","status":200,"bytes":203,"duration_ms":118,"request_id":"4c9200c742f21089da932cde14b19662","trace_id":"5e3d59a643f8494c9cb067e919557236"}
+## demais containers
+staging-api-1 amparius-api:staging-0ce5173 Up 3 seconds
+amparius-staging-https 003a97808e78 Up 11 hours
+staging-rabbitmq-1 rabbitmq:3.13-management-alpine Up 4 days (healthy)
+staging-redis-1 redis:7-alpine Up 4 days (healthy)
+staging-postgres-1 postgres:16-alpine Up 5 days (healthy)
+## criterios locais (loopback 18080)
+{"code":"INVALID_CREDENTIALS","details":{},"message":"credenciais inválidas","traceId":"7c843fffe6ab43a5b62c2cb71eed7475"}
+ -> login 401
+companies sem token -> 401
+/_dev/ -> 404
+
+## 4e - diff do edge e publicacao da previa/edge
+edge atual: caddyfile=/etc/amparius-staging/Caddyfile.6e87b3d release=/etc/amparius-staging/preview-0f6a057
+image=caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 net=host restart=unless-stopped id=7e2c6893077b3ad11d90050a81bc635e629f258acda980fca8df9a3a1615b21c
+## diff Caddyfile ativo -> repo 0ce5173 (stat)
+44
+< 		path / /assets/brand/amparius-logo.svg /staging.css /client-demo.js /styles.css
+< 			Content-Security-Policy "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+## cert/ACME: amparius-staging-caddy-config amparius-staging-caddy-data 
+Caddyfile Caddyfile.395c8ef Caddyfile.635632a Caddyfile.6e87b3d Caddyfile.9223398 Caddyfile.a0e0ed7 Caddyfile.ad4d78f Caddyfile.f4e8fac Caddyfile.generic-before-588287f auth.env preview-0d22237 preview-0f6a057 preview-395c8ef preview-635632a preview-9223398 preview-a0e0ed7 preview-ad4d78f preview-f4e8fac qa-upload-f4e8fac 
+
+## prepare-preview
+arquivos na raiz da previa: 14; total: 22
+assets auth-catalog.js auth-session.js auth.css client-api.js client-demo.js client-live.js company-switch-ui.js company-switch.js index.html login.html login.js manager route-guard.js staging.css styles.css 
+login.html: ok; /_dev ou AMPARIUS_CONFIG na previa: 7 arquivos
+company-switch-ui.js login.js manager/app.js manager/panel-demo.js client-demo.js client-live.js client-api.js 
+## caddy validate (VPS)
+{"level":"info","ts":1796005421.555961,"logger":"http","msg":"servers shutting down with eternal grace period"}
+Valid configuration
+{"level":"info","ts":1796005421.556198,"logger":"tls.cache.maintenance","msg":"stopped background certificate maintenance","cache":"0x23c088ab6e80"}
+## swap do edge
+anterior: /etc/amparius-staging/Caddyfile.6e87b3d /etc/amparius-staging/preview-0f6a057
+novo edge iniciado
+amparius-staging-https|Up 4 seconds|003a97808e78
+amparius-staging-https-pre-0ce5173|Exited (0) 4 seconds ago|003a97808e78
+amparius-staging-https-pre-6e87b3d|Exited (0) 11 hours ago|003a97808e78
+amparius-staging-https-pre-0f6a057|Exited (0) 3 days ago|003a97808e78
+amparius-staging-https-pre-0d22237|Exited (0) 3 days ago|003a97808e78
+amparius-staging-https-pre-a0e0ed7|Exited (0) 3 days ago|003a97808e78
+amparius-staging-https-pre-395c8ef|Exited (0) 3 days ago|003a97808e78
+amparius-staging-https-ad4d78f|Exited (0) 3 days ago|003a97808e78
+amparius-staging-https-before-ad4d78f|Exited (0) 3 days ago|003a97808e78
+amparius-staging-https-before-9223398|Exited (0) 3 days ago|003a97808e78
+amparius-staging-https-before-635632a|Exited (0) 3 days ago|003a97808e78
+{"level":"info","ts":1796005422.9891243,"msg":"using config from file","file":"/etc/caddy/Caddyfile"}
+{"level":"info","ts":1796005422.9891279,"msg":"adapted config to JSON","adapter":"caddyfile"}
+{"level":"warn","ts":1796005422.9891698,"logger":"admin","msg":"admin endpoint disabled"}
+{"level":"info","ts":1796005422.989562,"logger":"http.auto_https","msg":"server is listening only on the HTTPS port but has no TLS connection policies; adding one to enable TLS","server_name":"srv0","
+{"level":"info","ts":1796005422.9895911,"logger":"http.auto_https","msg":"automatic HTTP->HTTPS redirects are disabled","server_name":"srv0"}
+{"level":"info","ts":1796005422.989919,"logger":"tls.cache.maintenance","msg":"started background certificate maintenance","cache":"0x91c284bdd00"}
+{"level":"info","ts":1796005423.0006518,"logger":"http.log","msg":"server running","name":"srv0","protocols":["h1","h2"]}
+{"level":"info","ts":1796005423.0007086,"logger":"http","msg":"enabling automatic TLS certificate management","domains":["manager.amparius.com","hml.amparius.com"]}
+{"level":"info","ts":1796005423.0015976,"msg":"autosaved config (load with --resume flag)","file":"/config/caddy/autosave.json"}
+{"level":"info","ts":1796005423.0016243,"msg":"serving initial configuration"}
+{"level":"info","ts":1796005423.0089333,"logger":"tls","msg":"storage cleaning happened too recently; skipping for now","storage":"FileStorage:/data/caddy","instance":"d7ea149e-b3a4-424a-8a25-75929982
+{"level":"info","ts":1796005423.0090885,"logger":"tls","msg":"finished cleaning storage units"}
+hml/healthz -> 200
+hml/readyz -> 200
+hml/login.html -> 200
+hml/ -> 200

@@ -105,10 +105,10 @@ export function Login({ ctx, catalog, onAuthenticated }) {
     return h(
       "div",
       { class: "cw-login-page" },
+      h(LoginBrandPanel),
       h(
         "form",
         { class: "cw-login-card", onSubmit: submitCompany },
-        h("div", { class: "cw-login-logo" }, "Amparius"),
         h("h1", { class: "cw-login-title" }, "Escolha a empresa"),
         h("p", { class: "cw-login-hint" }, "Este e-mail tem mais de uma empresa vinculada."),
         h("label", { for: "cw-company" }, "Empresa"),
@@ -144,10 +144,10 @@ export function Login({ ctx, catalog, onAuthenticated }) {
   return h(
     "div",
     { class: "cw-login-page" },
+    h(LoginBrandPanel),
     h(
       "form",
       { class: "cw-login-card", onSubmit: submit },
-      h("div", { class: "cw-login-logo" }, "Amparius"),
       !online &&
         h(
           "div",
@@ -190,6 +190,20 @@ export function Login({ ctx, catalog, onAuthenticated }) {
         status === "loading" ? h("span", { class: "cw-spinner", "aria-hidden": "true" }) : "Entrar",
       ),
     ),
+  );
+}
+
+function LoginBrandPanel() {
+  return h(
+    "div",
+    { class: "cw-login-brand" },
+    h("img", {
+      class: "cw-login-brand-logo",
+      src: "/assets/brand/amparius-logo.svg",
+      alt: "Amparius — Sistema Funerário e Cemiterial",
+      width: 240,
+      height: 176,
+    }),
   );
 }
 

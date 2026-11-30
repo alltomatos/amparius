@@ -80,3 +80,10 @@ Recomendação: A, em fatia própria com revisão do Analista.
 - Aplicação real das migrações 0037–0043/0004 (só leitura estática dos arquivos; nada executado em cópia).
 - IP de origem que a API verá vindo do edge em host network.
 - Publicação na VPS: **não executada**.
+
+## 7. Pré-requisitos verificados na VPS (29/11/2026, nada alterado no ar)
+
+- **Backup** das duas bases com SHA-256 e restore de teste comprovado; migrações 0037–0043 e control 0004 ensaiadas **só numa cópia descartável (já removida)**: ver `docs/qa/hml-login-publicacao/ensaio-backup-restore.md`.
+- **IP de origem visto pela API:** `172.20.0.1` (gateway de `staging_default`; o edge em host network chega pelo docker-proxy de `127.0.0.1:18080`). Medido com `ss` dentro do namespace de rede de `staging-api-1` durante uma conexão local. Logo `AUTH_TRUSTED_PROXY_CIDRS=172.20.0.1/32`. Os logs da API não registram o endereço de origem.
+- **Semente de assinatura:** gerada na VPS em `/etc/amparius-staging/auth.env` (0600, root:root; variáveis `AUTH_SIGNING_KEY_SEED`, `AUTH_SIGNING_KEY_ID` = `hml-20261130`, `AUTH_TRUSTED_PROXY_CIDRS`). Nenhum compose ou container lê esse arquivo hoje; o valor nunca foi impresso.
+- **Control plane:** `AMPA_CONTROL_POSTGRES_DSN` **não** foi criado. Existem só os papéis `amparius` (administrativo) e `amparius_app`. As migrações do control esperam o papel `amparius_control_app` (GRANTs condicionais nas 0002–0004, que ficaram sem efeito por o papel não existir). `amparius_app` conecta ao banco mas não tem USAGE no schema `entitlement`. Com DSN configurado, a API **falha na partida** se a conexão ao control não funcionar. Falta, em ordem posterior: criar `amparius_control_app` (NOSUPERUSER NOBYPASSRLS, senha no cofre/`.env`), conceder os mesmos GRANTs das migrações 0002–0004 e acrescentar as variáveis `AUTH_*` e `AMPA_CONTROL_POSTGRES_DSN` ao `docker-compose.yml` (hoje o ambiente da API não as repassa).

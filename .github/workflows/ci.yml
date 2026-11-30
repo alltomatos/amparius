@@ -100,13 +100,23 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Conferir artefato (chunks por módulo, sem sourcemap)
+      - name: Empacotar prévia e conferir artefato
         run: |
           set -euo pipefail
-          test -f dist/app.js
-          test -f dist/app.css
-          ls -l dist
-          if find dist -name '*.map' | grep -q .; then
+          cd "$GITHUB_WORKSPACE"
+          rm -rf /tmp/amparius-preview
+          sh deploy/staging/prepare-preview.sh /tmp/amparius-preview
+          test -f /tmp/amparius-preview/app/index.html
+          test -f /tmp/amparius-preview/app/dist/app.js
+          test -f /tmp/amparius-preview/app/dist/app.css
+          test -f /tmp/amparius-preview/app/config.js
+          ls -l /tmp/amparius-preview/app/dist
+          # A prévia pública não leva sourcemap nem o módulo de vendas removido.
+          if find /tmp/amparius-preview -name '*.map' | grep -q .; then
             echo "sourcemap não deve ir para a prévia" >&2
+            exit 1
+          fi
+          if grep -rqi 'vendas' /tmp/amparius-preview/app/dist; then
+            echo "módulo de vendas não deve ser publicado nesta fatia" >&2
             exit 1
           fi

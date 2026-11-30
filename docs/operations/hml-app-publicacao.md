@@ -4,6 +4,17 @@ Estado: **publicado em 30/11/2026 e verificado por HTTPS**. Este runbook cobre a
 rota `/app/`, o build/empacotamento da prévia, a migração 44→45, a CSP, a
 verificação pós-deploy, o rollback e a lição do deploy concorrente.
 
+> **Atualização de 30/11/2026 (ADR [0051](../adr/0051-raiz-do-subdominio-serve-client-web.md)):**
+> a raiz `https://hml.amparius.com/` passou a servir o client web (login novo,
+> logo à esquerda) a partir de `/srv/amparius-preview/app`; `/app` e `/app/*`
+> respondem `308` para `/`. A home antiga foi aposentada. As seções abaixo que
+> citam `/app/` descrevem a publicação anterior; onde houver conflito, vale
+> esta nota. Edge publicado com `Caddyfile.01ec4ab`/`preview-01ec4ab`
+> (branch `ops/hml-raiz-client-web`); rollback: religar
+> `amparius-staging-https-pre-01ec4ab`. `manager.amparius.com` intocado.
+> Verificação: `/` → 200 com CSP `style-src 'self'`; `/app/` → 308 para `/`;
+> `/_dev/`, `/v1/context`, `/painel/` → 404.
+
 Referências: PR [#126](https://github.com/alltomatos/amparius/pull/126),
 [#127](https://github.com/alltomatos/amparius/pull/127) e
 [#129](https://github.com/alltomatos/amparius/pull/129) (rodada 2, branch

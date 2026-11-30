@@ -11,8 +11,9 @@ cd "$(dirname "$0")/../.."
 mkdir "$destination"
 mkdir -p "$destination/assets/brand" "$destination/manager/assets/brand"
 cp assets/brand/amparius-logo.svg "$destination/assets/brand/"
-# Home antiga de homologação: continua na raiz de hml.amparius.com.
-cp web/staging/index.html web/staging/client-api.js web/staging/client-demo.js web/staging/client-live.js web/staging/staging.css "$destination/"
+# A raiz de hml.amparius.com passou a servir o client web (app/); a home antiga
+# (index.html, client-demo.js, client-live.js) foi aposentada e não é mais copiada.
+cp web/staging/client-api.js web/staging/staging.css "$destination/"
 # AUTH-01D.1: tela de login, sessão e troca de empresa do cliente web.
 cp web/staging/login.html web/staging/login.js web/staging/auth.css web/staging/auth-catalog.js \
   web/staging/auth-session.js web/staging/route-guard.js web/staging/company-switch.js \
@@ -22,8 +23,8 @@ cp web/staging/panel-demo.js web/staging/staging.css web/control-plane/styles.cs
   web/control-plane/helpers.js web/control-plane/app.js "$destination/manager/"
 cp assets/brand/amparius-logo.svg "$destination/manager/assets/brand/"
 
-# Client web por módulos (CW-01..CW-06), servido em /app/ sem substituir a
-# home antiga. `dist/` é gitignored: o deploy constrói a partir do lockfile no
+# Client web por módulos (CW-01..CW-06), servido na raiz de hml.amparius.com
+# (Caddy: root /srv/amparius-preview/app; /app redireciona para /). `dist/` é gitignored: o deploy constrói a partir do lockfile no
 # checkout da VPS antes de rodar este script. Sourcemaps não vão para a prévia.
 if [ ! -f web/staging/app/dist/app.js ] || [ ! -f web/staging/app/dist/app.css ]; then
   echo "web/staging/app/dist ausente: rode 'npm ci && npm run build' em web/staging/app" >&2

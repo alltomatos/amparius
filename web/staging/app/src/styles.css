@@ -79,6 +79,9 @@ body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
 .cw-login-card { width: 360px; background: var(--color-surface); border-radius: var(--radius-surface-apple); box-shadow: 0 1px 2px rgba(0, 0, 0, .06); padding: var(--space-6); display: flex; flex-direction: column; gap: 12px; }
 .cw-login-logo { font-weight: 600; font-size: 20px; text-align: center; color: var(--color-brand-900); }
 .cw-login-submit { background: var(--color-brand-500); color: #fff; border: none; border-radius: var(--radius-control); padding: 10px; font-weight: 600; cursor: pointer; min-height: 40px; }
+.cw-login-title { font-size: 18px; text-align: center; margin: 0; color: var(--color-brand-900); }
+.cw-login-hint { font-size: 13px; opacity: .7; text-align: center; margin: 0; }
+.cw-login-back { background: none; border: none; color: var(--color-brand-500); cursor: pointer; min-height: 40px; }
 .cw-offline-banner { background: #fef3c7; color: #92400e; padding: 8px; border-radius: var(--radius-control); font-size: 13px; }
 .cw-error-text { color: #b91c1c; font-size: 13px; }
 .cw-hint-text { color: var(--color-text); opacity: .6; font-size: 12px; }
@@ -88,3 +91,5 @@ body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
 .cw-nav-option--selected { border-color: var(--color-brand-500); }
 
 .cw-logout-button { min-width: 44px; min-height: 44px; }
+.cw-tenant-switcher { display: flex; align-items: center; gap: 12px; }
+.cw-modules-loading { opacity: .6; pointer-events: none; transition: opacity 180ms; }

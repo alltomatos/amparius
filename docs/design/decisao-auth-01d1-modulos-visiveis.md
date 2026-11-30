@@ -25,9 +25,11 @@ API.
    (`internal/modules/controlplane/http.go`, `Handler.Context`) nem em
    `companyResponse()`/`entitlementResponse()`.
 
-Logo, hoje o client não tem como combinar "licença do módulo" (que a API já
-expõe) com "permissão do papel para o módulo" (que a API nunca expõe) sem um
-endpoint novo que já faça esse cruzamento no servidor.
+Logo, hoje o client não tem como combinar "licença do módulo" (que a API
+expõe apenas a quem tem `entitlement:read` — `owner`, `admin`, `auditor`;
+`manager` e `operator` recebem 403) com "permissão do papel para o módulo"
+(que a API nunca expõe) sem um endpoint novo que já faça esse cruzamento no
+servidor.
 
 ## Alternativas descartadas
 
@@ -37,7 +39,22 @@ endpoint novo que já faça esse cruzamento no servidor.
   única fonte de verdade sobre o que o usuário pode ver) e cria mais uma
   superfície para divergir quando o mapeamento de papéis mudar.
 
-## Recomendação (fora do escopo desta entrega)
+## Implementação (30/11/2026)
+
+O endpoint agregado `GET /v1/users/me/visible-modules` foi implementado como
+autosserviço (`RequireAuthenticated`, sem `entitlement:read`), com tenant e
+empresa vindos só do principal autenticado. Ele intersecta a licença ativa da
+empresa com o mapa módulo→permissão de leitura da política viva e devolve
+apenas `{ "modules": [...] }`; módulo ausente continua sendo o ocultamento.
+Contrato em `docs/contracts/control-plane-visible-modules-v1.md`. O endpoint de
+licença (`GET /v1/companies/{companyId}/entitlements`) não mudou e continua
+exigindo `entitlement:read`.
+
+Atualização desta data: a licença **não** é exposta a todos os papéis — só a
+`owner`, `admin` e `auditor`. Era essa a premissa falsa que fazia a UI chamar
+`/v1/companies/{id}/entitlements` e receber 403 para `manager`/`operator`.
+
+## Recomendação original (histórico)
 
 Criar um endpoint agregado, por exemplo `GET /v1/users/me/visible-modules`,
 que combine no servidor: licença do módulo (tenant+empresa) + permissão do

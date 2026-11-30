@@ -1,8 +1,13 @@
 // Ponto de entrada: roteador por hash (sem React Router, ADR 0050) ligando
 // CW-01 (login) a CW-02/03/04 dentro do AppShell (CW-05/06).
+//
+// Visibilidade: a grade/barra usam SOMENTE
+// GET /v1/users/me/visible-modules (autosserviço, já intersecta licença e
+// permissão no servidor). A UI não consulta mais /v1/companies/{id}/entitlements
+// nem replica o mapa papel→permissão.
 import { h, render } from "preact";
 import { useEffect, useState } from "preact/hooks";
-import { bootstrapSession } from "./session.js";
+import { bootstrapSession, authorizedFetch } from "./session.js";
 import { visibleModules } from "./modules.js";
 import { ModuleGrid } from "./ModuleGrid.js";
 import { ModuleShell } from "./ModuleShell.js";
@@ -23,9 +28,12 @@ function parseRoute(hash) {
 function App() {
   const ctxRef = useBootstrap();
   const [authenticated, setAuthenticated] = useState(false);
+  const [userEmail, setUserEmail] = useState("");
   const [route, setRoute] = useState(parseRoute(location.hash));
-  const [modules, setModules] = useState({ status: "loading", items: [] });
+  const [modules, setModules] = useState({ status: "loading", moduleCodes: [] });
   const [navMode, setNavMode] = useState("top");
+  // dataVersion invalida módulos/preferência depois da troca de empresa.
+  const [dataVersion, setDataVersion] = useState(0);
 
   useEffect(() => {
     function onHash() {
@@ -42,9 +50,9 @@ function App() {
 
   useEffect(() => {
     if (!authenticated || !ctxRef.current) return;
-    loadModules(ctxRef.current, setModules);
+    loadVisibleModules(ctxRef.current, setModules);
     fetchNavPreference(ctxRef.current).then((r) => setNavMode(r.navMode));
-  }, [authenticated]);
+  }, [authenticated, dataVersion]);
 
   const ctx = ctxRef.current;
   if (!ctx) return h("div", { class: "cw-skeleton" }, "Carregando…");
@@ -53,15 +61,18 @@ function App() {
     return h(Login, {
       ctx,
       catalog: window.AmpariusAuthCatalog,
-      onAuthenticated: () => {
+      onAuthenticated: (email) => {
+        setUserEmail(email || "");
         setAuthenticated(true);
         location.hash = "#/home";
       },
     });
   }
 
-  const visible = visibleModules(modules.entitlements, modules.permittedModuleIds);
+  const visible = visibleModules(modules.moduleCodes);
+  const visibleIds = new Set(visible.map((m) => m.id));
   const switcher = ctxRef.switcher;
+  const currentUser = ctx.session.currentUser ? ctx.session.currentUser() : null;
 
   function goHome() {
     location.hash = "#/home";
@@ -72,29 +83,63 @@ function App() {
   function changeTab(tab) {
     location.hash = `#/m/${route.moduleId}/${tab}`;
   }
+  function handleCompanyChanged() {
+    // Mantém a grade em "loading" até visible-modules da nova empresa chegar;
+    // nunca exibe os módulos da empresa anterior (critério 1 de CW-05).
+    setModules({ status: "loading", moduleCodes: [] });
+    setDataVersion((v) => v + 1);
+  }
+  async function handleLogout() {
+    await ctx.session.logout();
+    setAuthenticated(false);
+    setUserEmail("");
+    setModules({ status: "loading", moduleCodes: [] });
+    location.hash = "#/";
+  }
 
   let body;
   if (route.name === "settings") {
-    body = h(ModuleShell, { moduleId: "configuracoes", ctx, navMode, onNavModeChange: setNavMode });
+    body = h(ModuleShell, {
+      moduleId: "configuracoes",
+      allowed: true,
+      ctx,
+      navMode,
+      onNavModeChange: setNavMode,
+    });
   } else if (route.name === "module") {
-    body = h(ModuleShell, { moduleId: route.moduleId, activeTab: route.tab, onTabChange: changeTab, ctx, navMode, onNavModeChange: setNavMode });
+    body =
+      modules.status === "loading"
+        ? h("div", { class: "cw-skeleton", "aria-busy": "true" }, "Carregando módulo…")
+        : h(ModuleShell, {
+            moduleId: route.moduleId,
+            allowed: visibleIds.has(route.moduleId),
+            activeTab: route.tab,
+            onTabChange: changeTab,
+            ctx,
+            navMode,
+            onNavModeChange: setNavMode,
+          });
   } else {
     body = h(ModuleGrid, {
       status: modules.status,
       modules: visible,
       onSelect: selectModule,
-      onRetry: () => loadModules(ctx, setModules),
+      onRetry: () => loadVisibleModules(ctx, setModules),
     });
   }
 
   return h(AppShell, {
     modules: visible,
+    modulesLoading: modules.status === "loading",
     activeModule: route.moduleId,
     navMode,
     onSelectModule: selectModule,
     onGoHome: goHome,
     switcher,
-    user: ctx.session.currentUser && ctx.session.currentUser(),
+    user: { email: userEmail },
+    activeCompanyId: currentUser && currentUser.companyId,
+    onCompanyChanged: handleCompanyChanged,
+    onLogout: handleLogout,
     children: body,
   });
 }
@@ -114,44 +159,17 @@ function useBootstrap() {
   return ref;
 }
 
-async function loadModules(ctx, setModules) {
-  setModules({ status: "loading", items: [] });
+async function loadVisibleModules(ctx, setModules) {
+  setModules((s) => ({ status: "loading", moduleCodes: s && s.moduleCodes ? s.moduleCodes : [] }));
   try {
-    const user = ctx.session.currentUser ? ctx.session.currentUser() : null;
-    const companyId = user && user.companyId;
-    const entitlementsRes = await fetchEntitlements(ctx, companyId);
-    setModules({
-      status: "success",
-      entitlements: entitlementsRes.entitlements,
-      permittedModuleIds: entitlementsRes.permittedModuleIds,
-    });
+    const res = await authorizedFetch(ctx, "/v1/users/me/visible-modules");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const payload = await res.json();
+    const moduleCodes = Array.isArray(payload.modules) ? payload.modules : [];
+    setModules({ status: "success", moduleCodes });
   } catch {
-    setModules({ status: "error", entitlements: [], permittedModuleIds: [] });
+    setModules({ status: "error", moduleCodes: [] });
   }
-}
-
-// Lê `/v1/companies/{companyId}/entitlements` (§10.3 do desenho). Nenhum
-// endpoint do backend hoje serializa papel→módulo (não existe
-// `permittedModuleIds` em lugar algum do backend Go nem no PR #125 —
-// confirmado pelo Analista de Sistemas em 2026-11-30; falta o endpoint
-// agregado GET /v1/users/me/visible-modules, ver
-// docs/design/decisao-auth-01d1-modulos-visiveis.md). Por isso
-// `user.permittedModuleIds` é sempre `undefined` em runtime hoje; repassamos
-// esse `undefined` (sem normalizar para `[]`) para `visibleModules`, que
-// trata a ausência de dado de papel como "sem filtro de papel" (mostra todo
-// módulo licenciado) em vez de ocultar tudo. Ver modules.js para o fallback.
-async function fetchEntitlements(ctx, companyId) {
-  if (!companyId) return { entitlements: [], permittedModuleIds: undefined };
-  const res = await ctx.fetchImpl(`${ctx.apiBase}/v1/companies/${companyId}/entitlements`, {
-    headers: { Authorization: `Bearer ${ctx.session.getAccessToken()}` },
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const payload = await res.json();
-  const user = ctx.session.currentUser ? ctx.session.currentUser() : null;
-  return {
-    entitlements: payload.entitlements || payload.items || [],
-    permittedModuleIds: user && user.permittedModuleIds,
-  };
 }
 
 render(h(App), document.getElementById("app"));

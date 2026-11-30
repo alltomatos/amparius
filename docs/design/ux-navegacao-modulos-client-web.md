@@ -213,6 +213,16 @@ Mesmo padrão se replica para os demais módulos: toda aba sem contrato HTTP ain
 2. Ícones SVG dos módulos (Financeiro, Funerário, Cadastros, Estoque, Vendas, Configurações) na paleta `#00274C`/`#0073CF` — produzir como parte da implementação, seguindo a convenção de mockups existente.
 3. Confirmar com o Engenheiro de Segurança Go que `role → módulos visíveis` já está disponível via `/v1/companies/{companyId}/entitlements` combinado com o papel do token, ou se precisa de um endpoint agregado "módulos visíveis para mim".
 
+**Status em 30/11/2026:** item 1 entregue (migration 0044, autocorreção de
+grants na 0045). Item 3 resolvido com o endpoint agregado
+`GET /v1/users/me/visible-modules` (contrato em
+`docs/contracts/control-plane-visible-modules-v1.md`): o client web usa
+somente ele para montar a grade/barra, e não mais
+`/v1/companies/{companyId}/entitlements`, que continua exigindo
+`entitlement:read` e devolve 403 a `manager`/`operator`. O item 2 perdeu
+"Vendas": não existe código de entitlement nem módulo backend para vendas
+nesta fatia.
+
 ## 11. Critérios de aceite gerais (cobrindo os 10 requisitos do brief)
 
 1. Home é grade de ícones por módulo (CW-02) — ✅ coberto em §4.

@@ -1,13 +1,23 @@
 // CW-01: shell visual novo sobre a sessão existente (auth-session.js) e o
 // catálogo de erros (auth-catalog.js) — lógica reaproveitada sem reescrita.
+// O retorno de `session.login` é sempre respeitado: sessão completa OU
+// company_selection_required, que abre o seletor de empresa e reenvia com
+// companyId (mesmo fluxo de web/staging/login.js, que a tela antiga já fazia).
 import { h } from "preact";
 import { useEffect, useState } from "preact/hooks";
+import { createLoginFlow } from "./login-controller.js";
 
 export function Login({ ctx, catalog, onAuthenticated }) {
   const [form, setForm] = useState({ email: "", password: "", mfaCode: "" });
   const [status, setStatus] = useState("idle"); // idle | loading | error | mfa
+  const [selecting, setSelecting] = useState(false);
   const [message, setMessage] = useState("");
+  const [companies, setCompanies] = useState([]);
+  const [pendingCompany, setPendingCompany] = useState("");
+  const [pendingCredentials, setPendingCredentials] = useState(null);
   const [online, setOnline] = useState(typeof navigator === "undefined" ? true : navigator.onLine);
+
+  const flow = createLoginFlow(ctx.session);
 
   useEffect(() => {
     function on() {
@@ -30,21 +40,105 @@ export function Login({ ctx, catalog, onAuthenticated }) {
     setStatus("loading");
     setMessage("");
     try {
-      await ctx.session.login(form.email, form.password);
-      onAuthenticated();
-    } catch (err) {
-      const code = err && err.code;
-      if (code === "MFA_REQUIRED") {
-        setStatus("mfa");
-        setMessage("");
-      } else if (code === "MFA_INVALID") {
-        setStatus("mfa");
-        setMessage(catalogMessage(catalog, code));
-      } else {
-        setStatus("error");
-        setMessage(catalogMessage(catalog, code) || "Credenciais inválidas.");
+      const result = await flow.submit({ email: form.email, password: form.password });
+      if (result.status === "company_selection_required") {
+        setPendingCredentials({ email: form.email, password: form.password });
+        setCompanies(result.companies);
+        setPendingCompany((result.companies[0] && result.companies[0].id) || "");
+        setStatus("idle");
+        setSelecting(true);
+        return;
       }
+      onAuthenticated(form.email);
+    } catch (err) {
+      handleAuthError(err);
     }
+  }
+
+  async function submitCompany(e) {
+    e.preventDefault();
+    if (!online || !pendingCredentials) return;
+    setStatus("loading");
+    setMessage("");
+    try {
+      const result = await flow.submit({
+        email: pendingCredentials.email,
+        password: pendingCredentials.password,
+        companyId: pendingCompany,
+      });
+      if (result.status === "company_selection_required") {
+        setCompanies(result.companies);
+        setPendingCompany((result.companies[0] && result.companies[0].id) || "");
+        setStatus("idle");
+        return;
+      }
+      onAuthenticated(pendingCredentials.email);
+    } catch (err) {
+      handleAuthError(err);
+    }
+  }
+
+  function backToCredentials() {
+    setPendingCredentials(null);
+    setSelecting(false);
+    setCompanies([]);
+    setPendingCompany("");
+    setStatus("idle");
+    setMessage("");
+  }
+
+  function handleAuthError(err) {
+    const code = err && err.code;
+    if (code === "MFA_REQUIRED") {
+      setStatus("mfa");
+      setMessage("");
+    } else if (code === "MFA_INVALID") {
+      setStatus("mfa");
+      setMessage(catalogMessage(catalog, code));
+    } else {
+      setStatus("error");
+      setMessage(catalogMessage(catalog, code) || "Credenciais inválidas.");
+    }
+  }
+
+  if (selecting) {
+    return h(
+      "div",
+      { class: "cw-login-page" },
+      h(
+        "form",
+        { class: "cw-login-card", onSubmit: submitCompany },
+        h("div", { class: "cw-login-logo" }, "Amparius"),
+        h("h1", { class: "cw-login-title" }, "Escolha a empresa"),
+        h("p", { class: "cw-login-hint" }, "Este e-mail tem mais de uma empresa vinculada."),
+        h("label", { for: "cw-company" }, "Empresa"),
+        h(
+          "select",
+          {
+            id: "cw-company",
+            autofocus: true,
+            disabled: status === "loading",
+            value: pendingCompany,
+            onChange: (e) => setPendingCompany(e.target.value),
+          },
+          companies.map((company) => {
+            const label = company.legalName || company.name || company.id;
+            return h(
+              "option",
+              { key: company.id, value: company.id },
+              company.cnpj ? `${label} — ${company.cnpj}` : label,
+            );
+          }),
+        ),
+        message ? h("p", { role: "alert", class: "cw-error-text" }, message) : null,
+        h(
+          "button",
+          { type: "submit", disabled: !online || !pendingCompany || status === "loading", class: "cw-login-submit" },
+          status === "loading" ? h("span", { class: "cw-spinner", "aria-hidden": "true" }) : "Entrar na empresa",
+        ),
+        h("button", { type: "button", class: "cw-login-back", onClick: backToCredentials }, "Voltar"),
+      ),
+    );
   }
 
   return h(

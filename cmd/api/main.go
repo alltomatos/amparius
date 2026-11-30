@@ -381,9 +381,11 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 	}
 	// Módulos visíveis (CW-02/05/06, §10.3 do desenho): endpoint agregado de
 	// autosserviço porque manager/operator não têm entitlement:read. A licença
-	// continua vindo do control plane; a rota só é montada quando o serviço
-	// de entitlement existe. Sem Authenticator ela responde 503 (fail-closed
-	// via auth.RequireAuthenticated), nunca 404.
+	// continua vindo do control plane. A rota só é montada quando o serviço de
+	// entitlement existe; sem CONTROL_PLANE_DSN ela não existe no mux e o
+	// cliente recebe 404 — não confundir com o 503 fail-closed que o
+	// RequireAuthenticated devolve quando o control plane existe mas o emissor
+	// de tenant ainda não está montado.
 	if entitlementService != nil {
 		selfServiceRoutes = append(selfServiceRoutes, controlplane.SelfServiceVisibleModulesRoutes(entitlementService, tenantAuthenticator)...)
 	}

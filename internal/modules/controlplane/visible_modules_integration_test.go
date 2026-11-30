@@ -14,6 +14,7 @@ import (
 	"github.com/alltomatos/amparius/internal/platform/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // TestVisibleModulesEndpointWithControlPlanePostgres roda a rota completa
@@ -21,11 +22,28 @@ import (
 // (AMPA_CONTROL_POSTGRES_DSN), com licenças reais: funeral e inventory ativos
 // para a empresa. Prova por papel que manager/operator recebem só os seus
 // módulos (sem identity) e que inventory não sai sem permissão de leitura.
+//
+// Privilégio: a leitura/escrita do teste passa pelo MESMO papel de aplicação
+// do repositório (amparius_control_app: SELECT, INSERT, UPDATE; ver
+// migrations/control/0002_entitlement_activation.sql). O DELETE de limpeza usa
+// um DSN administrativo separado, como o teste de identity — o papel da
+// aplicação nunca recebe privilégio extra só para o teste passar.
+//
+// AMPA_CONTROL_POSTGRES_ADMIN_DSN tem precedência; AMPA_TEST_POSTGRES_ADMIN_DSN
+// é aceito quando aponta para o banco do control plane.
 func TestVisibleModulesEndpointWithControlPlanePostgres(t *testing.T) {
 	dsn := os.Getenv("AMPA_CONTROL_POSTGRES_DSN")
 	if dsn == "" {
 		t.Skip("AMPA_CONTROL_POSTGRES_DSN não definido")
 	}
+	adminDSN := os.Getenv("AMPA_CONTROL_POSTGRES_ADMIN_DSN")
+	if adminDSN == "" {
+		adminDSN = os.Getenv("AMPA_TEST_POSTGRES_ADMIN_DSN")
+	}
+	if adminDSN == "" {
+		t.Skip("AMPA_CONTROL_POSTGRES_ADMIN_DSN (ou AMPA_TEST_POSTGRES_ADMIN_DSN) não definido; sem cleanup administrativo")
+	}
+
 	ctx := context.Background()
 	database, err := db.New(ctx, dsn)
 	if err != nil {
@@ -44,25 +62,57 @@ func TestVisibleModulesEndpointWithControlPlanePostgres(t *testing.T) {
 		t.Fatalf("integração exige papel sem SUPERUSER/BYPASSRLS; role=%s bypass=%v", role, bypass)
 	}
 
+	adminPool, err := pgxpool.New(ctx, adminDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var controlTable *string
+	if err := adminPool.QueryRow(ctx, `SELECT to_regclass('entitlement.license_assignment')::text`).Scan(&controlTable); err != nil {
+		adminPool.Close()
+		t.Fatal(err)
+	}
+	if controlTable == nil || *controlTable == "" {
+		adminPool.Close()
+		t.Fatalf("DSN administrativo não aponta para o control plane (entitlement.license_assignment ausente); defina AMPA_CONTROL_POSTGRES_ADMIN_DSN")
+	}
+
 	service, err := entitlement.NewService(database)
 	if err != nil {
+		adminPool.Close()
 		t.Fatal(err)
 	}
 	tenantID, companyID := uuid.New(), uuid.New()
 	t.Cleanup(func() {
-		cleanupCtx := db.WithTenant(context.Background(), tenantID)
-		if err := database.WithTenantTx(cleanupCtx, func(ctx context.Context, tx pgx.Tx) error {
+		defer adminPool.Close()
+		cleanupCtx := context.Background()
+		tx, cleanupErr := adminPool.Begin(cleanupCtx)
+		if cleanupErr != nil {
+			t.Errorf("abrir cleanup do control plane: %v", cleanupErr)
+			return
+		}
+		defer func() { _ = tx.Rollback(cleanupCtx) }()
+		// set_config local ao tenant: a limpeza não depende de bypass de RLS.
+		if _, cleanupErr = tx.Exec(cleanupCtx, `SELECT set_config('app.tenant_id', $1, true)`, tenantID.String()); cleanupErr == nil {
+			// entitlement_event e quota_event são append-only por trigger
+			// (migrations/control/0001 e 0003): nem o admin apaga, por desenho.
+			// Ficam no banco descartável com tenant_id aleatório, sem afetar
+			// outras execuções.
 			for _, statement := range []string{
+				"DELETE FROM entitlement.mutation_idempotency WHERE tenant_id = $1",
+				"DELETE FROM entitlement.user_quota WHERE tenant_id = $1",
 				"DELETE FROM entitlement.license_assignment WHERE tenant_id = $1",
 				"DELETE FROM entitlement.license_pool WHERE tenant_id = $1",
 			} {
-				if _, err := tx.Exec(ctx, statement, tenantID); err != nil {
-					return err
+				if _, cleanupErr = tx.Exec(cleanupCtx, statement, tenantID); cleanupErr != nil {
+					break
 				}
 			}
-			return nil
-		}); err != nil {
-			t.Errorf("cleanup control plane: %v", err)
+		}
+		if cleanupErr == nil {
+			cleanupErr = tx.Commit(cleanupCtx)
+		}
+		if cleanupErr != nil {
+			t.Errorf("cleanup control plane: %v", cleanupErr)
 		}
 	})
 

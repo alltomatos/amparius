@@ -60,6 +60,7 @@ $env:READINESS_P95_ITERATIONS = "200"
 $env:AMPA_TEST_POSTGRES_DSN ="postgres://amparius_app:amparius_app@127.0.0.1:${port}/amparius?sslmode=disable"
 $env:AMPA_TEST_POSTGRES_ADMIN_DSN = "postgres://amparius:amparius@127.0.0.1:${port}/amparius?sslmode=disable"
 $env:AMPA_CONTROL_POSTGRES_DSN = "postgres://amparius_control_app:amparius_control_app@127.0.0.1:${port}/amparius_control?sslmode=disable"
+$env:AMPA_CONTROL_POSTGRES_ADMIN_DSN = "postgres://amparius:amparius@127.0.0.1:${port}/amparius_control?sslmode=disable"
 go test ./... -count=1 -p 1
 $code = $LASTEXITCODE
 if (-not $Keep) { docker rm -f $name | Out-Null }

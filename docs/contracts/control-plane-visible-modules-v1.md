@@ -89,10 +89,16 @@ Envelope versionado padrão:
 | 401 | `AUTHENTICATION_REQUIRED` / `UNAUTHENTICATED` | sem token válido |
 | 403 | `SCOPE_FORBIDDEN` | principal sem tenant/empresa ou MFA |
 | 405 | `METHOD_NOT_ALLOWED` | método diferente de GET |
-| 503 | `ENTITLEMENT_UNAVAILABLE` / `AUTHENTICATION_UNAVAILABLE` | control plane ou autenticador indisponível (falha fechada) |
+| 404 | — (mux) | control plane não configurado: a rota não é montada |
+| 503 | `AUTHENTICATION_UNAVAILABLE` | control plane configurado, mas emissor de tenant não montado (falha fechada) |
+| 503 | `ENTITLEMENT_UNAVAILABLE` | consulta de licença falhou em runtime (falha fechada) |
 
-Sem o serviço de entitlement ou sem o emissor de tenant configurados, a rota
-**não** libera nada: responde 503, nunca 404 nem lista vazia silenciosa.
+A rota só é registrada quando `CONTROL_PLANE_DSN` está configurado; sem ele o
+mux responde **404** (a rota não existe), não 503. Com control plane
+configurado mas sem o emissor de tenant (chave de assinatura ausente), a rota
+existe e o `RequireAuthenticated` responde **503 `AUTHENTICATION_UNAVAILABLE`**.
+A falha de leitura do entitlement em runtime também é 503. Em nenhum caso a
+rota devolve lista vazia silenciosa.
 
 ## Cliente web
 

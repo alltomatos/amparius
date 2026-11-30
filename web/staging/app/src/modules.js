@@ -22,16 +22,26 @@ export const MODULE_DEFS = [
   { id: "configuracoes", label: "Configurações", load: () => import("./modules/configuracoes/index.js"), alwaysVisible: true },
 ];
 
-// Mapa explícito código de módulo do control plane → id da UI. O payload do
-// contrato traz `id` como UUID da licença e o código em `module`; filtrar por
-// `id` nunca funcionou (só "configuracoes" aparecia). Código fora deste mapa
-// é ignorado pela navegação (ex.: `party`, `identity`, `fiscal`).
-export const ENTITLEMENT_MODULE_TO_UI = {
-  finance: "financeiro",
-  funeral: "funerario",
-  catalog: "cadastros",
-  inventory: "estoque",
-};
+// Mapa explícito código de módulo do control plane → id da UI, DERIVADO de
+// MODULE_DEFS[].entitlementCodes (fonte única — não há segunda lista para
+// divergir). O payload do contrato traz `id` como UUID da licença e o código
+// em `module`; filtrar por `id` nunca funcionou (só "configuracoes" aparecia).
+// Código fora deste mapa é ignorado pela navegação (ex.: `party`, `identity`,
+// `fiscal`).
+export const ENTITLEMENT_MODULE_TO_UI = buildModuleMap(MODULE_DEFS);
+
+function buildModuleMap(defs) {
+  const map = {};
+  for (const def of defs) {
+    for (const code of def.entitlementCodes || []) {
+      if (map[code] && map[code] !== def.id) {
+        throw new Error(`código de entitlement duplicado entre módulos: ${code}`);
+      }
+      map[code] = def.id;
+    }
+  }
+  return map;
+}
 
 /**
  * visibleModules decide quais módulos aparecem na grade/barra (CW-02/05/06).

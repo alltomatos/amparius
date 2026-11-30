@@ -106,13 +106,22 @@ test("código de backend desconhecido é ignorado (sem inventar módulo de UI)",
   assert.deepEqual(labels(visibleModules(["party", "identity", "sync", "bi"])), ["Configurações"]);
 });
 
-test("todos os módulos têm importador e o deep link guarda por entitlementCodes", () => {
+test("entitlementCodes é a fonte única do mapa código→módulo (sem lista paralela)", () => {
+  const declared = new Set();
   for (const m of MODULE_DEFS) {
     assert.equal(typeof m.load, "function");
-    if (!m.alwaysVisible) {
-      assert.ok(Array.isArray(m.entitlementCodes) && m.entitlementCodes.length > 0, `${m.id} sem código`);
+    if (m.alwaysVisible) {
+      assert.equal(m.entitlementCodes, undefined, `${m.id} não deveria ter código`);
+      continue;
+    }
+    assert.ok(Array.isArray(m.entitlementCodes) && m.entitlementCodes.length > 0, `${m.id} sem código`);
+    for (const code of m.entitlementCodes) {
+      assert.ok(!declared.has(code), `código ${code} repetido em mais de um módulo`);
+      declared.add(code);
+      assert.equal(ENTITLEMENT_MODULE_TO_UI[code], m.id, `${code} deveria apontar para ${m.id}`);
     }
   }
+  assert.deepEqual(Object.keys(ENTITLEMENT_MODULE_TO_UI).sort(), [...declared].sort());
 });
 
 test("findModule resolve por id e devolve null para id desconhecido", () => {

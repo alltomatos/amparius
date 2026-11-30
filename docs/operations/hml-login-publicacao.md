@@ -67,19 +67,19 @@ Recomendação: A, em fatia própria com revisão do Analista.
 1. **Sem rate limit por IP na borda.** A imagem Caddy pinada não traz módulo de rate limit; só há limite de corpo (4 KB). A proteção fica no limitador por IP em Redis e no bloqueio de 5 falhas/15 min em Postgres (ADR 0048 §10). Se `AUTH_TRUSTED_PROXY_CIDRS` estiver errado, o limitador enxerga o IP do edge e vira limite global (negação de serviço de login) ou, se confiar demais, aceita XFF forjado. O Caddy sobrescreve o XFF (testado).
 2. **Força bruta e credential stuffing** continuam possíveis dentro dos limites; o bloqueio por conta pode ser usado para travar um usuário legítimo.
 3. **Chave de assinatura em variável de ambiente** (sem cofre/KMS, lacuna já registrada no ADR 0048). Vazamento do `.env` permite forjar tokens. Rotação via `AUTH_PREVIOUS_*`.
-4. **API de homologação roda com `APP_ENV=development` e `ENABLE_DEV_ONBOARDING=true`.** As rotas `/_dev` ficam só em loopback e o edge responde 404; qualquer mudança que exponha a porta 18080 ou passe `/_dev` anula isso. Nunca levar essa configuração a produção.
+4. **API de homologação roda com `APP_ENV=development`; `ENABLE_DEV_ONBOARDING` passa a `false` (decisão do líder, 29/11/2026).** Achado do ensaio em cópia: com `true` a API usa o ramo de desenvolvimento (`cmd/api/main.go`), que **não registra** `GET /v1/companies`, `GET /v1/context` nem as rotas de entitlement (404) e só avisa se o control plane falha; com `false` essas rotas existem (401 sem token), o DSN do control plane passa a ser obrigatório na partida e as rotas `/_dev/*` deixam de existir, inclusive no loopback 18080. `APP_ENV=development` foi mantido; não mudar para `production` sem fatia própria. Ver `docs/qa/hml-login-publicacao/ensaio-rollout-copia.md`.
 5. **Barra dupla:** rejeitada no edge (404) depois do hardening; a API também não chama o handler (301 do ServeMux).
 6. **Cloudflare:** hoje DNS-only. Se o proxy for ativado, o IP real do cliente e o XFF precisam ser reavaliados e `AUTH_TRUSTED_PROXY_CIDRS` revisto.
 7. **Pós-login os dados continuam sintéticos** (sem `AMPARIUS_CONFIG`); o login em hml prova o fluxo, não o ERP.
-8. `GET /v1/companies` depende do control plane e do DSN; sem ele a troca de empresa não funciona.
+8. `GET /v1/companies` depende do control plane e do DSN e só existe com `ENABLE_DEV_ONBOARDING=false`; sem isso a troca de empresa não funciona (404).
 9. Enumeração de usuários: mitigada pelo handler (resposta genérica); validar na pós-checagem.
 
 ## 6. Não verificado
 
-- Comportamento real da API 588287f atrás do edge (usou-se upstream falso).
-- Aplicação real das migrações 0037–0043/0004 (só leitura estática dos arquivos; nada executado em cópia).
-- IP de origem que a API verá vindo do edge em host network.
-- Publicação na VPS: **não executada**.
+- ~~Comportamento real da API 588287f atrás do edge (usou-se upstream falso)~~: verificado por HTTPS na validação do rollout (ver `rollout-validacao-https.md`).
+- ~~Aplicação real das migrações~~: ensaiada em cópia restaurada (duas vezes); a aplicação em hml real consta em `rollout-validacao-https.md`.
+- ~~IP de origem~~: medido (`172.20.0.1`, §7).
+- Senha errada de usuário existente: sem usuário em hml, só coberto por teste Go (login_integration_test).
 
 ## 7. Pré-requisitos verificados na VPS (29/11/2026, nada alterado no ar)
 

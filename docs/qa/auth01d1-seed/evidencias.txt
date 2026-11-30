@@ -1,0 +1,17 @@
+=== go build ./... ===
+=== go vet ./... ===
+=== go test ./cmd/seed-hml/... -v -count=1 ===
+=== RUN   TestSeed_FirstRunIssuesToken
+--- PASS: TestSeed_FirstRunIssuesToken (0.26s)
+=== RUN   TestSeed_Idempotent
+--- PASS: TestSeed_Idempotent (0.29s)
+=== RUN   TestSeed_ReissueExplicit
+--- PASS: TestSeed_ReissueExplicit (0.29s)
+=== RUN   TestSeed_ActiveUserNeedsExplicitFlag
+--- PASS: TestSeed_ActiveUserNeedsExplicitFlag (0.30s)
+=== RUN   TestPrintOutcome_NoTokenLeakageOnSkip
+--- PASS: TestPrintOutcome_NoTokenLeakageOnSkip (0.00s)
+PASS
+ok  	github.com/alltomatos/amparius/cmd/seed-hml	1.384s
+=== go test ./internal/modules/identity/... -count=1 ===
+ok  	github.com/alltomatos/amparius/internal/modules/identity	14.957s

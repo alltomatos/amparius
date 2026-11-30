@@ -60,6 +60,29 @@
 			header_down Cache-Control "no-store"
 		}
 	}
+
+	# CW-02: grade de modulos do client web. Autosservico: o handler deriva
+	# tenant/usuario do token e ja intersecta licenca e permissao no servidor.
+	@visible_modules {
+		method GET
+		path /v1/users/me/visible-modules
+	}
+	handle @visible_modules {
+		reverse_proxy 127.0.0.1:18080 {
+			header_down Cache-Control "no-store"
+		}
+	}
+
+	# CW-04: preferencia de navegacao do proprio usuario (migration 0044/0045).
+	@ui_preference {
+		method GET PUT
+		path /v1/users/me/ui-preference
+	}
+	handle @ui_preference {
+		reverse_proxy 127.0.0.1:18080 {
+			header_down Cache-Control "no-store"
+		}
+	}
 }
 
 hml.amparius.com {
@@ -81,6 +104,34 @@ hml.amparius.com {
 		}
 		file_server
 	}
+
+	# Client web por modulos (CW-01..CW-06) em /app/, ao lado da home antiga.
+	# A configuracao vem de /app/config.js (arquivo estatico, sem script inline);
+	# a API e a mesma origem, por isso connect-src 'self'. Metodos restritos a
+	# GET/HEAD: as chamadas de mutacao vao para as rotas /v1 ja liberadas em
+	# (tenant_auth_api), nunca para /app/*.
+	@root_app {
+		path /app
+	}
+	redir @root_app /app/ 308
+
+	@app_assets {
+		method GET HEAD
+		path /app/*
+	}
+	handle @app_assets {
+		uri strip_prefix /app
+		root * /srv/amparius-preview/app
+		header {
+			Cache-Control "no-store"
+			Content-Security-Policy "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+			X-Content-Type-Options "nosniff"
+			Referrer-Policy "no-referrer"
+			X-Robots-Tag "noindex, nofollow"
+		}
+		file_server
+	}
+
 	handle {
 		respond 404
 	}

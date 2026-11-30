@@ -1,0 +1,140 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go (testes com PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: amparius
+          POSTGRES_PASSWORD: amparius
+          POSTGRES_DB: amparius
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U amparius -d amparius"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      # Os dois papéis precisam existir ANTES das migrações: os GRANTs das
+      # migrações (inclusive da 0045) só valem para papéis já criados.
+      AMPA_TEST_POSTGRES_DSN: postgres://amparius_app:amparius_app@localhost:5432/amparius?sslmode=disable
+      AMPA_TEST_POSTGRES_ADMIN_DSN: postgres://amparius:amparius@localhost:5432/amparius?sslmode=disable
+      AMPA_CONTROL_POSTGRES_DSN: postgres://amparius_control_app:amparius_control_app@localhost:5432/amparius_control?sslmode=disable
+      AMPA_CONTROL_POSTGRES_ADMIN_DSN: postgres://amparius:amparius@localhost:5432/amparius_control?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Preparar bancos e papéis de aplicação
+        env:
+          PGCONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          psql() { docker exec -i "$PGCONTAINER" psql -v ON_ERROR_STOP=1 -U amparius "$@"; }
+          psql -d amparius -c "CREATE ROLE amparius_app LOGIN PASSWORD 'amparius_app' NOSUPERUSER NOBYPASSRLS;"
+          psql -d amparius -c "CREATE ROLE amparius_control_app LOGIN PASSWORD 'amparius_control_app' NOSUPERUSER NOBYPASSRLS;"
+          psql -d amparius -c "CREATE DATABASE amparius_control;"
+          # RLS não é opcional: os papéis de aplicação nunca são superusuário.
+          psql -d amparius -c "SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname LIKE 'amparius%';"
+
+      - name: Instalar goose
+        run: go install github.com/pressly/goose/v3/cmd/goose@v3.24.3
+
+      - name: Aplicar migrações (célula e control plane)
+        run: |
+          set -euo pipefail
+          goose -dir migrations postgres "$AMPA_TEST_POSTGRES_ADMIN_DSN" up
+          goose -dir migrations/control postgres "$AMPA_CONTROL_POSTGRES_ADMIN_DSN" up
+          goose -dir migrations postgres "$AMPA_TEST_POSTGRES_ADMIN_DSN" status
+          goose -dir migrations/control postgres "$AMPA_CONTROL_POSTGRES_ADMIN_DSN" status
+
+      # Privilégios exclusivos da preparação de dados de teste. Eles não
+      # existem no runtime (nem em hml): as migrations continuam concedendo o
+      # mínimo ao amparius_app/amparius_control_app. Sem estes GRANTs vários
+      # testes de integração criam tenants/módulos e limpam fixtures com o
+      # próprio papel de aplicação e falham com SQLSTATE 42501. Nenhum GRANT
+      # toca as tabelas financeiras, cujos testes verificam justamente que
+      # UPDATE/DELETE continuam negados.
+      - name: Privilégios de fixture (somente CI)
+        env:
+          PGCONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          psql() { docker exec -i "$PGCONTAINER" psql -v ON_ERROR_STOP=1 -U amparius "$@"; }
+          psql -d amparius -c "GRANT INSERT ON identity.tenant, identity.company, identity.establishment TO amparius_app;"
+          psql -d amparius_control -c "GRANT INSERT, DELETE ON entitlement.module TO amparius_control_app;"
+          psql -d amparius_control -c "GRANT DELETE ON entitlement.license_assignment, entitlement.license_pool, entitlement.user_quota, entitlement.entitlement_event, entitlement.quota_event TO amparius_control_app;"
+          psql -d amparius_control -c "GRANT UPDATE ON entitlement.entitlement_event, entitlement.quota_event TO amparius_control_app;"
+
+      - name: Compilar
+        run: go build ./...
+
+      - name: Testes
+        run: go test ./... -count=1 -p 1 -timeout 20m
+
+  web:
+    name: Client web (testes e build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web/staging/app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/staging/app/package-lock.json
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Testes
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Empacotar prévia e conferir artefato
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          rm -rf /tmp/amparius-preview
+          sh deploy/staging/prepare-preview.sh /tmp/amparius-preview
+          test -f /tmp/amparius-preview/app/index.html
+          test -f /tmp/amparius-preview/app/dist/app.js
+          test -f /tmp/amparius-preview/app/dist/app.css
+          test -f /tmp/amparius-preview/app/config.js
+          ls -l /tmp/amparius-preview/app/dist
+          # A prévia pública não leva sourcemap nem o módulo de vendas removido.
+          if find /tmp/amparius-preview -name '*.map' | grep -q .; then
+            echo "sourcemap não deve ir para a prévia" >&2
+            exit 1
+          fi
+          if grep -rqi 'vendas' /tmp/amparius-preview/app/dist; then
+            echo "módulo de vendas não deve ser publicado nesta fatia" >&2
+            exit 1
+          fi

@@ -11,6 +11,7 @@ cd "$(dirname "$0")/../.."
 mkdir "$destination"
 mkdir -p "$destination/assets/brand" "$destination/manager/assets/brand"
 cp assets/brand/amparius-logo.svg "$destination/assets/brand/"
+# Home antiga de homologação: continua na raiz de hml.amparius.com.
 cp web/staging/index.html web/staging/client-api.js web/staging/client-demo.js web/staging/client-live.js web/staging/staging.css "$destination/"
 # AUTH-01D.1: tela de login, sessão e troca de empresa do cliente web.
 cp web/staging/login.html web/staging/login.js web/staging/auth.css web/staging/auth-catalog.js \
@@ -20,6 +21,23 @@ cp web/control-plane/styles.css "$destination/"
 cp web/staging/panel-demo.js web/staging/staging.css web/control-plane/styles.css \
   web/control-plane/helpers.js web/control-plane/app.js "$destination/manager/"
 cp assets/brand/amparius-logo.svg "$destination/manager/assets/brand/"
+
+# Client web por módulos (CW-01..CW-06), servido em /app/ sem substituir a
+# home antiga. `dist/` é gitignored: o deploy constrói a partir do lockfile no
+# checkout da VPS antes de rodar este script. Sourcemaps não vão para a prévia.
+if [ ! -f web/staging/app/dist/app.js ] || [ ! -f web/staging/app/dist/app.css ]; then
+  echo "web/staging/app/dist ausente: rode 'npm ci && npm run build' em web/staging/app" >&2
+  exit 1
+fi
+mkdir -p "$destination/app/dist"
+cp web/staging/app/index.html "$destination/app/index.html"
+cp web/staging/app/dist/*.js web/staging/app/dist/*.css "$destination/app/dist/"
+# Scripts clássicos reaproveitados pelo index.html do app (mesma pasta).
+cp web/staging/client-api.js web/staging/auth-catalog.js web/staging/auth-session.js \
+  web/staging/company-switch.js "$destination/app/"
+# Configuração do ambiente, arquivo estático (CSP script-src 'self').
+# Sem segredo: apenas a base da API (mesma origem) e o nome do ambiente.
+printf 'window.AMPARIUS_CONFIG = { apiBase: "", environment: "hml" };\n' > "$destination/app/config.js"
 
 render_panel() {
   sed '

@@ -225,6 +225,50 @@ func classifyCredentialTokenError(err error) error {
 	return fmt.Errorf("concluir credencial: %w", err)
 }
 
+// OwnerStatus lê o status atual (pending_auth/active) do usuário informado.
+// Usado por utilitários de seed para decidir se um token ainda precisa ser
+// emitido. ctx precisa carregar o tenant (db.WithTenant).
+func (r *Repository) OwnerStatus(ctx context.Context, userID uuid.UUID) (string, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return "", err
+	}
+	var status string
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT status FROM identity.app_user
+			 WHERE tenant_id = $1 AND id = $2`, tenantID, userID).Scan(&status)
+	})
+	if err != nil {
+		return "", fmt.Errorf("ler status do usuário: %w", err)
+	}
+	return status, nil
+}
+
+// HasUsableCredentialToken informa se existe, para o usuário e finalidade
+// informados, um token ainda não consumido e ainda não expirado. Usado para
+// evitar emitir tokens redundantes em reexecuções idempotentes de seed. ctx
+// precisa carregar o tenant (db.WithTenant).
+func (r *Repository) HasUsableCredentialToken(ctx context.Context, userID uuid.UUID, purpose string) (bool, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return false, err
+	}
+	var exists bool
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM identity.credential_token
+				 WHERE tenant_id = $1 AND user_id = $2 AND purpose = $3
+				   AND consumed_at IS NULL AND expires_at > now()
+			)`, tenantID, userID, purpose).Scan(&exists)
+	})
+	if err != nil {
+		return false, fmt.Errorf("verificar token de credencial utilizável: %w", err)
+	}
+	return exists, nil
+}
+
 // CreateInvite cria o usuário convidado (pending_auth) com papéis e empresas
 // vinculados via identity.create_invite (SECURITY DEFINER), já que
 // identity.user_role/identity.user_company só concedem SELECT a

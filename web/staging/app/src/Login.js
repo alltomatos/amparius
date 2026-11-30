@@ -105,38 +105,43 @@ export function Login({ ctx, catalog, onAuthenticated }) {
     return h(
       "div",
       { class: "cw-login-page" },
-      h(LoginBrandPanel),
       h(
-        "form",
-        { class: "cw-login-card", onSubmit: submitCompany },
-        h("h1", { class: "cw-login-title" }, "Escolha a empresa"),
-        h("p", { class: "cw-login-hint" }, "Este e-mail tem mais de uma empresa vinculada."),
-        h("label", { for: "cw-company" }, "Empresa"),
+        "div",
+        { class: "cw-login-split" },
+        h(LoginBrandPanel),
         h(
-          "select",
-          {
-            id: "cw-company",
-            autofocus: true,
-            disabled: status === "loading",
-            value: pendingCompany,
-            onChange: (e) => setPendingCompany(e.target.value),
-          },
-          companies.map((company) => {
-            const label = company.legalName || company.name || company.id;
-            return h(
-              "option",
-              { key: company.id, value: company.id },
-              company.cnpj ? `${label} — ${company.cnpj}` : label,
-            );
-          }),
+          "form",
+          { class: "cw-login-form-panel", onSubmit: submitCompany },
+          h("h1", { class: "cw-login-title" }, "Escolha a empresa"),
+          h("p", { class: "cw-login-hint" }, "Este e-mail tem mais de uma empresa vinculada."),
+          h("label", { class: "cw-sr-only", for: "cw-company" }, "Empresa"),
+          h(
+            "select",
+            {
+              id: "cw-company",
+              class: "cw-login-input",
+              autofocus: true,
+              disabled: status === "loading",
+              value: pendingCompany,
+              onChange: (e) => setPendingCompany(e.target.value),
+            },
+            companies.map((company) => {
+              const label = company.legalName || company.name || company.id;
+              return h(
+                "option",
+                { key: company.id, value: company.id },
+                company.cnpj ? `${label} — ${company.cnpj}` : label,
+              );
+            }),
+          ),
+          message ? h("p", { role: "alert", class: "cw-error-text" }, message) : null,
+          h(
+            "button",
+            { type: "submit", disabled: !online || !pendingCompany || status === "loading", class: "cw-login-submit" },
+            status === "loading" ? h("span", { class: "cw-spinner", "aria-hidden": "true" }) : "Entrar na empresa",
+          ),
+          h("button", { type: "button", class: "cw-login-back", onClick: backToCredentials }, "Voltar"),
         ),
-        message ? h("p", { role: "alert", class: "cw-error-text" }, message) : null,
-        h(
-          "button",
-          { type: "submit", disabled: !online || !pendingCompany || status === "loading", class: "cw-login-submit" },
-          status === "loading" ? h("span", { class: "cw-spinner", "aria-hidden": "true" }) : "Entrar na empresa",
-        ),
-        h("button", { type: "button", class: "cw-login-back", onClick: backToCredentials }, "Voltar"),
       ),
     );
   }
@@ -144,50 +149,72 @@ export function Login({ ctx, catalog, onAuthenticated }) {
   return h(
     "div",
     { class: "cw-login-page" },
-    h(LoginBrandPanel),
     h(
-      "form",
-      { class: "cw-login-card", onSubmit: submit },
-      !online &&
+      "div",
+      { class: "cw-login-split" },
+      h(LoginBrandPanel),
+      h(
+        "form",
+        { class: "cw-login-form-panel", onSubmit: submit },
+        h("h1", { class: "cw-login-title" }, "Olá de novo!"),
+        h("p", { class: "cw-login-hint" }, "Bem-vindo de volta ao Amparius."),
+        !online &&
+          h(
+            "div",
+            { class: "cw-offline-banner", role: "status" },
+            "Sem conexão. O login precisa de internet; o atendimento no balcão continua no aplicativo da loja.",
+          ),
+        h("label", { class: "cw-sr-only", for: "cw-email" }, "E-mail"),
         h(
           "div",
-          { class: "cw-offline-banner", role: "status" },
-          "Sem conexão. O login precisa de internet; o atendimento no balcão continua no aplicativo da loja.",
-        ),
-      h("label", { for: "cw-email" }, "E-mail"),
-      h("input", {
-        id: "cw-email",
-        type: "email",
-        autofocus: true,
-        disabled: status === "loading",
-        value: form.email,
-        onInput: (e) => setForm(Object.assign({}, form, { email: e.target.value })),
-      }),
-      h("label", { for: "cw-password" }, "Senha"),
-      h("input", {
-        id: "cw-password",
-        type: "password",
-        disabled: status === "loading",
-        value: form.password,
-        onInput: (e) => setForm(Object.assign({}, form, { password: e.target.value })),
-      }),
-      status === "mfa" &&
-        h(
-          "div",
-          null,
-          h("label", { for: "cw-mfa" }, "Código"),
+          { class: "cw-login-field" },
+          h(IconMail, { class: "cw-login-field-icon" }),
           h("input", {
-            id: "cw-mfa",
-            type: "text",
-            value: form.mfaCode,
-            onInput: (e) => setForm(Object.assign({}, form, { mfaCode: e.target.value })),
+            id: "cw-email",
+            class: "cw-login-input",
+            type: "email",
+            placeholder: "Endereço de e-mail",
+            autofocus: true,
+            disabled: status === "loading",
+            value: form.email,
+            onInput: (e) => setForm(Object.assign({}, form, { email: e.target.value })),
           }),
         ),
-      status === "error" || (status === "mfa" && message) ? h("p", { role: "alert", class: "cw-error-text" }, message) : null,
-      h(
-        "button",
-        { type: "submit", disabled: !online || status === "loading", class: "cw-login-submit" },
-        status === "loading" ? h("span", { class: "cw-spinner", "aria-hidden": "true" }) : "Entrar",
+        h("label", { class: "cw-sr-only", for: "cw-password" }, "Senha"),
+        h(
+          "div",
+          { class: "cw-login-field" },
+          h(IconLock, { class: "cw-login-field-icon" }),
+          h("input", {
+            id: "cw-password",
+            class: "cw-login-input",
+            type: "password",
+            placeholder: "Senha",
+            disabled: status === "loading",
+            value: form.password,
+            onInput: (e) => setForm(Object.assign({}, form, { password: e.target.value })),
+          }),
+        ),
+        status === "mfa" &&
+          h(
+            "div",
+            null,
+            h("label", { class: "cw-sr-only", for: "cw-mfa" }, "Código"),
+            h("input", {
+              id: "cw-mfa",
+              class: "cw-login-input",
+              type: "text",
+              placeholder: "Código de verificação",
+              value: form.mfaCode,
+              onInput: (e) => setForm(Object.assign({}, form, { mfaCode: e.target.value })),
+            }),
+          ),
+        status === "error" || (status === "mfa" && message) ? h("p", { role: "alert", class: "cw-error-text" }, message) : null,
+        h(
+          "button",
+          { type: "submit", disabled: !online || status === "loading", class: "cw-login-submit" },
+          status === "loading" ? h("span", { class: "cw-spinner", "aria-hidden": "true" }) : "Entrar",
+        ),
       ),
     ),
   );
@@ -201,11 +228,42 @@ function LoginBrandPanel() {
       class: "cw-login-brand-logo",
       src: "/assets/brand/amparius-logo.svg",
       alt: "Amparius — Sistema Funerário e Cemiterial",
-      width: 240,
-      height: 176,
+      width: 220,
+      height: 161,
     }),
+    h("p", { class: "cw-login-brand-tagline" }, "Gestão funerária e cemiterial em um só lugar."),
   );
 }
+
+function iconSvg(paths) {
+  return (props) =>
+    h(
+      "svg",
+      {
+        viewBox: "0 0 24 24",
+        width: 18,
+        height: 18,
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": "1.6",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+        "aria-hidden": "true",
+        class: props.class,
+      },
+      paths.map((d) => h("path", { d })),
+    );
+}
+
+const IconMail = iconSvg([
+  "M3.5 6.5h17a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-17a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1Z",
+  "M3 7l9 6.5L21 7",
+]);
+
+const IconLock = iconSvg([
+  "M6.5 10.5h11a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1Z",
+  "M8.5 10.5V7.8a3.5 3.5 0 0 1 7 0v2.7",
+]);
 
 function catalogMessage(catalog, code) {
   if (!catalog || !code) return "";

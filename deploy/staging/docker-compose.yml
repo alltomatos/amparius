@@ -66,7 +66,11 @@ services:
         condition: service_healthy
     environment:
       APP_ENV: development
-      ENABLE_DEV_ONBOARDING: "true"
+      # false: com true a API usa o ramo de desenvolvimento, que nao registra GET /v1/companies,
+      # GET /v1/context nem as rotas de entitlement (404) e remove a exigencia do control plane.
+      # Com false exige AMPA_CONTROL_POSTGRES_DSN (auth.env) e as rotas /_dev/* deixam de existir.
+      # APP_ENV segue development por decisao do lider (29/11/2026); nao mudar sem fatia propria.
+      ENABLE_DEV_ONBOARDING: "false"
       HTTP_HOST: 0.0.0.0
       HTTP_PORT: 8080
       POSTGRES_DSN: postgres://${POSTGRES_APP_USER}:${POSTGRES_APP_PASSWORD}@postgres:5432/amparius?sslmode=disable

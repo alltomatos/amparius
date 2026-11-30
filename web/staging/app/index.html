@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Amparius</title>
+  <link rel="stylesheet" href="./dist/app.css" />
+</head>
+<body>
+  <div id="app"></div>
+
+  <script>
+    // Bootstrap de desenvolvimento local; em produção isso vem do deploy
+    // (mesma convenção do README de web/staging).
+    window.AMPARIUS_CONFIG = {
+      apiBase: "http://localhost:8080",
+    };
+  </script>
+  <!-- Reaproveitados sem reescrita (ADR 0050 consequências). -->
+  <script src="../client-api.js"></script>
+  <script src="../auth-catalog.js"></script>
+  <script src="../auth-session.js"></script>
+  <script src="../company-switch.js"></script>
+  <script type="module" src="./dist/app.js"></script>
+</body>
+</html>

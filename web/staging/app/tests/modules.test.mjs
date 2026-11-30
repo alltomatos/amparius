@@ -13,6 +13,24 @@ test("módulo com licença ativa mas sem permissão de papel não aparece (ocult
   assert.ok(!visible.some((m) => m.id === "financeiro"));
 });
 
+test("caminho real: sem endpoint de papel→módulo (permittedModuleIds ausente), módulos licenciados aparecem mesmo assim", () => {
+  // Reproduz o payload real de hoje: nenhum endpoint do backend Go serializa
+  // papel→módulo (ver docs/design/decisao-auth-01d1-modulos-visiveis.md), então
+  // `user.permittedModuleIds` chega como `undefined`, nunca `[]`.
+  const visible = visibleModules(
+    [
+      { id: "financeiro", status: "active" },
+      { id: "vendas", status: "active" },
+      { id: "estoque", status: "canceled" },
+    ],
+    undefined,
+  );
+  assert.ok(visible.some((m) => m.id === "financeiro"));
+  assert.ok(visible.some((m) => m.id === "vendas"));
+  assert.ok(!visible.some((m) => m.id === "estoque"));
+  assert.ok(visible.some((m) => m.id === "configuracoes"));
+});
+
 test("módulo sem licença ativa não aparece mesmo com papel permitido", () => {
   const visible = visibleModules([{ id: "financeiro", status: "canceled" }], ["financeiro"]);
   assert.ok(!visible.some((m) => m.id === "financeiro"));

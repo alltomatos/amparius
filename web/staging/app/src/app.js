@@ -130,13 +130,18 @@ async function loadModules(ctx, setModules) {
   }
 }
 
-// Lê `/v1/companies/{companyId}/entitlements` (§10.3 do desenho) combinado
-// com o papel do token (já decodificado pela sessão). Até o Engenheiro de
-// Segurança Go confirmar/publicar um endpoint agregado "módulos visíveis
-// para mim" (§10.3), os módulos permitidos pelo papel vêm do próprio token
-// de sessão (`user.permittedModuleIds`), que já existe no payload do login.
+// Lê `/v1/companies/{companyId}/entitlements` (§10.3 do desenho). Nenhum
+// endpoint do backend hoje serializa papel→módulo (não existe
+// `permittedModuleIds` em lugar algum do backend Go nem no PR #125 —
+// confirmado pelo Analista de Sistemas em 2026-11-30; falta o endpoint
+// agregado GET /v1/users/me/visible-modules, ver
+// docs/design/decisao-auth-01d1-modulos-visiveis.md). Por isso
+// `user.permittedModuleIds` é sempre `undefined` em runtime hoje; repassamos
+// esse `undefined` (sem normalizar para `[]`) para `visibleModules`, que
+// trata a ausência de dado de papel como "sem filtro de papel" (mostra todo
+// módulo licenciado) em vez de ocultar tudo. Ver modules.js para o fallback.
 async function fetchEntitlements(ctx, companyId) {
-  if (!companyId) return { entitlements: [], permittedModuleIds: [] };
+  if (!companyId) return { entitlements: [], permittedModuleIds: undefined };
   const res = await ctx.fetchImpl(`${ctx.apiBase}/v1/companies/${companyId}/entitlements`, {
     headers: { Authorization: `Bearer ${ctx.session.getAccessToken()}` },
   });
@@ -145,7 +150,7 @@ async function fetchEntitlements(ctx, companyId) {
   const user = ctx.session.currentUser ? ctx.session.currentUser() : null;
   return {
     entitlements: payload.entitlements || payload.items || [],
-    permittedModuleIds: (user && user.permittedModuleIds) || [],
+    permittedModuleIds: user && user.permittedModuleIds,
   };
 }
 

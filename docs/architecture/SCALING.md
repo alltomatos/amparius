@@ -68,7 +68,10 @@ O control plane **não** guarda dado de negócio. Se ele cair, as células conti
 ## 4. Roteamento
 
 1. Cliente acessa `app.amparius.com`.
-2. Edge resolve o tenant (subdomínio; fallback por header assinado).
+2. Edge resolve o tenant **sem subdomínio** (decisão de Ronaldo, 29/11/2026; `app.amparius.com` é domínio único — ADR 0048 §5):
+   - requisições autenticadas: pelo claim `tenant_id` do access token (ADR 0048 §3), validado offline com a chave pública em cache;
+   - login (`POST /v1/auth/login`): sem token, o tenant sai da própria credencial (`identity.resolve_login_candidates`), com `tenantHint` opcional só quando um convite/onboarding já fixa o tenant.
+   - **Pendência (multi-célula):** com mais de uma célula, o login anônimo precisa de um índice de e-mail → célula no control plane; hoje (célula única no MVP) o ADR 0048 não o define e ele exige ADR próprio antes da Fase 2.
 3. Edge consulta o mapeamento em cache (origem: control plane) e encaminha para a célula.
 4. Relay recebe o endpoint da célula no provisionamento e atualiza via control plane.
 5. Falha de resolução → página de status, nunca “banco não encontrado”.

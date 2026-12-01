@@ -15,11 +15,13 @@ import { resetQueryClientForTests } from "@/tenant/query";
 const TENANT_ID = "tenant-a";
 const USER_ID = "u-marina";
 const OTHER_USER_ID = "u-outro";
+const NOT_OPENER_ERROR = { status: 403, code: "CASH_SESSION_NOT_OPENER" };
 
 function session(overrides = {}) {
   return {
     id: "s1",
     userId: USER_ID,
+    openedByName: "Marina Alves",
     openedAt: "2026-12-01T14:00:00Z",
     closedAt: null,
     openingAmountCents: 80000n,
@@ -101,7 +103,9 @@ beforeEach(() => {
 
 describe("CashSessionsTable", () => {
   it("renderiza sessão fechada com diferença negativa (sinal, seta e palavra) e tabela nomeada", async () => {
-    const api = fakeApi({ listCashSessions: vi.fn().mockResolvedValue(page([closedSession()])) });
+    const api = fakeApi({
+      listCashSessions: vi.fn().mockResolvedValue(page([closedSession(), session({ openedByName: null })])),
+    });
     renderWithClient(
       <CashSessionsTable tenantId={TENANT_ID} userId={USER_ID} api={api} onSelect={() => {}} />,
     );
@@ -111,6 +115,8 @@ describe("CashSessionsTable", () => {
     expect(table).toBeInTheDocument();
     expect(within(table).getByText(/Faltou/)).toBeInTheDocument();
     expect(within(table).getByText(/19,50/)).toBeInTheDocument();
+    expect(within(table).getByRole("cell", { name: "Marina Alves" })).toBeInTheDocument();
+    expect(within(table).getByRole("cell", { name: "Nome não informado" })).toBeInTheDocument();
     expect(api.listCashSessions).toHaveBeenCalledWith(expect.objectContaining({ cursor: null, limit: 10 }));
   });
 
@@ -340,6 +346,7 @@ describe("CashSessionDetail", () => {
     renderDetail(api);
 
     expect(await screen.findByText("Esperado")).toBeInTheDocument();
+    expect(screen.getByText("Marina Alves")).toBeInTheDocument();
     expect(screen.getByText(/Abertura \+ entradas − saídas \+ baixas em dinheiro/)).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Movimentos da sessão de caixa" })).toBeInTheDocument();
     expect(screen.getByText("Nenhum movimento registrado nesta sessão.")).toBeInTheDocument();
@@ -439,16 +446,65 @@ describe("CashSessionDetail", () => {
     expect(api.recordCashMovement).not.toHaveBeenCalled();
   });
 
-  it("sessão aberta por outro usuário: ações desabilitadas com o motivo", async () => {
+  it("sessão de outro operador sem nome: mostra o fallback e explica o bloqueio", async () => {
     const api = fakeApi({
-      getCashSession: vi.fn().mockResolvedValue(detailOf(session({ userId: OTHER_USER_ID }))),
+      getCashSession: vi.fn().mockResolvedValue(detailOf(session({ userId: OTHER_USER_ID, openedByName: null }))),
     });
     renderDetail(api);
 
     const movementButton = await screen.findByRole("button", { name: "Registrar movimento" });
     expect(movementButton).toBeDisabled();
     expect(screen.getByRole("button", { name: "Fechar caixa" })).toBeDisabled();
-    expect(screen.getByText(/aberta por outro usuário/)).toBeInTheDocument();
+    expect(screen.getByText("Nome não informado")).toBeInTheDocument();
+    expect(screen.getByText(/Somente quem abriu a sessão/)).toBeInTheDocument();
+  });
+
+  it("403 no movimento preserva os campos e permite reenviar com a mesma chave", async () => {
+    const user = userEvent.setup();
+    const api = fakeApi();
+    api.recordCashMovement.mockRejectedValueOnce(NOT_OPENER_ERROR);
+    renderDetail(api);
+
+    await user.click(await screen.findByRole("button", { name: "Registrar movimento" }));
+    const form = within(dialog());
+    await user.click(form.getByRole("button", { name: "Saída" }));
+    await user.type(form.getByLabelText("Valor (R$)"), "50,00");
+    await user.type(form.getByLabelText("Motivo"), "Sangria");
+    const submit = form.getByRole("button", { name: "Registrar movimento" });
+    await user.click(submit);
+
+    expect(await form.findByRole("alert")).toHaveTextContent(/Somente quem abriu a sessão/);
+    expect(form.getByLabelText("Valor (R$)")).toHaveValue("50,00");
+    expect(form.getByLabelText("Motivo")).toHaveValue("Sangria");
+    expect(form.getByRole("button", { name: "Saída" })).toHaveAttribute("aria-pressed", "true");
+    expect(submit).toBeEnabled();
+    await user.click(submit);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.recordCashMovement).toHaveBeenCalledTimes(2);
+    expect(api.recordCashMovement.mock.calls[1]).toEqual(api.recordCashMovement.mock.calls[0]);
+  });
+
+  it("403 no fechamento com diferença preserva os campos e permite reconfirmar", async () => {
+    const user = userEvent.setup();
+    const api = fakeApi();
+    api.closeCashSession.mockRejectedValueOnce(NOT_OPENER_ERROR);
+    renderDetail(api);
+
+    await user.click(await screen.findByRole("button", { name: "Fechar caixa" }));
+    const form = within(dialog());
+    await user.type(form.getByLabelText("Valor contado (R$)"), "780,50");
+    await user.type(form.getByLabelText("Observação (opcional)"), "Conferido");
+    await user.click(form.getByRole("button", { name: "Fechar caixa" }));
+    await user.click(form.getByRole("button", { name: "Confirmar fechamento" }));
+
+    expect(await form.findByRole("alert")).toHaveTextContent(/Somente quem abriu a sessão/);
+    expect(form.getByLabelText("Valor contado (R$)")).toHaveValue("780,50");
+    expect(form.getByLabelText("Observação (opcional)")).toHaveValue("Conferido");
+    await user.click(form.getByRole("button", { name: "Fechar caixa" }));
+    await user.click(form.getByRole("button", { name: "Confirmar fechamento" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.closeCashSession).toHaveBeenCalledTimes(2);
+    expect(api.closeCashSession.mock.calls[1]).toEqual(api.closeCashSession.mock.calls[0]);
   });
 
   it("sem finance:write no detalhe: ações desabilitadas e motivo explícito", async () => {

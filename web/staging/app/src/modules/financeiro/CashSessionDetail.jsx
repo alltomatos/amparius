@@ -17,8 +17,14 @@ import { Button } from "../../components/ui/button.jsx";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table.jsx";
 import { DifferenceCell } from "./CashDifference.jsx";
 import { CloseSessionDialog, MovementDialog } from "./CashDialogs.jsx";
-import { SESSION_STATUS_VARIANT, sessionStatusLabel, toCents } from "./cash.js";
-import { formatCents, formatDateTime, shortId } from "./format.js";
+import {
+  CASH_SESSION_NOT_OPENER_MESSAGE,
+  SESSION_STATUS_VARIANT,
+  cashOperatorName,
+  sessionStatusLabel,
+  toCents,
+} from "./cash.js";
+import { formatCents, formatDateTime } from "./format.js";
 import { financeCashMovementsKey, financeCashSessionKey } from "../../tenant/query.js";
 
 const MOVEMENT_KIND_LABEL = { in: "Entrada", out: "Saída" };
@@ -61,19 +67,13 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
 
   const session = detail.data;
   const isOpen = !!session && session.status === "open";
-  // Quem abriu a sessão é quem opera o caixa dela.
-  // ATENÇÃO: isto é convenção desta tela, não regra do servidor. O backend
-  // aceita fechar/movimentar uma sessão aberta por outro usuário, desde que
-  // quem chama tenha finance:write (CloseCashSession grava closed_by = quem
-  // fechou). A UI restringe para evitar fechamento por engano e diz o motivo;
-  // se o produto quiser a regra de verdade, é demanda de backend (impedir
-  // operação por quem não abriu, ou devolver o operador/permissão da sessão) —
-  // encaminhada ao Engenheiro Go, fora desta fatia.
+  // A API verifica o operador em cada escrita, inclusive quando a UI tem
+  // dados incompletos sobre quem abriu a sessão.
   const ownsSession = !!session && (!session.userId || session.userId === userId);
   const blockReason = !canWrite
     ? "Seu perfil tem acesso de leitura ao financeiro. Abrir, movimentar e fechar caixa exigem finance:write."
     : !ownsSession
-      ? "Esta sessão foi aberta por outro usuário. Por convenção desta tela, movimentar e fechar ficam com quem abriu — o servidor ainda aceita qualquer usuário com finance:write."
+      ? CASH_SESSION_NOT_OPENER_MESSAGE
       : null;
   const canAct = isOpen && !blockReason;
 
@@ -125,10 +125,7 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
               Fechada em <span class="text-foreground tabular-nums">{formatDateTime(session.closedAt)}</span>
             </span>
             <span>
-              Operador{" "}
-              <span class="font-mono text-xs text-foreground" title={session.userId || ""}>
-                {session.userId ? shortId(session.userId) : "não informado"}
-              </span>
+              Operador <span class="text-foreground">{cashOperatorName(session.openedByName)}</span>
             </span>
           </div>
 

@@ -74,16 +74,27 @@
     config = config || {};
     const apiBase = String(config.apiBase || "/").replace(/\/+$/, "");
     const accessToken = String(config.accessToken || "").trim();
+    // Provedor opcional: lê o token vigente a cada requisição. O app
+    // autenticado (web/staging/app) guarda o access token só em memória na
+    // sessão, então um token capturado na construção ficaria vazio depois do
+    // login e toda leitura autenticada levaria 401. Sem provedor, o
+    // comportamento anterior (token fixo de config) não muda.
+    const tokenProvider = typeof config.accessTokenProvider === "function" ? config.accessTokenProvider : null;
     const devTenantId = String(config.devTenantId || "").trim();
     const devCompanyId = String(config.devCompanyId || "").trim();
     const fetchImpl = config.fetch || (typeof fetch !== "undefined" ? fetch : null);
 
-    const mode = accessToken ? "bearer" : (devTenantId ? "dev" : null);
+    const mode = accessToken || tokenProvider ? "bearer" : (devTenantId ? "dev" : null);
     const configured = mode !== null;
+
+    function currentAccessToken() {
+      return tokenProvider ? String(tokenProvider() || "").trim() : accessToken;
+    }
 
     function buildHeaders(extra) {
       const headers = Object.assign({ Accept: "application/json" }, extra || {});
-      if (accessToken) headers.Authorization = "Bearer " + accessToken;
+      const token = currentAccessToken();
+      if (token) headers.Authorization = "Bearer " + token;
       if (mode === "dev") {
         headers[DEV_TENANT_HEADER] = devTenantId;
         if (devCompanyId) headers[DEV_COMPANY_HEADER] = devCompanyId;
@@ -106,7 +117,7 @@
         throw err;
       }
       const method = options.method || "GET";
-      const headers = buildHeaders();
+      const headers = buildHeaders(options.headers);
       const init = { method, headers };
       if (options.privateRead) {
         init.cache = "no-store";
@@ -406,6 +417,166 @@
       return { items: payload.items, nextCursor: payload.next_cursor || null };
     }
 
+    // --- FIN-02A: caixa (sessões, movimentos, fechamento) ---
+    //
+    // Contrato: internal/modules/finance/cash_session_http.go. Dinheiro trafega
+    // como inteiro em centavos; aqui cada campo `*_cents` é preservado como
+    // BigInt (mesmo motivo de readTitleJSON: não perder precisão de int64).
+    // Toda escrita exige Idempotency-Key — sem ela o backend responde 400.
+    async function readCentsJSON(response) {
+      return JSON.parse(await response.text(), (key, value, context) => {
+        if (!/_cents$/.test(key) || typeof value !== "number") return value;
+        if (/^\d+$/.test(context?.source || "")) return BigInt(context.source);
+        return Number.isSafeInteger(value) ? BigInt(value) : value;
+      });
+    }
+
+    function requireCents(value, field, { nullable = false } = {}) {
+      if (value === null || value === undefined) {
+        if (nullable) return null;
+        throw invalidReadResponse();
+      }
+      if (typeof value === "bigint") return value;
+      if (typeof value === "number" && Number.isInteger(value)) return BigInt(value);
+      throw invalidReadResponse();
+    }
+
+    function cashSessionFrom(raw) {
+      raw = raw || {};
+      return {
+        id: raw.id,
+        userId: raw.user_id || null,
+        openedAt: raw.opened_at || null,
+        closedAt: raw.closed_at || null,
+        openingAmountCents: requireCents(raw.opening_amount_cents, "opening_amount_cents"),
+        status: raw.status || "",
+        expectedAmountCents: requireCents(raw.expected_amount_cents, "expected_amount_cents", { nullable: true }),
+        countedAmountCents: requireCents(raw.counted_amount_cents, "counted_amount_cents", { nullable: true }),
+        differenceAmountCents: requireCents(raw.difference_amount_cents, "difference_amount_cents", { nullable: true }),
+        closedBy: raw.closed_by || null,
+        note: raw.note || "",
+      };
+    }
+
+    function cashMovementFrom(raw) {
+      raw = raw || {};
+      return {
+        id: raw.id,
+        sessionId: raw.session_id,
+        kind: raw.kind || "",
+        amountCents: requireCents(raw.amount_cents, "amount_cents"),
+        reason: raw.reason || "",
+        occurredAt: raw.occurred_at || null,
+      };
+    }
+
+    function wireCents(value, field, { positive = false } = {}) {
+      let cents;
+      if (typeof value === "bigint") {
+        if (value > BigInt(Number.MAX_SAFE_INTEGER)) throw invalidAmountError(field);
+        cents = Number(value);
+      } else if (typeof value === "number" && Number.isInteger(value)) {
+        cents = value;
+      } else {
+        throw invalidAmountError(field);
+      }
+      if (cents < 0 || (positive && cents === 0)) throw invalidAmountError(field);
+      return cents;
+    }
+
+    function invalidAmountError(field) {
+      const err = new Error(field + " inválido.");
+      err.code = "VALIDATION_ERROR";
+      err.status = 400;
+      return err;
+    }
+
+    function idempotencyHeaders(key) {
+      const normalized = String(key || "").trim();
+      if (!normalized) throw invalidAmountError("Idempotency-Key");
+      return { "Idempotency-Key": normalized };
+    }
+
+    // Escrita autenticada: as rotas de caixa não existem no modo dev.
+    function privateWrite(path, body, headers) {
+      if (mode !== "bearer") throw normalizeError(null, 401);
+      return request(path, { method: "POST", body, headers, privateRead: true });
+    }
+
+    async function listCashSessions({ status, cursor, limit } = {}) {
+      const payload = await privateRead("/v1/finance/cash-sessions", {
+        status, cursor, limit: limit || 50,
+      }, readCentsJSON);
+      if (!Array.isArray(payload?.items) ||
+          (payload.next_cursor != null && typeof payload.next_cursor !== "string")) {
+        throw invalidReadResponse();
+      }
+      return { items: payload.items.map(cashSessionFrom), nextCursor: payload.next_cursor || null };
+    }
+
+    // GET /v1/finance/cash-sessions/{id} responde a reconciliação completa
+    // (mesmo handler de /reconciliation): esperado, entradas, saídas e baixas
+    // por meio de pagamento.
+    async function getCashSession(id) {
+      const safeId = requireId(id, "Sessão de caixa");
+      const payload = await privateRead("/v1/finance/cash-sessions/" + safeId, undefined, readCentsJSON);
+      const session = cashSessionFrom(payload);
+      const byMethod = {};
+      const raw = payload && payload.payments_by_method_cents;
+      if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+        for (const [method, value] of Object.entries(raw)) {
+          byMethod[method] = requireCents(value, "payments_by_method_cents", { nullable: true });
+        }
+      }
+      return {
+        ...session,
+        expectedAmountCents: requireCents(payload?.expected_amount_cents, "expected_amount_cents"),
+        movementInCents: requireCents(payload?.movement_in_cents, "movement_in_cents"),
+        movementOutCents: requireCents(payload?.movement_out_cents, "movement_out_cents"),
+        paymentsByMethodCents: byMethod,
+      };
+    }
+
+    async function listCashMovements(id, { limit } = {}) {
+      const safeId = requireId(id, "Sessão de caixa");
+      const payload = await privateRead(
+        "/v1/finance/cash-sessions/" + safeId + "/movements", { limit }, readCentsJSON);
+      if (!Array.isArray(payload?.items)) throw invalidReadResponse();
+      return payload.items.map(cashMovementFrom);
+    }
+
+    async function openCashSession({ openingAmountCents, idempotencyKey } = {}) {
+      const payload = await privateWrite(
+        "/v1/finance/cash-sessions",
+        { opening_amount_cents: wireCents(openingAmountCents, "opening_amount_cents") },
+        idempotencyHeaders(idempotencyKey),
+      );
+      return cashSessionFrom(payload);
+    }
+
+    async function closeCashSession(id, { countedAmountCents, note, idempotencyKey } = {}) {
+      const safeId = requireId(id, "Sessão de caixa");
+      const body = { counted_amount_cents: wireCents(countedAmountCents, "counted_amount_cents") };
+      if (note) body.note = String(note);
+      const payload = await privateWrite(
+        "/v1/finance/cash-sessions/" + safeId + "/close", body, idempotencyHeaders(idempotencyKey));
+      return cashSessionFrom(payload);
+    }
+
+    async function recordCashMovement({ sessionId, kind, amountCents, reason, idempotencyKey } = {}) {
+      if (kind !== "in" && kind !== "out") throw invalidAmountError("kind");
+      const body = {
+        session_id: String(sessionId || "").trim(),
+        kind,
+        amount_cents: wireCents(amountCents, "amount_cents", { positive: true }),
+        reason: String(reason || "").trim(),
+      };
+      if (!body.session_id) throw invalidAmountError("session_id");
+      if (!body.reason) throw invalidAmountError("reason");
+      const payload = await privateWrite("/v1/finance/cash-movements", body, idempotencyHeaders(idempotencyKey));
+      return cashMovementFrom(payload);
+    }
+
     // --- AUTH-01D.1: login/refresh/logout do emissor próprio de tenant ---
     //
     // Estas três funções não dependem de `mode`/`configured`: o login ocorre
@@ -505,6 +676,12 @@
       listAgenda,
       listTitles,
       listCompanies,
+      listCashSessions,
+      getCashSession,
+      listCashMovements,
+      openCashSession,
+      closeCashSession,
+      recordCashMovement,
     };
   }
 

@@ -145,4 +145,48 @@ describe("TitlesTable", () => {
     expect(screen.queryByText("Título do tenant anterior")).toBeNull();
     expect(client.getQueryCache().getAll().map((q) => q.queryKey[2])).not.toContain(TENANT_ID);
   });
+
+  it("troca de empresa na página 2: a empresa nova começa na página 1, sem cursor antigo", async () => {
+    const user = userEvent.setup();
+    const api = {
+      listTitles: vi.fn().mockImplementation(({ cursor }) => {
+        if (!cursor) return Promise.resolve(page([title(1)], "cursor-2"));
+        if (cursor === "cursor-2") return Promise.resolve(page([title(2)], "cursor-3"));
+        throw new Error(`cursor inesperado: ${cursor}`);
+      }),
+    };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: 0 } } });
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <TitlesTable tenantId={TENANT_ID} userId={USER_ID} api={api} />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText("Título 1");
+    await user.click(screen.getByRole("button", { name: /Próxima/ }));
+    await screen.findByText("Título 2");
+    expect(screen.getByText("Página 2")).toBeInTheDocument();
+
+    // Troca real: cancelar em voo, limpar, remontar a tabela do novo tenant.
+    await client.cancelQueries();
+    client.clear();
+    // O clientAPI da empresa nova é outro: chamadas nele são, por definição,
+    // da tela nova (o encerramento da tabela antiga ainda usa o anterior).
+    const apiB = {
+      listTitles: vi.fn().mockResolvedValue(page([title(1)])),
+    };
+    rerender(
+      <QueryClientProvider client={client}>
+        <TitlesTable tenantId="tenant-b" userId={USER_ID} api={apiB} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(apiB.listTitles).toHaveBeenCalled());
+    const afterSwitch = apiB.listTitles.mock.calls;
+    // Nenhuma chamada da empresa nova pode carregar o cursor da anterior.
+    expect(afterSwitch.every(([args]) => args.cursor === null)).toBe(true);
+    expect(afterSwitch[0][0].limit).toBe(10);
+    expect(screen.getByText("Página 1")).toBeInTheDocument();
+    expect(screen.queryByText("Página 2")).toBeNull();
+  });
 });

@@ -13,7 +13,7 @@
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path, { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -134,7 +134,9 @@ writeFileSync(
 //     o fluxo antigo `home` media src/entries/home.js, que não é publicado).
 //   - "measure" (padrão): entrada de medição em src/entries, para um chunk que
 //     não tem entrada própria (Financeiro).
-// O total de cada fluxo soma o JS gzip da closure estática + o CSS compilado.
+// Cada fluxo é medido SÓ em JS (decisão 7, revisão 4). O CSS é um arquivo
+// único com teto próprio: somá-lo em cada fluxo contava o mesmo download duas
+// vezes e escondia qual dos dois estourou.
 const flows = Object.entries(budgets.flows);
 
 function absKey(file) {
@@ -223,26 +225,35 @@ for (const [name, flow] of flows) {
     const contents = measuredOutputs.get(absKey(file));
     return total + (contents ? gzipSync(contents).length : 0);
   }, 0);
-  // `countCss: false` só para fluxo PÓS-login: o CSS é o mesmo arquivo que o
-  // login já baixou e tem teto próprio (cssMaxGzipBytes). Somá-lo de novo
-  // contaria o mesmo download duas vezes.
-  const countsCss = flow.countCss !== false;
-  const total = jsGzip + (countsCss ? cssGzip : 0);
-  const ok = gate(name, total, flow.maxGzipBytes);
+  const ceiling = flow.maxJsGzipBytes;
+  if (!Number.isInteger(ceiling) || ceiling <= 0) {
+    console.error(`build: fluxo ${name} sem maxJsGzipBytes válido em budgets.json.`);
+    process.exit(1);
+  }
+  const ok = gate(name, jsGzip, ceiling);
   results.push({
     name,
     jsGzip,
-    cssGzip: countsCss ? cssGzip : 0,
-    total,
-    ceiling: flow.maxGzipBytes,
+    ceiling,
+    margin: ceiling - jsGzip,
     ok,
-    countsCss,
     files: files.length,
     source: flow.source || "measure",
   });
 }
 
 const cssOk = gate("css", cssGzip, budgets.cssMaxGzipBytes);
+// Um único CSS publicado (decisão 7, revisão 4): um CSS de módulo escaparia
+// dos dois tetos (o do fluxo e o do CSS compartilhado) e passaria sem medição.
+const distCss = readdirSync("dist").filter((file) => file.endsWith(".css"));
+const singleCss = distCss.length === 1;
+if (!singleCss) {
+  failed = true;
+  console.error(
+    `build: dist/ tem ${distCss.length} arquivo(s) .css (${distCss.join(", ") || "nenhum"}); ` +
+      "o contrato de prévia e o gate assumem um único CSS compartilhado.",
+  );
+}
 
 // 5.1 CSP do Select: o hash do style-src é do CI/CD, mas o build confere que a
 // string do pacote instalado é a mesma que o header declara.
@@ -250,31 +261,23 @@ const selectCsp = checkSelectCsp({ appDir: APP_DIR });
 
 // 6. Relatório e gate.
 console.log("\n=== bundle por fluxo (gzip, KB decimal = bytes/1000) ===");
-console.log(
-  "fluxo".padEnd(12) + "JS".padStart(9) + "CSS".padStart(9) + "total".padStart(9) +
-    "teto".padStart(9) + "folga".padStart(9),
-);
+console.log("fluxo".padEnd(12) + "JS".padStart(9) + "teto".padStart(9) + "folga".padStart(9));
 for (const result of results) {
-  const margin = result.ceiling - result.total;
   console.log(
     result.name.padEnd(12) +
       kb(result.jsGzip).padStart(9) +
-      kb(result.cssGzip).padStart(9) +
-      kb(result.total).padStart(9) +
       kb(result.ceiling).padStart(9) +
-      (margin >= 0 ? kb(margin) : `-${kb(-margin)}`).padStart(9) +
+      (result.margin >= 0 ? kb(result.margin) : `-${kb(-result.margin)}`).padStart(9) +
       (result.ok ? "" : "  <-- ESTOUROU"),
   );
 }
+const cssMargin = budgets.cssMaxGzipBytes - cssGzip;
 console.log(
-  `CSS compartilhado: ${kb(cssGzip)} KB / teto ${kb(budgets.cssMaxGzipBytes)} KB` +
-    (cssOk ? "" : "  <-- ESTOUROU"),
+  `CSS compartilhado: ${kb(cssGzip)} KB / teto ${kb(budgets.cssMaxGzipBytes)} KB ` +
+    `(folga ${kb(cssMargin)} KB)` +
+    (cssOk ? "" : "  <-- ESTOUROU") +
+    (singleCss ? "" : "  <-- MAIS DE UM CSS EM dist/"),
 );
-if (results.some((result) => !result.countsCss)) {
-  console.log(
-    "  (home-app mede só JS: o CSS é o mesmo do login, já contado em `app`, e tem teto próprio)",
-  );
-}
 console.log(`entry: ${appJsName} / ${appCssName}`);
 if (selectCsp.ok) {
   console.log(`CSP Select: ${selectCsp.hash} (@radix-ui/react-select@${selectCsp.version})`);
@@ -288,8 +291,14 @@ writeFileSync(
   JSON.stringify(
     {
       budgets: BUDGETS_PATH,
-      cssGzip,
-      cssMaxGzipBytes: budgets.cssMaxGzipBytes,
+      css: {
+        gzip: cssGzip,
+        maxGzipBytes: budgets.cssMaxGzipBytes,
+        margin: cssMargin,
+        ok: cssOk,
+        files: distCss,
+        single: singleCss,
+      },
       selectCsp: {
         ok: selectCsp.ok,
         version: selectCsp.version || null,

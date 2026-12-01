@@ -3,6 +3,11 @@
 // no mesmo padrão já usado por company-switch-ui.js. Este módulo só monta
 // as instâncias; a lógica de token/refresh/login continua nos arquivos
 // originais.
+//
+// O token do app é só em memória (auth-session.js): por isso o clientAPI
+// recebe um provedor que lê o token vigente a cada requisição. Um clientAPI
+// criado com token fixo ficaria sem Authorization depois do login — toda
+// leitura do Financeiro (títulos, caixa) responderia 401.
 export function bootstrapSession(windowRef = window) {
   const config = windowRef.AMPARIUS_CONFIG || {};
   const apiFactory = windowRef.AmpariusClientAPIFactory;
@@ -13,8 +18,14 @@ export function bootstrapSession(windowRef = window) {
     );
   }
   const fetchImpl = windowRef.fetch ? windowRef.fetch.bind(windowRef) : undefined;
-  const clientAPI = apiFactory({ apiBase: config.apiBase, fetch: fetchImpl });
+  let readToken = () => "";
+  const clientAPI = apiFactory({
+    apiBase: config.apiBase,
+    fetch: fetchImpl,
+    accessTokenProvider: () => readToken(),
+  });
   const session = sessionLib.createAuthSession({ clientAPI });
+  readToken = () => (typeof session.getAccessToken === "function" ? session.getAccessToken() : "");
   return { session, clientAPI, apiBase: config.apiBase || "", fetchImpl: fetchImpl || windowRef.fetch.bind(windowRef) };
 }
 

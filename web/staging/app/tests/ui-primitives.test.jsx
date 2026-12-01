@@ -7,14 +7,16 @@
 // Label e Card têm de usar `forwardRef` — este arquivo falha se alguém copiar
 // um componente novo sem o passo de normalização.
 import { createRef } from "preact";
+import { useState } from "preact/hooks";
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/preact";
+import { render, screen, waitFor } from "@testing-library/preact";
 import userEvent from "@testing-library/user-event";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 
 describe("Button", () => {
   it("encaminha ref para o <button> real (tagName BUTTON)", () => {
@@ -119,5 +121,48 @@ describe("Card", () => {
 
     await user.tab();
     expect(screen.getByLabelText("E-mail")).toHaveFocus();
+  });
+});
+
+describe("Dialog (componente novo da fatia 5)", () => {
+  it("DialogContent encaminha ref para o conteúdo real do diálogo", () => {
+    const ref = createRef();
+    render(
+      <Dialog open>
+        <DialogContent ref={ref}>
+          <DialogTitle>Fechar caixa</DialogTitle>
+          <DialogDescription>Confirme o valor contado.</DialogDescription>
+        </DialogContent>
+      </Dialog>,
+    );
+    expect(ref.current).toBeInstanceOf(HTMLElement);
+    expect(ref.current.getAttribute("data-slot")).toBe("dialog-content");
+  });
+
+  it("diálogo tem nome acessível pelo título e devolve o foco ao gatilho ao fechar", async () => {
+    const user = userEvent.setup();
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogTrigger asChild>
+            <Button>Abrir caixa</Button>
+          </DialogTrigger>
+          <DialogContent>
+            <DialogTitle>Abrir caixa</DialogTitle>
+            <DialogDescription>Informe o valor de abertura.</DialogDescription>
+          </DialogContent>
+        </Dialog>
+      );
+    }
+    render(<Harness />);
+
+    const trigger = screen.getByRole("button", { name: "Abrir caixa" });
+    await user.click(trigger);
+    expect(screen.getByRole("dialog", { name: "Abrir caixa" })).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 });

@@ -35,6 +35,10 @@ type Title struct {
 	AmountCents                                 int64
 	DueDate                                     time.Time
 	Status, Origin, Description, IdempotencyKey string
+	// PartyName vem do serviço público do módulo Party (Repository.Names),
+	// nunca de JOIN direto em party.party (AGENTS.md §4). Vazio quando
+	// PartyID é nulo ou não resolve no tenant.
+	PartyName string
 }
 type Installment struct {
 	ID, TenantID, TitleID uuid.UUID
@@ -83,10 +87,18 @@ type LedgerEntry struct {
 	Source                            string
 }
 
+// PartyNameResolver é o contrato que Financeiro usa para obter o nome da
+// contraparte pelo serviço público do módulo Party, sem JOIN direto em
+// party.party (AGENTS.md §4). Implementado por *party.Repository.
+type PartyNameResolver interface {
+	Names(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error)
+}
+
 type Repository struct {
-	database *db.DB
-	logger   *slog.Logger
-	metrics  *observability.Metrics
+	database   *db.DB
+	logger     *slog.Logger
+	metrics    *observability.Metrics
+	partyNames PartyNameResolver
 }
 
 type RepositoryOption func(*Repository)
@@ -99,6 +111,14 @@ func WithCashSessionObservability(logger *slog.Logger, metrics *observability.Me
 	}
 }
 
+// WithPartyNameResolver injeta o serviço público do módulo Party usado para
+// preencher Title.PartyName. Sem essa opção, PartyName fica vazio.
+func WithPartyNameResolver(resolver PartyNameResolver) RepositoryOption {
+	return func(repo *Repository) {
+		repo.partyNames = resolver
+	}
+}
+
 func NewRepository(database *db.DB, options ...RepositoryOption) (*Repository, error) {
 	if database == nil {
 		return nil, errors.New("banco nulo")
@@ -108,6 +128,33 @@ func NewRepository(database *db.DB, options ...RepositoryOption) (*Repository, e
 		option(repo)
 	}
 	return repo, nil
+}
+
+// resolvePartyNames preenche PartyName nos títulos via PartyNameResolver.
+// Sem resolver configurado ou sem party_id, os nomes ficam vazios.
+func (r *Repository) resolvePartyNames(ctx context.Context, items []Title) error {
+	if r.partyNames == nil {
+		return nil
+	}
+	ids := make([]uuid.UUID, 0, len(items))
+	seen := map[uuid.UUID]bool{}
+	for _, item := range items {
+		if item.PartyID != uuid.Nil && !seen[item.PartyID] {
+			seen[item.PartyID] = true
+			ids = append(ids, item.PartyID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	names, err := r.partyNames.Names(ctx, ids)
+	if err != nil {
+		return fmt.Errorf("resolver nomes de party: %w", err)
+	}
+	for i := range items {
+		items[i].PartyName = names[items[i].PartyID]
+	}
+	return nil
 }
 
 func tenantFor(ctx context.Context, entityTenant uuid.UUID) (uuid.UUID, error) {
@@ -357,7 +404,11 @@ func (r *Repository) GetTitleByID(ctx context.Context, id uuid.UUID) (Title, err
 	var result Title
 	var amount string
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT id,tenant_id,COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),direction,amount::text,due_date,status,origin,COALESCE(description,''),COALESCE(idempotency_key,'') FROM finance.title WHERE id=$1 AND tenant_id=$2`, id, tenantID).Scan(&result.ID, &result.TenantID, &result.PartyID, &result.Direction, &amount, &result.DueDate, &result.Status, &result.Origin, &result.Description, &result.IdempotencyKey)
+		return tx.QueryRow(ctx, `
+			SELECT t.id,t.tenant_id,COALESCE(t.party_id,'00000000-0000-0000-0000-000000000000'::uuid),
+			       t.direction,t.amount::text,t.due_date,t.status,t.origin,COALESCE(t.description,''),COALESCE(t.idempotency_key,'')
+			FROM finance.title t
+			WHERE t.id=$1 AND t.tenant_id=$2`, id, tenantID).Scan(&result.ID, &result.TenantID, &result.PartyID, &result.Direction, &amount, &result.DueDate, &result.Status, &result.Origin, &result.Description, &result.IdempotencyKey)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Title{}, ErrNotFound
@@ -369,7 +420,11 @@ func (r *Repository) GetTitleByID(ctx context.Context, id uuid.UUID) (Title, err
 	if err != nil {
 		return Title{}, fmt.Errorf("converter título: %w", err)
 	}
-	return result, nil
+	items := []Title{result}
+	if err := r.resolvePartyNames(ctx, items); err != nil {
+		return Title{}, err
+	}
+	return items[0], nil
 }
 
 func (r *Repository) ListTitles(ctx context.Context, limit int) ([]Title, error) {
@@ -399,16 +454,16 @@ func (r *Repository) listTitles(ctx context.Context, filter TitleListFilter, lim
 	}
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT id,tenant_id,COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),
-			       direction,amount::text,due_date,status,origin,COALESCE(description,''),COALESCE(idempotency_key,'')
-			FROM finance.title
-			WHERE tenant_id=$1
-			  AND ($2='' OR status=$2)
-			  AND ($3='' OR direction=$3)
-			  AND ($4::date IS NULL OR due_date >= $4)
-			  AND ($5::date IS NULL OR due_date <= $5)
-			  AND ($6::date IS NULL OR (due_date,id) > ($6,$7::uuid))
-			ORDER BY due_date,id
+			SELECT t.id,t.tenant_id,COALESCE(t.party_id,'00000000-0000-0000-0000-000000000000'::uuid),
+			       t.direction,t.amount::text,t.due_date,t.status,t.origin,COALESCE(t.description,''),COALESCE(t.idempotency_key,'')
+			FROM finance.title t
+			WHERE t.tenant_id=$1
+			  AND ($2='' OR t.status=$2)
+			  AND ($3='' OR t.direction=$3)
+			  AND ($4::date IS NULL OR t.due_date >= $4)
+			  AND ($5::date IS NULL OR t.due_date <= $5)
+			  AND ($6::date IS NULL OR (t.due_date,t.id) > ($6,$7::uuid))
+			ORDER BY t.due_date,t.id
 			LIMIT $8`, tenantID, filter.Status, filter.Direction, filter.DueFrom, filter.DueTo, afterDate, afterID, limit)
 		if err != nil {
 			return err
@@ -430,6 +485,9 @@ func (r *Repository) listTitles(ctx context.Context, filter TitleListFilter, lim
 	})
 	if err != nil {
 		return nil, fmt.Errorf("listar títulos: %w", err)
+	}
+	if err := r.resolvePartyNames(ctx, result); err != nil {
+		return nil, err
 	}
 	return result, nil
 }

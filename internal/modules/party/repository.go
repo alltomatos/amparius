@@ -170,6 +170,41 @@ func (r *Repository) GetByID(ctx context.Context, id uuid.UUID) (Party, error) {
 	return result, nil
 }
 
+// Names é o serviço público do módulo Party para outros módulos resolverem
+// nomes de contraparte sem JOIN direto em party.party (AGENTS.md §4). Devolve
+// apenas as parties existentes no tenant do contexto; ids inexistentes ou de
+// outro tenant são omitidos do mapa, nunca erro.
+func (r *Repository) Names(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	result := map[uuid.UUID]string{}
+	if len(ids) == 0 {
+		return result, nil
+	}
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id, name FROM party.party WHERE tenant_id = $1 AND id = ANY($2)`, tenantID, ids)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id uuid.UUID
+			var name string
+			if err := rows.Scan(&id, &name); err != nil {
+				return err
+			}
+			result[id] = name
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("resolver nomes de party: %w", err)
+	}
+	return result, nil
+}
+
 func (r *Repository) List(ctx context.Context, limit int) ([]Party, error) {
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {

@@ -28,12 +28,13 @@ Resposta `201 Created` com o título (`id`, `direction`, `party_id`,
 ## `GET /v1/finance/titles` e `GET /v1/finance/titles/{id}`
 
 Desde 01/12/2026 (P1 do parecer da Fatia 4 do client web), cada título da
-lista e do detalhe também traz `party_name`: o nome de `party.party`
-resolvido por `party_id` **no mesmo tenant** (via `LEFT JOIN`, respeitando a
-RLS de `party.party`). É `null` quando `party_id` é nulo ou quando a parte
-não existe (ou pertence a outro tenant — nunca ocorre com RLS ativa, mas o
-contrato não depende disso). Campo aditivo, nullable: clientes que já
-ignoram campos desconhecidos continuam funcionando sem mudança.
+lista e do detalhe também traz `party_name`: o nome resolvido via o serviço
+público do módulo Party (`party.Repository.Names`, AGENTS.md §4) a partir de
+`party_id` **no mesmo tenant** — Financeiro não lê `party.party` diretamente.
+É `null` quando `party_id` é nulo ou quando a parte não existe (ou pertence a
+outro tenant — nunca ocorre com RLS ativa, mas o contrato não depende disso).
+Campo aditivo, nullable: clientes que já ignoram campos desconhecidos
+continuam funcionando sem mudança.
 
 Exigem `finance:read`. O middleware autentica e valida o vínculo do usuário
 à empresa do principal. O título pertence ao **tenant inteiro** e o schema

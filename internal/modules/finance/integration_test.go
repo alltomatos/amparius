@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/alltomatos/amparius/internal/modules/finance"
+	"github.com/alltomatos/amparius/internal/modules/party"
 	"github.com/alltomatos/amparius/internal/platform/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -366,6 +367,301 @@ func TestRepositoryFinanceTenantIsolationAndPaymentBalance(t *testing.T) {
 		_ = tx.Rollback(ctx)
 		if execErr == nil {
 			t.Fatalf("trigger %s deveria recusar a mutacao", mutation.name)
+		}
+	}
+}
+
+func TestRepositoryFinanceTitlePartyNameTenantIsolation(t *testing.T) {
+	dsn := os.Getenv("AMPA_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("AMPA_TEST_POSTGRES_DSN não definido")
+	}
+	adminDSN := os.Getenv("AMPA_TEST_POSTGRES_ADMIN_DSN")
+	if adminDSN == "" {
+		t.Skip("AMPA_TEST_POSTGRES_ADMIN_DSN não definido; teste Finance não criará dados sem cleanup administrativo")
+	}
+	ctx := context.Background()
+	database, err := db.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	partyRepository, err := party.NewRepository(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repository, err := finance.NewRepository(database, finance.WithPartyNameResolver(partyRepository))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminPool, err := pgxpool.New(ctx, adminDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := adminPool.Ping(ctx); err != nil {
+		adminPool.Close()
+		t.Fatal(err)
+	}
+	tenantA, tenantB := uuid.New(), uuid.New()
+	t.Cleanup(func() {
+		defer adminPool.Close()
+		cleanupCtx := context.Background()
+		tx, cleanupErr := adminPool.Begin(cleanupCtx)
+		if cleanupErr == nil {
+			defer func() { _ = tx.Rollback(cleanupCtx) }()
+			tenantIDs := []uuid.UUID{tenantA, tenantB}
+			if _, cleanupErr = tx.Exec(cleanupCtx, "ALTER TABLE finance.title DISABLE TRIGGER title_history_preserve"); cleanupErr == nil {
+				for _, statement := range []string{
+					"DELETE FROM finance.title WHERE tenant_id = ANY($1::uuid[])",
+					"DELETE FROM party.party WHERE tenant_id = ANY($1::uuid[])",
+					"DELETE FROM identity.tenant WHERE id = ANY($1::uuid[])",
+				} {
+					if cleanupErr != nil {
+						break
+					}
+					_, cleanupErr = tx.Exec(cleanupCtx, statement, tenantIDs)
+				}
+			}
+			if cleanupErr == nil {
+				_, cleanupErr = tx.Exec(cleanupCtx, "ALTER TABLE finance.title ENABLE TRIGGER title_history_preserve")
+			}
+			if cleanupErr == nil {
+				cleanupErr = tx.Commit(cleanupCtx)
+			}
+		}
+		if cleanupErr != nil {
+			t.Errorf("cleanup administrativo de party_name: %v", cleanupErr)
+		}
+	})
+	createTenant := func(tenantID uuid.UUID) {
+		err := database.WithTenantTx(db.WithTenant(ctx, tenantID), func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `INSERT INTO identity.tenant (id,name,document,regime,status) VALUES ($1,$2,$3,$4,$5)`, tenantID, "Finance Party "+tenantID.String(), "doc-party-"+tenantID.String(), "economic_group", "active")
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	createTenant(tenantA)
+	createTenant(tenantB)
+	ctxA := db.WithTenant(ctx, tenantA)
+	ctxB := db.WithTenant(ctx, tenantB)
+
+	// Parte resolvida: título do tenant A com party_id de uma parte do
+	// próprio tenant A deve trazer party_name preenchido.
+	partyA := uuid.New()
+	if err := database.WithTenantTx(ctxA, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO party.party (id,tenant_id,kind,name,status) VALUES ($1,$2,'person','Cliente Tenant A','active')`, partyA, tenantA)
+		return err
+	}); err != nil {
+		t.Fatalf("criar parte do tenant A: %v", err)
+	}
+	titleResolved, err := repository.CreateTitle(ctxA, finance.Title{PartyID: partyA, Direction: "receivable", AmountCents: 5000, DueDate: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Status: "open", Origin: "manual"})
+	if err != nil {
+		t.Fatalf("criar título com parte resolvida: %v", err)
+	}
+
+	// Parte ausente: party_id nulo deve resultar em party_name vazio ("" →
+	// null no JSON), nunca erro.
+	titleNoParty, err := repository.CreateTitle(ctxA, finance.Title{Direction: "receivable", AmountCents: 3000, DueDate: time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC), Status: "open", Origin: "manual"})
+	if err != nil {
+		t.Fatalf("criar título sem parte: %v", err)
+	}
+
+	// Vazamento entre tenants: título do tenant A referenciando o id de uma
+	// parte que só existe no tenant B nunca deve resolver o nome dessa
+	// parte — nem pelo join (predicado de tenant), nem pela RLS de
+	// party.party caso o predicado falhasse.
+	partyB := uuid.New()
+	if err := database.WithTenantTx(ctxB, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO party.party (id,tenant_id,kind,name,status) VALUES ($1,$2,'person','Cliente Tenant B','active')`, partyB, tenantB)
+		return err
+	}); err != nil {
+		t.Fatalf("criar parte do tenant B: %v", err)
+	}
+	titleCrossTenant, err := repository.CreateTitle(ctxA, finance.Title{PartyID: partyB, Direction: "receivable", AmountCents: 7000, DueDate: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), Status: "open", Origin: "manual"})
+	if err != nil {
+		t.Fatalf("criar título com party_id de outro tenant: %v", err)
+	}
+
+	rows, _, err := repository.ListTitlePage(ctxA, finance.TitleListFilter{Limit: 100})
+	if err != nil {
+		t.Fatalf("listar títulos do tenant A: %v", err)
+	}
+	byID := map[uuid.UUID]finance.Title{}
+	for _, row := range rows {
+		byID[row.ID] = row
+	}
+	resolved, ok := byID[titleResolved.ID]
+	if !ok || resolved.PartyName != "Cliente Tenant A" {
+		t.Fatalf("party_name deveria resolver 'Cliente Tenant A', obtido %+v ok=%v", resolved, ok)
+	}
+	noParty, ok := byID[titleNoParty.ID]
+	if !ok || noParty.PartyName != "" {
+		t.Fatalf("party_name deveria ficar vazio sem party_id, obtido %q ok=%v", noParty.PartyName, ok)
+	}
+	crossTenant, ok := byID[titleCrossTenant.ID]
+	if !ok || crossTenant.PartyName != "" {
+		t.Fatalf("party_name nunca deveria resolver parte de outro tenant, obtido %q ok=%v", crossTenant.PartyName, ok)
+	}
+}
+
+func TestRepositoryFinanceGetTitleByIDPartyNameTenantIsolation(t *testing.T) {
+	dsn := os.Getenv("AMPA_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("AMPA_TEST_POSTGRES_DSN não definido")
+	}
+	adminDSN := os.Getenv("AMPA_TEST_POSTGRES_ADMIN_DSN")
+	if adminDSN == "" {
+		t.Skip("AMPA_TEST_POSTGRES_ADMIN_DSN não definido; teste Finance não criará dados sem cleanup administrativo")
+	}
+	ctx := context.Background()
+	database, err := db.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	partyRepository, err := party.NewRepository(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repository, err := finance.NewRepository(database, finance.WithPartyNameResolver(partyRepository))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminPool, err := pgxpool.New(ctx, adminDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := adminPool.Ping(ctx); err != nil {
+		adminPool.Close()
+		t.Fatal(err)
+	}
+	tenantA, tenantB := uuid.New(), uuid.New()
+	t.Cleanup(func() {
+		defer adminPool.Close()
+		cleanupCtx := context.Background()
+		tx, cleanupErr := adminPool.Begin(cleanupCtx)
+		if cleanupErr == nil {
+			defer func() { _ = tx.Rollback(cleanupCtx) }()
+			tenantIDs := []uuid.UUID{tenantA, tenantB}
+			if _, cleanupErr = tx.Exec(cleanupCtx, "ALTER TABLE finance.title DISABLE TRIGGER title_history_preserve"); cleanupErr == nil {
+				for _, statement := range []string{
+					"DELETE FROM finance.title WHERE tenant_id = ANY($1::uuid[])",
+					"DELETE FROM party.party WHERE tenant_id = ANY($1::uuid[])",
+					"DELETE FROM identity.tenant WHERE id = ANY($1::uuid[])",
+				} {
+					if cleanupErr != nil {
+						break
+					}
+					_, cleanupErr = tx.Exec(cleanupCtx, statement, tenantIDs)
+				}
+			}
+			if cleanupErr == nil {
+				_, cleanupErr = tx.Exec(cleanupCtx, "ALTER TABLE finance.title ENABLE TRIGGER title_history_preserve")
+			}
+			if cleanupErr == nil {
+				cleanupErr = tx.Commit(cleanupCtx)
+			}
+		}
+		if cleanupErr != nil {
+			t.Errorf("cleanup administrativo de party_name (detalhe): %v", cleanupErr)
+		}
+	})
+	createTenant := func(tenantID uuid.UUID) {
+		err := database.WithTenantTx(db.WithTenant(ctx, tenantID), func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `INSERT INTO identity.tenant (id,name,document,regime,status) VALUES ($1,$2,$3,$4,$5)`, tenantID, "Finance Party Detail "+tenantID.String(), "doc-party-detail-"+tenantID.String(), "economic_group", "active")
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	createTenant(tenantA)
+	createTenant(tenantB)
+	ctxA := db.WithTenant(ctx, tenantA)
+	ctxB := db.WithTenant(ctx, tenantB)
+
+	// Parte resolvida: GetTitleByID deve trazer o mesmo party_name que a
+	// listagem traria para o mesmo título.
+	partyA := uuid.New()
+	if err := database.WithTenantTx(ctxA, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO party.party (id,tenant_id,kind,name,status) VALUES ($1,$2,'person','Cliente Tenant A','active')`, partyA, tenantA)
+		return err
+	}); err != nil {
+		t.Fatalf("criar parte do tenant A: %v", err)
+	}
+	titleResolved, err := repository.CreateTitle(ctxA, finance.Title{PartyID: partyA, Direction: "receivable", AmountCents: 5000, DueDate: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Status: "open", Origin: "manual"})
+	if err != nil {
+		t.Fatalf("criar título com parte resolvida: %v", err)
+	}
+
+	// Parte ausente: sem party_id, o detalhe deve trazer party_name vazio
+	// (serializado como null pelo HTTP handler).
+	titleNoParty, err := repository.CreateTitle(ctxA, finance.Title{Direction: "receivable", AmountCents: 3000, DueDate: time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC), Status: "open", Origin: "manual"})
+	if err != nil {
+		t.Fatalf("criar título sem parte: %v", err)
+	}
+
+	// Vazamento entre tenants: título do tenant A referenciando o id de uma
+	// parte que só existe no tenant B nunca deve resolver o nome dessa
+	// parte no detalhe, assim como na listagem.
+	partyB := uuid.New()
+	if err := database.WithTenantTx(ctxB, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO party.party (id,tenant_id,kind,name,status) VALUES ($1,$2,'person','Cliente Tenant B','active')`, partyB, tenantB)
+		return err
+	}); err != nil {
+		t.Fatalf("criar parte do tenant B: %v", err)
+	}
+	titleCrossTenant, err := repository.CreateTitle(ctxA, finance.Title{PartyID: partyB, Direction: "receivable", AmountCents: 7000, DueDate: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), Status: "open", Origin: "manual"})
+	if err != nil {
+		t.Fatalf("criar título com party_id de outro tenant: %v", err)
+	}
+
+	resolved, err := repository.GetTitleByID(ctxA, titleResolved.ID)
+	if err != nil {
+		t.Fatalf("buscar título com parte resolvida: %v", err)
+	}
+	if resolved.PartyName != "Cliente Tenant A" {
+		t.Fatalf("detalhe deveria resolver party_name 'Cliente Tenant A', obtido %q", resolved.PartyName)
+	}
+
+	noParty, err := repository.GetTitleByID(ctxA, titleNoParty.ID)
+	if err != nil {
+		t.Fatalf("buscar título sem parte: %v", err)
+	}
+	if noParty.PartyName != "" {
+		t.Fatalf("detalhe deveria ficar com party_name vazio sem party_id, obtido %q", noParty.PartyName)
+	}
+
+	crossTenant, err := repository.GetTitleByID(ctxA, titleCrossTenant.ID)
+	if err != nil {
+		t.Fatalf("buscar título com party_id de outro tenant: %v", err)
+	}
+	if crossTenant.PartyName != "" {
+		t.Fatalf("detalhe nunca deveria resolver parte de outro tenant, obtido %q", crossTenant.PartyName)
+	}
+
+	// Critério explícito do done_when: detalhe e listagem devem concordar
+	// sobre o mesmo título.
+	rows, _, err := repository.ListTitlePage(ctxA, finance.TitleListFilter{Limit: 100})
+	if err != nil {
+		t.Fatalf("listar títulos do tenant A: %v", err)
+	}
+	for _, row := range rows {
+		switch row.ID {
+		case titleResolved.ID:
+			if row.PartyName != resolved.PartyName {
+				t.Fatalf("party_name da listagem (%q) difere do detalhe (%q) para título com parte resolvida", row.PartyName, resolved.PartyName)
+			}
+		case titleNoParty.ID:
+			if row.PartyName != noParty.PartyName {
+				t.Fatalf("party_name da listagem (%q) difere do detalhe (%q) para título sem parte", row.PartyName, noParty.PartyName)
+			}
+		case titleCrossTenant.ID:
+			if row.PartyName != crossTenant.PartyName {
+				t.Fatalf("party_name da listagem (%q) difere do detalhe (%q) para título cross-tenant", row.PartyName, crossTenant.PartyName)
+			}
 		}
 	}
 }

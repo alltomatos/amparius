@@ -94,6 +94,9 @@ registrar pagamento ainda não fazem parte desta versão** — essas rotas
 continuam fora do `/app`, então as telas são de consulta. Se a consulta
 falhar, a aba mostra "Não foi possível carregar. Tentar novamente?".
 
+Para a regra de operação e a mensagem de recusa da versão do Caixa em
+revisão, consulte [Quem pode operar uma sessão](caixa-sessoes-e-conciliacao.md#quem-pode-operar-uma-sessão).
+
 Os demais módulos (Funerário, Cadastros) abrem a mesma moldura e, nesta versão,
 mostram **em breve** — a migração das telas deles para a interface nova é
 incremental.

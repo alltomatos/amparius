@@ -1,0 +1,22 @@
+{
+  "$comment": "Orçamento de bundle do client web (ADR 0052, decisão 7; revisão 4). Unidade: bytes gzip (KB decimal = 1.000 bytes). Cada fluxo é medido SÓ em JS: o CSS compartilhado é um arquivo único, contado uma vez em cssMaxGzipBytes, e o build falha se dist/ tiver mais de um .css. `source: production` mede a saída publicada de verdade; `includeDynamic` soma os chunks de import() (o que o usuário baixa depois do login). O build FALHA acima de cada teto; não é só relatório.",
+  "unit": "gzip-bytes",
+  "cssMaxGzipBytes": 11000,
+  "flows": {
+    "app": {
+      "entry": "src/app.js",
+      "source": "production",
+      "maxJsGzipBytes": 30000
+    },
+    "home-app": {
+      "entry": "src/app.js",
+      "source": "production",
+      "includeDynamic": true,
+      "maxJsGzipBytes": 40000
+    },
+    "financeiro": {
+      "entry": "src/entries/financeiro.js",
+      "maxJsGzipBytes": 90000
+    }
+  }
+}

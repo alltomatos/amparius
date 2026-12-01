@@ -23,6 +23,15 @@ A tela de login é a mesma para todas as empresas.
 O emissor de login atual não pede código de verificação (MFA); a tela não
 exibe esse campo.
 
+### Lembrar-me
+
+Na versão I18N-01C, em preparação para homologação, marque **Lembrar-me**
+para preencher o e-mail na próxima visita pelo mesmo navegador. Após um
+login bem-sucedido, a opção guarda somente o e-mail no armazenamento
+local do navegador (`localStorage`). A sessão e o token seguem o fluxo
+normal de autenticação. Desmarcar a opção ou limpar o campo de e-mail
+remove a cópia salva. Em computador compartilhado, deixe a opção desmarcada.
+
 Estados e mensagens:
 
 | Situação | O que a tela faz |
@@ -142,6 +151,18 @@ Abra o módulo **Configurações** (engrenagem) ou o endereço
   salva apenas no navegador e a tela avisa: "Preferência salva localmente
   (cache): este servidor ainda não publicou o endpoint de preferência." Esse
   aviso não aparece em hml.
+
+### Configurações → Idioma
+
+Na versão I18N-01C, abra **Configurações** e use o campo **Idioma**.
+Escolha português do Brasil (`pt-BR`), português de Portugal (`pt-PT`)
+ou espanhol da América Latina (`es-419`). A preferência é salva por
+usuário no servidor. Após a confirmação, os textos mudam sem recarregar
+a página. Se houver erro ao salvar, o idioma anterior permanece ativo.
+Valores monetários e datas continuam no formato brasileiro em todos
+os idiomas.
+
+Veja o [registro da fatia I18N-01C](../operations/hml-i18n-01c.md).
 
 ## 6. Celular e tela estreita
 

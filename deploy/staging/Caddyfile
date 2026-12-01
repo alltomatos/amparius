@@ -119,15 +119,33 @@ hml.amparius.com {
 	# restritos a GET/HEAD; mutacoes vao para as rotas /v1 de (tenant_auth_api).
 	# CSP estrita: sem 'unsafe-inline' em style-src (o client web nao usa
 	# <style>, style= nem element.style).
+	# Arquivos de /dist/* tem hash de conteudo no nome (muda a cada build):
+	# podem ser cacheados por um ano. index.html, config.js e bfcache-reload.js
+	# mantem nome fixo e apontam para os hashes certos: sempre no-store.
+	@client_dist {
+		method GET HEAD
+		path /dist/*
+	}
+	handle @client_dist {
+		root * /srv/amparius-preview/app
+		header {
+			Cache-Control "public, max-age=31536000, immutable"
+			Content-Security-Policy "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'sha256-441zG27rExd4/il+NvIqyL8zFx5XmyNQtE381kSkUJk='; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+			X-Content-Type-Options "nosniff"
+			Referrer-Policy "no-referrer"
+			X-Robots-Tag "noindex, nofollow"
+		}
+		file_server
+	}
 	@client_root {
 		method GET HEAD
-		path / /index.html /config.js /dist/*
+		path / /index.html /config.js /bfcache-reload.js
 	}
 	handle @client_root {
 		root * /srv/amparius-preview/app
 		header {
 			Cache-Control "no-store"
-			Content-Security-Policy "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+			Content-Security-Policy "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'sha256-441zG27rExd4/il+NvIqyL8zFx5XmyNQtE381kSkUJk='; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 			X-Content-Type-Options "nosniff"
 			Referrer-Policy "no-referrer"
 			X-Robots-Tag "noindex, nofollow"

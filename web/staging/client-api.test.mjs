@@ -764,3 +764,161 @@ test("agenda ignora resposta da visita anterior depois de navegar e voltar", asy
   assert.equal(get("private-day-items").children.length, 0);
   assert.match(get("private-day-status").textContent, /Nenhum agendamento/);
 });
+
+// --- FIN-02A: caixa (fatia 5) ---
+// Contrato: internal/modules/finance/cash_session_http.go. Toda escrita exige
+// Idempotency-Key; centavos preservados como BigInt.
+
+function cashSessionPayload(overrides = {}) {
+  return {
+    id: "s1", user_id: "u1", opened_at: "2026-12-01T14:00:00Z", closed_at: null,
+    opening_amount_cents: 80000, status: "open",
+    expected_amount_cents: null, counted_amount_cents: null, difference_amount_cents: null,
+    closed_by: null, note: null, ...overrides,
+  };
+}
+
+test("caixa: listCashSessions repassa status/cursor/limit e preserva centavos em BigInt", async () => {
+  const fetch = captureFetch([
+    mockResponse(200, { items: [cashSessionPayload()], next_cursor: "prox" }),
+  ]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  const page = await api.listCashSessions({ status: "open", cursor: null, limit: 10 });
+  assert.equal(fetch.calls[0].url, "http://api/v1/finance/cash-sessions?status=open&limit=10");
+  assert.equal(fetch.calls[0].init.cache, "no-store");
+  assert.equal(fetch.calls[0].init.headers.Authorization, "Bearer tok");
+  assert.equal(page.nextCursor, "prox");
+  assert.equal(page.items[0].openingAmountCents, 80000n);
+  assert.equal(page.items[0].expectedAmountCents, null);
+});
+
+test("caixa: getCashSession devolve reconciliação com entradas, saídas e baixas por meio", async () => {
+  const fetch = captureFetch([
+    mockResponse(200, {
+      ...cashSessionPayload({
+        status: "closed", closed_at: "2026-12-01T22:10:00Z", expected_amount_cents: 14500,
+        counted_amount_cents: 14470, difference_amount_cents: -30, closed_by: "u1", note: "contagem",
+      }),
+      movement_in_cents: 2000, movement_out_cents: 500,
+      payments_by_method_cents: { card: 5000, cash: 3000, pix: 4000 },
+    }),
+  ]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  const detail = await api.getCashSession("s1");
+  assert.equal(fetch.calls[0].url, "http://api/v1/finance/cash-sessions/s1");
+  assert.equal(detail.differenceAmountCents, -30n);
+  assert.equal(detail.note, "contagem");
+  assert.equal(detail.expectedAmountCents, 14500n);
+  assert.equal(detail.movementInCents, 2000n);
+  assert.equal(detail.movementOutCents, 500n);
+  assert.deepEqual(detail.paymentsByMethodCents, { card: 5000n, cash: 3000n, pix: 4000n });
+});
+
+test("caixa: openCashSession envia Idempotency-Key e centavos inteiros", async () => {
+  const fetch = captureFetch([mockResponse(201, cashSessionPayload({ id: "s-new", opening_amount_cents: 78050 }))]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  const created = await api.openCashSession({ openingAmountCents: 78050n, idempotencyKey: "chave-1" });
+  assert.equal(fetch.calls[0].url, "http://api/v1/finance/cash-sessions");
+  assert.equal(fetch.calls[0].init.method, "POST");
+  assert.equal(fetch.calls[0].init.headers["Idempotency-Key"], "chave-1");
+  assert.deepEqual(JSON.parse(fetch.calls[0].init.body), { opening_amount_cents: 78050 });
+  assert.equal(created.id, "s-new");
+  assert.equal(created.openingAmountCents, 78050n);
+});
+
+test("caixa: openCashSession propaga o código de domínio do 409", async () => {
+  const fetch = captureFetch([
+    mockResponse(409, { code: "CASH_SESSION_ALREADY_OPEN", message: "já existe caixa aberto para o usuário" }),
+  ]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  await assert.rejects(
+    api.openCashSession({ openingAmountCents: 1000n, idempotencyKey: "chave" }),
+    (err) => err.code === "CASH_SESSION_ALREADY_OPEN" && err.status === 409,
+  );
+});
+
+test("caixa: recordCashMovement exige kind in/out, motivo e valor positivo", async () => {
+  const fetch = captureFetch([mockResponse(201, {
+    id: "m1", session_id: "s1", kind: "out", amount_cents: 500, reason: "sangria",
+    occurred_at: "2026-12-01T15:00:00Z", idempotency_key: "k",
+  })]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  const movement = await api.recordCashMovement({
+    sessionId: "s1", kind: "out", amountCents: 500n, reason: "sangria", idempotencyKey: "k",
+  });
+  assert.equal(fetch.calls[0].url, "http://api/v1/finance/cash-movements");
+  assert.deepEqual(JSON.parse(fetch.calls[0].init.body), {
+    session_id: "s1", kind: "out", amount_cents: 500, reason: "sangria",
+  });
+  assert.equal(movement.amountCents, 500n);
+
+  await assert.rejects(
+    api.recordCashMovement({ sessionId: "s1", kind: "out", amountCents: 0n, reason: "x", idempotencyKey: "k" }),
+    (err) => err.code === "VALIDATION_ERROR",
+  );
+  await assert.rejects(
+    api.recordCashMovement({ sessionId: "s1", kind: "sideways", amountCents: 1n, reason: "x", idempotencyKey: "k" }),
+    (err) => err.code === "VALIDATION_ERROR",
+  );
+  assert.equal(fetch.calls.length, 1, "validação local não pode ir à rede");
+});
+
+test("caixa: closeCashSession envia valor contado, observação e chave", async () => {
+  const fetch = captureFetch([mockResponse(200, cashSessionPayload({
+    status: "closed", closed_at: "2026-12-01T22:10:00Z", expected_amount_cents: 80000,
+    counted_amount_cents: 78050, difference_amount_cents: -1950, closed_by: "u1", note: "conferência",
+  }))]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  const closed = await api.closeCashSession("s1", {
+    countedAmountCents: 78050n, note: "conferência", idempotencyKey: "fechar-1",
+  });
+  assert.equal(fetch.calls[0].url, "http://api/v1/finance/cash-sessions/s1/close");
+  assert.equal(fetch.calls[0].init.headers["Idempotency-Key"], "fechar-1");
+  assert.deepEqual(JSON.parse(fetch.calls[0].init.body), {
+    counted_amount_cents: 78050, note: "conferência",
+  });
+  assert.equal(closed.differenceAmountCents, -1950n);
+});
+
+test("caixa: listCashMovements usa a rota da sessão e normaliza centavos", async () => {
+  const fetch = captureFetch([mockResponse(200, { items: [
+    { id: "m1", session_id: "s1", kind: "in", amount_cents: 2000, reason: "troco", occurred_at: "2026-12-01T15:00:00Z", idempotency_key: "k" },
+  ] })]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  const movements = await api.listCashMovements("s1", { limit: 20 });
+  assert.equal(fetch.calls[0].url, "http://api/v1/finance/cash-sessions/s1/movements?limit=20");
+  assert.equal(movements[0].amountCents, 2000n);
+  assert.equal(movements[0].kind, "in");
+});
+
+test("caixa: escrita sem sessão bearer é recusada antes da rede", async () => {
+  const fetch = captureFetch([]);
+  const api = createClientAPI({ apiBase: "http://api", fetch });
+  await assert.rejects(
+    api.openCashSession({ openingAmountCents: 100n, idempotencyKey: "k" }),
+    (err) => err.code === "AUTHENTICATION_REQUIRED",
+  );
+  assert.equal(fetch.calls.length, 0);
+});
+
+test("token vigente: accessTokenProvider renova o Authorization a cada requisição", async () => {
+  let token = "t1";
+  const fetch = captureFetch([
+    mockResponse(200, { items: [], next_cursor: null }),
+    mockResponse(200, { items: [], next_cursor: null }),
+  ]);
+  const api = createClientAPI({ apiBase: "http://api", accessTokenProvider: () => token, fetch });
+  assert.equal(api.mode, "bearer");
+  await api.listCashSessions({});
+  token = "t2";
+  await api.listCashSessions({});
+  assert.equal(fetch.calls[0].init.headers.Authorization, "Bearer t1");
+  assert.equal(fetch.calls[1].init.headers.Authorization, "Bearer t2");
+});
+
+test("token vigente: sem token o cabeçalho Authorization não é inventado", async () => {
+  const fetch = captureFetch([mockResponse(200, { items: [], next_cursor: null })]);
+  const api = createClientAPI({ apiBase: "http://api", accessTokenProvider: () => "", fetch });
+  await api.listCashSessions({});
+  assert.equal(fetch.calls[0].init.headers.Authorization, undefined);
+});

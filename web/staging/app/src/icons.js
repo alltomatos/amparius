@@ -9,6 +9,8 @@
 // módulo visível (MODULE_DEFS/ENTITLEMENT_MODULE_TO_UI) fica sem ícone.
 import {
   Check,
+  ChevronLeft,
+  ChevronRight,
   Flower2,
   LogOut,
   Package,
@@ -20,6 +22,8 @@ import {
 /** nome estável -> componente lucide. Só entra o que a UI realmente usa. */
 export const ICONS = {
   check: Check,
+  "chevron-left": ChevronLeft,
+  "chevron-right": ChevronRight,
   "flower-2": Flower2,
   "log-out": LogOut,
   package: Package,

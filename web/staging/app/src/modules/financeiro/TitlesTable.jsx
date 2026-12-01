@@ -1,0 +1,228 @@
+// Tabela de títulos do Financeiro (CW-03 §5, Fatia 4): shadcn Table +
+// TanStack Table (adapter oficial @tanstack/preact-table) + TanStack Query
+// (adapter oficial @tanstack/preact-query), paginação por cursor do servidor.
+// Referência: D:\dev\amparius-spike\src\screens\titles-panel.jsx.
+//
+// Só leitura: a borda não expõe POST nem detalhe de título nesta fatia, então
+// não há ação de abrir/editar linha — cada linha mostra o dado, sem navegação.
+//
+// A queryKey leva tenant_id E user_id (financeTitlesKey, ADR 0052 decisão 5):
+// trocar de empresa sem logout não pode herdar nem repopular cache do tenant
+// anterior. A troca em si é tratada fora deste componente, no ponto único
+// de cancelQueries+clear (src/tenant/switch-company.js).
+import { useState } from "preact/hooks";
+import { keepPreviousData, useQuery } from "@tanstack/preact-query";
+import { createColumnHelper, rowPaginationFeature, tableFeatures, useTable } from "@tanstack/preact-table";
+
+import { Badge } from "../../components/ui/badge.jsx";
+import { Button } from "../../components/ui/button.jsx";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table.jsx";
+import { Icon } from "../../components/icon.jsx";
+import { formatCents, formatDueDate } from "./format.js";
+import { financeTitlesKey } from "../../tenant/query.js";
+
+const features = tableFeatures({ rowPaginationFeature });
+
+const STATUS_LABEL = {
+  open: "Em aberto",
+  partially_paid: "Parcial",
+  paid: "Baixado",
+  cancelled: "Cancelado",
+};
+const STATUS_VARIANT = {
+  open: "secondary",
+  partially_paid: "outline",
+  paid: "default",
+  cancelled: "destructive",
+};
+
+const helper = createColumnHelper();
+const columns = helper.columns([
+  helper.accessor("due_date", {
+    header: "Vencimento",
+    cell: (ctx) => <span class="tabular-nums">{formatDueDate(ctx.getValue())}</span>,
+  }),
+  helper.accessor("description", {
+    header: "Descrição",
+    cell: (ctx) => (
+      <span class="block max-w-[22rem] truncate" title={ctx.getValue() || ""}>
+        {ctx.getValue() || "—"}
+      </span>
+    ),
+  }),
+  helper.accessor("party_name", {
+    header: "Contraparte",
+    cell: (ctx) => ctx.getValue() || "—",
+  }),
+  helper.accessor("status", {
+    header: "Situação",
+    cell: (ctx) => (
+      <Badge variant={STATUS_VARIANT[ctx.getValue()] || "outline"}>
+        {STATUS_LABEL[ctx.getValue()] || ctx.getValue()}
+      </Badge>
+    ),
+  }),
+  helper.accessor("amount_cents", {
+    header: "Valor",
+    meta: { align: "right" },
+    cell: (ctx) => <span class="tabular-nums font-medium">{formatCents(ctx.getValue())}</span>,
+  }),
+]);
+
+const COLUMN_COUNT = columns.length;
+const EMPTY = [];
+
+/**
+ * @param tenantId id da empresa ativa (escopo obrigatório da queryKey).
+ * @param userId id do usuário logado (escopo obrigatório da queryKey).
+ * @param api clientAPI (listTitles).
+ * @param direction/status filtros; "all" em status desliga o filtro.
+ */
+export function TitlesTable({ tenantId, userId, api, direction, status = "all" }) {
+  const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 10 });
+  const [cursors, setCursors] = useState([null]);
+  const filterKey = `${direction || ""}|${status}`;
+  const [filtersSeen, setFiltersSeen] = useState(filterKey);
+
+  // Filtro mudou: volta para a primeira página e descarta a pilha de cursores
+  // (um cursor de uma consulta com outro filtro não é válido para a nova).
+  if (filtersSeen !== filterKey) {
+    setFiltersSeen(filterKey);
+    setPagination((p) => (p.pageIndex === 0 ? p : { ...p, pageIndex: 0 }));
+    setCursors([null]);
+  }
+
+  const cursor = cursors[pagination.pageIndex] ?? null;
+
+  const query = useQuery({
+    queryKey: financeTitlesKey({
+      tenantId,
+      userId,
+      direction: direction || "all",
+      status,
+      pageIndex: pagination.pageIndex,
+      pageSize: pagination.pageSize,
+    }),
+    queryFn: () =>
+      api.listTitles({
+        direction: direction || undefined,
+        status: status === "all" ? undefined : status,
+        cursor,
+      }),
+    placeholderData: keepPreviousData,
+  });
+
+  const rows = query.data?.items ?? EMPTY;
+  const nextCursor = query.data?.nextCursor ?? null;
+
+  const table = useTable({
+    features,
+    columns,
+    data: rows,
+    manualPagination: true,
+    pageCount: pagination.pageIndex + (nextCursor ? 2 : 1),
+    state: { pagination },
+    onPaginationChange: (updater) => {
+      const next = typeof updater === "function" ? updater(pagination) : updater;
+      if (next.pageIndex > pagination.pageIndex && nextCursor) {
+        setCursors((current) => {
+          const copy = [...current];
+          copy[next.pageIndex] = nextCursor;
+          return copy;
+        });
+      }
+      setPagination(next);
+    },
+  });
+
+  const headers = table.getHeaderGroups();
+
+  return (
+    <div class="grid min-w-0 gap-3">
+      <div class="overflow-hidden rounded-lg border">
+        <Table>
+          <TableHeader>
+            {headers.map((group) => (
+              <TableRow key={group.id}>
+                {group.headers.map((header) => (
+                  <TableHead
+                    key={header.id}
+                    class={header.column.columnDef.meta?.align === "right" ? "text-right" : undefined}
+                  >
+                    <table.FlexRender header={header} />
+                  </TableHead>
+                ))}
+              </TableRow>
+            ))}
+          </TableHeader>
+          <TableBody>
+            {query.isPending &&
+              Array.from({ length: 4 }, (_, i) => (
+                <TableRow key={`skeleton-${i}`} aria-hidden="true">
+                  <TableCell colSpan={COLUMN_COUNT}>
+                    <div class="h-6 w-full animate-pulse rounded bg-muted" />
+                  </TableCell>
+                </TableRow>
+              ))}
+            {!query.isPending && query.isError && (
+              <TableRow>
+                <TableCell colSpan={COLUMN_COUNT}>
+                  <div role="alert" class="flex items-center justify-between gap-3 py-6 text-sm">
+                    <span class="text-muted-foreground">Não foi possível carregar os títulos.</span>
+                    <Button type="button" variant="outline" size="sm" onClick={() => query.refetch()}>
+                      Tentar novamente
+                    </Button>
+                  </div>
+                </TableCell>
+              </TableRow>
+            )}
+            {!query.isPending && !query.isError && rows.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={COLUMN_COUNT} class="py-10 text-center text-sm text-muted-foreground" role="status">
+                  Nenhum título para os filtros escolhidos.
+                </TableCell>
+              </TableRow>
+            )}
+            {!query.isPending &&
+              !query.isError &&
+              table.getRowModel().rows.map((row) => (
+                <TableRow key={row.id} tabIndex={0} aria-label={row.original.description || `Título ${row.original.id}`}>
+                  {row.getAllCells().map((cell) => (
+                    <TableCell
+                      key={cell.id}
+                      class={cell.column.columnDef.meta?.align === "right" ? "text-right" : undefined}
+                    >
+                      <table.FlexRender cell={cell} />
+                    </TableCell>
+                  ))}
+                </TableRow>
+              ))}
+          </TableBody>
+        </Table>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
+        <span>
+          Página {pagination.pageIndex + 1}
+          {query.isFetching && !query.isPending ? " · atualizando…" : ""}
+        </span>
+        <div class="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!table.getCanPreviousPage()}
+            onClick={() => table.previousPage()}
+          >
+            <Icon name="chevron-left" />
+            Anterior
+          </Button>
+          <Button type="button" variant="outline" size="sm" disabled={!nextCursor} onClick={() => table.nextPage()}>
+            Próxima
+            <Icon name="chevron-right" />
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

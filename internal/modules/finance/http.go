@@ -870,7 +870,17 @@ func accountResponse(item Account) map[string]any {
 	return map[string]any{"id": item.ID.String(), "code": item.Code, "name": item.Name, "type": item.Type, "status": item.Status, "parent_id": optionalID(item.ParentID)}
 }
 func titleResponse(item Title) map[string]any {
-	return map[string]any{"id": item.ID.String(), "direction": item.Direction, "party_id": optionalID(item.PartyID), "amount_cents": item.AmountCents, "due_date": item.DueDate.Format("2006-01-02"), "status": item.Status, "origin": item.Origin, "description": item.Description}
+	return map[string]any{"id": item.ID.String(), "direction": item.Direction, "party_id": optionalID(item.PartyID), "party_name": optionalFinanceStringValue(item.PartyName), "amount_cents": item.AmountCents, "due_date": item.DueDate.Format("2006-01-02"), "status": item.Status, "origin": item.Origin, "description": item.Description}
+}
+
+// optionalFinanceStringValue devolve nil para string vazia (parte ausente ou
+// não resolvida no tenant), em vez de "" no JSON — campo party_name é
+// aditivo e nullable (contrato retrocompatível).
+func optionalFinanceStringValue(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 func installmentResponse(item Installment) map[string]any {
 	return map[string]any{"id": item.ID.String(), "title_id": item.TitleID.String(), "number": item.Number, "amount_cents": item.AmountCents, "due_date": item.DueDate.Format("2006-01-02"), "status": item.Status}

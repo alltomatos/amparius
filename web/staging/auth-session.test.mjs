@@ -293,6 +293,87 @@ test("switchCompany sem companyId é rejeitado sem chamar a rede", async () => {
   assert.equal(refreshCalls, 0);
 });
 
+// P1.2: a troca de empresa NÃO pode herdar a renovação preventiva em voo. Se
+// herdasse, voltaria a resposta SEM companyId e a UI ativaria a empresa antiga
+// com ok:true. O teste fixa a ordem: espera a renovação, depois renova para o
+// alvo, com o token já rotacionado.
+test("troca de empresa não reaproveita refresh preventivo em voo (P1.2)", async () => {
+  const storage = fakeStorage();
+  const calls = [];
+  let releasePreventive;
+  const preventiveGate = new Promise((resolve) => {
+    releasePreventive = resolve;
+  });
+  const clientAPI = fakeClientAPI({
+    login: async () => ({
+      accessToken: "t1",
+      accessTokenExpiresIn: 600,
+      refreshToken: "r1",
+      user: { id: "u1", companyId: "c1" },
+    }),
+    refresh: async (token, companyId) => {
+      calls.push({ token, companyId });
+      if (calls.length === 1) {
+        await preventiveGate;
+        return {
+          accessToken: "t2",
+          accessTokenExpiresIn: 600,
+          refreshToken: "r2",
+          user: { id: "u1", companyId: "c1" },
+        };
+      }
+      return {
+        accessToken: "t3",
+        accessTokenExpiresIn: 600,
+        refreshToken: "r3",
+        user: { id: "u1", companyId: "c2" },
+      };
+    },
+  });
+  const session = createAuthSession({ clientAPI, storage, now: () => 0 });
+  await session.login("a@b.test", "senha");
+
+  const preventive = session.refreshNow(); // alvo null, fica em voo
+  const switching = session.switchCompany("c2"); // alvo c2
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  // A troca não dispara uma segunda chamada em paralelo com o mesmo token
+  // (o servidor rotaciona e a segunda seria REFRESH_REUSE_DETECTED).
+  assert.deepEqual(calls, [{ token: "r1", companyId: null }]);
+
+  releasePreventive();
+  await preventive;
+  const result = await switching;
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].companyId, "c2", "a troca renova para o alvo, nunca sem companyId");
+  assert.equal(calls[1].token, "r2", "usa o token já rotacionado pela renovação anterior");
+  assert.equal(result.user.companyId, "c2");
+  assert.equal(session.currentUser().companyId, "c2");
+  assert.equal(session.getAccessToken(), "t3");
+});
+
+test("duas renovações para o MESMO alvo compartilham uma chamada (sem refresh duplo)", async () => {
+  const storage = fakeStorage();
+  let refreshCalls = 0;
+  const clientAPI = fakeClientAPI({
+    login: async () => ({ accessToken: "t1", accessTokenExpiresIn: 600, refreshToken: "r1", user: {} }),
+    refresh: async () => {
+      refreshCalls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return { accessToken: "t2", accessTokenExpiresIn: 600, refreshToken: "r2", user: {} };
+    },
+  });
+  const session = createAuthSession({ clientAPI, storage, now: () => 0 });
+  await session.login("a@b.test", "senha");
+
+  const [first, second] = await Promise.all([session.refreshNow(), session.refreshNow()]);
+
+  assert.equal(refreshCalls, 1);
+  assert.equal(first.accessToken, "t2");
+  assert.equal(second.accessToken, "t2");
+});
+
 test("login com company_selection_required não cria sessão nem grava refreshToken", async () => {
   const storage = fakeStorage();
   const clientAPI = fakeClientAPI({

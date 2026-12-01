@@ -44,3 +44,6 @@ node_modules/
 
 # resultados locais do ambiente de agentes
 mcp-results/
+
+# artefato gerado pelo build (CW-01 cache-busting): fonte é index.html.template
+/web/staging/app/index.html

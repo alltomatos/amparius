@@ -260,7 +260,8 @@ installed=/etc/amparius-staging/Caddyfile.$sha
 # 1. A prévia é imutável por commit: se já existe, não sobrescreva.
 test ! -e "$release" || { echo "previa $release ja existe" >&2; exit 1; }
 
-# 2. Só instale o Caddyfile a partir de árvore limpa.
+# 2. Só instale o Caddyfile sem alteração local nele. A checagem é escopada a
+#    deploy/staging/Caddyfile, não à árvore inteira.
 git diff --quiet -- deploy/staging/Caddyfile &&
 git diff --cached --quiet -- deploy/staging/Caddyfile ||
   { echo "deploy/staging/Caddyfile com alteracao local" >&2; exit 1; }
@@ -290,9 +291,11 @@ docker run -d --name amparius-staging-https --restart unless-stopped --network h
 O Caddyfile é versionado por commit (`Caddyfile.<sha>`), como a VPS usa de
 fato, para que cada container parado de rollback mantenha a sua própria
 configuração. Um container de rollback monta o arquivo pelo caminho: se um
-redeploy do mesmo commit com árvore suja regravar `Caddyfile.<sha>`, aquele
+redeploy do mesmo commit com o Caddyfile alterado localmente regravar
+`Caddyfile.<sha>`, aquele
 container passa a carregar a configuração nova sem que ninguém perceba. Daí a
-guarda acima — árvore limpa e recusa de sobrescrita.
+guarda acima — `deploy/staging/Caddyfile` sem alteração local (escopo do
+`git diff`, não a árvore inteira) e recusa de sobrescrita.
 
 O nome do arquivo é o commit em que ele foi **instalado**, não
 necessariamente o commit que o container serve: um deploy que não alterou o

@@ -12,6 +12,15 @@ caminho que existe na VPS Linux; e documenta a guarda de instalação do
 `Caddyfile.<sha>` e o fallback correto do `tar`. Continua sem execução de
 rollback: só leitura e correção de documento.
 
+Revisão seguinte (commit posterior a `50d417e`, mesmo dia): o reverter passa a
+provar o **conteúdo** do `$parked` — bind, `index.html` e SHA-256 do Caddyfile —
+antes do `stop`; a recuperação do container `pre` cria com nome próprio
+(`docker create`, sem subir junto do live) e só promove depois, na mesma
+sequência da ida; o SHA do Caddyfile sai do corpo do procedimento e vira a
+variável `expect_caddy_sha`; fica escrito que a guarda de `git diff` é escopada
+a `deploy/staging/Caddyfile` e não à árvore inteira; e o texto registra que os
+blocos não têm `set -e`, sendo a validação final obrigatória a proteção real.
+
 Aplica-se a `hml.amparius.com` e `manager.amparius.com`, servidos pelo container
 `amparius-staging-https` em `--network host` (TCP 443).
 
@@ -143,8 +152,8 @@ reemissão só existiria se o volume `amparius-staging-caddy-data` fosse removid
 ## Procedimento de rollback do edge
 
 As variáveis abaixo servem às três partes (ida, validação e reverter). Ajuste
-`target`, `parked` e `expect_bundle` ao par que você está movendo; o resto do
-procedimento não muda.
+`target`, `parked`, `expect_bundle` e `expect_caddy_sha` ao par que você está
+movendo; o resto do procedimento não muda.
 
 ```sh
 live=amparius-staging-https
@@ -154,13 +163,51 @@ target=amparius-staging-https-pre-9c2b0a5   # guarda o estado anterior
 parked=amparius-staging-https-pos-9c2b0a5   # estaciona o container no ar
 expect_bundle=app-EGFRR7JX.js
 
-# Reverter: a seção "Reverter o rollback" redefine estas quatro variáveis para
-# apontar de volta a 9c2b0a5; não reaproveite os valores da ida.
+# SHA-256 do Caddyfile montado pelo container que será promovido (o `$target`
+# na ida, o `$parked` no reverter). É valor conferido, não derivado: leia-o do
+# arquivo instalado (`sha256sum "$caddy"` no próprio container) ou do registro
+# da publicação. Quando o próximo deploy alterar `deploy/staging/Caddyfile`, o
+# sha do arquivo do alvo muda e esta checagem passa a abortar um rollback que
+# seria válido — falso alarme até o operador atualizar a variável; atualizá-la
+# copiando o hash do arquivo errado transforma a checagem em carimbo. Por isso
+# ela vem do bind do container promovido, nunca de `Caddyfile.<sha-do-conteudo>`
+# por convenção.
+expect_caddy_sha=ab163f7b4c99ef15b7828ff84bac03d509c513b593a7b919df924ca81a5be336
+
+# Reverter: a seção "Reverter o rollback" redefine estas variáveis para apontar
+# de volta a 9c2b0a5; não reaproveite os valores da ida.
 ```
+
+Os blocos deste procedimento **não usam `set -e`**. Cada `|| { ...; exit 1; }`
+protege apenas o passo em que está: um comando sem essa guarda que falhe não
+interrompe os seguintes, e o shell continua como se nada tivesse acontecido. A
+proteção do fluxo como um todo é a **validação obrigatória no fim** (status
+`running` e HTML servido com o bundle esperado); ela não é opcional e o
+operador precisa executá-la, não pular.
 
 ### Pré-checagens (somente leitura)
 
 ```sh
+# check_previa NOME BUNDLE SHA_CADDY: prova que o container aponta para o
+# bundle certo E monta o Caddyfile esperado. Usado na ida e no reverter; como
+# não há set -e, quem chama precisa de `|| exit 1`.
+check_previa() {
+  name=$1
+  bundle=$2
+  caddy_sha=$3
+  caddy=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/etc/caddy/Caddyfile"}}{{.Source}}{{end}}{{end}}' "$name")
+  preview=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/srv/amparius-preview"}}{{.Source}}{{end}}{{end}}' "$name")
+  echo "$name: caddy=$caddy preview=$preview"
+  test -f "$caddy" || { echo "$name: Caddyfile ausente ($caddy)"; return 1; }
+  test -d "$preview" || { echo "$name: previa ausente ($preview)"; return 1; }
+  test "$(sha256sum "$caddy" | cut -d' ' -f1)" = "$caddy_sha" ||
+    { echo "$name: Caddyfile com sha inesperado"; return 1; }
+  test -f "$preview/app/dist/$bundle" || { echo "$name: bundle $bundle ausente"; return 1; }
+  grep -q "$bundle" "$preview/app/index.html" ||
+    { echo "$name: index.html nao aponta para $bundle"; return 1; }
+  echo "$name: previa-ok ($bundle)"
+}
+
 # 0. Nomes. Nome de container é global e persiste parado: um rename que falha
 #    DEPOIS do stop derruba a homologação. Ancore o filtro com ^...$, porque
 #    `-f name=` casa por substring e amparius-staging-https casa com
@@ -168,35 +215,24 @@ expect_bundle=app-EGFRR7JX.js
 test -n "$(docker ps -a -q -f name=^${target}$)" || { echo "alvo ausente"; exit 1; }
 test -z "$(docker ps -a -q -f name=^${parked}$)" || { echo "estacionamento ocupado"; exit 1; }
 
-# 1. Descubra os binds no próprio container. Não monte o caminho por convenção:
+# 1-3. O alvo aponta para o bundle e o Caddyfile esperados. Descubra os binds
+#    no próprio container; não monte o caminho por convenção, porque
 #    Caddyfile.<sha-do-conteudo> pode não existir (é o caso de 9c2b0a5).
-caddy=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/etc/caddy/Caddyfile"}}{{.Source}}{{end}}{{end}}' "$target")
-preview=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/srv/amparius-preview"}}{{.Source}}{{end}}{{end}}' "$target")
-echo "caddy=$caddy"
-echo "preview=$preview"
-# esperado hoje: caddy=/etc/amparius-staging/Caddyfile.bfb2e00
-#                preview=/etc/amparius-staging/preview-bfb2e00
-
-# 2. O Caddyfile é o esperado?
-sha256sum "$caddy"
-# esperado: ab163f7b4c99ef15b7828ff84bac03d509c513b593a7b919df924ca81a5be336
-
-# 3. A prévia antiga está íntegra E o index.html aponta para o bundle certo.
 #    Só existir o arquivo do bundle não prova nada: um index.html com hash
 #    diferente serve 404 no navegador, e o container sobe normalmente.
-test -f "$preview/app/dist/$expect_bundle" || { echo "bundle ausente"; exit 1; }
-grep -q "$expect_bundle" "$preview/app/index.html" || { echo "index.html nao aponta para $expect_bundle"; exit 1; }
-echo "previa-ok"
+check_previa "$target" "$expect_bundle" "$expect_caddy_sha" || exit 1
+# esperado hoje: caddy=/etc/amparius-staging/Caddyfile.bfb2e00
+#                preview=/etc/amparius-staging/preview-bfb2e00
 
 # 4. O container parado é o que foi preservado (o alvo do rollback)?
 docker inspect -f '{{.State.Status}} {{.Config.Image}}' "$target"
 # esperado: exited caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 ```
 
-Se o SHA do Caddyfile não bater, **não promova o container**: restaure primeiro
-o arquivo de configuração correspondente ao commit daquele container (o
-Caddyfile é montado por caminho, não versionado dentro do container) e valide
-com:
+Se o SHA do Caddyfile não bater, o `check_previa` aborta **antes de qualquer
+`stop`**. Não force o rollback: restaure primeiro o arquivo de configuração
+correspondente ao commit daquele container (o Caddyfile é montado por caminho,
+não versionado dentro do container) e valide com:
 
 ```sh
 docker run --rm --network none \
@@ -271,23 +307,35 @@ o estado de `bfb2e00`, e o `$parked` — que guarda `9c2b0a5` — volta a ser o
 `$live`.
 
 ```sh
-# Autocontido: redefine as variáveis para o sentido inverso.
+# Autocontido nas variáveis; o check_previa da seção de pré-checagens precisa
+# estar definido na mesma sessão (shell novo: cole o bloco da função antes).
 live=amparius-staging-https
 target=amparius-staging-https-pre-9c2b0a5    # fica livre depois da promoção
 parked=amparius-staging-https-pos-9c2b0a5    # guarda o 9c2b0a5
 expect_bundle=app-N6GTUDVI.js
+expect_caddy_sha=ab163f7b4c99ef15b7828ff84bac03d509c513b593a7b919df924ca81a5be336
+# Hoje o Caddyfile do 9c2b0a5 é o mesmo de bfb2e00, então o sha coincide com o
+# da ida; se um deploy posterior alterar o Caddyfile, leia o sha do bind do
+# $parked em vez de reaproveitar o da ida.
 
-# Nomes livres/ocupados ANTES do stop: um segundo revert com os nomes errados
-# falha depois do stop e deixa a homologação fora do ar.
+# 1. Nomes livres/ocupados ANTES do stop: um segundo revert com os nomes
+#    errados falha depois do stop e deixa a homologação fora do ar.
 test -z "$(docker ps -a -q -f name=^${target}$)" || { echo "target ocupado"; exit 1; }
 test -n "$(docker ps -a -q -f name=^${parked}$)" || { echo "parked ausente"; exit 1; }
 
+# 2. Prova de conteúdo do $parked ANTES do stop, com o mesmo inspect + grep do
+#    alvo. Existir o nome não prova nada: um $parked adulterado (bind para
+#    outro diretório, index.html com hash diferente, Caddyfile reescrito por
+#    um deploy posterior) só apareceria depois de o site já estar no ar.
+check_previa "$parked" "$expect_bundle" "$expect_caddy_sha" || exit 1
+
+# 3. Sequência da ida.
 docker stop "$live"
 docker rename "$live" "$target"     # devolve o bfb2e00 ao nome de rollback
 docker rename "$parked" "$live"     # o 9c2b0a5 volta a ser o container no ar
 docker start "$live"
 
-# Prova de que voltou de fato:
+# 4. Prova de que voltou de fato:
 docker inspect -f '{{.State.Status}}' "$live"                        # running
 curl -fsS https://hml.amparius.com/ | grep -o 'app-[A-Z0-9]*\.js'    # app-N6GTUDVI.js
 ```
@@ -381,19 +429,58 @@ parece problema de aplicação e não é.
 
 ### Container `pre` também perdido
 
-Recrie-o com a mesma definição, depois de parar e renomear o container no ar
-como no procedimento. O caminho do Caddyfile é o que o `docker inspect` do
-container perdido mostrava (hoje `Caddyfile.bfb2e00`); se ele também sumiu,
-reinstale-o com a guarda do [guia de operação](../userguide/operacao-staging.md#instalar-o-edge).
+Recrie-o com a mesma definição, mas **com nome próprio e sem subir**: usar
+`--name amparius-staging-https` colide com o container no ar — e, se o live
+tivesse sido parado e renomeado antes, o novo ocuparia o nome do live sem ter
+sido validado, misturando recuperação com promoção. Crie como
+`amparius-staging-https-pre-<sha>` (`docker create`, não `docker run -d`: em
+`--network host` o novo tentaria disputar a porta 443 com o live na hora) e só
+promova depois, com a mesma sequência da ida. Ajuste sha, caminhos e bundle ao
+material que se perdeu: o exemplo abaixo recupera `bfb2e00` com `9c2b0a5` no ar.
+
+O caminho do Caddyfile é o que o `docker inspect` do container perdido mostrava
+(hoje `Caddyfile.bfb2e00`); se ele também sumiu, reinstale-o com a guarda do
+[guia de operação](../userguide/operacao-staging.md#instalar-o-edge).
 
 ```sh
-docker run -d --name amparius-staging-https --restart unless-stopped --network host \
+live=amparius-staging-https
+image=caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+
+# Nome próprio, livre. `pre-bfb2e00` já pertence ao container de 01ce119
+# (14:20:21); por isso o sufixo `-recuperado`.
+novo=amparius-staging-https-pre-bfb2e00-recuperado
+test -z "$(docker ps -a -q -f name=^${novo}$)" || { echo "nome $novo ocupado"; exit 1; }
+
+docker create --name "$novo" --restart unless-stopped --network host \
   -v /etc/amparius-staging/Caddyfile.bfb2e00:/etc/caddy/Caddyfile:ro \
   -v /etc/amparius-staging/preview-bfb2e00:/srv/amparius-preview:ro \
   -v amparius-staging-caddy-data:/data \
   -v amparius-staging-caddy-config:/config \
-  caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+  "$image"
+
+# Prove o conteúdo antes de promover (mesma função da pré-checagem).
+check_previa "$novo" app-EGFRR7JX.js \
+  ab163f7b4c99ef15b7828ff84bac03d509c513b593a7b919df924ca81a5be336 ||
+  { echo "recuperado nao confere: remova $novo antes de tentar de novo" >&2; exit 1; }
+
+# Promoção: a mesma sequência da ida, sem nunca usar o nome do live para criar.
+# O estacionamento é `pos-` + sha do conteúdo que estava no ar (aqui 9c2b0a5).
+parked=amparius-staging-https-pos-9c2b0a5
+test -z "$(docker ps -a -q -f name=^${parked}$)" || { echo "parked ocupado"; exit 1; }
+docker stop "$live"
+docker rename "$live" "$parked"     # estaciona o que estava no ar
+docker rename "$novo" "$live"
+docker start "$live"
+
+# Prova final obrigatória:
+docker inspect -f '{{.State.Status}}' "$live"                       # running
+curl -fsS https://hml.amparius.com/ | grep -o 'app-[A-Z0-9]*\.js'   # app-EGFRR7JX.js
 ```
+
+O `check_previa` usado aqui é o mesmo da seção de pré-checagens: defina a
+função na mesma sessão antes de rodar o bloco. O SHA do Caddyfile é o do
+arquivo que o container recuperado monta; hoje coincide com o da prévia do
+rollback, mas leia do bind se o deploy tiver mudado a configuração.
 
 O backup `container-amparius-staging-https-20261201T183918Z.json` guarda o
 `docker inspect` do container que estava no ar, útil para conferir a definição
@@ -428,11 +515,14 @@ publique.
 
 1. **Caddyfile é bind por caminho.** Um container parado de rollback aponta para
    `Caddyfile.<sha>`, e `install -D` sobrescreve esse arquivo em silêncio: um
-   redeploy do mesmo commit com árvore suja regrava o `Caddyfile.<sha>` e o
-   container de rollback daquele sha passa a carregar a configuração nova. Por
-   isso o [guia de operação](../userguide/operacao-staging.md#instalar-o-edge)
-   exige árvore limpa e recusa sobrescrever arquivo existente. A pré-checagem de
-   SHA-256 continua obrigatória.
+   redeploy do mesmo commit com alteração local no Caddyfile regrava o
+   `Caddyfile.<sha>` e o container de rollback daquele sha passa a carregar a
+   configuração nova. Por isso o [guia de operação](../userguide/operacao-staging.md#instalar-o-edge)
+   exige `deploy/staging/Caddyfile` sem alteração local e recusa sobrescrever
+   arquivo existente. A guarda é escopada a esse arquivo
+   (`git diff --quiet -- deploy/staging/Caddyfile`), não à árvore inteira:
+   alteração em qualquer outro arquivo não bloqueia a instalação e não invalida
+   o rollback. A pré-checagem de SHA-256 continua obrigatória.
 2. **O tar.gz cobre a prévia, não o Caddyfile.** Preserve também
    `Caddyfile.<sha>` de cada publicação. Restaure sempre em diretório temporário
    e troque o diretório inteiro, antes de qualquer `start`.
@@ -446,6 +536,9 @@ publique.
 5. **`docker start` não prova nada sozinho.** Ele retorna `0` mesmo quando o
    Caddy morre por porta tomada. Só o `State.Status` e o HTML servido provam o
    rollback.
+6. **Os blocos não têm `set -e`.** Sem ele, comando que falhe fora de uma guarda
+   `|| { ...; exit 1; }` não interrompe os seguintes. A proteção real é a
+   validação obrigatória no fim, e o operador precisa executá-la.
 
 ## Registro
 
@@ -454,4 +547,8 @@ publique.
 - Verificação: 01/12/2026, leitura apenas, sem deploy e sem restart
 - Correção: 01/12/2026, passo de reverter, pré-checagens, guarda do
   `Caddyfile.<sha>`, fallback do `tar` e rollback da API; nada executado na VPS
+- Correção (revisão 2): 01/12/2026, prova de conteúdo do `$parked` antes do
+  `stop`, recuperação do `pre` com nome próprio e `docker create`,
+  `expect_caddy_sha` parametrizado, escopo real da guarda de `git diff` e aviso
+  sobre `set -e`; nada executado na VPS
 - Referência: `docs/userguide/operacao-staging.md` (seção "Instalar o edge")

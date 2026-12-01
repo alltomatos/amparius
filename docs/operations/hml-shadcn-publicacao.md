@@ -247,9 +247,10 @@ subir, repita a verificação de §7 (raiz, `/app`, CSP, manager).
 
 ## 9. Pendências (P2) e o que não foi verificado
 
-**Não houve teste com login real nesta rodada.** As lacunas abaixo dependem da
-rotação da senha do owner de hml e de um seed autorizado por Ronaldo; nenhuma
-tem prova ao vivo:
+**Não houve teste com login real na rodada do commit `01ce119`.**
+As lacunas abaixo descrevem a evidência daquela publicação. A rotação da
+senha do owner foi adiada por decisão de Ronaldo. Para a validação posterior
+da I18N-01C, consulte o [runbook dessa publicação](hml-i18n-01c.md).
 
 1. **`party_name` ao vivo** — o campo está coberto por teste de integração,
    mas não foi visto em uma resposta real autenticada de hml.
@@ -281,7 +282,6 @@ Também não verificado nesta auditoria:
 
 - acesso à VPS (`caddy validate`, nomes de imagem, cópia do `.env`): os dados
   de rollback vêm do registro do deploy;
-- rotação da senha do owner e seed em hml;
 - comportamento em produção (`app.amparius.com`), que segue fora de escopo.
 
 ## 10. Evidências

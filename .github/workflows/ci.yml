@@ -143,8 +143,8 @@ jobs:
           rm -rf /tmp/amparius-preview
           sh deploy/staging/prepare-preview.sh /tmp/amparius-preview
           test -f /tmp/amparius-preview/app/index.html
-          test -f /tmp/amparius-preview/app/dist/app.js
-          test -f /tmp/amparius-preview/app/dist/app.css
+          test -f /tmp/amparius-preview/app/dist/app-*.js
+          test -f /tmp/amparius-preview/app/dist/app-*.css
           test -f /tmp/amparius-preview/app/config.js
           ls -l /tmp/amparius-preview/app/dist
           # A prévia pública não leva sourcemap nem o módulo de vendas removido.

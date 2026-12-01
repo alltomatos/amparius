@@ -20,6 +20,11 @@
  * nova empresa (na página real: recarrega a janela, já que o novo par de
  * tokens substituiu o anterior e nenhuma chamada seguinte usa o estado da
  * empresa antiga).
+ *
+ * Pós-condição (P1.2): o resultado só é sucesso se a sessão ativa estiver na
+ * empresa pedida (session.currentUser().companyId). Se não estiver — refresh
+ * preventivo reaproveitado, resposta fora de ordem — devolve TENANT_MISMATCH,
+ * não chama onSwitched e a empresa atual continua ativa.
  */
 (function (root, factory) {
   const api = factory();
@@ -57,9 +62,33 @@
       return companies.slice();
     }
 
+    // Empresa ativa segundo a sessão. Usa currentUser() quando existe (sessão
+    // real); nos testes antigos que só devolvem o resultado, cai para
+    // result.user.companyId.
+    function activeCompanyId(sessionRef, result) {
+      if (typeof sessionRef.currentUser === "function") {
+        const current = sessionRef.currentUser();
+        return current && current.companyId ? String(current.companyId) : "";
+      }
+      const fromResult = result && result.user && result.user.companyId;
+      return fromResult ? String(fromResult) : "";
+    }
+
     async function switchTo(companyId) {
+      const target = String(companyId || "").trim();
       try {
-        const result = await session.switchCompany(companyId);
+        const result = await session.switchCompany(target);
+        // Pós-condição (P1.2): "sucesso" só vale se a sessão ativa está na
+        // empresa pedida. Sem esta conferência, um refresh respondido fora de
+        // ordem (ou reutilizado da empresa anterior) devolveria ok:true e a UI
+        // limparia o cache e ativaria a empresa ANTIGA.
+        const active = activeCompanyId(session, result);
+        if (active !== target) {
+          const mismatch = new Error("A sessão não está na empresa solicitada após a troca.");
+          mismatch.code = "TENANT_MISMATCH";
+          onBlocked(mismatch);
+          return { ok: false, code: "TENANT_MISMATCH" };
+        }
         onSwitched(result);
         return { ok: true };
       } catch (err) {

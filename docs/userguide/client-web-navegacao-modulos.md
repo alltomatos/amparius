@@ -21,7 +21,16 @@ o cartão de acesso. Em tela estreita, a marca fica acima do cartão.
    **Escolha a empresa**: selecione a empresa e acione **Entrar na empresa**.
    **Voltar** retorna ao formulário sem perder o e-mail.
 
-Mensagens e estados:
+### Lembrar-me
+
+Em homologação, marque **Lembrar-me**
+para preencher o e-mail na próxima visita pelo mesmo navegador. Após um
+login bem-sucedido, a opção guarda somente o e-mail no armazenamento
+local do navegador (`localStorage`). A sessão e o token seguem o fluxo
+normal de autenticação. Desmarcar a opção ou limpar o campo de e-mail
+remove a cópia salva. Em computador compartilhado, deixe a opção desmarcada.
+
+Estados e mensagens:
 
 | Situação | O que a tela faz |
 | --- | --- |
@@ -82,7 +91,7 @@ a página ou compartilhar o endereço abre a mesma aba.
 
 | Aba | Estado | O que faz |
 | --- | --- | --- |
-| Caixa/sessões | habilitada | Lista as sessões de caixa (identificador e situação) |
+| Caixa/sessões | habilitada | Lista as sessões de caixa e reúne as ações de operação |
 | Parcelas | habilitada | Tabela de títulos do grupo econômico, somente leitura |
 | Pagamentos | em breve | Não chama a rede |
 | Contas a pagar | em breve | Não chama a rede |
@@ -149,6 +158,18 @@ opções:
   opção anterior continua marcada e nada é aplicado antes da confirmação do
   servidor.
 
+### Configurações → Idioma
+
+Na versão I18N-01C, abra **Configurações** e use o campo **Idioma**.
+Escolha português do Brasil (`pt-BR`), português de Portugal (`pt-PT`)
+ou espanhol da América Latina (`es-419`). A preferência é salva por
+usuário no servidor. Após a confirmação, os textos mudam sem recarregar
+a página. Se houver erro ao salvar, o idioma anterior permanece ativo.
+Valores monetários e datas continuam no formato brasileiro em todos
+os idiomas.
+
+Veja o [registro da fatia I18N-01C](../operations/hml-i18n-01c.md).
+
 ## 6. Celular e tela estreita
 
 - **Ícones no topo:** abaixo de 600 px a faixa de módulos cai para uma linha
@@ -170,10 +191,9 @@ opções:
   política de papéis.
 - **Vendas** não aparece: não existe módulo de vendas nem código de licença.
 - **Pagamentos**, **Contas a pagar** e **Contas a receber** estão **em breve**.
-- **Caixa/sessões** e **Parcelas** são somente leitura. Abrir/fechar caixa e
-  registrar pagamento ainda não fazem parte do client web.
-- O login, a troca de empresa, a preferência e a leitura de títulos são reais;
-  a validação com login nesta rodada ainda depende de seed autorizado em hml.
+- **Parcelas** é somente leitura. A interface de **Caixa/sessões** inclui
+  abertura, movimentos e fechamento. Veja o
+  [guia de caixa](caixa-sessoes-e-conciliacao.md).
 
 ## 8. Erros e o que fazer
 

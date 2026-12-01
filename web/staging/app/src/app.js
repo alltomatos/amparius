@@ -1,147 +1,82 @@
-// Ponto de entrada: roteador por hash (sem React Router, ADR 0050) ligando
-// CW-01 (login) a CW-02/03/04 dentro do AppShell (CW-05/06).
+// Ponto de entrada publicado (src/app.js): bootstrap da sessão + CW-01.
 //
-// Visibilidade: a grade/barra usam SOMENTE
-// GET /v1/users/me/visible-modules (autosserviço, já intersecta licença e
-// permissão no servidor). A UI não consulta mais /v1/companies/{id}/entitlements
-// nem replica o mapa papel→permissão.
+// O shell autenticado NÃO entra neste bundle: sai por import() em
+// `./AuthenticatedApp.jsx` (ADR 0052, decisão 7, "forma da entrada"). Assim a
+// entrada final — o que o usuário deslogado baixa — é medida como login e não
+// paga AppShell, grade de módulos nem TanStack Query antes de autenticar.
 import { h, render } from "preact";
+import { Suspense, lazy } from "preact/compat";
 import { useEffect, useState } from "preact/hooks";
-import { bootstrapSession, authorizedFetch } from "./session.js";
-import { visibleModules } from "./modules.js";
-import { ModuleGrid } from "./ModuleGrid.js";
-import { ModuleShell } from "./ModuleShell.js";
-import { AppShell } from "./AppShell.js";
-import { Login } from "./Login.js";
-import { createSwitchController } from "./TenantSwitcher.js";
-import { fetchNavPreference } from "./NavPreferenceToggle.js";
+import { DEFAULT_LOCALE, Language, normalizeLocale } from "./i18n.js";
+import { bootstrapSession } from "./session.js";
+import loginMessages from "./locales/login.pt-BR.json";
+import { Login } from "./Login.jsx";
+import { destinationAfterLogin } from "./login-redirect.js";
+import { createSwitchController } from "./tenant/switch-controller.js";
 
-function parseRoute(hash) {
-  const h2 = (hash || "#/").replace(/^#/, "");
-  if (h2 === "/" || h2 === "") return { name: "home" };
-  if (h2 === "/settings/navigation") return { name: "settings" };
-  const m = h2.match(/^\/m\/([^/]+)(?:\/([^/]+))?$/);
-  if (m) return { name: "module", moduleId: m[1], tab: m[2] };
-  return { name: "home" };
-}
+const AuthenticatedApp = lazy(() => import("./AuthenticatedApp.jsx"));
 
 function App() {
   const ctxRef = useBootstrap();
   const [authenticated, setAuthenticated] = useState(false);
   const [userEmail, setUserEmail] = useState("");
-  const [route, setRoute] = useState(parseRoute(location.hash));
-  const [modules, setModules] = useState({ status: "loading", moduleCodes: [] });
-  const [navMode, setNavMode] = useState("top");
-  // dataVersion invalida módulos/preferência depois da troca de empresa.
-  const [dataVersion, setDataVersion] = useState(0);
-
-  useEffect(() => {
-    function onHash() {
-      setRoute(parseRoute(location.hash));
-    }
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
+  // Rota pretendida capturada no primeiro render, antes do login (§3 critério 6).
+  const [loginDestination] = useState(() => destinationAfterLogin(location.hash));
 
   useEffect(() => {
     if (!ctxRef.current) return;
     setAuthenticated(ctxRef.current.session.isAuthenticated());
   }, [ctxRef.current]);
 
-  useEffect(() => {
-    if (!authenticated || !ctxRef.current) return;
-    loadVisibleModules(ctxRef.current, setModules);
-    fetchNavPreference(ctxRef.current).then((r) => setNavMode(r.navMode));
-  }, [authenticated, dataVersion]);
-
   const ctx = ctxRef.current;
-  if (!ctx) return h("div", { class: "cw-skeleton" }, "Carregando…");
+  if (!ctx) return h("div", { class: "cw-skeleton" }, loginMessages["auth.login.boot"]);
 
   if (!authenticated) {
-    return h(Login, {
+    return h(AnonymousLogin, {
       ctx,
       catalog: window.AmpariusAuthCatalog,
       onAuthenticated: (email) => {
         setUserEmail(email || "");
         setAuthenticated(true);
-        location.hash = "#/home";
+        // Volta à rota pretendida (sessão expirada) ou à home.
+        location.hash = loginDestination;
       },
     });
   }
 
-  const visible = visibleModules(modules.moduleCodes);
-  const visibleIds = new Set(visible.map((m) => m.id));
-  const switcher = ctxRef.switcher;
-  const currentUser = ctx.session.currentUser ? ctx.session.currentUser() : null;
-
-  function goHome() {
-    location.hash = "#/home";
-  }
-  function selectModule(id) {
-    location.hash = `#/m/${id}`;
-  }
-  function changeTab(tab) {
-    location.hash = `#/m/${route.moduleId}/${tab}`;
-  }
-  function handleCompanyChanged() {
-    // Mantém a grade em "loading" até visible-modules da nova empresa chegar;
-    // nunca exibe os módulos da empresa anterior (critério 1 de CW-05).
-    setModules({ status: "loading", moduleCodes: [] });
-    setDataVersion((v) => v + 1);
-  }
-  async function handleLogout() {
-    await ctx.session.logout();
-    setAuthenticated(false);
-    setUserEmail("");
-    setModules({ status: "loading", moduleCodes: [] });
-    location.hash = "#/";
-  }
-
-  let body;
-  if (route.name === "settings") {
-    body = h(ModuleShell, {
-      moduleId: "configuracoes",
-      allowed: true,
+  return h(
+    Suspense,
+    { fallback: h("div", { class: "cw-skeleton", "aria-busy": "true" }, loginMessages["auth.login.boot"]) },
+    h(AuthenticatedApp, {
       ctx,
-      navMode,
-      onNavModeChange: setNavMode,
-    });
-  } else if (route.name === "module") {
-    body =
-      modules.status === "loading"
-        ? h("div", { class: "cw-skeleton", "aria-busy": "true" }, "Carregando módulo…")
-        : h(ModuleShell, {
-            moduleId: route.moduleId,
-            allowed: visibleIds.has(route.moduleId),
-            activeTab: route.tab,
-            onTabChange: changeTab,
-            ctx,
-            navMode,
-            onNavModeChange: setNavMode,
-          });
-  } else {
-    body = h(ModuleGrid, {
-      status: modules.status,
-      modules: visible,
-      onSelect: selectModule,
-      onRetry: () => loadVisibleModules(ctx, setModules),
-    });
-  }
+      switcher: ctxRef.switcher,
+      userEmail,
+      onLoggedOut: () => {
+        setUserEmail("");
+        setAuthenticated(false);
+        location.hash = "#/";
+      },
+    }),
+  );
+}
 
-  return h(AppShell, {
-    modules: visible,
-    modulesLoading: modules.status === "loading",
-    activeModule: route.moduleId,
-    navMode,
-    onSelectModule: selectModule,
-    onGoHome: goHome,
-    switcher,
-    user: { email: userEmail },
-    activeCompanyId: currentUser && currentUser.companyId,
-    onCompanyChanged: handleCompanyChanged,
-    onLogout: handleLogout,
-    children: body,
-  });
+function AnonymousLogin(props) {
+  const [language, setLanguage] = useState({ locale: DEFAULT_LOCALE, messages: {} });
+  useEffect(() => {
+    const suggested = navigator.language;
+    const locale = normalizeLocale(suggested?.split("-")[0] === "es" ? "es-419" : suggested);
+    if (locale === DEFAULT_LOCALE) return;
+    let active = true;
+    import("./locales/load-login.js").then(({ loadMessages }) => loadMessages(locale)).then((messages) => {
+      if (active) setLanguage({ locale, messages });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    document.documentElement.lang = language.locale;
+    return () => { document.documentElement.lang = DEFAULT_LOCALE; };
+  }, [language.locale]);
+  return h(Language.Provider, { value: language }, h(Login, props));
 }
 
 function useBootstrap() {
@@ -157,19 +92,6 @@ function useBootstrap() {
   ref.current = window.__cwCtx;
   ref.switcher = window.__cwSwitcher;
   return ref;
-}
-
-async function loadVisibleModules(ctx, setModules) {
-  setModules((s) => ({ status: "loading", moduleCodes: s && s.moduleCodes ? s.moduleCodes : [] }));
-  try {
-    const res = await authorizedFetch(ctx, "/v1/users/me/visible-modules");
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const payload = await res.json();
-    const moduleCodes = Array.isArray(payload.modules) ? payload.modules : [];
-    setModules({ status: "success", moduleCodes });
-  } catch {
-    setModules({ status: "error", moduleCodes: [] });
-  }
 }
 
 render(h(App), document.getElementById("app"));

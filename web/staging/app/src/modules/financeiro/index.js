@@ -6,69 +6,38 @@
 // N4: cada aba visitada continua montada (wrapper `hidden`), então trocar de
 // aba e voltar preserva o estado do painel (critério CW-03 #1). A montagem é
 // preguiçosa: uma aba só faz sua busca quando é aberta pela primeira vez.
+import { loadMessages } from "../../locales/load-finance.js";
+import { DEFAULT_LOCALE, Language, translator, useMessages } from "../../i18n.js";
+import messages from "../../locales/finance.pt-BR.json";
 import { h } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useState } from "preact/hooks";
+import { QueryClientProvider } from "@tanstack/preact-query";
 import { TabBar, ComingSoonPanel } from "../../TabBar.js";
-import { authorizedFetch } from "../../session.js";
+import { getQueryClient } from "../../tenant/query.js";
+import { CaixaPanel } from "./CaixaPanel.jsx";
+import { TitlesTable } from "./TitlesTable.jsx";
 import { FINANCEIRO_TABS, defaultTabId, recordVisited } from "./tabs.js";
 
-function useAsyncList(loader, deps) {
-  const [state, setState] = useState({ status: "loading", items: [] });
-  useEffect(() => {
-    let cancelled = false;
-    setState({ status: "loading", items: [] });
-    loader()
-      .then((items) => {
-        if (cancelled) return;
-        setState({ status: items.length ? "success" : "empty", items });
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setState({ status: "error", items: [], error: err });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, deps);
-  return state;
-}
-
-function CaixaPanel({ ctx }) {
-  const state = useAsyncList(async () => {
-    const res = await authorizedFetch(ctx, "/v1/finance/cash-sessions");
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const payload = await res.json();
-    return payload.sessions || payload.items || [];
-  }, [ctx]);
-  return renderList(state, (item) => `Sessão #${item.id || item.sessionId} — ${item.status || ""}`);
-}
-
 function ParcelasPanel({ ctx }) {
-  const state = useAsyncList(async () => {
-    const result = await ctx.clientAPI.listTitles({});
-    return result.items || result.titles || [];
-  }, [ctx]);
-  return renderList(state, (item) => `Título ${item.id} — ${item.status || item.situation || ""}`);
-}
-
-function renderList(state, formatItem) {
-  if (state.status === "loading") {
-    return h("div", { class: "cw-skeleton", "aria-busy": "true" }, "Carregando…");
-  }
-  if (state.status === "error") {
-    return h(
-      "div",
-      { class: "cw-state-panel cw-state-panel--error", role: "alert" },
-      h("p", null, "Não foi possível carregar. Tentar novamente?"),
-    );
-  }
-  if (state.status === "empty") {
-    return h("div", { class: "cw-state-panel", role: "status" }, h("p", null, "Nenhum registro encontrado."));
+  const t = useMessages(messages);
+  const user = ctx.session.currentUser ? ctx.session.currentUser() : null;
+  if (!user || !user.id || !user.companyId) {
+    // Sem sessão resolvida ainda: nunca monta a tabela sem tenant/user —
+    // a queryKey exige os dois (financeTitlesKey, ADR 0052 decisão 5).
+    return h("div", { class: "cw-skeleton", "aria-busy": "true" }, t("finance.cash.loading"));
   }
   return h(
-    "ul",
-    { class: "cw-list" },
-    state.items.map((item, i) => h("li", { key: i }, formatItem(item))),
+    QueryClientProvider,
+    { client: getQueryClient() },
+    h(TitlesTable, {
+      // Remonta ao trocar empresa/usuário: nenhum estado de paginação, filtro
+      // ou cursor do tenant anterior sobrevive (P1 da fatia 5).
+      key: `${user.companyId}:${user.id}`,
+      tenantId: user.companyId,
+      userId: user.id,
+      api: ctx.clientAPI,
+      status: "all",
+    }),
   );
 }
 
@@ -84,6 +53,20 @@ function panelFor(tabId, ctx) {
 }
 
 export default function FinanceiroModule({ ctx, activeTab, onTabChange }) {
+  const language = useContext(Language);
+  const [localized, setLocalized] = useState(null);
+  useEffect(() => {
+    if (language.locale === DEFAULT_LOCALE) return;
+    let active = true;
+    loadMessages(language.locale).then((translations) => {
+      if (active) setLocalized({ locale: language.locale, translations });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [language.locale]);
+  const financeLanguage = localized?.locale === language.locale
+    ? { ...language, messages: { ...language.messages, ...localized.translations } }
+    : language;
+  const t = translator(messages, financeLanguage.messages);
   const tab = activeTab || defaultTabId();
   // Só monta painel de aba já visitada; nunca desmonta o que já foi aberto.
   const [visited, setVisited] = useState(() => [tab]);
@@ -91,10 +74,10 @@ export default function FinanceiroModule({ ctx, activeTab, onTabChange }) {
     setVisited((current) => recordVisited(current, tab));
   }, [tab]);
 
-  return h(
+  return h(Language.Provider, { value: financeLanguage }, h(
     "section",
-    { class: "cw-module", "aria-label": "Financeiro" },
-    h(TabBar, { tabs: FINANCEIRO_TABS, activeTab: tab, onSelect: onTabChange }),
+    { class: "cw-module", "aria-label": t("finance.tabs.title") },
+    h(TabBar, { tabs: FINANCEIRO_TABS.map((item) => ({ ...item, label: t("finance.tabs." + item.id.replaceAll("-", "_")) })), activeTab: tab, onSelect: onTabChange }),
     h(
       "div",
       { class: "cw-module-content" },
@@ -102,7 +85,7 @@ export default function FinanceiroModule({ ctx, activeTab, onTabChange }) {
         h("div", { key: t.id, hidden: t.id !== tab }, panelFor(t.id, ctx)),
       ),
     ),
-  );
+  ));
 }
 
 export const tabs = FINANCEIRO_TABS;

@@ -68,6 +68,7 @@ Razões:
 - A troca de empresa sem logout depende do contrato `GET /v1/context` e da revalidação de tenant/papel já definida na [frontend-spec.md](../design/frontend-spec.md) §6.1 e §9.2; não há mudança de contrato aqui.
 - Build passa a depender de `esbuild` ou `vite` como dependência de build (não de runtime em produção); CI precisa gerar e publicar assets com hash de conteúdo.
 - Medição de tempo de carregamento em navegador real (não só bundle size) fica pendente; antes de fechar a fatia 1 da navegação, medir LCP/TTI em um ambiente de rede representativo (ex. 3G rápido simulado) com o bundle real da fatia 1, não apenas a PoC descartável.
+- A camada de componentes sobre este runtime (shadcn/ui + Tailwind + TanStack Table/Query, com `preact/compat`) é decidida no [ADR 0052](0052-shadcn-tailwind-preact-compat.md), que não reabre a escolha de Preact feita aqui.
 - Esta decisão não altera ADR 0001 (stack geral), ADR 0024 (autenticação), ADR 0036/0046 (cliente Rust/offline) nem ADR 0045 (arquitetura das superfícies); é um refinamento específico de framework dentro do escopo "control plane web" já aberto por eles para a parte que é o client web do SaaS.
 
 ## Prova de conceito (evidência)

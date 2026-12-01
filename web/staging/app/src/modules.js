@@ -19,7 +19,7 @@ export const MODULE_DEFS = [
   // Não inventar permissão aqui (a decisão é do servidor).
   { id: "estoque", label: "Estoque", entitlementCodes: ["inventory"], load: () => import("./modules/estoque/index.js") },
   // Configurações sempre aparece, não depende de entitlement (§4).
-  { id: "configuracoes", label: "Configurações", load: () => import("./modules/configuracoes/index.js"), alwaysVisible: true },
+  { id: "configuracoes", label: "Configurações", load: () => import("./modules/configuracoes/index.jsx"), alwaysVisible: true },
 ];
 
 // Mapa explícito código de módulo do control plane → id da UI, DERIVADO de

@@ -295,7 +295,8 @@ redeploy do mesmo commit com o Caddyfile alterado localmente regravar
 `Caddyfile.<sha>`, aquele
 container passa a carregar a configuração nova sem que ninguém perceba. Daí a
 guarda acima — `deploy/staging/Caddyfile` sem alteração local (escopo do
-`git diff`, não a árvore inteira) e recusa de sobrescrita.
+`git diff`, não a árvore inteira) e recusa de sobrescrita quando o conteúdo
+difere (idêntico é aceito, via `cmp -s`).
 
 O nome do arquivo é o commit em que ele foi **instalado**, não
 necessariamente o commit que o container serve: um deploy que não alterou o

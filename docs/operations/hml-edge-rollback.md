@@ -21,6 +21,16 @@ variável `expect_caddy_sha`; fica escrito que a guarda de `git diff` é escopad
 a `deploy/staging/Caddyfile` e não à árvore inteira; e o texto registra que os
 blocos não têm `set -e`, sendo a validação final obrigatória a proteção real.
 
+Revisão 3 (commit posterior a `86282d7`, mesmo dia), após PASS do Analista com
+cinco P3: na recuperação, Caddyfile e prévia passam a ser reinstalados **antes**
+do `docker create`, com `test -f "$caddy"` e `test -d "$preview"` como
+pré-condição — `create` com bind inexistente cria diretório vazio e quebra a
+reinstalação; `check_previa` imprime o SHA observado quando o Caddyfile não
+confere; corrige a frase de que `docker rename` falharia com o container
+rodando (o motivo do `stop` é a porta 443); a recusa de sobrescrita do risco 1
+é qualificada (idêntico é aceito, via `cmp -s`); e o bloco de execução da ida
+repete `check_previa ... || exit 1`. Nada executado na VPS.
+
 Aplica-se a `hml.amparius.com` e `manager.amparius.com`, servidos pelo container
 `amparius-staging-https` em `--network host` (TCP 443).
 
@@ -200,8 +210,12 @@ check_previa() {
   echo "$name: caddy=$caddy preview=$preview"
   test -f "$caddy" || { echo "$name: Caddyfile ausente ($caddy)"; return 1; }
   test -d "$preview" || { echo "$name: previa ausente ($preview)"; return 1; }
-  test "$(sha256sum "$caddy" | cut -d' ' -f1)" = "$caddy_sha" ||
-    { echo "$name: Caddyfile com sha inesperado"; return 1; }
+  observed=$(sha256sum "$caddy" | cut -d' ' -f1)
+  test "$observed" = "$caddy_sha" ||
+    { echo "$name: Caddyfile com sha inesperado" >&2
+      echo "  observado=$observed" >&2
+      echo "  esperado=$caddy_sha (expect_caddy_sha)" >&2
+      return 1; }
   test -f "$preview/app/dist/$bundle" || { echo "$name: bundle $bundle ausente"; return 1; }
   grep -q "$bundle" "$preview/app/index.html" ||
     { echo "$name: index.html nao aponta para $bundle"; return 1; }
@@ -247,6 +261,10 @@ O nome do container no ar precisa ser liberado antes, porque os dois usam a
 porta 443 em `--network host` e não podem rodar ao mesmo tempo.
 
 ```sh
+# Repetido de propósito: parar sem prova tem de exigir ignorar uma linha
+# visível. O alvo pode ter mudado entre a pré-checagem acima e este ponto.
+check_previa "$target" "$expect_bundle" "$expect_caddy_sha" || exit 1
+
 docker stop "$live"
 docker rename "$live" "$parked"
 docker rename "$target" "$live"
@@ -254,8 +272,11 @@ docker start "$live"
 ```
 
 Ordem exata: `stop` → estacionar o que estava no ar → renomear o alvo para
-`$live` → `start`. Não inverta: sem o `stop`, o `rename` falha porque o
-container está rodando e o nome `$live` está ocupado.
+`$live` → `start`. Não inverta, por dois motivos distintos: `docker rename`
+funciona com o container rodando, mas o nome `$live` continua ocupado enquanto
+o container no ar não for renomeado; e os dois containers disputam a porta 443
+em `--network host`, então o `start` do alvo só funciona depois que o live
+parou.
 
 Se algum `rename` falhar depois do `stop`, o container que estava no ar ainda
 existe, parado e talvez já renomeado. Volte o estado anterior antes de tentar de
@@ -422,10 +443,10 @@ mv "$stage/preview-bfb2e00" /etc/amparius-staging/preview-bfb2e00
 rmdir "$stage"
 ```
 
-**Restaure antes de qualquer `start`.** Se o caminho do bind não existir quando
-o container sobe, o Docker o recria como diretório vazio; o Caddy sobe
-normalmente e passa a servir `404` em tudo, com status `running`. O sintoma
-parece problema de aplicação e não é.
+**Restaure antes de qualquer `start` ou `docker create`.** Se o caminho do bind
+não existir quando o container é criado ou sobe, o Docker o cria como diretório
+vazio; o Caddy sobe normalmente e passa a servir `404` em tudo, com status
+`running`. O sintoma parece problema de aplicação e não é.
 
 ### Container `pre` também perdido
 
@@ -433,27 +454,43 @@ Recrie-o com a mesma definição, mas **com nome próprio e sem subir**: usar
 `--name amparius-staging-https` colide com o container no ar — e, se o live
 tivesse sido parado e renomeado antes, o novo ocuparia o nome do live sem ter
 sido validado, misturando recuperação com promoção. Crie como
-`amparius-staging-https-pre-<sha>` (`docker create`, não `docker run -d`: em
+`amparius-staging-https-pre-<sha>-recuperado` (`docker create`, não `docker run -d`: em
 `--network host` o novo tentaria disputar a porta 443 com o live na hora) e só
 promova depois, com a mesma sequência da ida. Ajuste sha, caminhos e bundle ao
 material que se perdeu: o exemplo abaixo recupera `bfb2e00` com `9c2b0a5` no ar.
 
 O caminho do Caddyfile é o que o `docker inspect` do container perdido mostrava
-(hoje `Caddyfile.bfb2e00`); se ele também sumiu, reinstale-o com a guarda do
-[guia de operação](../userguide/operacao-staging.md#instalar-o-edge).
+(hoje `Caddyfile.bfb2e00`). **Reinstale Caddyfile e prévia antes do
+`docker create`**, não depois: `docker create`/`run` com `-v` para caminho
+inexistente **cria um diretório vazio no host**. Se isso acontecer, o `check_previa`
+aborta (corretamente), mas a reinstalação da prévia com a guarda do
+[guia de operação](../userguide/operacao-staging.md#instalar-o-edge) passa a
+falhar (`test ! -e "$release"`) e um `mv` posterior aninha a prévia dentro do
+diretório vazio que o Docker criou. Por isso o bloco abaixo exige `test -f` no
+Caddyfile e `test -d` na prévia **como pré-condição do `create`**.
 
 ```sh
 live=amparius-staging-https
 image=caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+caddy=/etc/amparius-staging/Caddyfile.bfb2e00
+preview=/etc/amparius-staging/preview-bfb2e00
 
 # Nome próprio, livre. `pre-bfb2e00` já pertence ao container de 01ce119
 # (14:20:21); por isso o sufixo `-recuperado`.
 novo=amparius-staging-https-pre-bfb2e00-recuperado
 test -z "$(docker ps -a -q -f name=^${novo}$)" || { echo "nome $novo ocupado"; exit 1; }
 
+# 0. Os dois binds existem ANTES do create (crie um dir vazio aqui e o resto
+#    quebra). Caddyfile: reinstale pelo guia de operação (recusa conteudo
+#    diferente, aceita identico via cmp -s). Previa: backup ou reconstrucao.
+test -f "$caddy" ||
+  { echo "Caddyfile ausente ($caddy): reinstale antes do create" >&2; exit 1; }
+test -d "$preview" ||
+  { echo "previa ausente ($preview): restaure antes do create" >&2; exit 1; }
+
 docker create --name "$novo" --restart unless-stopped --network host \
-  -v /etc/amparius-staging/Caddyfile.bfb2e00:/etc/caddy/Caddyfile:ro \
-  -v /etc/amparius-staging/preview-bfb2e00:/srv/amparius-preview:ro \
+  -v "$caddy:/etc/caddy/Caddyfile:ro" \
+  -v "$preview:/srv/amparius-preview:ro" \
   -v amparius-staging-caddy-data:/data \
   -v amparius-staging-caddy-config:/config \
   "$image"
@@ -519,7 +556,8 @@ publique.
    `Caddyfile.<sha>` e o container de rollback daquele sha passa a carregar a
    configuração nova. Por isso o [guia de operação](../userguide/operacao-staging.md#instalar-o-edge)
    exige `deploy/staging/Caddyfile` sem alteração local e recusa sobrescrever
-   arquivo existente. A guarda é escopada a esse arquivo
+   com conteúdo diferente (arquivo idêntico é aceito, via `cmp -s`). A guarda
+   é escopada a esse arquivo
    (`git diff --quiet -- deploy/staging/Caddyfile`), não à árvore inteira:
    alteração em qualquer outro arquivo não bloqueia a instalação e não invalida
    o rollback. A pré-checagem de SHA-256 continua obrigatória.
@@ -551,4 +589,8 @@ publique.
   `stop`, recuperação do `pre` com nome próprio e `docker create`,
   `expect_caddy_sha` parametrizado, escopo real da guarda de `git diff` e aviso
   sobre `set -e`; nada executado na VPS
+- Correção (revisão 3): 01/12/2026, recuperação reinstala Caddyfile e prévia
+  antes do `docker create` (com `test -f`/`test -d`), SHA observado na falha do
+  Caddyfile, frase do `rename` corrigida, recusa de sobrescrita qualificada e
+  `check_previa` repetido no bloco de execução da ida; nada executado na VPS
 - Referência: `docs/userguide/operacao-staging.md` (seção "Instalar o edge")

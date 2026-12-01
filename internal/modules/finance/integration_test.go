@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/alltomatos/amparius/internal/modules/finance"
+	"github.com/alltomatos/amparius/internal/modules/party"
 	"github.com/alltomatos/amparius/internal/platform/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -389,7 +390,11 @@ func TestRepositoryFinanceTitlePartyNameTenantIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	repository, err := finance.NewRepository(database)
+	partyRepository, err := party.NewRepository(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repository, err := finance.NewRepository(database, finance.WithPartyNameResolver(partyRepository))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,7 +525,11 @@ func TestRepositoryFinanceGetTitleByIDPartyNameTenantIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	repository, err := finance.NewRepository(database)
+	partyRepository, err := party.NewRepository(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repository, err := finance.NewRepository(database, finance.WithPartyNameResolver(partyRepository))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -98,7 +98,7 @@ func (r *Repository) OpenCashSession(ctx context.Context, key string, item CashS
 			if result.UserID != item.UserID || result.OpeningAmountCents != item.OpeningAmountCents {
 				return ErrIdempotencyConflict
 			}
-			result.OpenedByName, err = appUserName(ctx, tx, tenantID, result.UserID)
+			result.OpenedByName, err = r.appUserName(ctx, tenantID, result.UserID)
 			return err
 		}
 		if !errors.Is(err, ErrNotFound) {
@@ -114,7 +114,7 @@ func (r *Repository) OpenCashSession(ctx context.Context, key string, item CashS
 		if err != nil {
 			return err
 		}
-		result.OpenedByName, err = appUserName(ctx, tx, tenantID, result.UserID)
+		result.OpenedByName, err = r.appUserName(ctx, tenantID, result.UserID)
 		return err
 	})
 	return result, err
@@ -152,7 +152,7 @@ func (r *Repository) ListCashSessionPage(ctx context.Context, filter CashSession
 			return err
 		}
 		for i := range result {
-			name, err := appUserName(ctx, tx, tenantID, result[i].UserID)
+			name, err := r.appUserName(ctx, tenantID, result[i].UserID)
 			if err != nil {
 				return err
 			}
@@ -209,17 +209,19 @@ func requireOpenCashSessionOwnedBy(ctx context.Context, tx pgx.Tx, tenantID, id,
 	return nil
 }
 
-func appUserName(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID) (string, error) {
-	if userID == uuid.Nil {
+// appUserName resolve o nome de um único usuário pelo serviço público do
+// módulo Identity (r.userNames), nunca por SELECT direto em
+// identity.app_user (AGENTS.md §4). Sem resolver configurado, ou sem userID,
+// o nome fica vazio.
+func (r *Repository) appUserName(ctx context.Context, tenantID, userID uuid.UUID) (string, error) {
+	if userID == uuid.Nil || r.userNames == nil {
 		return "", nil
 	}
-	var name string
-	err := tx.QueryRow(ctx, `SELECT COALESCE(name,'') FROM identity.app_user WHERE tenant_id=$1 AND id=$2`,
-		tenantID, userID).Scan(&name)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
+	names, err := r.userNames.AppUserNames(ctx, tenantID, []uuid.UUID{userID})
+	if err != nil {
+		return "", err
 	}
-	return name, err
+	return names[userID], nil
 }
 
 const cashDifferenceCounter = "amparius_finance_cash_session_close_difference_total"
@@ -256,7 +258,7 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 				result.CountedAmountCents == nil || *result.CountedAmountCents != closure.CountedCents || result.CloseNote != closure.Note {
 				return ErrIdempotencyConflict
 			}
-			result.OpenedByName, err = appUserName(ctx, tx, tenantID, result.UserID)
+			result.OpenedByName, err = r.appUserName(ctx, tenantID, result.UserID)
 			return err
 		}
 		if !errors.Is(err, ErrNotFound) {
@@ -291,7 +293,7 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 		if err != nil {
 			return err
 		}
-		result.OpenedByName, err = appUserName(ctx, tx, tenantID, result.UserID)
+		result.OpenedByName, err = r.appUserName(ctx, tenantID, result.UserID)
 		return err
 	})
 	if err == nil && closedNow && result.DifferenceAmountCents != nil && *result.DifferenceAmountCents != 0 {
@@ -342,7 +344,7 @@ func (r *Repository) GetCashReconciliation(ctx context.Context, id uuid.UUID) (C
 			return err
 		}
 		var nameErr error
-		item.OpenedByName, nameErr = appUserName(ctx, tx, tenantID, item.UserID)
+		item.OpenedByName, nameErr = r.appUserName(ctx, tenantID, item.UserID)
 		return nameErr
 	})
 	if errors.Is(err, pgx.ErrNoRows) {

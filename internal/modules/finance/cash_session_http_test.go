@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/alltomatos/amparius/internal/modules/finance"
+	"github.com/alltomatos/amparius/internal/modules/identity"
 	"github.com/alltomatos/amparius/internal/platform/auth"
 	"github.com/alltomatos/amparius/internal/platform/db"
 	httpserver "github.com/alltomatos/amparius/internal/platform/http"
@@ -155,7 +156,11 @@ func TestCashSessionHTTPPostgres(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 	metrics := observability.NewMetrics()
-	repo, err := finance.NewRepository(database, finance.WithCashSessionObservability(logger, metrics))
+	identityRepository, err := identity.NewRepository(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := finance.NewRepository(database, finance.WithCashSessionObservability(logger, metrics), finance.WithAppUserNameResolver(identityRepository))
 	if err != nil {
 		t.Fatal(err)
 	}

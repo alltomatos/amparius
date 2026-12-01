@@ -2,8 +2,7 @@
 
 ID da ajuda: `client-web-navegacao-modulos`
 
-Rota: `https://hml.amparius.com/app/` (beta). A home antiga continua em
-`https://hml.amparius.com/`, com o link **Nova interface (beta)**.
+Rota em homologação: `https://hml.amparius.com/`. O endereço `/app` redireciona para a raiz.
 
 Este guia explica a interface por módulos do cliente web: entrar, escolher
 módulo, usar as abas, trocar de empresa, sair e ajustar a navegação. Vale para
@@ -14,7 +13,7 @@ papel do usuário, decididos no servidor.
 
 A tela de login é a mesma para todas as empresas.
 
-1. Abra `/app/`. O campo de e-mail recebe o foco.
+1. Abra a raiz de homologação. O campo de e-mail recebe o foco.
 2. Informe e-mail e senha e acione **Entrar**.
 3. Se o e-mail estiver vinculado a **mais de uma empresa**, abre a etapa
    **Escolha a empresa**: selecione a empresa e acione **Entrar na empresa**.
@@ -37,7 +36,7 @@ loja (cliente offline), que é outra superfície.
 
 ## 2. Home com grade de módulos
 
-Depois de entrar, a URL vai para `/app/#/home` e a tela mostra uma grade de
+Depois de entrar, a URL vai para `/#/home` e a tela mostra uma grade de
 cartões (ícone + nome).
 
 - Aparecem **somente** os módulos que a empresa tem licença ativa **e** que o
@@ -63,7 +62,7 @@ o papel do usuário; não existe botão na tela para isso.
 ## 3. Módulo com abas
 
 Dentro de um módulo, a faixa de abas fica abaixo da barra superior. A URL
-registra módulo e aba (por exemplo `/app/#/m/financeiro/caixa`), então
+registra módulo e aba (por exemplo `/#/m/financeiro/caixa`), então
 recarregar a página ou compartilhar o endereço abre a mesma aba.
 
 - Abas com contrato pronto carregam o conteúdo.
@@ -81,18 +80,18 @@ recarregar a página ou compartilhar o endereço abre a mesma aba.
 
 | Aba | Estado | O que faz |
 | --- | --- | --- |
-| Caixa/sessões | habilitada | Lista as sessões de caixa |
+| Caixa/sessões | habilitada | Lista sessões e permite abrir, movimentar e fechar caixa |
 | Parcelas | habilitada | Lista os títulos do grupo econômico |
 | Pagamentos | em breve | Não chama a rede |
 | Contas a pagar | em breve | Não chama a rede |
 | Contas a receber | em breve | Não chama a rede |
 
-Desde a rodada 2 de 30/11/2026, as abas **Caixa/sessões** e **Parcelas**
-consultam a API: `GET /v1/finance/cash-sessions` e `GET /v1/finance/titles`
-estão liberados na borda (sem token, respondem 401). **Abrir ou fechar caixa e
-registrar pagamento ainda não fazem parte desta versão** — essas rotas
-continuam fora do `/app`, então as telas são de consulta. Se a consulta
-falhar, a aba mostra "Não foi possível carregar. Tentar novamente?".
+Em **Financeiro → Caixa/sessões**, use **Abrir caixa** e informe o valor de abertura.
+No detalhe de uma sessão aberta, use **Registrar movimento** para informar
+tipo, valor e motivo. Em **Fechar caixa**, informe o valor contado e, se
+necessário, uma observação. Se houver diferença, confira e confirme o
+fechamento. As ações de escrita exigem permissão financeira.
+Veja [Caixa, sessões e conciliação](caixa-sessoes-e-conciliacao.md).
 
 Os demais módulos (Funerário, Cadastros) abrem a mesma moldura e, nesta versão,
 mostram **em breve** — a migração das telas deles para a interface nova é
@@ -123,7 +122,7 @@ coluna.
 ## 5. Configurações → Navegação
 
 Abra o módulo **Configurações** (engrenagem) ou o endereço
-`/app/#/settings/navigation`. Há duas opções:
+`/#/settings/navigation`. Há duas opções:
 
 | Opção | Efeito |
 | --- | --- |
@@ -167,8 +166,8 @@ barra.
   nesta versão.
 - **Pagamentos**, **Contas a pagar** e **Contas a receber** estão **em breve**.
 - O login, a troca de empresa e a preferência de navegação são reais; as
-  listas financeiras (Caixa/sessões e Parcelas) já leem da API. Escrita
-  financeira (abrir/fechar caixa, pagar) ainda não está nesta versão (§3).
+  listas financeiras já consultam a API. O Caixa permite abrir, movimentar e
+  fechar sessões. Pagamentos continuam **em breve** (§3).
 
 ## 8. Erros e o que fazer
 

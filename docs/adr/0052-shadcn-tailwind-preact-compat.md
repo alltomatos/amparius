@@ -232,6 +232,7 @@ Fecha o parecer da fatia 5 (`aabe73c`): 1 P1 (cursor atravessando troca de empre
 - **Defesa extra:** as duas tabelas são montadas com `key={companyId:userId}` pelos pais, então trocar empresa zera também qualquer outro estado local.
 - `keepPreviousData` foi removido da tabela de títulos (era o único ponto que ainda mostrava linhas da empresa anterior enquanto a nova carregava); agora toda troca de escopo começa com esqueleto, como no caixa.
 - **Teste:** as duas tabelas têm caso "troca de empresa na página 2": depois do `cancelQueries()`+`clear()` e do rerender com outro tenant, **todas** as chamadas novas têm `cursor === null`, `limit === 10`, a tela mostra "Página 1" e não há "Página 2".
+- No query-core 5.108.4, o Analista observou um possível refetch residual da visão anterior sob a chave do tenant anterior. O comportamento foi aceito com a condição de limpar o cache antes de ativar a nova empresa.
 
 ### 3. P2 — foco, ARIA, EOL e texto de posse (fatia 5)
 

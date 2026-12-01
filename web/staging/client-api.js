@@ -394,9 +394,9 @@
       return { items: pickItems(payload, ["items"]).map(companyFrom), nextCursor: payload.nextCursor || null };
     }
 
-    async function listTitles({ status, direction, dueFrom, dueTo, cursor } = {}) {
+    async function listTitles({ status, direction, dueFrom, dueTo, cursor, limit } = {}) {
       const payload = await privateRead("/v1/finance/titles", {
-        status, direction, due_from: dueFrom, due_to: dueTo, cursor, limit: 50,
+        status, direction, due_from: dueFrom, due_to: dueTo, cursor, limit: limit || 50,
       }, readTitleJSON);
       if (!Array.isArray(payload?.items) ||
           payload.items.some((item) => typeof item?.amount_cents !== "bigint" || item.amount_cents < 0n) ||

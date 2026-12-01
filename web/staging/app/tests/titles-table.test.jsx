@@ -45,7 +45,25 @@ describe("TitlesTable", () => {
     expect(screen.getAllByRole("row").length).toBeGreaterThan(0);
     await screen.findByText("Título 1");
     expect(screen.getByText("Título 2")).toBeInTheDocument();
-    expect(api.listTitles).toHaveBeenCalledWith(expect.objectContaining({ cursor: null }));
+    expect(api.listTitles).toHaveBeenCalledWith(expect.objectContaining({ cursor: null, limit: 10 }));
+  });
+
+  it("acessibilidade: a tabela tem aria-label identificando o conteúdo", async () => {
+    const api = { listTitles: vi.fn().mockResolvedValue(page([title(1)])) };
+    setup(api);
+
+    await screen.findByText("Título 1");
+    expect(screen.getByRole("table", { name: "Títulos do Financeiro" })).toBeInTheDocument();
+  });
+
+  it("contraparte: sem party_name do backend, mostra fallback honesto em vez de inventar o dado", async () => {
+    const api = {
+      listTitles: vi.fn().mockResolvedValue(page([title(1, { party_name: undefined })])),
+    };
+    setup(api);
+
+    await screen.findByText("Título 1");
+    expect(screen.getByText("Contraparte não resolvida")).toBeInTheDocument();
   });
 
   it("vazio: nenhum título mostra o estado vazio sem esqueleto residual", async () => {

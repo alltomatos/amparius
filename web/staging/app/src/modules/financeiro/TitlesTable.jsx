@@ -50,9 +50,12 @@ const columns = helper.columns([
       </span>
     ),
   }),
+  // Contrato atual (internal/modules/finance/http.go, titleResponse) só
+  // devolve party_id, nunca party_name — resolução de nome é demanda de
+  // backend (encaminhada ao Engenheiro Go), não inventamos o campo aqui.
   helper.accessor("party_name", {
     header: "Contraparte",
-    cell: (ctx) => ctx.getValue() || "—",
+    cell: (ctx) => ctx.getValue() || "Contraparte não resolvida",
   }),
   helper.accessor("status", {
     header: "Situação",
@@ -108,6 +111,7 @@ export function TitlesTable({ tenantId, userId, api, direction, status = "all" }
         direction: direction || undefined,
         status: status === "all" ? undefined : status,
         cursor,
+        limit: pagination.pageSize,
       }),
     placeholderData: keepPreviousData,
   });
@@ -140,7 +144,7 @@ export function TitlesTable({ tenantId, userId, api, direction, status = "all" }
   return (
     <div class="grid min-w-0 gap-3">
       <div class="overflow-hidden rounded-lg border">
-        <Table>
+        <Table aria-label="Títulos do Financeiro">
           <TableHeader>
             {headers.map((group) => (
               <TableRow key={group.id}>

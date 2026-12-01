@@ -4,11 +4,14 @@
 // `allowed` vem do App depois de consultar visible-modules: deep link
 // #/m/<id> de um módulo sem licença/papel NÃO pode baixar o chunk nem montar
 // o componente (N3). A guarda é feita antes do import().
+import { useMessages } from "./i18n.js";
+import messages from "./locales/shell.pt-BR.json";
 import { h } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { findModule } from "./modules.js";
 
-export function ModuleShell({ moduleId, allowed, activeTab, onTabChange, ctx, navMode, onNavModeChange }) {
+export function ModuleShell({ moduleId, allowed, activeTab, onTabChange, ctx, navMode, onNavModeChange, onLanguageChange, preferenceLoading }) {
+  const t = useMessages(messages);
   const [mod, setMod] = useState(null);
   const [error, setError] = useState(null);
 
@@ -42,15 +45,15 @@ export function ModuleShell({ moduleId, allowed, activeTab, onTabChange, ctx, na
     return h(
       "div",
       { class: "cw-state-panel cw-state-panel--error", role: "alert" },
-      h("p", null, "Este módulo não está disponível para seu acesso nesta empresa."),
+      h("p", null, t("shell.module.forbidden")),
     );
   }
   if (error) {
-    return h("div", { class: "cw-state-panel cw-state-panel--error", role: "alert" }, h("p", null, "Não foi possível abrir este módulo."));
+    return h("div", { class: "cw-state-panel cw-state-panel--error", role: "alert" }, h("p", null, t("shell.module.error")));
   }
   if (!mod) {
-    return h("div", { class: "cw-skeleton", "aria-busy": "true" }, "Carregando módulo…");
+    return h("div", { class: "cw-skeleton", "aria-busy": "true" }, t("shell.module.loading"));
   }
   const Component = mod.default;
-  return h(Component, { ctx, activeTab, onTabChange, navMode, onNavModeChange });
+  return h(Component, { ctx, activeTab, onTabChange, navMode, onNavModeChange, onLanguageChange, preferenceLoading });
 }

@@ -1,3 +1,4 @@
+import { loadMessages } from "./locales/load-app.js";
 // Shell autenticado, carregado por import() depois do login (ADR 0052,
 // decisão 7): o usuário deslogado paga só CW-01, não a navegação de módulos,
 // TanStack Query nem o AppShell. A entrada publicada (src/app.js) mede o
@@ -11,9 +12,11 @@
 // Peso: este chunk é medido pelo fluxo `home-app` (budgets.json). Por isso ele
 // NÃO importa o QueryClient do TanStack — o cache por tenant é criado sob
 // demanda e limpo por import() na troca/logout (src/tenant/query.js).
+import { Language, DEFAULT_LOCALE, normalizeLocale, translator } from "./i18n.js";
 import { useEffect, useState } from "preact/hooks";
 import { authorizedFetch } from "./session.js";
 import { visibleModules } from "./modules.js";
+import messages from "./locales/shell.pt-BR.json";
 import { Home } from "./Home.jsx";
 import { ModuleShell } from "./ModuleShell.js";
 import { AppShell } from "./AppShell.jsx";
@@ -34,6 +37,7 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut }) {
   const [modules, setModules] = useState({ status: "loading", moduleCodes: [] });
   const [navMode, setNavMode] = useState("top");
   const [navStatus, setNavStatus] = useState("loading");
+  const [language, setLanguage] = useState({ locale: DEFAULT_LOCALE, messages: {} });
   // dataVersion invalida módulos/preferência depois da troca de empresa.
   const [dataVersion, setDataVersion] = useState(0);
 
@@ -49,15 +53,28 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut }) {
     let cancelled = false;
     loadVisibleModules(ctx, setModules);
     setNavStatus("loading");
-    fetchNavPreference(ctx).then((result) => {
+    fetchNavPreference(ctx).then(async (result) => {
       if (cancelled) return;
       if (result.status === "success") setNavMode(result.navMode);
+      const locale = normalizeLocale(result.locale);
+      try {
+        const messages = await loadMessages(locale);
+        if (!cancelled) setLanguage({ locale, messages });
+      } catch {
+        if (!cancelled) setLanguage({ locale: DEFAULT_LOCALE, messages: {} });
+      }
+      if (cancelled) return;
       setNavStatus(result.status === "success" ? "idle" : "error");
     });
     return () => {
       cancelled = true;
     };
   }, [ctx, dataVersion]);
+
+  useEffect(() => {
+    document.documentElement.lang = language.locale;
+    return () => { document.documentElement.lang = DEFAULT_LOCALE; };
+  }, [language.locale]);
 
   const visible = visibleModules(modules.moduleCodes);
   const visibleIds = new Set(visible.map((m) => m.id));
@@ -91,6 +108,7 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut }) {
     if (typeof onLoggedOut === "function") onLoggedOut();
   }
 
+  const t = translator(messages, language.messages);
   let body;
   if (route.name === "settings") {
     body = (
@@ -100,13 +118,15 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut }) {
         ctx={ctx}
         navMode={navMode}
         onNavModeChange={setNavMode}
+        onLanguageChange={setLanguage}
+        preferenceLoading={navStatus === "loading"}
       />
     );
   } else if (route.name === "module") {
     body =
       modules.status === "loading" ? (
         <div class="p-6 text-sm text-muted-foreground opacity-60" aria-busy="true">
-          Carregando módulo…
+          {t("shell.module.loading")}
         </div>
       ) : (
         <ModuleShell
@@ -117,6 +137,8 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut }) {
           ctx={ctx}
           navMode={navMode}
           onNavModeChange={setNavMode}
+          onLanguageChange={setLanguage}
+          preferenceLoading={navStatus === "loading"}
         />
       );
   } else {
@@ -131,22 +153,24 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut }) {
   }
 
   return (
-    <AppShell
-      modules={visible}
-      modulesLoading={modules.status === "loading" || navStatus === "loading"}
-      activeModule={route.moduleId}
-      navMode={navMode}
-      onSelectModule={selectModule}
-      onGoHome={goHome}
-      switcher={switcher}
-      user={{ email: userEmail }}
-      activeCompanyId={currentUser && currentUser.companyId}
-      currentCompanyId={currentCompanyId}
-      onCompanyChanged={handleCompanyChanged}
-      onLogout={handleLogout}
-    >
-      {body}
-    </AppShell>
+    <Language.Provider value={language}>
+      <AppShell
+        modules={visible}
+        modulesLoading={modules.status === "loading" || navStatus === "loading"}
+        activeModule={route.moduleId}
+        navMode={navMode}
+        onSelectModule={selectModule}
+        onGoHome={goHome}
+        switcher={switcher}
+        user={{ email: userEmail }}
+        activeCompanyId={currentUser && currentUser.companyId}
+        currentCompanyId={currentCompanyId}
+        onCompanyChanged={handleCompanyChanged}
+        onLogout={handleLogout}
+      >
+        {body}
+      </AppShell>
+    </Language.Provider>
   );
 }
 

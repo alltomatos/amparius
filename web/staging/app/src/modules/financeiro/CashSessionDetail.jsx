@@ -9,6 +9,8 @@
 // O esperado é calculado pelo servidor (abertura + entradas − saídas + baixas
 // em dinheiro) e a diferença é persistida no fechamento: a tela mostra, nunca
 // "resolve" por conta própria.
+import { useMessages } from "../../i18n.js";
+import messages from "../../locales/finance.pt-BR.json";
 import { useRef, useState } from "preact/hooks";
 import { useQuery } from "@tanstack/preact-query";
 
@@ -18,7 +20,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 import { DifferenceCell } from "./CashDifference.jsx";
 import { CloseSessionDialog, MovementDialog } from "./CashDialogs.jsx";
 import {
-  CASH_SESSION_NOT_OPENER_MESSAGE,
   SESSION_STATUS_VARIANT,
   cashOperatorName,
   sessionStatusLabel,
@@ -27,7 +28,6 @@ import {
 import { formatCents, formatDateTime } from "./format.js";
 import { financeCashMovementsKey, financeCashSessionKey } from "../../tenant/query.js";
 
-const MOVEMENT_KIND_LABEL = { in: "Entrada", out: "Saída" };
 
 function EmptyValue() {
   return <span class="text-muted-foreground">—</span>;
@@ -50,6 +50,8 @@ function SummaryItem({ label, children, hint }) {
  * @param onHide fecha o detalhe (a lista continua onde estava).
  */
 export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, onChanged, onHide }) {
+  const t = useMessages(messages);
+  const MOVEMENT_KIND_LABEL = { in: t("finance.detail.in"), out: t("finance.detail.out") };
   const [movementOpen, setMovementOpen] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
   const movementTriggerRef = useRef(null);
@@ -71,9 +73,9 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
   // dados incompletos sobre quem abriu a sessão.
   const ownsSession = !!session && (!session.userId || session.userId === userId);
   const blockReason = !canWrite
-    ? "Seu perfil tem acesso de leitura ao financeiro. Abrir, movimentar e fechar caixa exigem finance:write."
+    ? t("finance.detail.read_only")
     : !ownsSession
-      ? CASH_SESSION_NOT_OPENER_MESSAGE
+      ? t("finance.cash.not_opener")
       : null;
   const canAct = isOpen && !blockReason;
 
@@ -84,18 +86,18 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
   const movementsRows = movements.data || [];
 
   return (
-    <section aria-label="Detalhe da sessão de caixa" class="grid gap-4 rounded-lg border p-4">
+    <section aria-label={t("finance.detail.label")} class="grid gap-4 rounded-lg border p-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2">
-          <h3 class="text-base font-semibold">Sessão de caixa</h3>
+          <h3 class="text-base font-semibold">{t("finance.detail.title")}</h3>
           {session ? (
             <Badge variant={SESSION_STATUS_VARIANT[session.status] || "outline"}>
-              {sessionStatusLabel(session.status)}
+              {sessionStatusLabel(session.status, t)}
             </Badge>
           ) : null}
         </div>
         <Button type="button" variant="ghost" size="sm" onClick={onHide}>
-          Ocultar detalhe
+          {t("finance.detail.hide")}
         </Button>
       </div>
 
@@ -108,9 +110,9 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
 
       {!detail.isPending && detail.isError ? (
         <div role="alert" class="flex items-center justify-between gap-3 text-sm">
-          <span class="text-muted-foreground">Não foi possível carregar a sessão de caixa.</span>
+          <span class="text-muted-foreground">{t("finance.detail.error")}</span>
           <Button type="button" variant="outline" size="sm" onClick={() => detail.refetch()}>
-            Tentar novamente
+            {t("finance.detail.retry")}
           </Button>
         </div>
       ) : null}
@@ -119,27 +121,27 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
         <div class="grid gap-4">
           <div class="flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted-foreground">
             <span>
-              Aberta em <span class="text-foreground tabular-nums">{formatDateTime(session.openedAt)}</span>
+              {t("finance.sessions.open_date")} <span class="text-foreground tabular-nums">{formatDateTime(session.openedAt)}</span>
             </span>
             <span>
-              Fechada em <span class="text-foreground tabular-nums">{formatDateTime(session.closedAt)}</span>
+              {t("finance.sessions.close_date")} <span class="text-foreground tabular-nums">{formatDateTime(session.closedAt)}</span>
             </span>
             <span>
-              Operador <span class="text-foreground">{cashOperatorName(session.openedByName)}</span>
+              {t("finance.detail.operator")} <span class="text-foreground">{cashOperatorName(session.openedByName, t)}</span>
             </span>
           </div>
 
           <dl class="grid gap-4 sm:grid-cols-3">
-            <SummaryItem label="Abertura">{formatCents(session.openingAmountCents)}</SummaryItem>
-            <SummaryItem label="Entradas">{formatCents(session.movementInCents)}</SummaryItem>
-            <SummaryItem label="Saídas">{formatCents(session.movementOutCents)}</SummaryItem>
-            <SummaryItem label="Baixas em dinheiro" hint="Pagamentos recebidos em espécie nesta sessão.">
+            <SummaryItem label={t("finance.detail.opening")}>{formatCents(session.openingAmountCents)}</SummaryItem>
+            <SummaryItem label={t("finance.detail.income")}>{formatCents(session.movementInCents)}</SummaryItem>
+            <SummaryItem label={t("finance.detail.outgo")}>{formatCents(session.movementOutCents)}</SummaryItem>
+            <SummaryItem label={t("finance.detail.cash_payments")} hint={t("finance.detail.cash_hint")}>
               {formatCents(toCents(session.paymentsByMethodCents?.cash) ?? 0n)}
             </SummaryItem>
-            <SummaryItem label="Esperado" hint="Abertura + entradas − saídas + baixas em dinheiro.">
+            <SummaryItem label={t("finance.detail.expected")} hint={t("finance.detail.expected_hint")}>
               {formatCents(session.expectedAmountCents)}
             </SummaryItem>
-            <SummaryItem label="Contado">
+            <SummaryItem label={t("finance.detail.counted")}>
               {session.countedAmountCents === null || session.countedAmountCents === undefined ? (
                 <EmptyValue />
               ) : (
@@ -149,16 +151,16 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
           </dl>
 
           <div class="flex flex-wrap items-center gap-2 text-sm">
-            <span class="text-muted-foreground">Diferença:</span>
+            <span class="text-muted-foreground">{t("finance.detail.difference")}</span>
             <DifferenceCell value={session.differenceAmountCents} />
             {isOpen ? (
               <span class="text-xs text-muted-foreground">
-                (apuração persistida no fechamento; o esperado acima é o cálculo atual do servidor)
+                {t("finance.detail.recorded")}
               </span>
             ) : null}
           </div>
 
-          {session.note ? <p class="text-sm text-muted-foreground">Observação do fechamento: {session.note}</p> : null}
+          {session.note ? <p class="text-sm text-muted-foreground">{t("finance.detail.note")} {session.note}</p> : null}
 
           {isOpen ? (
             <div class="grid gap-2">
@@ -172,7 +174,7 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
                   aria-describedby={blockReason ? "cash-action-block" : undefined}
                   onClick={() => setMovementOpen(true)}
                 >
-                  Registrar movimento
+                  {t("finance.detail.register")}
                 </Button>
                 <Button
                   ref={closeTriggerRef}
@@ -182,7 +184,7 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
                   aria-describedby={blockReason ? "cash-action-block" : undefined}
                   onClick={() => setCloseOpen(true)}
                 >
-                  Fechar caixa
+                  {t("finance.detail.close")}
                 </Button>
               </div>
               {blockReason ? (
@@ -194,15 +196,15 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
           ) : null}
 
           <div class="grid gap-2">
-            <h4 class="text-sm font-semibold">Movimentos</h4>
+            <h4 class="text-sm font-semibold">{t("finance.detail.movements")}</h4>
             <div class="overflow-hidden rounded-lg border">
-              <Table aria-label="Movimentos da sessão de caixa">
+              <Table aria-label={t("finance.detail.movements_label")}>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Tipo</TableHead>
-                    <TableHead class="text-right">Valor</TableHead>
-                    <TableHead>Motivo</TableHead>
-                    <TableHead>Quando</TableHead>
+                    <TableHead>{t("finance.detail.kind")}</TableHead>
+                    <TableHead class="text-right">{t("finance.detail.amount")}</TableHead>
+                    <TableHead>{t("finance.detail.reason")}</TableHead>
+                    <TableHead>{t("finance.detail.when")}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -217,9 +219,9 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
                     <TableRow>
                       <TableCell colSpan={4}>
                         <div role="alert" class="flex items-center justify-between gap-3 py-4 text-sm">
-                          <span class="text-muted-foreground">Não foi possível carregar os movimentos.</span>
+                          <span class="text-muted-foreground">{t("finance.detail.movements_error")}</span>
                           <Button type="button" variant="outline" size="sm" onClick={() => movements.refetch()}>
-                            Tentar novamente
+                            {t("finance.detail.retry")}
                           </Button>
                         </div>
                       </TableCell>
@@ -228,7 +230,7 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
                   {!movements.isPending && !movements.isError && movementsRows.length === 0 ? (
                     <TableRow>
                       <TableCell colSpan={4} class="py-6 text-center text-sm text-muted-foreground" role="status">
-                        Nenhum movimento registrado nesta sessão.
+                        {t("finance.detail.movements_empty")}
                       </TableCell>
                     </TableRow>
                   ) : null}

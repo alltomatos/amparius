@@ -9,6 +9,8 @@
 // - Erro de domínio vira texto honesto (writeErrorMessage), nunca "erro 409".
 // - Sem Tooltip do Radix (decisão do ADR 0052) e sem style= inline: o layout
 //   é todo classe externa do Tailwind/shadcn.
+import { useMessages } from "../../i18n.js";
+import messages from "../../locales/finance.pt-BR.json";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { Button } from "../../components/ui/button.jsx";
@@ -43,6 +45,7 @@ function FormError({ error, id }) {
 
 /** Abrir sessão de caixa: POST /v1/finance/cash-sessions. */
 export function OpenCashDialog({ open, onOpenChange, api, onOpened, onViewOpenSessions, returnFocusRef }) {
+  const t = useMessages(messages);
   const [amount, setAmount] = useState("");
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -58,7 +61,7 @@ export function OpenCashDialog({ open, onOpenChange, api, onOpened, onViewOpenSe
 
   async function submit(event) {
     event.preventDefault();
-    const parsed = parseAmountToCents(amount);
+    const parsed = parseAmountToCents(amount, { t });
     if (parsed.error) {
       setError({ message: parsed.error });
       return;
@@ -74,7 +77,7 @@ export function OpenCashDialog({ open, onOpenChange, api, onOpened, onViewOpenSe
       onOpenChange(false);
     } catch (err) {
       const code = errorCode(err);
-      setError({ code, message: writeErrorMessage(err) });
+      setError({ code, message: writeErrorMessage(err, t) });
       if (code === "IDEMPOTENCY_CONFLICT") setIdempotencyKey(newIdempotencyKey());
     } finally {
       setSaving(false);
@@ -91,15 +94,14 @@ export function OpenCashDialog({ open, onOpenChange, api, onOpened, onViewOpenSe
       >
         <form class="grid gap-4" onSubmit={submit} noValidate>
           <DialogHeader>
-            <DialogTitle>Abrir caixa</DialogTitle>
+            <DialogTitle>{t("finance.dialog.open_title")}</DialogTitle>
             <DialogDescription>
-              O valor de abertura é o dinheiro que está na gaveta neste momento. Só pode existir um caixa aberto por
-              usuário.
+              {t("finance.dialog.open_hint")}
             </DialogDescription>
           </DialogHeader>
 
           <div class="grid gap-2">
-            <Label for="cash-opening-amount">Valor de abertura (R$)</Label>
+            <Label for="cash-opening-amount">{t("finance.dialog.opening_amount")}</Label>
             <Input
               id="cash-opening-amount"
               name="opening_amount"
@@ -125,16 +127,16 @@ export function OpenCashDialog({ open, onOpenChange, api, onOpened, onViewOpenSe
                 if (typeof onViewOpenSessions === "function") onViewOpenSessions();
               }}
             >
-              Ver sessões abertas
+              {t("finance.dialog.view_open")}
             </Button>
           ) : null}
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
-              Cancelar
+              {t("finance.dialog.cancel")}
             </Button>
             <Button type="submit" disabled={saving}>
-              {saving ? "Abrindo…" : "Abrir sessão"}
+              {saving ? t("finance.dialog.opening") : t("finance.dialog.open_session")}
             </Button>
           </DialogFooter>
         </form>
@@ -145,6 +147,7 @@ export function OpenCashDialog({ open, onOpenChange, api, onOpened, onViewOpenSe
 
 /** Registrar entrada/saída: POST /v1/finance/cash-movements. */
 export function MovementDialog({ open, onOpenChange, api, sessionId, onCreated, returnFocusRef }) {
+  const t = useMessages(messages);
   const [kind, setKind] = useState("in");
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
@@ -165,14 +168,14 @@ export function MovementDialog({ open, onOpenChange, api, sessionId, onCreated, 
 
   async function submit(event) {
     event.preventDefault();
-    const parsed = parseAmountToCents(amount, { positive: true });
+    const parsed = parseAmountToCents(amount, { positive: true, t });
     if (parsed.error) {
       setError({ message: parsed.error });
       return;
     }
     const trimmed = reason.trim();
     if (!trimmed) {
-      setError({ message: "Informe o motivo do movimento." });
+      setError({ message: t("finance.cash.reason_required") });
       return;
     }
     setSaving(true);
@@ -189,7 +192,7 @@ export function MovementDialog({ open, onOpenChange, api, sessionId, onCreated, 
       onOpenChange(false);
     } catch (err) {
       const code = errorCode(err);
-      setError({ code, message: writeErrorMessage(err) });
+      setError({ code, message: writeErrorMessage(err, t) });
       if (code === "IDEMPOTENCY_CONFLICT") setIdempotencyKey(newIdempotencyKey());
     } finally {
       setSaving(false);
@@ -206,15 +209,15 @@ export function MovementDialog({ open, onOpenChange, api, sessionId, onCreated, 
       >
         <form class="grid gap-4" onSubmit={submit} noValidate>
           <DialogHeader>
-            <DialogTitle>Registrar movimento</DialogTitle>
+            <DialogTitle>{t("finance.dialog.movement")}</DialogTitle>
             <DialogDescription>
-              Entrada é dinheiro que entra na gaveta; saída é dinheiro que sai. O motivo fica no histórico da sessão.
+              {t("finance.dialog.movement_hint")}
             </DialogDescription>
           </DialogHeader>
 
           <div class="grid gap-2">
-            <span class="text-sm font-medium">Tipo</span>
-            <div role="group" aria-label="Tipo do movimento" class="flex gap-2">
+            <span class="text-sm font-medium">{t("finance.dialog.kind")}</span>
+            <div role="group" aria-label={t("finance.dialog.kind_label")} class="flex gap-2">
               <Button
                 type="button"
                 size="sm"
@@ -222,7 +225,7 @@ export function MovementDialog({ open, onOpenChange, api, sessionId, onCreated, 
                 aria-pressed={kind === "in" ? "true" : "false"}
                 onClick={() => setKind("in")}
               >
-                Entrada
+                {t("finance.dialog.in")}
               </Button>
               <Button
                 type="button"
@@ -231,13 +234,13 @@ export function MovementDialog({ open, onOpenChange, api, sessionId, onCreated, 
                 aria-pressed={kind === "out" ? "true" : "false"}
                 onClick={() => setKind("out")}
               >
-                Saída
+                {t("finance.dialog.out")}
               </Button>
             </div>
           </div>
 
           <div class="grid gap-2">
-            <Label for="cash-movement-amount">Valor (R$)</Label>
+            <Label for="cash-movement-amount">{t("finance.dialog.amount")}</Label>
             <Input
               id="cash-movement-amount"
               name="amount"
@@ -252,12 +255,12 @@ export function MovementDialog({ open, onOpenChange, api, sessionId, onCreated, 
           </div>
 
           <div class="grid gap-2">
-            <Label for="cash-movement-reason">Motivo</Label>
+            <Label for="cash-movement-reason">{t("finance.dialog.reason")}</Label>
             <Input
               id="cash-movement-reason"
               name="reason"
               autoComplete="off"
-              placeholder="Ex.: sangria para o cofre"
+              placeholder={t("finance.dialog.reason_example")}
               value={reason}
               aria-invalid={invalidFields ? "true" : undefined}
               aria-describedby={error ? "cash-movement-error" : undefined}
@@ -269,10 +272,10 @@ export function MovementDialog({ open, onOpenChange, api, sessionId, onCreated, 
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
-              Cancelar
+              {t("finance.dialog.cancel")}
             </Button>
             <Button type="submit" disabled={saving}>
-              {saving ? "Registrando…" : "Registrar movimento"}
+              {saving ? t("finance.cash.registering") : t("finance.dialog.movement")}
             </Button>
           </DialogFooter>
         </form>
@@ -287,6 +290,7 @@ export function MovementDialog({ open, onOpenChange, api, sessionId, onCreated, 
  * o fechamento nunca "resolve" a diferença em silêncio: ela é persistida.
  */
 export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed, returnFocusRef }) {
+  const t = useMessages(messages);
   const [counted, setCounted] = useState("");
   const [note, setNote] = useState("");
   const [step, setStep] = useState("form");
@@ -305,11 +309,11 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
     setIdempotencyKey(newIdempotencyKey());
   }, [open]);
 
-  const parsed = parseAmountToCents(counted);
+  const parsed = parseAmountToCents(counted, { t });
   const difference = parsed.error ? null : previewDifference(parsed.cents, session && session.expectedAmountCents);
 
   // Foco do passo de confirmação: ao revisar uma diferença ≠ 0, o foco vai
-  // para "Confirmar fechamento"; ao voltar, volta ao campo do valor contado.
+  // para o botão de confirmação; ao voltar, volta ao campo do valor contado.
   // Sem isso, quem usa teclado perde a posição ao trocar de passo.
   const countedRef = useRef(null);
   const confirmRef = useRef(null);
@@ -336,7 +340,7 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
       onOpenChange(false);
     } catch (err) {
       const code = errorCode(err);
-      setError({ code, message: writeErrorMessage(err) });
+      setError({ code, message: writeErrorMessage(err, t) });
       if (code === "IDEMPOTENCY_CONFLICT") setIdempotencyKey(newIdempotencyKey());
       setStep("form");
     } finally {
@@ -368,21 +372,20 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
       >
         <form class="grid gap-4" onSubmit={submit} noValidate>
           <DialogHeader>
-            <DialogTitle>Fechar caixa</DialogTitle>
+            <DialogTitle>{t("finance.dialog.close")}</DialogTitle>
             <DialogDescription>
-              Informe o valor contado na gaveta. O sistema compara com o esperado e registra a diferença; ela não é
-              corrigida automaticamente.
+              {t("finance.dialog.close_hint")}
             </DialogDescription>
           </DialogHeader>
 
           <p class="text-sm">
-            Esperado nesta sessão: <span class="tabular-nums font-medium">{formatCents(session && session.expectedAmountCents)}</span>
+            {t("finance.dialog.expected")} <span class="tabular-nums font-medium">{formatCents(session && session.expectedAmountCents)}</span>
           </p>
 
           {step === "form" ? (
             <div class="grid gap-4">
               <div class="grid gap-2">
-                <Label for="cash-counted-amount">Valor contado (R$)</Label>
+                <Label for="cash-counted-amount">{t("finance.dialog.counted")}</Label>
                 <Input
                   ref={countedRef}
                   id="cash-counted-amount"
@@ -398,12 +401,12 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
               </div>
 
               <div class="grid gap-2">
-                <Label for="cash-close-note">Observação (opcional)</Label>
+                <Label for="cash-close-note">{t("finance.dialog.note")}</Label>
                 <Input
                   id="cash-close-note"
                   name="note"
                   autoComplete="off"
-                  placeholder="Ex.: conferência com o gerente"
+                  placeholder={t("finance.dialog.note_example")}
                   value={note}
                   onInput={(event) => setNote(event.currentTarget.value)}
                 />
@@ -411,17 +414,17 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
 
               {difference !== null ? (
                 <p class="text-sm text-muted-foreground">
-                  Diferença prevista: <DifferenceCell value={difference} />
+                  {t("finance.dialog.forecast")} <DifferenceCell value={difference} />
                 </p>
               ) : null}
             </div>
           ) : (
-            <div class="grid gap-2 rounded-lg border p-4" role="group" aria-label="Confirmação de fechamento com diferença">
+            <div class="grid gap-2 rounded-lg border p-4" role="group" aria-label={t("finance.dialog.confirm_label")}>
               <p class="text-sm">
-                A diferença de <DifferenceCell value={difference} /> será registrada no fechamento desta sessão.
+                {t("finance.dialog.difference_before")} <DifferenceCell value={difference} /> {t("finance.dialog.difference_after")}
               </p>
               <p class="text-sm text-muted-foreground">
-                Contado: <span class="tabular-nums">{formatCents(parsed.cents)}</span> · Esperado:{" "}
+                {t("finance.dialog.counted_label")} <span class="tabular-nums">{formatCents(parsed.cents)}</span> · {t("finance.dialog.expected_label")}{" "}
                 <span class="tabular-nums">{formatCents(session && session.expectedAmountCents)}</span>
               </p>
             </div>
@@ -432,20 +435,20 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
           <DialogFooter>
             {step === "confirm" ? (
               <Button type="button" variant="outline" onClick={() => setStep("form")} disabled={saving}>
-                Voltar
+                {t("finance.dialog.back")}
               </Button>
             ) : (
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
-                Cancelar
+                {t("finance.dialog.cancel")}
               </Button>
             )}
             {step === "confirm" ? (
               <Button ref={confirmRef} type="button" onClick={() => send(parsed.cents)} disabled={saving}>
-                {saving ? "Fechando…" : "Confirmar fechamento"}
+                {saving ? t("finance.dialog.closing") : t("finance.dialog.confirm")}
               </Button>
             ) : (
               <Button type="submit" disabled={saving}>
-                {saving ? "Fechando…" : "Fechar caixa"}
+                {saving ? t("finance.dialog.closing") : t("finance.dialog.close")}
               </Button>
             )}
           </DialogFooter>

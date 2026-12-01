@@ -5,20 +5,22 @@
 // com sinal e palavra (cor nunca é o único sinal — WCAG 1.4.1) e tradução dos
 // erros de domínio do backend (internal/modules/finance/cash_session.go +
 // production_http.go) para texto honesto em português.
+import { translator } from "../../i18n.js";
+import messages from "../../locales/finance.pt-BR.json" with { type: "json" };
 import { formatCents } from "./format.js";
 
 const currencyFormatter = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 
-export const SESSION_STATUS_LABEL = { open: "Aberta", closed: "Fechada" };
 export const SESSION_STATUS_VARIANT = { open: "secondary", closed: "outline" };
-export const CASH_SESSION_NOT_OPENER_MESSAGE = "Somente quem abriu a sessão pode registrar movimentos ou fechar o caixa.";
+const defaultText = translator(messages);
+export const CASH_SESSION_NOT_OPENER_MESSAGE = defaultText("finance.cash.not_opener");
 
-export function cashOperatorName(name) {
-  return name || "Nome não informado";
+export function cashOperatorName(name, t = defaultText) {
+  return name || t("finance.cash.operator_missing");
 }
 
-export function sessionStatusLabel(status) {
-  return SESSION_STATUS_LABEL[status] || status || "—";
+export function sessionStatusLabel(status, t = defaultText) {
+  return status === "open" || status === "closed" ? t("finance.cash.status_" + status) : status || "—";
 }
 
 // Espelho da política de papéis do servidor (internal/platform/auth/auth.go,
@@ -60,20 +62,20 @@ export function centsToWire(value) {
  * "R$ 780,50" e "780". Zero é aceito (contagem zerada é um fechamento válido);
  * movimento usa { positive: true }, porque o backend exige valor > 0.
  */
-export function parseAmountToCents(input, { positive = false } = {}) {
+export function parseAmountToCents(input, { positive = false, t = defaultText } = {}) {
   const raw = String(input === null || input === undefined ? "" : input).trim();
-  if (!raw) return { error: "Informe um valor." };
+  if (!raw) return { error: t("finance.cash.amount_required") };
 
   let text = raw.replace(/R\$/gi, "").replace(/\s+/g, "");
-  if (!/^[0-9.,]+$/.test(text)) return { error: "Valor inválido: use apenas números, vírgula e ponto." };
+  if (!/^[0-9.,]+$/.test(text)) return { error: t("finance.cash.amount_characters") };
 
   let integerPart;
   let fractionPart = "";
   if (text.includes(",")) {
     const [whole, decimals = "", ...rest] = text.split(",");
-    if (rest.length > 0) return { error: "Valor inválido: use uma vírgula para os centavos." };
+    if (rest.length > 0) return { error: t("finance.cash.amount_comma") };
     if (whole.includes(".") && !/^\d{1,3}(\.\d{3})+$/.test(whole)) {
-      return { error: "Valor inválido: use, por exemplo, 1.234,56." };
+      return { error: t("finance.cash.amount_example") };
     }
     integerPart = whole.replace(/\./g, "");
     fractionPart = decimals;
@@ -81,7 +83,7 @@ export function parseAmountToCents(input, { positive = false } = {}) {
     const parts = text.split(".");
     if (parts.length > 2) {
       if (parts.slice(1).some((part) => part.length !== 3)) {
-        return { error: "Valor inválido: use, por exemplo, 1.234,56." };
+        return { error: t("finance.cash.amount_example") };
       }
       integerPart = parts.join("");
     } else if (parts[1].length === 3) {
@@ -94,14 +96,14 @@ export function parseAmountToCents(input, { positive = false } = {}) {
     integerPart = text;
   }
 
-  if (!/^\d+$/.test(integerPart || "")) return { error: "Valor inválido: informe o valor em reais." };
-  if (fractionPart.length > 2) return { error: "Valor inválido: os centavos têm no máximo 2 dígitos." };
+  if (!/^\d+$/.test(integerPart || "")) return { error: t("finance.cash.amount_currency") };
+  if (fractionPart.length > 2) return { error: t("finance.cash.amount_precision") };
 
   const digits = (integerPart + fractionPart.padEnd(2, "0")).replace(/^0+(?=\d)/, "");
-  if (digits.length > 15) return { error: "Valor inválido: valor acima do limite." };
+  if (digits.length > 15) return { error: t("finance.cash.amount_limit") };
 
   const cents = BigInt(digits);
-  if (positive && cents <= 0n) return { error: "O valor deve ser maior que zero." };
+  if (positive && cents <= 0n) return { error: t("finance.cash.amount_positive") };
   return { cents };
 }
 
@@ -110,15 +112,15 @@ export function parseAmountToCents(input, { positive = false } = {}) {
  * ("sobrou"/"faltou"), porque cor sozinha não comunica (e não passa em
  * contraste nem em leitor de tela).
  */
-export function differenceView(value) {
+export function differenceView(value, t = defaultText) {
   const cents = toCents(value);
-  if (cents === null) return { text: "—", symbol: "", tone: "neutral", words: "Sem apuração" };
-  if (cents === 0n) return { text: currencyFormatter.format(0), symbol: "", tone: "neutral", words: "Sem diferença" };
+  if (cents === null) return { text: "—", symbol: "", tone: "neutral", words: t("finance.cash.difference_pending") };
+  if (cents === 0n) return { text: currencyFormatter.format(0), symbol: "", tone: "neutral", words: t("finance.cash.difference_zero") };
   const absolute = cents < 0n ? -cents : cents;
   const formatted = currencyFormatter.format(Number(absolute) / 100);
   return cents < 0n
-    ? { text: `−${formatted}`, symbol: "▼", tone: "negative", words: "Faltou" }
-    : { text: `+${formatted}`, symbol: "▲", tone: "positive", words: "Sobrou" };
+    ? { text: `−${formatted}`, symbol: "▼", tone: "negative", words: t("finance.cash.difference_negative") }
+    : { text: `+${formatted}`, symbol: "▲", tone: "positive", words: t("finance.cash.difference_positive") };
 }
 
 /** Diferença prevista do fechamento, em centavos, sem tocar no servidor. */
@@ -144,32 +146,32 @@ export function newIdempotencyKey() {
 }
 
 /** Códigos de domínio do backend -> texto que o operador entende. */
-export function writeErrorMessage(err) {
+export function writeErrorMessage(err, t = defaultText) {
   const code = err && err.code ? String(err.code) : "";
   switch (code) {
     case "CASH_SESSION_ALREADY_OPEN":
-      return "Já existe um caixa aberto para este usuário. Feche o caixa atual antes de abrir outro.";
+      return t("finance.cash.already_open");
     case "CASH_SESSION_ALREADY_CLOSED":
-      return "Esta sessão de caixa já foi fechada. Atualize a lista para ver o fechamento.";
+      return t("finance.cash.already_closed");
     case "CASH_SESSION_NOT_OPENER":
-      return CASH_SESSION_NOT_OPENER_MESSAGE;
+      return t("finance.cash.not_opener");
     case "IDEMPOTENCY_CONFLICT":
-      return "Esta operação já foi enviada com outro conteúdo. Recarregue a tela e tente novamente.";
+      return t("finance.cash.conflict");
     case "VALIDATION_ERROR":
-      return "Os dados enviados não são válidos. Revise o valor e tente novamente.";
+      return t("finance.cash.validation");
     case "PERMISSION_DENIED":
-      return "Seu perfil não permite alterar o caixa (finance:write).";
+      return t("finance.cash.permission");
     case "AUTHENTICATION_REQUIRED":
-      return "Sua sessão expirou. Entre novamente para continuar.";
+      return t("finance.cash.expired");
     case "OFFLINE":
-      return "Sem conexão com o servidor. Tente novamente quando a rede voltar.";
+      return t("finance.cash.offline");
     case "UNAVAILABLE":
     case "FINANCE_UNAVAILABLE":
-      return "O financeiro está indisponível agora. Tente novamente em instantes.";
+      return t("finance.cash.unavailable");
     case "FINANCE_REFERENCE_NOT_FOUND":
-      return "Esta sessão de caixa não existe mais nesta empresa. Atualize a lista.";
+      return t("finance.cash.missing");
     default:
-      return "Não foi possível concluir a operação. Tente novamente.";
+      return t("finance.cash.failure");
   }
 }
 

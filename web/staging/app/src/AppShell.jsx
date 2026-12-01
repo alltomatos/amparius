@@ -4,11 +4,13 @@
 // `modulesLoading` esmaece a barra de módulos enquanto a troca de empresa
 // recarrega visible-modules (§6), sem travar o seletor. `onCompanyChanged`
 // propaga a troca para o App recarregar módulos e preferência da nova empresa;
-// `onLogout` liga o botão "Sair" à sessão real.
+// `onLogout` liga o botão t("shell.actions.logout") à sessão real.
 //
 // Sidebar (§8, variante clássica): coluna fixa em ≥1024 px; abaixo disso vira
 // cabeçalho compacto + faixa rolável de ícones (CW-06), nunca uma coluna
 // comendo a tela.
+import { useMessages } from "./i18n.js";
+import messages from "./locales/shell.pt-BR.json";
 import { Button } from "./components/ui/button.jsx";
 import { Icon } from "./components/icon.jsx";
 import { ModuleIconBar } from "./ModuleIconBar.jsx";
@@ -16,12 +18,13 @@ import { TenantSwitcher } from "./TenantSwitcher.jsx";
 import { cn } from "./lib/utils.js";
 
 function BrandMark({ onGoHome }) {
+  const t = useMessages(messages);
   return (
     <Button
       type="button"
       variant="ghost"
       onClick={onGoHome}
-      aria-label="Início"
+      aria-label={t("shell.actions.home")}
       className="h-11 shrink-0 gap-2 px-2"
     >
       <img
@@ -53,6 +56,7 @@ export function AppShell({
   modulesLoading,
   children,
 }) {
+  const t = useMessages(messages);
   const barMode = navMode === "sidebar" ? "sidebar" : "top";
   const bar = (
     <ModuleIconBar modules={modules} activeModule={activeModule} mode={barMode} onSelect={onSelectModule} />
@@ -76,11 +80,11 @@ export function AppShell({
       type="button"
       variant="ghost"
       size="sm"
-      aria-label="Sair"
+      aria-label={t("shell.actions.logout")}
       onClick={() => onLogout && onLogout()}
     >
       <Icon name="log-out" class="size-4" />
-      <span class="hidden sm:inline">Sair</span>
+      <span class="hidden sm:inline">{t("shell.actions.logout")}</span>
     </Button>
   );
   const barClass = modulesLoading ? "pointer-events-none opacity-60 transition-opacity" : "";

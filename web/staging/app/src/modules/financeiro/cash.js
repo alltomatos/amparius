@@ -11,6 +11,11 @@ const currencyFormatter = new Intl.NumberFormat("pt-BR", { style: "currency", cu
 
 export const SESSION_STATUS_LABEL = { open: "Aberta", closed: "Fechada" };
 export const SESSION_STATUS_VARIANT = { open: "secondary", closed: "outline" };
+export const CASH_SESSION_NOT_OPENER_MESSAGE = "Somente quem abriu a sessão pode registrar movimentos ou fechar o caixa.";
+
+export function cashOperatorName(name) {
+  return name || "Nome não informado";
+}
 
 export function sessionStatusLabel(status) {
   return SESSION_STATUS_LABEL[status] || status || "—";
@@ -146,6 +151,8 @@ export function writeErrorMessage(err) {
       return "Já existe um caixa aberto para este usuário. Feche o caixa atual antes de abrir outro.";
     case "CASH_SESSION_ALREADY_CLOSED":
       return "Esta sessão de caixa já foi fechada. Atualize a lista para ver o fechamento.";
+    case "CASH_SESSION_NOT_OPENER":
+      return CASH_SESSION_NOT_OPENER_MESSAGE;
     case "IDEMPOTENCY_CONFLICT":
       return "Esta operação já foi enviada com outro conteúdo. Recarregue a tela e tente novamente.";
     case "VALIDATION_ERROR":

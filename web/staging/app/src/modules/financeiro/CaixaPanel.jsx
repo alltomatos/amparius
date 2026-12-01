@@ -30,7 +30,7 @@ export function CaixaPanel({ ctx }) {
   }
   return (
     <QueryClientProvider client={getQueryClient()}>
-      <CaixaView user={user} api={ctx.clientAPI} />
+      <CaixaView key={`${user.companyId}:${user.id}`} user={user} api={ctx.clientAPI} />
     </QueryClientProvider>
   );
 }
@@ -100,9 +100,6 @@ function CaixaView({ user, api }) {
       ) : null}
 
       <CashSessionsTable
-        // Remonta ao trocar empresa/usuário: página, cursores e filtro não
-        // atravessam tenants (P1 da fatia 5).
-        key={`${user.companyId}:${user.id}`}
         tenantId={user.companyId}
         userId={user.id}
         api={api}
@@ -120,6 +117,7 @@ function CaixaView({ user, api }) {
 
       {selectedId ? (
         <CashSessionDetail
+          key={selectedId}
           tenantId={user.companyId}
           userId={user.id}
           api={api}

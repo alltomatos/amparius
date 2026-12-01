@@ -8,6 +8,8 @@
 // recebe um provedor que lê o token vigente a cada requisição. Um clientAPI
 // criado com token fixo ficaria sem Authorization depois do login — toda
 // leitura do Financeiro (títulos, caixa) responderia 401.
+import { cashSessionReads } from "./modules/financeiro/cash-session-reads.js";
+
 export function bootstrapSession(windowRef = window) {
   const config = windowRef.AMPARIUS_CONFIG || {};
   const apiFactory = windowRef.AmpariusClientAPIFactory;
@@ -26,17 +28,27 @@ export function bootstrapSession(windowRef = window) {
   });
   const session = sessionLib.createAuthSession({ clientAPI });
   readToken = () => (typeof session.getAccessToken === "function" ? session.getAccessToken() : "");
-  return { session, clientAPI, apiBase: config.apiBase || "", fetchImpl: fetchImpl || windowRef.fetch.bind(windowRef) };
+  const ctx = {
+    session,
+    apiBase: config.apiBase || "",
+    fetchImpl: fetchImpl || windowRef.fetch.bind(windowRef),
+  };
+  return {
+    ...ctx,
+    clientAPI: {
+      ...clientAPI,
+      ...cashSessionReads(
+        (path, init) => authorizedFetch({ ...ctx, apiBase: clientAPI.apiBase }, path, init),
+        clientAPI.normalizeError,
+      ),
+    },
+  };
 }
 
-// authorizedFetch é o único ponto novo de chamada HTTP desta fatia (Caixa e
-// Pagamentos ainda não têm função dedicada em client-api.js, só `listTitles`
-// para Parcelas). Reaproveita o token da sessão já aberta; nunca lê/grava
-// token em localStorage.
+// Reaproveita o token da sessão já aberta para chamadas HTTP do app.
 export function authorizedFetch(ctx, path, init = {}) {
   const token = ctx.session.getAccessToken();
-  const headers = Object.assign({}, init.headers, {
-    Authorization: `Bearer ${token}`,
-  });
+  const headers = { ...init.headers };
+  if (token) headers.Authorization = `Bearer ${token}`;
   return ctx.fetchImpl(`${ctx.apiBase}${path}`, Object.assign({}, init, { headers }));
 }

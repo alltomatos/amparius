@@ -14,9 +14,9 @@ import { Badge } from "../../components/ui/badge.jsx";
 import { Button } from "../../components/ui/button.jsx";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table.jsx";
 import { Icon } from "../../components/icon.jsx";
-import { SESSION_STATUS_VARIANT, sessionStatusLabel } from "./cash.js";
+import { SESSION_STATUS_VARIANT, cashOperatorName, sessionStatusLabel } from "./cash.js";
 import { DifferenceCell } from "./CashDifference.jsx";
-import { formatCents, formatDateTime, shortId } from "./format.js";
+import { formatCents, formatDateTime } from "./format.js";
 import { financeCashSessionsKey } from "../../tenant/query.js";
 
 const features = tableFeatures({ rowPaginationFeature });
@@ -31,16 +31,9 @@ const columns = helper.columns([
     header: "Fechada em",
     cell: (ctx) => <span class="tabular-nums">{formatDateTime(ctx.getValue())}</span>,
   }),
-  // O contrato devolve só user_id (cashSessionResponse em
-  // internal/modules/finance/http.go); resolver o nome do operador é demanda
-  // de backend, encaminhada ao Engenheiro Go. Até lá, id curto é o dado real.
-  helper.accessor("userId", {
+  helper.accessor("openedByName", {
     header: "Operador",
-    cell: (ctx) => (
-      <span class="font-mono text-xs" title={ctx.getValue() || ""}>
-        {ctx.getValue() ? shortId(ctx.getValue()) : "Operador não informado"}
-      </span>
-    ),
+    cell: (ctx) => cashOperatorName(ctx.getValue()),
   }),
   helper.accessor("openingAmountCents", {
     header: "Abertura",

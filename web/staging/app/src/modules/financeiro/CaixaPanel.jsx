@@ -100,6 +100,9 @@ function CaixaView({ user, api }) {
       ) : null}
 
       <CashSessionsTable
+        // Remonta ao trocar empresa/usuário: página, cursores e filtro não
+        // atravessam tenants (P1 da fatia 5).
+        key={`${user.companyId}:${user.id}`}
         tenantId={user.companyId}
         userId={user.id}
         api={api}

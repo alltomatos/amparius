@@ -11,7 +11,7 @@
 // anterior. A troca em si é tratada fora deste componente, no ponto único
 // de cancelQueries+clear (src/tenant/switch-company.js).
 import { useState } from "preact/hooks";
-import { keepPreviousData, useQuery } from "@tanstack/preact-query";
+import { useQuery } from "@tanstack/preact-query";
 import { createColumnHelper, rowPaginationFeature, tableFeatures, useTable } from "@tanstack/preact-table";
 
 import { Badge } from "../../components/ui/badge.jsx";
@@ -82,20 +82,20 @@ const EMPTY = [];
  * @param direction/status filtros; "all" em status desliga o filtro.
  */
 export function TitlesTable({ tenantId, userId, api, direction, status = "all" }) {
-  const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 10 });
-  const [cursors, setCursors] = useState([null]);
-  const filterKey = `${direction || ""}|${status}`;
-  const [filtersSeen, setFiltersSeen] = useState(filterKey);
+  const pageSizeDefault = 10;
+  // Escopo = empresa + usuário + filtros. A tabela não remonta na troca de
+  // empresa; sem escopar pageIndex/cursors, a página 2 da empresa B saía com o
+  // cursor da A (servidor filtra por tenant, mas a página vinha errada/vazia).
+  const scopeKey = `${tenantId || ""}|${userId || ""}|${direction || ""}|${status}`;
+  const freshPager = (scope) => ({ scope, pageIndex: 0, pageSize: pageSizeDefault, cursors: [null] });
 
-  // Filtro mudou: volta para a primeira página e descarta a pilha de cursores
-  // (um cursor de uma consulta com outro filtro não é válido para a nova).
-  if (filtersSeen !== filterKey) {
-    setFiltersSeen(filterKey);
-    setPagination((p) => (p.pageIndex === 0 ? p : { ...p, pageIndex: 0 }));
-    setCursors([null]);
-  }
-
-  const cursor = cursors[pagination.pageIndex] ?? null;
+  const [pager, setPager] = useState(() => freshPager(scopeKey));
+  // Derivado (não "setState no render") para que a primeira requisição do
+  // escopo novo já saia sem cursor do escopo anterior.
+  const active = pager.scope === scopeKey ? pager : freshPager(scopeKey);
+  const pageIndex = active.pageIndex;
+  const pageSize = active.pageSize;
+  const cursor = active.cursors[pageIndex] ?? null;
 
   const query = useQuery({
     queryKey: financeTitlesKey({
@@ -103,17 +103,16 @@ export function TitlesTable({ tenantId, userId, api, direction, status = "all" }
       userId,
       direction: direction || "all",
       status,
-      pageIndex: pagination.pageIndex,
-      pageSize: pagination.pageSize,
+      pageIndex,
+      pageSize,
     }),
     queryFn: () =>
       api.listTitles({
         direction: direction || undefined,
         status: status === "all" ? undefined : status,
         cursor,
-        limit: pagination.pageSize,
+        limit: pageSize,
       }),
-    placeholderData: keepPreviousData,
   });
 
   const rows = query.data?.items ?? EMPTY;
@@ -124,18 +123,17 @@ export function TitlesTable({ tenantId, userId, api, direction, status = "all" }
     columns,
     data: rows,
     manualPagination: true,
-    pageCount: pagination.pageIndex + (nextCursor ? 2 : 1),
-    state: { pagination },
+    pageCount: pageIndex + (nextCursor ? 2 : 1),
+    state: { pagination: { pageIndex, pageSize } },
     onPaginationChange: (updater) => {
-      const next = typeof updater === "function" ? updater(pagination) : updater;
-      if (next.pageIndex > pagination.pageIndex && nextCursor) {
-        setCursors((current) => {
-          const copy = [...current];
-          copy[next.pageIndex] = nextCursor;
-          return copy;
-        });
-      }
-      setPagination(next);
+      setPager((previous) => {
+        const base = previous.scope === scopeKey ? previous : freshPager(scopeKey);
+        const next =
+          typeof updater === "function" ? updater({ pageIndex: base.pageIndex, pageSize: base.pageSize }) : updater;
+        const cursors = [...base.cursors];
+        if (next.pageIndex > base.pageIndex && nextCursor) cursors[next.pageIndex] = nextCursor;
+        return { scope: scopeKey, pageIndex: next.pageIndex, pageSize: next.pageSize, cursors };
+      });
     },
   });
 
@@ -207,7 +205,7 @@ export function TitlesTable({ tenantId, userId, api, direction, status = "all" }
 
       <div class="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
         <span>
-          Página {pagination.pageIndex + 1}
+          Página {pageIndex + 1}
           {query.isFetching && !query.isPending ? " · atualizando…" : ""}
         </span>
         <div class="flex items-center gap-2">

@@ -212,3 +212,35 @@ O contrato `/v1/auth/login` v1 não tem campo de OTP. Com `status === "mfa"` a t
 
 `npm run build` (gate verde, números acima) e `npm test` (37 testes `node --test` + 50 `vitest`) no worktree. Capturas da home em 1440/390 nos modos topo e sidebar, da faixa 800 px (rótulo só no tooltip) e do login em `evidence/fatia3/` da pasta do bot. `deploy/` não foi tocado.
 
+## Revisão 4 — orçamento JS-only, cursor por escopo e fatia 5 (caixa), 01/12/2026
+
+Fecha o parecer da fatia 5 (`aabe73c`): 1 P1 (cursor atravessando troca de empresa) e os P2 de foco, ARIA, EOL e texto de posse. **Substitui os tetos da decisão 7**; a unidade continua **KB decimal = 1.000 bytes** e gzip.
+
+### 1. Métrica por fluxo passou a ser JS-only (decisão 7, revisada)
+
+- **Motivo:** somar o CSS em cada fluxo contava o mesmo arquivo duas vezes e escondia qual dos dois estourou. `app` era 35,3 KB com o CSS; a folga real de JS era maior do que o relatório mostrava.
+- **Regra nova:** cada fluxo é medido **só em JS gzip** (closure estática + `import()` conforme o fluxo); o CSS compartilhado é um arquivo único, medido **uma vez** em `cssMaxGzipBytes`.
+- **Tetos:** **`app` = 30 KB**, **`home-app` = 40 KB**, **`financeiro` = 90 KB**, **CSS compartilhado = 11 KB**. Os antigos 36 KB (`app`) e 120 KB (`financeiro`) deixam de valer; `home-app` 40 KB e CSS 11 KB continuam.
+- **Medição desta revisão (KB decimal, gzip):** `app` **27,2 / 30** (folga **2,8**), `home-app` **35,0 / 40** (folga **5,0**), `financeiro` **71,4 / 90** (folga **18,6**), CSS **8,1 / 11** (folga **2,9**). O financeiro subiu 0,2 KB em relação à medição do parecer (71,2) por causa da paginação escopada e do foco do passo de confirmação; a folga de 18,8 do parecer passa a 18,6.
+- **Relatório:** `build.mjs` imprime uma linha por fluxo (`fluxo | JS | teto | folga`) e **uma linha única** para o CSS (`CSS compartilhado ... (folga ...)`). A coluna `total`, que somava o CSS de novo, foi removida; `dist/bundle-report.json` passa a ter `flows[].jsGzip/ceiling/margin` e um objeto `css` (`gzip`, `maxGzipBytes`, `margin`, `files`, `single`).
+- **Gate novo:** o build **falha** se `dist/` tiver mais de um `.css` — um CSS de módulo escaparia dos dois tetos e passaria sem medição. `budgets.json` usa `maxJsGzipBytes`; fluxo sem teto válido também falha o build (configuração não pode gerar folga silenciosa).
+
+### 2. P1 — cursor e página não atravessam a troca de empresa
+
+- **Defeito:** `CashSessionsTable` e `TitlesTable` guardavam `pageIndex`/`cursors` em estado, e o módulo **não remonta** na troca de empresa. Na página 2+, a primeira requisição da empresa B saía com o **cursor da A** (o servidor filtra por tenant, mas a página vinha errada/vazia).
+- **Correção:** a paginação virou um estado **escopado** (`tenantId|userId|filtros`) com escopo derivado: `scope` diferente ⇒ `pageIndex 0` e `cursors [null]` **na mesma renderização**, antes do `useQuery`. Não há requisição com cursor antigo nem por um frame — a alternativa "setState no render" podia disparar a busca antes do reset.
+- **Defesa extra:** as duas tabelas são montadas com `key={companyId:userId}` pelos pais, então trocar empresa zera também qualquer outro estado local.
+- `keepPreviousData` foi removido da tabela de títulos (era o único ponto que ainda mostrava linhas da empresa anterior enquanto a nova carregava); agora toda troca de escopo começa com esqueleto, como no caixa.
+- **Teste:** as duas tabelas têm caso "troca de empresa na página 2": depois do `cancelQueries()`+`clear()` e do rerender com outro tenant, **todas** as chamadas novas têm `cursor === null`, `limit === 10`, a tela mostra "Página 1" e não há "Página 2".
+
+### 3. P2 — foco, ARIA, EOL e texto de posse (fatia 5)
+
+- **Foco no fechamento com diferença:** ao entrar no passo "Confirmar fechamento" o foco vai para o botão de confirmação; ao "Voltar", volta ao campo do valor contado. Coberto no teste de fechamento com diferença.
+- **ARIA nos campos:** campos de valor/contado e motivo recebem `aria-invalid` e `aria-describedby` apontando para a mensagem (`cash-open-error`, `cash-movement-error`, `cash-close-error`) quando há erro de validação ou de domínio.
+- **EOL:** `.gitattributes` passa a cobrir `web/staging/*.js` e `web/staging/*.test.mjs` (`text eol=lf`), além do que já cobria `web/staging/app/**`. Conferido com `git check-attr` e `git ls-files --eol`.
+- **Texto de posse honesto:** a tela bloqueia movimentar/fechar sessão aberta por outro usuário **por convenção da tela**, e o texto diz isso — o servidor aceita qualquer usuário com `finance:write` e grava `closed_by`. A regra de verdade (impedir por quem não abriu) é **demanda de backend**, registrada no código para o Engenheiro Go; nada do backend mudou nesta fatia.
+
+### 4. Evidência
+
+`npm test` (40 subtestes `node --test` + 98 `vitest`), `node --test *.test.mjs` em `web/staging` (107) e `npm run build` com os tetos acima no worktree `D:\dev\amparius-web-shadcn`. `deploy/` e Caddyfile não foram tocados.
+

@@ -136,8 +136,7 @@ describe("CashSessionsTable", () => {
     );
   });
 
-  it("troca de tenant no meio da carga: nada do tenant anterior aparece nem repopula o cache", async () => {
-    const resolvers = [];
+  it("troca de tenant no meio da carga: nada do tenant anterior aparece nem repopula o cache", async () => {    const resolvers = [];
     const api = fakeApi({
       listCashSessions: vi.fn().mockImplementation(() => new Promise((resolve) => resolvers.push(resolve))),
     });
@@ -163,6 +162,52 @@ describe("CashSessionsTable", () => {
 
     expect(screen.queryByText("Fechada")).toBeNull();
     expect(client.getQueryCache().getAll().map((query) => query.queryKey[2])).not.toContain(TENANT_ID);
+  });
+
+  it("troca de empresa na página 2: a empresa nova começa na página 1, sem cursor antigo", async () => {
+    const user = userEvent.setup();
+    const api = fakeApi({
+      listCashSessions: vi.fn().mockImplementation(({ cursor }) => {
+        if (!cursor) return Promise.resolve(page([closedSession()], "cursor-2"));
+        if (cursor === "cursor-2") return Promise.resolve(page([closedSession({ id: "s2" })], "cursor-3"));
+        throw new Error(`cursor inesperado: ${cursor}`);
+      }),
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: 0 } } });
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <CashSessionsTable tenantId={TENANT_ID} userId={USER_ID} api={api} onSelect={() => {}} />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText("Fechada");
+    await user.click(screen.getByRole("button", { name: /Próxima/ }));
+    await waitFor(() =>
+      expect(api.listCashSessions).toHaveBeenCalledWith(expect.objectContaining({ cursor: "cursor-2" })),
+    );
+    expect(screen.getByText("Página 2")).toBeInTheDocument();
+
+    await client.cancelQueries();
+    client.clear();
+    // A empresa nova usa o clientAPI dela: qualquer chamada feita por ele é,
+    // por definição, da tela nova (o refetch de encerramento da tabela antiga
+    // ainda usa o clientAPI anterior).
+    const apiB = fakeApi({
+      listCashSessions: vi.fn().mockResolvedValue(page([closedSession({ id: "s-b" })])),
+    });
+    rerender(
+      <QueryClientProvider client={client}>
+        <CashSessionsTable tenantId="tenant-b" userId={USER_ID} api={apiB} onSelect={() => {}} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(apiB.listCashSessions).toHaveBeenCalled());
+    const afterSwitch = apiB.listCashSessions.mock.calls;
+    // Nenhuma chamada da empresa nova pode carregar o cursor da anterior.
+    expect(afterSwitch.every(([args]) => args.cursor === null)).toBe(true);
+    expect(afterSwitch[0][0].limit).toBe(10);
+    expect(screen.getByText("Página 1")).toBeInTheDocument();
+    expect(screen.queryByText("Página 2")).toBeNull();
   });
 });
 
@@ -356,6 +401,16 @@ describe("CashSessionDetail", () => {
     expect(within(dialog()).getByText(/Faltou/)).toBeInTheDocument();
     expect(within(dialog()).getByText(/19,50/)).toBeInTheDocument();
 
+    // Teclado: o foco acompanha o passo de confirmação...
+    const confirmButton = within(dialog()).getByRole("button", { name: "Confirmar fechamento" });
+    await waitFor(() => expect(confirmButton).toHaveFocus());
+
+    // ...e volta ao campo do valor contado ao desistir da confirmação.
+    await user.click(within(dialog()).getByRole("button", { name: "Voltar" }));
+    await waitFor(() => expect(within(dialog()).getByLabelText("Valor contado (R$)")).toHaveFocus());
+    expect(api.closeCashSession).not.toHaveBeenCalled();
+
+    await user.click(within(dialog()).getByRole("button", { name: "Fechar caixa" }));
     await user.click(within(dialog()).getByRole("button", { name: "Confirmar fechamento" }));
     await waitFor(() =>
       expect(api.closeCashSession).toHaveBeenCalledWith("s1", {
@@ -364,6 +419,24 @@ describe("CashSessionDetail", () => {
         idempotencyKey: expect.any(String),
       }),
     );
+  });
+
+  it("campos com erro recebem aria-invalid e apontam para a mensagem (aria-describedby)", async () => {
+    const user = userEvent.setup();
+    const api = fakeApi();
+    renderDetail(api);
+
+    // Motivo vazio no movimento: o alerta é a descrição dos dois campos.
+    await user.click(await screen.findByRole("button", { name: "Registrar movimento" }));
+    await user.type(within(dialog()).getByLabelText("Valor (R$)"), "10,00");
+    await user.click(within(dialog()).getByRole("button", { name: "Registrar movimento" }));
+
+    const alert = await within(dialog()).findByRole("alert");
+    expect(alert).toHaveAttribute("id", "cash-movement-error");
+    expect(within(dialog()).getByLabelText("Motivo")).toHaveAttribute("aria-invalid", "true");
+    expect(within(dialog()).getByLabelText("Motivo")).toHaveAttribute("aria-describedby", "cash-movement-error");
+    expect(within(dialog()).getByLabelText("Valor (R$)")).toHaveAttribute("aria-describedby", "cash-movement-error");
+    expect(api.recordCashMovement).not.toHaveBeenCalled();
   });
 
   it("sessão aberta por outro usuário: ações desabilitadas com o motivo", async () => {

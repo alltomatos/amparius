@@ -98,32 +98,34 @@ export function CashSessionsTable({
   selectedId,
   onSelect,
 }) {
-  const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 10 });
-  const [cursors, setCursors] = useState([null]);
-  const [filtersSeen, setFiltersSeen] = useState(status);
+  const pageSizeDefault = 10;
+  // Escopo da paginação = empresa + usuário + filtro. O módulo NÃO remonta na
+  // troca de empresa, então guardar só pageIndex/cursors deixava o request da
+  // empresa B sair com o cursor da A (a página voltava errada/vazia).
+  const scopeKey = `${tenantId || ""}|${userId || ""}|${status}`;
+  const freshPager = (scope) => ({ scope, pageIndex: 0, pageSize: pageSizeDefault, cursors: [null] });
 
-  // Filtro mudou: cursor de outra consulta não vale e a página volta a zero.
-  if (filtersSeen !== status) {
-    setFiltersSeen(status);
-    setPagination((p) => (p.pageIndex === 0 ? p : { ...p, pageIndex: 0 }));
-    setCursors([null]);
-  }
-
-  const cursor = cursors[pagination.pageIndex] ?? null;
+  const [pager, setPager] = useState(() => freshPager(scopeKey));
+  // Derivar em vez de "setState no render": NENHUMA requisição pode sair com o
+  // cursor do escopo anterior, nem a primeira do escopo novo.
+  const active = pager.scope === scopeKey ? pager : freshPager(scopeKey);
+  const pageIndex = active.pageIndex;
+  const pageSize = active.pageSize;
+  const cursor = active.cursors[pageIndex] ?? null;
 
   const query = useQuery({
     queryKey: financeCashSessionsKey({
       tenantId,
       userId,
       status,
-      pageIndex: pagination.pageIndex,
-      pageSize: pagination.pageSize,
+      pageIndex,
+      pageSize,
     }),
     queryFn: () =>
       api.listCashSessions({
         status: status === "all" ? undefined : status,
         cursor,
-        limit: pagination.pageSize,
+        limit: pageSize,
       }),
   });
 
@@ -151,18 +153,17 @@ export function CashSessionsTable({
     columns: [...columns, actionColumn],
     data: rows,
     manualPagination: true,
-    pageCount: pagination.pageIndex + (nextCursor ? 2 : 1),
-    state: { pagination },
+    pageCount: pageIndex + (nextCursor ? 2 : 1),
+    state: { pagination: { pageIndex, pageSize } },
     onPaginationChange: (updater) => {
-      const next = typeof updater === "function" ? updater(pagination) : updater;
-      if (next.pageIndex > pagination.pageIndex && nextCursor) {
-        setCursors((current) => {
-          const copy = [...current];
-          copy[next.pageIndex] = nextCursor;
-          return copy;
-        });
-      }
-      setPagination(next);
+      setPager((previous) => {
+        const base = previous.scope === scopeKey ? previous : freshPager(scopeKey);
+        const next =
+          typeof updater === "function" ? updater({ pageIndex: base.pageIndex, pageSize: base.pageSize }) : updater;
+        const cursors = [...base.cursors];
+        if (next.pageIndex > base.pageIndex && nextCursor) cursors[next.pageIndex] = nextCursor;
+        return { scope: scopeKey, pageIndex: next.pageIndex, pageSize: next.pageSize, cursors };
+      });
     },
   });
 
@@ -257,7 +258,7 @@ export function CashSessionsTable({
 
       <div class="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
         <span>
-          Página {pagination.pageIndex + 1}
+          Página {pageIndex + 1}
           {query.isFetching && !query.isPending ? " · atualizando…" : ""}
         </span>
         <div class="flex items-center gap-2">

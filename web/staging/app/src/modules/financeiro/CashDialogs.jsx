@@ -9,7 +9,7 @@
 // - Erro de domínio vira texto honesto (writeErrorMessage), nunca "erro 409".
 // - Sem Tooltip do Radix (decisão do ADR 0052) e sem style= inline: o layout
 //   é todo classe externa do Tailwind/shadcn.
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 
 import { Button } from "../../components/ui/button.jsx";
 import { Input } from "../../components/ui/input.jsx";
@@ -32,10 +32,10 @@ import {
 } from "./cash.js";
 import { formatCents } from "./format.js";
 
-function FormError({ error }) {
+function FormError({ error, id }) {
   if (!error) return null;
   return (
-    <p role="alert" class="text-sm text-destructive">
+    <p id={id} role="alert" class="text-sm text-destructive">
       {error.message}
     </p>
   );
@@ -107,12 +107,13 @@ export function OpenCashDialog({ open, onOpenChange, api, onOpened, onViewOpenSe
               autoComplete="off"
               placeholder="0,00"
               value={amount}
-              aria-invalid={error && error.code === undefined ? "true" : undefined}
+              aria-invalid={error ? "true" : undefined}
+              aria-describedby={error ? "cash-open-error" : undefined}
               onInput={(event) => setAmount(event.currentTarget.value)}
             />
           </div>
 
-          <FormError error={error} />
+          <FormError error={error} id="cash-open-error" />
 
           {error && error.code === "CASH_SESSION_ALREADY_OPEN" ? (
             <Button
@@ -243,6 +244,8 @@ export function MovementDialog({ open, onOpenChange, api, sessionId, onCreated, 
               autoComplete="off"
               placeholder="0,00"
               value={amount}
+              aria-invalid={error ? "true" : undefined}
+              aria-describedby={error ? "cash-movement-error" : undefined}
               onInput={(event) => setAmount(event.currentTarget.value)}
             />
           </div>
@@ -255,11 +258,13 @@ export function MovementDialog({ open, onOpenChange, api, sessionId, onCreated, 
               autoComplete="off"
               placeholder="Ex.: sangria para o cofre"
               value={reason}
+              aria-invalid={error ? "true" : undefined}
+              aria-describedby={error ? "cash-movement-error" : undefined}
               onInput={(event) => setReason(event.currentTarget.value)}
             />
           </div>
 
-          <FormError error={error} />
+          <FormError error={error} id="cash-movement-error" />
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
@@ -300,6 +305,21 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
 
   const parsed = parseAmountToCents(counted);
   const difference = parsed.error ? null : previewDifference(parsed.cents, session && session.expectedAmountCents);
+
+  // Foco do passo de confirmação: ao revisar uma diferença ≠ 0, o foco vai
+  // para "Confirmar fechamento"; ao voltar, volta ao campo do valor contado.
+  // Sem isso, quem usa teclado perde a posição ao trocar de passo.
+  const countedRef = useRef(null);
+  const confirmRef = useRef(null);
+  const previousStepRef = useRef("form");
+  useEffect(() => {
+    if (step === "confirm") {
+      if (confirmRef.current) confirmRef.current.focus();
+    } else if (previousStepRef.current === "confirm") {
+      if (countedRef.current) countedRef.current.focus();
+    }
+    previousStepRef.current = step;
+  }, [step]);
 
   async function send(cents) {
     setSaving(true);
@@ -362,12 +382,15 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
               <div class="grid gap-2">
                 <Label for="cash-counted-amount">Valor contado (R$)</Label>
                 <Input
+                  ref={countedRef}
                   id="cash-counted-amount"
                   name="counted_amount"
                   inputMode="decimal"
                   autoComplete="off"
                   placeholder="0,00"
                   value={counted}
+                  aria-invalid={error ? "true" : undefined}
+                  aria-describedby={error ? "cash-close-error" : undefined}
                   onInput={(event) => setCounted(event.currentTarget.value)}
                 />
               </div>
@@ -402,7 +425,7 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
             </div>
           )}
 
-          <FormError error={error} />
+          <FormError error={error} id="cash-close-error" />
 
           <DialogFooter>
             {step === "confirm" ? (
@@ -415,7 +438,7 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
               </Button>
             )}
             {step === "confirm" ? (
-              <Button type="button" onClick={() => send(parsed.cents)} disabled={saving}>
+              <Button ref={confirmRef} type="button" onClick={() => send(parsed.cents)} disabled={saving}>
                 {saving ? "Fechando…" : "Confirmar fechamento"}
               </Button>
             ) : (

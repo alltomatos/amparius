@@ -61,14 +61,19 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
 
   const session = detail.data;
   const isOpen = !!session && session.status === "open";
-  // Quem abriu a sessão é quem opera o caixa dela. O backend aceita escrita de
-  // qualquer usuário com finance:write; a tela restringe por segurança
-  // operacional e diz o motivo, em vez de esconder o botão sem explicação.
+  // Quem abriu a sessão é quem opera o caixa dela.
+  // ATENÇÃO: isto é convenção desta tela, não regra do servidor. O backend
+  // aceita fechar/movimentar uma sessão aberta por outro usuário, desde que
+  // quem chama tenha finance:write (CloseCashSession grava closed_by = quem
+  // fechou). A UI restringe para evitar fechamento por engano e diz o motivo;
+  // se o produto quiser a regra de verdade, é demanda de backend (impedir
+  // operação por quem não abriu, ou devolver o operador/permissão da sessão) —
+  // encaminhada ao Engenheiro Go, fora desta fatia.
   const ownsSession = !!session && (!session.userId || session.userId === userId);
   const blockReason = !canWrite
     ? "Seu perfil tem acesso de leitura ao financeiro. Abrir, movimentar e fechar caixa exigem finance:write."
     : !ownsSession
-      ? "Esta sessão foi aberta por outro usuário. As ações de movimentar e fechar ficam com quem abriu."
+      ? "Esta sessão foi aberta por outro usuário. Por convenção desta tela, movimentar e fechar ficam com quem abriu — o servidor ainda aceita qualquer usuário com finance:write."
       : null;
   const canAct = isOpen && !blockReason;
 

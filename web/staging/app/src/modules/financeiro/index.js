@@ -25,7 +25,15 @@ function ParcelasPanel({ ctx }) {
   return h(
     QueryClientProvider,
     { client: getQueryClient() },
-    h(TitlesTable, { tenantId: user.companyId, userId: user.id, api: ctx.clientAPI, status: "all" }),
+    h(TitlesTable, {
+      // Remonta ao trocar empresa/usuário: nenhum estado de paginação, filtro
+      // ou cursor do tenant anterior sobrevive (P1 da fatia 5).
+      key: `${user.companyId}:${user.id}`,
+      tenantId: user.companyId,
+      userId: user.id,
+      api: ctx.clientAPI,
+      status: "all",
+    }),
   );
 }
 

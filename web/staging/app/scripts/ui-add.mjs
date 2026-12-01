@@ -36,6 +36,21 @@ function shadcnBin() {
   return join(dirname(pkgPath), bin);
 }
 
+function vitestBin() {
+  const pkgPath = join(APP_DIR, "node_modules", "vitest", "package.json");
+  if (!existsSync(pkgPath)) {
+    console.error("vitest não instalado: rode `npm ci` antes de ui:add.");
+    process.exit(1);
+  }
+  const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+  const bin = typeof pkg.bin === "string" ? pkg.bin : pkg.bin?.vitest;
+  if (!bin) {
+    console.error("vitest/package.json sem binário `vitest`.");
+    process.exit(1);
+  }
+  return join(dirname(pkgPath), bin);
+}
+
 // O CLI é o primeiro passo; `--yes` evita prompt em CI e `--overwrite` deixa a
 // execução repetível.
 execFileSync(process.execPath, [shadcnBin(), "add", ...names, "--yes", "--overwrite"], {
@@ -46,4 +61,7 @@ run("normalize-shadcn (imports + forwardRef)", ["scripts/normalize-shadcn.mjs"])
 run("named-radix-imports", ["scripts/named-radix-imports.mjs"]);
 run("check-ui-imports", ["scripts/check-ui-imports.mjs"]);
 run("build", ["build.mjs"]);
+// Componente novo só está "pronto" se os testes passarem: o guard de ref
+// (tests/ui-ref-guard) e os primitivos são exercitados aqui, não só no CI.
+execFileSync(process.execPath, [vitestBin(), "run"], { stdio: "inherit" });
 console.log("\n[ui:add] concluído.");

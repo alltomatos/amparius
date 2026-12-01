@@ -124,30 +124,39 @@ writeFileSync(
   template.replace("__APP_CSS__", appCssName).replace("__APP_JS__", appJsName),
 );
 
-// 5. Medição por fluxo com as telas ATUAIS (entradas de medição em
-//    src/entries). O build mede a entrada + chunks estáticos + CSS compilado.
+// 5. Medição por fluxo.
+//
+// Dois tipos de fluxo (budgets.json, campo `source`):
+//   - "production": medido na SAÍDA DE PRODUÇÃO, que é a entrada publicada de
+//     verdade. `app` é o que o usuário deslogado baixa; `home-app` é a MESMA
+//     entrada mais os chunks que o shell autenticado importa por import(),
+//     porque é isso que o usuário baixa depois do login (P1.1 do Analista:
+//     o fluxo antigo `home` media src/entries/home.js, que não é publicado).
+//   - "measure" (padrão): entrada de medição em src/entries, para um chunk que
+//     não tem entrada própria (Financeiro).
+// O total de cada fluxo soma o JS gzip da closure estática + o CSS compilado.
 const flows = Object.entries(budgets.flows);
-const measurement = await build(
-  esbuildOptions({
-    entryPoints: Object.fromEntries(flows.map(([name, flow]) => [name, flow.entry])),
-    outdir: "node_modules/.cache/amparius-app/measure",
-    entryNames: "[name]",
-    write: false,
-  }),
-);
-
-const measuredOutputs = new Map(
-  measurement.outputFiles.map((file) => [path.normalize(path.resolve(APP_DIR, file.path)), file.contents]),
-);
-const metaOutputs = measurement.metafile.outputs;
 
 function absKey(file) {
   return path.normalize(path.resolve(APP_DIR, file));
 }
 
-function closure(entryPath) {
+const productionBytes = new Map();
+for (const [file, output] of Object.entries(production.metafile.outputs)) {
+  if (!file.endsWith(".js")) continue;
+  productionBytes.set(absKey(file), gzipSync(readFileSync(file)).length);
+}
+
+function findEntryOutput(metaOutputs, entryPoint) {
+  return Object.keys(metaOutputs).find((key) => metaOutputs[key].entryPoint === entryPoint);
+}
+
+function closure(metaOutputs, entryPath, { includeDynamic = false } = {}) {
   const seen = new Set();
-  const walk = (current) => {
+  // `allowDynamic` só vale na entrada: mede o shell autenticado que a entrada
+  // baixa por import(), mas NÃO segue os import() do shell (os módulos), que
+  // são fluxos próprios.
+  const walk = (current, allowDynamic) => {
     const key = absKey(current);
     if (seen.has(key)) return;
     const out =
@@ -157,11 +166,29 @@ function closure(entryPath) {
     if (!out) return;
     seen.add(key);
     for (const imported of out.imports || []) {
-      if (imported.kind === "import-statement") walk(imported.path);
+      if (imported.kind === "import-statement") walk(imported.path, allowDynamic);
+      else if (allowDynamic && imported.kind === "dynamic-import") walk(imported.path, false);
     }
   };
-  walk(entryPath);
+  walk(entryPath, includeDynamic);
   return [...seen];
+}
+
+const measurementFlows = flows.filter(([, flow]) => flow.source !== "production");
+let measurement = null;
+let measuredOutputs = new Map();
+if (measurementFlows.length) {
+  measurement = await build(
+    esbuildOptions({
+      entryPoints: Object.fromEntries(measurementFlows.map(([name, flow]) => [name, flow.entry])),
+      outdir: "node_modules/.cache/amparius-app/measure",
+      entryNames: "[name]",
+      write: false,
+    }),
+  );
+  measuredOutputs = new Map(
+    measurement.outputFiles.map((file) => [path.normalize(path.resolve(APP_DIR, file.path)), file.contents]),
+  );
 }
 
 const results = [];
@@ -174,19 +201,45 @@ function gate(label, bytes, ceiling) {
 }
 
 for (const [name, flow] of flows) {
-  const entry = Object.keys(metaOutputs).find((key) => path.basename(key) === `${name}.js`);
+  const fromProduction = flow.source === "production";
+  const metaOutputs = fromProduction ? production.metafile.outputs : measurement.metafile.outputs;
+  const entry = findEntryOutput(metaOutputs, flow.entry);
   if (!entry) {
-    console.error(`build: entrada de medição ${name} (${flow.entry}) não gerou saída.`);
+    console.error(`build: fluxo ${name} (${flow.entry}) não gerou saída na medição.`);
     process.exit(1);
   }
-  const files = closure(entry);
+  const files = closure(metaOutputs, entry, { includeDynamic: !!flow.includeDynamic });
+  // Guarda do fluxo pós-login: se o shell autenticado voltar a ser estático em
+  // app.js, a medição "home-app" não pode medir um arquivo só e fingir folga.
+  if (flow.includeDynamic && files.length < 2) {
+    console.error(
+      `build: fluxo ${name} inclui import() mas a closure tem ${files.length} arquivo(s); ` +
+        "a entrada publicada provavelmente voltou a carregar o shell autenticado de forma estática.",
+    );
+    process.exit(1);
+  }
   const jsGzip = files.reduce((total, file) => {
-    const contents = measuredOutputs.get(path.normalize(path.resolve(APP_DIR, file)));
+    if (fromProduction) return total + (productionBytes.get(absKey(file)) || 0);
+    const contents = measuredOutputs.get(absKey(file));
     return total + (contents ? gzipSync(contents).length : 0);
   }, 0);
-  const total = jsGzip + cssGzip;
+  // `countCss: false` só para fluxo PÓS-login: o CSS é o mesmo arquivo que o
+  // login já baixou e tem teto próprio (cssMaxGzipBytes). Somá-lo de novo
+  // contaria o mesmo download duas vezes.
+  const countsCss = flow.countCss !== false;
+  const total = jsGzip + (countsCss ? cssGzip : 0);
   const ok = gate(name, total, flow.maxGzipBytes);
-  results.push({ name, jsGzip, cssGzip, total, ceiling: flow.maxGzipBytes, ok });
+  results.push({
+    name,
+    jsGzip,
+    cssGzip: countsCss ? cssGzip : 0,
+    total,
+    ceiling: flow.maxGzipBytes,
+    ok,
+    countsCss,
+    files: files.length,
+    source: flow.source || "measure",
+  });
 }
 
 const cssOk = gate("css", cssGzip, budgets.cssMaxGzipBytes);
@@ -217,6 +270,11 @@ console.log(
   `CSS compartilhado: ${kb(cssGzip)} KB / teto ${kb(budgets.cssMaxGzipBytes)} KB` +
     (cssOk ? "" : "  <-- ESTOUROU"),
 );
+if (results.some((result) => !result.countsCss)) {
+  console.log(
+    "  (home-app mede só JS: o CSS é o mesmo do login, já contado em `app`, e tem teto próprio)",
+  );
+}
 console.log(`entry: ${appJsName} / ${appCssName}`);
 if (selectCsp.ok) {
   console.log(`CSP Select: ${selectCsp.hash} (@radix-ui/react-select@${selectCsp.version})`);

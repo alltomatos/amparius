@@ -1,22 +1,32 @@
 // CW-05 (§6 requisito 7): TenantSwitcher reaproveita company-switch.js
 // (lógica de GET /v1/companies + POST /v1/auth/refresh com companyId) sem
 // reescrita — só o shell visual é novo. Em erro (TENANT_MISMATCH/
-// PERMISSION_DENIED), company-switch.js já chama onBlocked mantendo a
-// empresa anterior ativa; este componente só exibe o código do erro.
+// COMPANY_NOT_ALLOWED/PERMISSION_DENIED), company-switch.js já chama
+// onBlocked mantendo a empresa anterior ativa; este componente só exibe o
+// código do erro.
 //
 // Troca bem-sucedida avisa o AppShell (onCompanyChanged) para recarregar
 // visible-modules e a preferência da NOVA empresa, nunca manter a grade da
 // anterior (critério 1 de CW-05).
-import { h } from "preact";
+//
+// Não usa hook do TanStack Query: o QueryClient é opcional (`client`) e só
+// existe quando algum módulo consultou o servidor. Sem ele, o clear da troca
+// acontece sobre a instância única já criada (tenant/query.js).
 import { useEffect, useState } from "preact/hooks";
-import { useQueryClient } from "@tanstack/preact-query";
 import { switchCompanyTenant } from "./tenant/switch-company.js";
 import { createSwitchController } from "./tenant/switch-controller.js";
 
 export { createSwitchController };
 
-export function TenantSwitcher({ controller, user, activeCompanyId, onCompanyChanged, onLogout }) {
-  const client = useQueryClient();
+export function TenantSwitcher({
+  controller,
+  client,
+  user,
+  activeCompanyId,
+  currentCompanyId,
+  onCompanyChanged,
+  onLogout,
+}) {
   const [state, setState] = useState({
     status: "loading",
     companies: [],
@@ -44,11 +54,12 @@ export function TenantSwitcher({ controller, user, activeCompanyId, onCompanyCha
     const previous = state.active;
     try {
       // Ordem única da troca (src/tenant/switch-company.js): loading ANTES de
-      // qualquer mudança, switchTo, clear do cache, e só então o novo ativo.
-      // Nada aqui limpa cache nem troca o ativo por conta própria.
+      // qualquer mudança, switchTo, pós-condição da empresa, clear do cache, e
+      // só então o novo ativo. Nada aqui limpa cache nem troca o ativo sozinho.
       await switchCompanyTenant({
         client,
         companyId,
+        currentCompanyId,
         switchTo: (id) => controller.switchTo(id),
         onBeforeSwitch: () => setState((s) => Object.assign({}, s, { status: "loading" })),
         onSwitched: (id) => {
@@ -59,8 +70,8 @@ export function TenantSwitcher({ controller, user, activeCompanyId, onCompanyCha
           setState((s) => Object.assign({}, s, { status: "idle", active: id, error: null }));
         },
         onRejected: (result) => {
-          // COMPANY_NOT_ALLOWED: mantém a empresa anterior (nunca troca "no
-          // escuro"), o cache dela intacto e mostra o código do servidor.
+          // Recusa: mantém a empresa anterior (nunca troca "no escuro"), o
+          // cache dela intacto e mostra o código do servidor.
           setState((s) =>
             Object.assign({}, s, { status: "error", active: previous, error: result.code }),
           );
@@ -79,26 +90,31 @@ export function TenantSwitcher({ controller, user, activeCompanyId, onCompanyCha
 
   const email = user && user.email;
 
-  return h(
-    "div",
-    { class: "cw-tenant-switcher" },
-    state.status !== "empty" &&
-      h(
-        "select",
-        {
-          "aria-label": "Trocar de empresa",
-          disabled: state.status === "loading",
-          value: state.active || "",
-          onChange: (e) => handleSwitch(e.target.value),
-        },
-        state.companies.map((c) => h("option", { key: c.id, value: c.id }, c.legalName || c.name)),
-      ),
-    state.status === "error" && h("span", { role: "alert", class: "cw-error-text" }, state.error),
-    email ? h("span", { class: "cw-user-name" }, email) : null,
-    h(
-      "button",
-      { type: "button", class: "cw-logout-button", "aria-label": "Sair", onClick: () => onLogout && onLogout() },
-      "Sair",
-    ),
+  return (
+    <div class="flex min-w-0 items-center gap-2">
+      {state.status !== "empty" && (
+        <select
+          aria-label="Trocar de empresa"
+          disabled={state.status === "loading"}
+          value={state.active || ""}
+          onChange={(e) => handleSwitch(e.currentTarget.value)}
+          class="h-9 max-w-[220px] min-w-0 truncate rounded-md border border-input bg-background px-2 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
+        >
+          {state.companies.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.legalName || c.name}
+            </option>
+          ))}
+        </select>
+      )}
+      {state.status === "error" && (
+        <span role="alert" class="text-xs font-medium text-destructive">
+          {state.error}
+        </span>
+      )}
+      {email && (
+        <span class="hidden max-w-[180px] truncate text-xs text-muted-foreground md:inline">{email}</span>
+      )}
+    </div>
   );
 }

@@ -163,3 +163,52 @@ O que o parecer de 30/11/2026 exige antes do rebuild está na tabela abaixo.
 3. **Gates (P1.3):** build falha no estouro; `check-ui-imports` no `npm test`/CI; normalizador genérico/idempotente; `npm run ui:add`. Dono: Frontend.
 4. **Tenant E2E (P1.4):** `switchCompany` sucesso e `COMPANY_NOT_ALLOWED`, sem reload, token novo. Dono: Frontend + QA.
 5. **Entrada final (P1.5):** re-medir a entrada real; ajustar teto do login ou separar o shell por `import()`.
+
+## Revisão 3 — rebuild, fatia 3 (home + menu), 01/12/2026
+
+Fatia executada no worktree `D:\dev\amparius-web-shadcn` (branch `feat/client-web-shadcn`), sem commit e sem deploy. Fecha os P1.1/P1.2 do parecer e a lacuna P2.1 (a) da decisão 1.
+
+### 1. Medição da home passou a ser a entrada publicada (P1.1)
+
+- O fluxo `home` media `src/entries/home.js`, que **não é publicado**. O fluxo agora é **`home-app`**: `src/app.js` (entrada real) **mais** a closure estática do chunk que ela baixa por `import()` (`AuthenticatedApp`), medido na **saída de produção** (metafile do build que gera `dist/`). As entradas de medição `src/entries/home.js` e `src/entries/login.js` foram removidas; `financeiro` continua em `src/entries/financeiro.js` (é o pior caso de um módulo).
+- O build falha se o fluxo com `includeDynamic` medir **um** arquivo só: se o shell voltar a ser estático em `app.js`, o gate não pode fingir folga.
+- **`home-app` mede só JS** (`countCss: false`): o CSS é o mesmo arquivo que o login já baixou, é contado no fluxo `app` e tem teto próprio (`cssMaxGzipBytes`). Contá-lo de novo somaria o mesmo download duas vezes. O total de `app` continua incluindo CSS (é o carregamento inicial).
+- **Medição (KB decimal, gzip):** antes do rebuild da home, `home-app` = **39,9 KB de JS** (46,3 KB com CSS). Depois = **34,2 KB de JS**; `app` 33,5 KB (teto 36); `financeiro` 35,7 KB (teto 120); CSS 6,8 KB (teto 11). O ganho veio de tirar o TanStack Query do shell (item 2).
+
+### 2. QueryClient sob demanda (consequência da medição)
+
+O shell autenticado não usa hook de query: só precisa **limpar** o cache na troca/logout. Criar o `QueryClient` no carregamento do shell custava ~9 KB gzip do `home-app`.
+
+- `src/tenant/query.js` passa a expor `getQueryClient()` (instância única criada no primeiro uso), `peekQueryClient()` (sem criar) e `clearTenantCache(client?)`.
+- `src/tenant/switch-company.js` importa `query.js` por **`import()` dinâmico** no momento da troca/logout — vira chunk separado (`query-*.js`), fora do `home-app`.
+- `TenantSwitcher` não usa mais `useQueryClient`; recebe `client` opcional (teste/módulo). O `QueryClientProvider` sai do shell e passa a ser montado por quem consultar servidor (nenhum módulo usa query ainda; o Financeiro usa lista simples).
+- A garantia da decisão 5 não muda: uma instância, `queryKey` com tenant+user, `cancelQueries()` antes de `clear()` na troca.
+
+### 3. Corrida da troca de empresa (P1.2)
+
+- `auth-session.js` `doRefresh` guarda o **alvo** da renovação em voo. Só reaproveita a promise para o **mesmo** `companyId`; para outro alvo espera a renovação terminar (o token rotaciona) e só então renova para o alvo pedido. Antes, a troca herdava o refresh preventivo sem `companyId` e "sucedia" com a empresa antiga.
+- `company-switch.js` `switchTo` confere a **pós-condição**: `session.currentUser().companyId` tem de ser a empresa pedida; senão devolve `TENANT_MISMATCH` sem chamar `onSwitched`.
+- `switchCompanyTenant` ganhou a segunda barreira (`currentCompanyId`) e não limpa cache nem ativa a empresa quando a sessão não trocou.
+- Prova negativa: com o `auth-session.js`/`company-switch.js` do commit anterior, os testes novos falham (`calls 1 ≠ 2`; `ok:true` em vez de `TENANT_MISMATCH`).
+
+### 4. Guarda de MFA (contrato v1)
+
+O contrato `/v1/auth/login` v1 não tem campo de OTP. Com `status === "mfa"` a tela **não chama** `flow.submit`, desabilita o campo e o botão e mostra "Verificação em duas etapas ainda não habilitada". Nenhum payload de OTP é inventado; habilitar MFA exige contrato novo (Engenheiro Go).
+
+### 5. Home, grade e barra de ícones em shadcn
+
+- `Home` + `ModuleGrid` (Card/Button), `ModuleIconBar` (Button `ghost` + `Icon`), `AppShell` e `TenantSwitcher` em utilitários Tailwind. Um único mapa de ícones (`src/icons.js`); controle só-ícone sempre com `aria-label` e `title`.
+- **Regra de rótulo fechada:** visível em ≥960 px e <600 px; em **600–959 px** só tooltip (texto `sr-only`), via `MODULE_LABEL_CLASS = "min-[600px]:max-[959px]:sr-only"`.
+- Preferência de navegação real: `GET/PUT /v1/users/me/ui-preference` com estados `loading`/`saving`/`error` e retry; nada de `localStorage` como verdade (o fallback antigo foi removido). O componente vive no chunk de Configurações; o shell só lê (`src/tenant/ui-preference.js`).
+- **Correção de defeito de componente:** os usos de `<Button class="...">`/`<Card class="...">` passavam `class`, que o componente não encaminha — os estilos de instância eram descartados (card da grade sem altura/flex, card do login sem largura/sombra). Todos passaram a usar `className`.
+- Bloco legado de CSS reduzido ao que as telas de módulo e o login ainda usam; nenhuma classe `.cw-*` morta (teste `css-classes`).
+
+### 6. Entrada congelada e guarda do normalizador
+
+- Teste `entry-frozen` falha se `app.js` ou `Login.jsx` importarem shell/home/grade/TanStack estaticamente.
+- `normalize-shadcn.mjs` passou a considerar **todo binding exportado** (`export function`, `export const`, `export { }`, inclusive arrow) na exigência de `forwardRef`; `tests/ui-ref-guard.test.mjs` cobre componente copiado novo; `npm run ui:add` roda `vitest` ao final.
+
+### 7. Evidência
+
+`npm run build` (gate verde, números acima) e `npm test` (37 testes `node --test` + 50 `vitest`) no worktree. Capturas da home em 1440/390 nos modos topo e sidebar, da faixa 800 px (rótulo só no tooltip) e do login em `evidence/fatia3/` da pasta do bot. `deploy/` não foi tocado.
+

@@ -17,7 +17,7 @@ test("@/tenant/query resolve para src/tenant/query.js", () => {
 test("esbuild compila um import @/ usando o plugin do build", async () => {
   const result = await build({
     stdin: {
-      contents: 'import { queryClient } from "@/tenant/query"; console.log(queryClient);',
+      contents: 'import { getQueryClient } from "@/tenant/query"; console.log(getQueryClient);',
       resolveDir: appDir,
       sourcefile: "alias-probe.js",
     },

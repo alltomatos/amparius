@@ -45,6 +45,11 @@ const GENERIC_CREDENTIAL_CODES = new Set([
 const GENERIC_CREDENTIAL_MESSAGE = "E-mail ou senha incorretos.";
 const ATTEMPTS_BEFORE_HINT = 3;
 const ATTEMPTS_HINT = "Se a senha não confere, fale com o administrador da sua empresa.";
+// Decisão do Analista (opção a) para o contrato /v1/auth/login v1, que não tem
+// campo de OTP: em `status === "mfa"` NÃO se chama o fluxo de novo. A tela
+// informa que o recurso ainda não está habilitado em vez de inventar payload.
+export const MFA_NOT_ENABLED_MESSAGE =
+  "Verificação em duas etapas ainda não habilitada. Fale com o administrador da sua empresa.";
 
 function catalogError(catalog, code) {
   if (catalog && typeof catalog.errorMessage === "function") return catalog.errorMessage(code);
@@ -110,6 +115,9 @@ export function Login({ ctx, catalog, onAuthenticated }) {
   async function submit(e) {
     e.preventDefault();
     if (!online || status === "loading") return;
+    // Contrato v1 sem OTP: com MFA pendente, nada é enviado. Não inventar
+    // `mfaCode` no payload — o campo fica desabilitado com aviso.
+    if (status === "mfa") return;
 
     if (!selecting && !form.email.trim()) {
       setStatus("error");
@@ -190,7 +198,7 @@ export function Login({ ctx, catalog, onAuthenticated }) {
   }
 
   const busy = status === "loading";
-  const disabled = busy || !online;
+  const disabled = busy || !online || status === "mfa";
   const title = selecting ? "Escolha a empresa" : status === "mfa" ? "Confirme o código" : "Entrar";
   const description = selecting
     ? "Este e-mail tem mais de uma empresa vinculada."
@@ -230,7 +238,7 @@ export function Login({ ctx, catalog, onAuthenticated }) {
       </section>
 
       <section class="flex items-center justify-center px-4 py-10 lg:px-10">
-        <Card class="w-full max-w-[400px] shadow-xl">
+        <Card className="w-full max-w-[400px] shadow-xl">
           <CardHeader>
             <h1 class="text-xl font-semibold leading-none tracking-tight">{title}</h1>
             <p class="text-sm text-muted-foreground">{description}</p>
@@ -316,12 +324,12 @@ export function Login({ ctx, catalog, onAuthenticated }) {
                         inputMode="numeric"
                         autoComplete="one-time-code"
                         placeholder="000000"
-                        disabled={busy}
+                        disabled
                         value={form.mfaCode}
                         onInput={(e) => setField("mfaCode", e.currentTarget.value)}
                       />
-                      <p class="text-xs text-muted-foreground">
-                        O código é o mesmo do aplicativo autenticador da sua empresa.
+                      <p role="alert" class="text-xs font-medium text-amber-800">
+                        {MFA_NOT_ENABLED_MESSAGE}
                       </p>
                     </div>
                   )}
@@ -337,7 +345,7 @@ export function Login({ ctx, catalog, onAuthenticated }) {
                 </div>
               )}
 
-              <Button type="submit" class="mt-1 w-full" disabled={disabled || (selecting && !pendingCompany)}>
+              <Button type="submit" className="mt-1 w-full" disabled={disabled || (selecting && !pendingCompany)}>
                 {busy ? (
                   <>
                     <span
@@ -352,7 +360,7 @@ export function Login({ ctx, catalog, onAuthenticated }) {
               </Button>
 
               {selecting && (
-                <Button type="button" variant="ghost" class="w-full" disabled={busy} onClick={backToCredentials}>
+                <Button type="button" variant="ghost" className="w-full" disabled={busy} onClick={backToCredentials}>
                   Voltar
                 </Button>
               )}

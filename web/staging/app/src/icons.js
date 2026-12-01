@@ -8,7 +8,9 @@
 // Módulo novo exige entrada aqui: `tests/icons.test.jsx` falha quando um
 // módulo visível (MODULE_DEFS/ENTITLEMENT_MODULE_TO_UI) fica sem ícone.
 import {
+  Check,
   Flower2,
+  LogOut,
   Package,
   Settings,
   Users,
@@ -17,7 +19,9 @@ import {
 
 /** nome estável -> componente lucide. Só entra o que a UI realmente usa. */
 export const ICONS = {
+  check: Check,
   "flower-2": Flower2,
+  "log-out": LogOut,
   package: Package,
   settings: Settings,
   users: Users,

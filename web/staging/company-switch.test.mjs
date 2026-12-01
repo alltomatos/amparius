@@ -112,3 +112,45 @@ test("createCompanySwitch exige session.switchCompany e clientAPI.listCompanies"
   assert.throws(() => createCompanySwitch({ clientAPI: fakeClientAPI() }), /options\.session/);
   assert.throws(() => createCompanySwitch({ session: fakeSession() }), /options\.clientAPI/);
 });
+
+// P1.2: o refresh pode responder com a empresa ANTIGA (preventivo reaproveitado
+// ou resposta fora de ordem). "ok:true" sem conferir a empresa resultante faria
+// a UI limpar o cache e ativar a empresa errada.
+test("(f) sucesso só vale se a sessão ativa estiver na empresa pedida", async () => {
+  const session = fakeSession({
+    switchCompany: async () => ({ accessToken: "t2", refreshToken: "r2", user: { id: "u1", companyId: "c2" } }),
+    currentUser: () => ({ id: "u1", companyId: "c2" }),
+  });
+  let switchedCalls = 0;
+  const switcher = createCompanySwitch({
+    session,
+    clientAPI: fakeClientAPI(),
+    onSwitched: () => { switchedCalls += 1; },
+  });
+
+  const outcome = await switcher.switchTo("c2");
+
+  assert.deepEqual(outcome, { ok: true });
+  assert.equal(switchedCalls, 1);
+});
+
+test("(g) refresh que devolve a empresa antiga é recusado com TENANT_MISMATCH e não ativa", async () => {
+  const session = fakeSession({
+    switchCompany: async () => ({ accessToken: "t2", refreshToken: "r2", user: { id: "u1", companyId: "c1" } }),
+    currentUser: () => ({ id: "u1", companyId: "c1" }),
+  });
+  let switchedCalls = 0;
+  let blockedWith = null;
+  const switcher = createCompanySwitch({
+    session,
+    clientAPI: fakeClientAPI(),
+    onSwitched: () => { switchedCalls += 1; },
+    onBlocked: (err) => { blockedWith = err; },
+  });
+
+  const outcome = await switcher.switchTo("c2");
+
+  assert.deepEqual(outcome, { ok: false, code: "TENANT_MISMATCH" });
+  assert.equal(switchedCalls, 0, "nunca ativa a empresa nova com a sessão na antiga");
+  assert.equal(blockedWith.code, "TENANT_MISMATCH");
+});

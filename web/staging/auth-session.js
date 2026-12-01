@@ -70,6 +70,9 @@
     let accessTokenExpiresAt = 0;
     let user = null;
     let refreshTimerHandle = null;
+    // Renovação em voo, com o ALVO dela: { target, promise }. `target` é o
+    // companyId (ou null na renovação preventiva). Reaproveitar a promise só
+    // vale para o mesmo alvo — ver doRefresh.
     let refreshInFlight = null;
     let lastRefreshIdempotencyKey = { forToken: null, key: null };
 
@@ -134,7 +137,23 @@
     }
 
     async function doRefresh(companyId) {
-      if (refreshInFlight) return refreshInFlight;
+      const target = companyId ? String(companyId).trim() : null;
+      if (refreshInFlight) {
+        // Só o MESMO alvo pode reaproveitar a renovação em voo. A troca de
+        // empresa nunca herda o refresh preventivo da empresa atual: ele
+        // responde sem companyId e a UI ativaria a empresa antiga (P1.2).
+        if (refreshInFlight.target === target) return refreshInFlight.promise;
+        // Também não se dispara um segundo refresh em paralelo com o mesmo
+        // refresh token: o servidor rotaciona no primeiro e o segundo seria
+        // REFRESH_REUSE_DETECTED. Espera o que está em voo terminar (o token
+        // vigente passa a ser o novo) e só então renova para o alvo pedido.
+        try {
+          await refreshInFlight.promise;
+        } catch {
+          // O erro pertence a quem pediu a renovação em voo; a troca segue e
+          // falha em doRefresh se o token tiver sido invalidado.
+        }
+      }
       const token = getRefreshToken();
       if (!token) {
         const err = new Error("Sem sessão para renovar.");
@@ -145,15 +164,24 @@
         lastRefreshIdempotencyKey = { forToken: token, key: randomToken() };
       }
       const idempotencyKey = lastRefreshIdempotencyKey.key;
-      refreshInFlight = api.refresh(token, companyId || null, idempotencyKey)
+      const entry = { target, promise: null };
+      entry.promise = api.refresh(token, target, idempotencyKey)
         .then((result) => {
           applySession(result);
           return result;
         })
-        .finally(() => {
-          refreshInFlight = null;
-        });
-      return refreshInFlight;
+        .then(
+          (result) => {
+            if (refreshInFlight === entry) refreshInFlight = null;
+            return result;
+          },
+          (err) => {
+            if (refreshInFlight === entry) refreshInFlight = null;
+            throw err;
+          },
+        );
+      refreshInFlight = entry;
+      return entry.promise;
     }
 
     // Troca de empresa na tela principal (correção de fluxo, decisão de

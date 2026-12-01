@@ -1,18 +1,18 @@
 {
-  "$comment": "Orçamento de bundle do client web (ADR 0052, decisão 7). Unidade: bytes gzip (KB decimal = 1000 bytes). O build FALHA acima de cada teto; não é só relatório.",
+  "$comment": "Orçamento de bundle do client web (ADR 0052, decisão 7). Unidade: bytes gzip (KB decimal = 1000 bytes). O build FALHA acima de cada teto; não é só relatório. `source: production` mede a saída publicada de verdade; `includeDynamic` soma os chunks de import() (o que o usuário baixa depois do login); `countCss: false` vale para fluxo pós-login, porque o CSS já foi baixado no login e tem teto próprio.",
   "unit": "gzip-bytes",
   "cssMaxGzipBytes": 11000,
   "flows": {
     "app": {
       "entry": "src/app.js",
+      "source": "production",
       "maxGzipBytes": 36000
     },
-    "login": {
-      "entry": "src/entries/login.js",
-      "maxGzipBytes": 36000
-    },
-    "home": {
-      "entry": "src/entries/home.js",
+    "home-app": {
+      "entry": "src/app.js",
+      "source": "production",
+      "includeDynamic": true,
+      "countCss": false,
       "maxGzipBytes": 40000
     },
     "financeiro": {

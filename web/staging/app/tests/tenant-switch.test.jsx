@@ -201,6 +201,7 @@ describe("isolamento por tenant", () => {
       <QueryClientProvider client={client}>
         <TenantSwitcher
           controller={controller}
+          client={client}
           user={{ email: "marina@exemplo.test" }}
           activeCompanyId={TENANT_A.id}
           onCompanyChanged={onCompanyChanged}
@@ -280,6 +281,7 @@ describe("isolamento por tenant", () => {
       <QueryClientProvider client={client}>
         <TenantSwitcher
           controller={controller}
+          client={client}
           user={{ email: "marina@exemplo.test" }}
           activeCompanyId={TENANT_A.id}
           onCompanyChanged={() => {}}
@@ -303,5 +305,75 @@ describe("isolamento por tenant", () => {
     await waitFor(() => expect(select.value).toBe(TENANT_B.id));
     expect(select).toBeEnabled();
     expect(clearSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("(i) troca 'bem-sucedida' que deixa a sessão na empresa antiga é recusada e preserva o cache", async () => {
+    const client = new QueryClient();
+    client.setQueryData(
+      financeTitlesKey({
+        tenantId: TENANT_A.id,
+        userId: USER.id,
+        direction: "receivable",
+        status: "all",
+        pageIndex: 0,
+        pageSize: 10,
+      }),
+      tenantResponse(TENANT_A),
+    );
+    const clearSpy = vi.spyOn(client, "clear");
+    const activated = [];
+    const rejected = [];
+
+    // Simula o defeito P1.2: switchTo devolve ok:true, mas a sessão continua
+    // na empresa A (refresh preventivo em voo reaproveitado).
+    const result = await switchCompanyTenant({
+      client,
+      companyId: TENANT_B.id,
+      switchTo: async () => ({ ok: true }),
+      currentCompanyId: () => TENANT_A.id,
+      onSwitched: (id) => activated.push(id),
+      onRejected: (outcome) => rejected.push(outcome.code),
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.code).toBe("TENANT_MISMATCH");
+    expect(rejected).toEqual(["TENANT_MISMATCH"]);
+    expect(activated).toEqual([]);
+    expect(clearSpy).not.toHaveBeenCalled();
+    expect(cacheTenants(client)).toContain(TENANT_A.id);
+  });
+
+  it("(j) seletor volta para a empresa anterior e mostra TENANT_MISMATCH quando a sessão não troca", async () => {
+    const user = userEvent.setup();
+    const client = new QueryClient();
+    const onCompanyChanged = vi.fn();
+
+    const controller = {
+      loadCompanies: async () => [TENANT_A, TENANT_B],
+      listCompanies: () => [TENANT_A, TENANT_B],
+      // "Sucesso" mentiroso: o refresh devolveu a empresa antiga.
+      switchTo: async () => ({ ok: true }),
+    };
+
+    render(
+      <TenantSwitcher
+        controller={controller}
+        client={client}
+        user={{ email: "marina@exemplo.test" }}
+        activeCompanyId={TENANT_A.id}
+        currentCompanyId={() => TENANT_A.id}
+        onCompanyChanged={onCompanyChanged}
+        onLogout={() => {}}
+      />,
+    );
+
+    const select = await screen.findByLabelText("Trocar de empresa");
+    await waitFor(() => expect(select.value).toBe(TENANT_A.id));
+
+    await user.selectOptions(select, TENANT_B.id);
+
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("TENANT_MISMATCH"));
+    expect(select.value).toBe(TENANT_A.id);
+    expect(onCompanyChanged).not.toHaveBeenCalled();
   });
 });

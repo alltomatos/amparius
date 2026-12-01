@@ -66,9 +66,9 @@ describe("CW-01 login", () => {
     expect(session.login).toHaveBeenCalledWith("marina@exemplo.test", "segredo", undefined);
   });
 
-  it("critério 2: MFA_REQUIRED abre o código sem perder e-mail/senha", async () => {
+  it("critério 2: MFA_REQUIRED abre o código sem perder e-mail/senha, mas não envia OTP", async () => {
     const user = userEvent.setup();
-    setup(async () => rejection("MFA_REQUIRED"));
+    const { session } = setup(async () => rejection("MFA_REQUIRED"));
 
     const email = screen.getByLabelText("E-mail");
     const password = screen.getByLabelText("Senha");
@@ -81,8 +81,29 @@ describe("CW-01 login", () => {
     expect(code).toHaveAttribute("inputmode", "numeric");
     expect(email).toHaveValue("marina@exemplo.test");
     expect(password).toHaveValue("segredo");
-    await waitFor(() => expect(code).toHaveFocus());
     expect(screen.getByRole("button", { name: "Verificar e entrar" })).toBeInTheDocument();
+  });
+
+  it("guarda de MFA: com verificação pendente, submeter não chama o login de novo", async () => {
+    const user = userEvent.setup();
+    const { session, container } = setup(async () => rejection("MFA_REQUIRED"));
+
+    await user.type(screen.getByLabelText("E-mail"), "marina@exemplo.test");
+    await user.type(screen.getByLabelText("Senha"), "segredo");
+    await user.click(screen.getByRole("button", { name: "Entrar" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Verificação em duas etapas ainda não habilitada");
+
+    const submit = screen.getByRole("button", { name: "Verificar e entrar" });
+    expect(submit).toBeDisabled();
+    expect(screen.getByLabelText("Código de verificação")).toBeDisabled();
+
+    // Mesmo forçando o submit do formulário, o fluxo não é chamado de novo:
+    // o contrato v1 não tem campo de OTP e nada é inventado no payload.
+    container.querySelector("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(session.login).toHaveBeenCalledTimes(1);
   });
 
   it("critério 3: três recusas mostram a MESMA mensagem genérica (anti-enumeração)", async () => {

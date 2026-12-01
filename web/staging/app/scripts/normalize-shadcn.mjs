@@ -111,6 +111,11 @@ for (const file of files) {
 }
 
 // 4. forwardRef obrigatório em componente de função exportado.
+//
+// Todo binding exportado conta: `export { A, B as C }`, `export function X` e
+// `export const X = ...` (arrow ou expressão de função). Sem isso, um
+// componente copiado que o registry publique como `export function` ou
+// `export const X = (props) => ...` passaria sem ref e quebraria em runtime.
 function exportedNames(text) {
   const names = new Set();
   for (const match of text.matchAll(/export\s*\{([^}]*)\}/g)) {
@@ -119,7 +124,22 @@ function exportedNames(text) {
       if (piece) names.add(piece.split(/\s+as\s+/).pop().trim());
     }
   }
+  for (const match of text.matchAll(/export\s+(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/g)) {
+    names.add(match[1]);
+  }
+  for (const match of text.matchAll(/export\s+(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g)) {
+    names.add(match[1]);
+  }
   return names;
+}
+
+/** Componente de função declarado (function ou arrow) com esse nome. */
+function declaredAsFunction(text, name) {
+  const fn = new RegExp(`(?:^|\\n)\\s*(?:export\\s+)?(?:async\\s+)?function\\s+${name}\\s*\\(`);
+  const arrow = new RegExp(
+    `(?:^|\\n)\\s*(?:export\\s+)?const\\s+${name}\\s*=\\s*(?:async\\s*)?(?:\\([^)]*\\)|[A-Za-z_$][\\w$]*)\\s*=>`,
+  );
+  return fn.test(text) || arrow.test(text);
 }
 
 function findBodyEnd(lines, signatureEnd) {
@@ -151,15 +171,16 @@ function applyForwardRef(text, rel, errors) {
 
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
-    const multi = line.match(/^function\s+(\w+)\s*\(\s*\{\s*$/);
-    const single = line.match(/^function\s+(\w+)\s*\(\s*\{[^}]*\}\s*\)\s*\{\s*$/);
+    const multi = line.match(/^(export\s+)?function\s+(\w+)\s*\(\s*\{\s*$/);
+    const single = line.match(/^(export\s+)?function\s+(\w+)\s*\(\s*\{[^}]*\}\s*\)\s*\{\s*$/);
     const match = multi || single;
-    if (!match || !exported.has(match[1])) {
+    if (!match || !exported.has(match[2])) {
       out.push(line);
       continue;
     }
 
-    const name = match[1];
+    const exportPrefix = match[1] || "";
+    const name = match[2];
     if (new RegExp(`const\\s+${name}\\s*=\\s*React\\.forwardRef\\(`).test(text)) {
       out.push(line);
       continue;
@@ -203,10 +224,10 @@ function applyForwardRef(text, rel, errors) {
     }
 
     const firstLine = multi
-      ? `const ${name} = React.forwardRef(function ${name}({`
+      ? `${exportPrefix}const ${name} = React.forwardRef(function ${name}({`
       : line.replace(
-          new RegExp(`^function\\s+${name}\\s*\\(`),
-          `const ${name} = React.forwardRef(function ${name}(`,
+          new RegExp(`^(?:export\\s+)?function\\s+${name}\\s*\\(`),
+          `${exportPrefix}const ${name} = React.forwardRef(function ${name}(`,
         );
     const closingLine = multi
       ? lines[signatureEnd].replace(/^\}\)\s*\{\s*$/, "}, ref) {")
@@ -215,7 +236,10 @@ function applyForwardRef(text, rel, errors) {
     if (single) {
       // A linha única precisa de `, ref`: reescreve a assinatura inteira.
       const rewritten = line
-        .replace(new RegExp(`^function\\s+${name}\\s*\\(`), `const ${name} = React.forwardRef(function ${name}(`)
+        .replace(
+          new RegExp(`^(?:export\\s+)?function\\s+${name}\\s*\\(`),
+          `${exportPrefix}const ${name} = React.forwardRef(function ${name}(`,
+        )
         .replace(/\}\s*\)\s*\{\s*$/, "}, ref) {");
       out.push(rewritten);
     } else {
@@ -259,10 +283,15 @@ for (const file of files) {
   const text = readFileSync(file, "utf8");
   const rel = file.replace(/\\/g, "/");
   for (const name of exportedNames(text)) {
-    const declared = new RegExp(`^function\\s+${name}\\s*\\(`, "m").test(text);
+    // Só bindings com cara de componente (PascalCase). Helpers como
+    // `buttonVariants` ficam fora — não recebem ref.
+    if (!/^[A-Z]/.test(name)) continue;
     const forwarded = new RegExp(`const\\s+${name}\\s*=\\s*React\\.forwardRef\\(`).test(text);
-    if (declared && !forwarded) {
-      errors.push(`${rel}: ${name} é componente de função exportado sem forwardRef (ref não chega ao DOM)`);
+    if (declaredAsFunction(text, name) && !forwarded) {
+      errors.push(
+        `${rel}: ${name} é componente de função exportado (function/arrow) sem forwardRef ` +
+          "(ref não chega ao DOM)",
+      );
     }
   }
 }

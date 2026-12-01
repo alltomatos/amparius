@@ -61,6 +61,24 @@ export function financeTitlesKey({ tenantId, userId, direction, status, pageInde
   return ["finance", "titles", tenantId, userId, direction, status, pageIndex, pageSize];
 }
 
+// Caixa (fatia 5). Três escopos distintos: a página da lista, a reconciliação
+// de uma sessão e os movimentos dela. Todos com tenant+user pelo mesmo motivo
+// de financeTitlesKey.
+export function financeCashSessionsKey({ tenantId, userId, status, pageIndex, pageSize } = {}) {
+  requireScope({ tenantId, userId });
+  return ["finance", "cash-sessions", tenantId, userId, status, pageIndex, pageSize];
+}
+
+export function financeCashSessionKey({ tenantId, userId, sessionId } = {}) {
+  requireScope({ tenantId, userId });
+  return ["finance", "cash-session", tenantId, userId, sessionId];
+}
+
+export function financeCashMovementsKey({ tenantId, userId, sessionId } = {}) {
+  requireScope({ tenantId, userId });
+  return ["finance", "cash-movements", tenantId, userId, sessionId];
+}
+
 /**
  * Cancela o que está em voo e limpa o cache. Ordem é contrato.
  * Sem cliente explícito, usa a instância existente — e não cria uma à toa: se

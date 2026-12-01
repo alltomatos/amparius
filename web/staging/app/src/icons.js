@@ -17,6 +17,7 @@ import {
   Settings,
   Users,
   Wallet,
+  X,
 } from "lucide-preact";
 
 /** nome estável -> componente lucide. Só entra o que a UI realmente usa. */
@@ -30,6 +31,7 @@ export const ICONS = {
   settings: Settings,
   users: Users,
   wallet: Wallet,
+  x: X,
 };
 
 /** id do módulo da UI -> nome em ICONS (não repete componente nem SVG). */

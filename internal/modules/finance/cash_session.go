@@ -16,6 +16,7 @@ import (
 var (
 	ErrCashSessionAlreadyOpen   = errors.New("já existe caixa aberto para o usuário")
 	ErrCashSessionAlreadyClosed = errors.New("sessão de caixa já fechada")
+	ErrCashSessionNotOpener     = errors.New("apenas quem abriu a sessão de caixa pode operá-la")
 )
 
 type CashSessionPosition struct {
@@ -97,7 +98,8 @@ func (r *Repository) OpenCashSession(ctx context.Context, key string, item CashS
 			if result.UserID != item.UserID || result.OpeningAmountCents != item.OpeningAmountCents {
 				return ErrIdempotencyConflict
 			}
-			return nil
+			result.OpenedByName, err = appUserName(ctx, tx, tenantID, result.UserID)
+			return err
 		}
 		if !errors.Is(err, ErrNotFound) {
 			return err
@@ -109,6 +111,10 @@ func (r *Repository) OpenCashSession(ctx context.Context, key string, item CashS
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "cash_session_tenant_open_user_uq" {
 			return ErrCashSessionAlreadyOpen
 		}
+		if err != nil {
+			return err
+		}
+		result.OpenedByName, err = appUserName(ctx, tx, tenantID, result.UserID)
 		return err
 	})
 	return result, err
@@ -142,7 +148,17 @@ func (r *Repository) ListCashSessionPage(ctx context.Context, filter CashSession
 			}
 			result = append(result, item)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for i := range result {
+			name, err := appUserName(ctx, tx, tenantID, result[i].UserID)
+			if err != nil {
+				return err
+			}
+			result[i].OpenedByName = name
+		}
+		return nil
 	})
 	if err != nil || len(result) <= limit {
 		return result, nil, err
@@ -167,6 +183,43 @@ func requireOpenCashSession(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UU
 		return ErrCashSessionAlreadyClosed
 	}
 	return nil
+}
+
+// requireOpenCashSessionOwnedBy additionally enforces that only the user who
+// opened the session may append movements to it: closing/movement intent by
+// anyone else is rejected before any mutation is attempted.
+func requireOpenCashSessionOwnedBy(ctx context.Context, tx pgx.Tx, tenantID, id, userID uuid.UUID) error {
+	var status string
+	var openedBy uuid.UUID
+	err := tx.QueryRow(ctx, `SELECT status, COALESCE(user_id, '00000000-0000-0000-0000-000000000000'::uuid)
+		FROM finance.cash_session WHERE tenant_id=$1 AND id=$2 FOR SHARE`,
+		tenantID, id).Scan(&status, &openedBy)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if status != "open" {
+		return ErrCashSessionAlreadyClosed
+	}
+	if openedBy != userID {
+		return ErrCashSessionNotOpener
+	}
+	return nil
+}
+
+func appUserName(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID) (string, error) {
+	if userID == uuid.Nil {
+		return "", nil
+	}
+	var name string
+	err := tx.QueryRow(ctx, `SELECT COALESCE(name,'') FROM identity.app_user WHERE tenant_id=$1 AND id=$2`,
+		tenantID, userID).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return name, err
 }
 
 const cashDifferenceCounter = "amparius_finance_cash_session_close_difference_total"
@@ -203,14 +256,16 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 				result.CountedAmountCents == nil || *result.CountedAmountCents != closure.CountedCents || result.CloseNote != closure.Note {
 				return ErrIdempotencyConflict
 			}
-			return nil
+			result.OpenedByName, err = appUserName(ctx, tx, tenantID, result.UserID)
+			return err
 		}
 		if !errors.Is(err, ErrNotFound) {
 			return err
 		}
 		var status string
-		err := tx.QueryRow(ctx, `SELECT status FROM finance.cash_session
-			WHERE tenant_id=$1 AND id=$2 FOR NO KEY UPDATE`, tenantID, id).Scan(&status)
+		var openedBy uuid.UUID
+		err := tx.QueryRow(ctx, `SELECT status, COALESCE(user_id, '00000000-0000-0000-0000-000000000000'::uuid)
+			FROM finance.cash_session WHERE tenant_id=$1 AND id=$2 FOR NO KEY UPDATE`, tenantID, id).Scan(&status, &openedBy)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -219,6 +274,9 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 		}
 		if status != "open" {
 			return ErrCashSessionAlreadyClosed
+		}
+		if openedBy != closure.UserID {
+			return ErrCashSessionNotOpener
 		}
 		result, err = scanCashSession(tx.QueryRow(ctx, cashTotalsSQL+`
 			UPDATE finance.cash_session SET
@@ -230,6 +288,10 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 			FROM movements, payments WHERE tenant_id=$1 AND id=$2 RETURNING `+cashSessionColumns,
 			tenantID, id, counted, closure.UserID, key, optionalString(closure.Note)))
 		closedNow = err == nil
+		if err != nil {
+			return err
+		}
+		result.OpenedByName, err = appUserName(ctx, tx, tenantID, result.UserID)
 		return err
 	})
 	if err == nil && closedNow && result.DifferenceAmountCents != nil && *result.DifferenceAmountCents != 0 {
@@ -273,10 +335,15 @@ func (r *Repository) GetCashReconciliation(ctx context.Context, id uuid.UUID) (C
 			(movements.total_in * 100)::bigint, (movements.total_out * 100)::bigint, payments.by_method
 			FROM finance.cash_session CROSS JOIN movements CROSS JOIN payments WHERE tenant_id=$1 AND id=$2`, tenantID, id)
 		item := &result.Session
-		return row.Scan(&item.ID, &item.TenantID, &item.UserID, &item.OpenedAt, &item.ClosedAt,
+		if err := row.Scan(&item.ID, &item.TenantID, &item.UserID, &item.OpenedAt, &item.ClosedAt,
 			&item.OpeningAmountCents, &item.Status, &item.ExpectedAmountCents, &item.CountedAmountCents,
 			&item.DifferenceAmountCents, &item.ClosedBy, &item.CloseNote, &result.ExpectedCents,
-			&result.MovementInCents, &result.MovementOutCents, &result.PaymentByMethod)
+			&result.MovementInCents, &result.MovementOutCents, &result.PaymentByMethod); err != nil {
+			return err
+		}
+		var nameErr error
+		item.OpenedByName, nameErr = appUserName(ctx, tx, tenantID, item.UserID)
+		return nameErr
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = ErrNotFound

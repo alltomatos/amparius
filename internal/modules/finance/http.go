@@ -878,7 +878,7 @@ func cashSessionResponse(item CashSession) map[string]any {
 	if item.OpenedAt != nil {
 		openedAt = item.OpenedAt.UTC().Format(time.RFC3339Nano)
 	}
-	response := map[string]any{"id": item.ID.String(), "user_id": optionalID(item.UserID), "opened_at": openedAt, "opening_amount_cents": item.OpeningAmountCents, "status": item.Status}
+	response := map[string]any{"id": item.ID.String(), "user_id": optionalID(item.UserID), "opened_by_name": optionalString(item.OpenedByName), "opened_at": openedAt, "opening_amount_cents": item.OpeningAmountCents, "status": item.Status}
 	if item.ClosedAt != nil {
 		response["closed_at"] = item.ClosedAt.UTC().Format(time.RFC3339Nano)
 	} else {

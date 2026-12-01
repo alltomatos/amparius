@@ -159,7 +159,7 @@ func TestCashSessionHTTPPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tenantA, tenantB, user := uuid.New(), uuid.New(), uuid.New()
+	tenantA, tenantB, user, otherUser := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	for _, tenant := range []uuid.UUID{tenantA, tenantB} {
 		_, err := admin.Exec(ctx, `INSERT INTO identity.tenant (id,name,document,regime,status)
 			VALUES ($1,'FIN02A fixture',$1::uuid::text,'economic_group','active')`, tenant)
@@ -168,9 +168,20 @@ func TestCashSessionHTTPPostgres(t *testing.T) {
 		}
 		t.Cleanup(func() { cleanupCashTestTenant(t, admin, tenant) })
 	}
+	_, err = admin.Exec(ctx, `INSERT INTO identity.app_user (id,tenant_id,email,name,status)
+		VALUES ($1,$2,'abridora@fin02a.teste','Abridora do Caixa','active')`, user, tenantA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = admin.Exec(ctx, `INSERT INTO identity.app_user (id,tenant_id,email,name,status)
+		VALUES ($1,$2,'outra@fin02a.teste','Outra Operadora','active')`, otherUser, tenantA)
+	if err != nil {
+		t.Fatal(err)
+	}
 	principalA := cashTestPrincipal(tenantA, user, "a")
 	handler := cashTestHandler(repo, cashTestGate{
 		"Bearer a": principalA, "Bearer b": cashTestPrincipal(tenantB, user, "b"),
+		"Bearer c": cashTestPrincipal(tenantA, otherUser, "c"),
 	})
 	request := func(method, path, token, key, body string, status int, code string) map[string]json.RawMessage {
 		t.Helper()
@@ -211,7 +222,7 @@ func TestCashSessionHTTPPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := cashSessions + "/" + id.String()
-	assertFields(first, map[string]string{"user_id": fmt.Sprintf("%q", user), "status": `"open"`})
+	assertFields(first, map[string]string{"user_id": fmt.Sprintf("%q", user), "status": `"open"`, "opened_by_name": `"Abridora do Caixa"`})
 	assertFields(request("POST", cashSessions, "a", "open", open, 201, ""), map[string]string{"id": string(first["id"])})
 	request("POST", cashSessions, "a", "open", `{"opening_amount_cents":1}`, 409, "IDEMPOTENCY_CONFLICT")
 	request("POST", cashSessions, "a", "open-2", open, 409, "CASH_SESSION_ALREADY_OPEN")
@@ -234,6 +245,9 @@ func TestCashSessionHTTPPostgres(t *testing.T) {
 	out := request("POST", cashMovements, "a", "out", movementBody("out", 500), 201, "")
 	assertFields(request("POST", cashMovements, "a", "in", movementBody("in", 2000), 201, ""), map[string]string{"id": string(in["id"])})
 	request("POST", cashMovements, "a", "out", movementBody("out", 501), 409, "IDEMPOTENCY_CONFLICT")
+	request("POST", cashMovements, "c", "other-move", movementBody("out", 10), 403, "CASH_SESSION_NOT_OPENER")
+	request("POST", path+"/close", "c", "other-close", `{"counted_amount_cents":0}`, 403, "CASH_SESSION_NOT_OPENER")
+	t.Log("regra quem-abriu-opera: outro usuário do mesmo tenant recebe 403 CASH_SESSION_NOT_OPENER ao movimentar e fechar a sessão de outra pessoa")
 	cashBody := paymentBody(installment, id, "cash", 3000)
 	cash := request("POST", financePayments, "a", "cash", cashBody, 201, "")
 	assertFields(cash, map[string]string{"cash_session_id": string(first["id"])})
@@ -407,6 +421,7 @@ func cleanupCashTestTenant(t *testing.T, admin *pgxpool.Pool, tenant uuid.UUID) 
 		`DELETE FROM finance.installment WHERE tenant_id=$1`,
 		`DELETE FROM finance.title WHERE tenant_id=$1`,
 		`DELETE FROM outbox.event WHERE tenant_id=$1`,
+		`DELETE FROM identity.app_user WHERE tenant_id=$1`,
 		`DELETE FROM identity.tenant WHERE id=$1`,
 	} {
 		args := []any(nil)

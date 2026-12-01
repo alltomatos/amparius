@@ -21,16 +21,26 @@ item da página anterior. Reutilize os filtros ao passar o cursor. O limite
 padrão é 100 e valores acima de 1000 usam o padrão, como na listagem de
 títulos.
 
-A sessão expõe `id`, `user_id`, `status`, `opened_at`, `closed_at`,
-`opening_amount_cents`, `expected_amount_cents`, `counted_amount_cents`,
-`difference_amount_cents`, `closed_by` e `note`. Os campos do fechamento
-são nulos enquanto a sessão está aberta. No detalhe e na conciliação o
-esperado de sessão aberta é calculado na leitura. Essas duas respostas
-também incluem `movement_in_cents`, `movement_out_cents` e
-`payments_by_method_cents`. O mapa de pagamentos inclui os métodos com
-baixas vinculadas. Um movimento expõe `id`, `session_id`, `kind`,
-`amount_cents`, `reason`, `occurred_at` e `idempotency_key`. O servidor
-atribui os horários de caixa e os retorna em UTC.
+A sessão expõe `id`, `user_id`, `opened_by_name`, `status`, `opened_at`,
+`closed_at`, `opening_amount_cents`, `expected_amount_cents`,
+`counted_amount_cents`, `difference_amount_cents`, `closed_by` e `note`.
+`opened_by_name` é resolvido de `identity.app_user` no mesmo tenant e vem
+`null` quando o usuário não existe mais. Os campos do fechamento são nulos
+enquanto a sessão está aberta. No detalhe e na conciliação o esperado de
+sessão aberta é calculado na leitura. Essas duas respostas também incluem
+`movement_in_cents`, `movement_out_cents` e `payments_by_method_cents`. O
+mapa de pagamentos inclui os métodos com baixas vinculadas. Um movimento
+expõe `id`, `session_id`, `kind`, `amount_cents`, `reason`, `occurred_at` e
+`idempotency_key`. O servidor atribui os horários de caixa e os retorna em
+UTC.
+
+Apenas o usuário que abriu a sessão pode registrar movimento
+(`POST /v1/finance/cash-movements`) ou fechá-la
+(`POST /v1/finance/cash-sessions/{id}/close`) enquanto ela estiver aberta;
+qualquer outro usuário autenticado do mesmo tenant recebe
+`403 CASH_SESSION_NOT_OPENER`. Papéis, tolerância e substituição por
+gerente ficam para uma decisão de negócio futura (Q3) e não são tratados
+aqui.
 
 Use `reason` (movimento) e `note` (fechamento) apenas para registrar o contexto operacional. Não inclua dados pessoais, como nomes, CPF ou contatos.
 
@@ -79,6 +89,7 @@ Erros usam o envelope `{code, message, details, traceId}`.
 | 400 | `VALIDATION_ERROR` | Corpo, parâmetro, UUID ou chave inválida ou ausente quando exigida |
 | 401 | `AUTHENTICATION_REQUIRED` / `UNAUTHENTICATED` | Credencial inválida ou usuário ausente em escrita de caixa |
 | 403 | `PERMISSION_DENIED` / `SCOPE_FORBIDDEN` | Papel ou escopo rejeitado |
+| 403 | `CASH_SESSION_NOT_OPENER` | Movimento ou fechamento pedido por usuário diferente de quem abriu a sessão |
 | 404 | `FINANCE_REFERENCE_NOT_FOUND` | Sessão ou referência inexistente no tenant |
 | 409 | `CASH_SESSION_ALREADY_OPEN` | Sessão aberta para o usuário quando uma nova abertura é pedida |
 | 409 | `CASH_SESSION_ALREADY_CLOSED` | Nova operação de fechar, movimentar ou vincular baixa em sessão fechada |

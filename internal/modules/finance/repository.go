@@ -68,6 +68,9 @@ type CashSession struct {
 	ExpectedAmountCents, CountedAmountCents, DifferenceAmountCents *int64
 	ClosedBy                                                       uuid.UUID
 	CloseNote                                                      string
+	// OpenedByName is resolved from identity.app_user for the same tenant; it
+	// is never looked up across tenants and stays empty when unresolved.
+	OpenedByName string
 }
 type CashMovement struct {
 	ID, TenantID, SessionID uuid.UUID
@@ -75,6 +78,10 @@ type CashMovement struct {
 	AmountCents             int64
 	Reason, IdempotencyKey  string
 	OccurredAt              time.Time
+	// ActorUserID is the authenticated requester, used only to enforce that
+	// movements are recorded by whoever opened the session; it is never
+	// persisted on finance.cash_movement.
+	ActorUserID uuid.UUID
 }
 type LedgerEntry struct {
 	ID, TenantID, AccountID, SourceID uuid.UUID
@@ -751,6 +758,10 @@ func (r *Repository) GetCashSessionByID(ctx context.Context, id uuid.UUID) (Cash
 		var err error
 		item, err = scanCashSession(tx.QueryRow(ctx, `SELECT `+cashSessionColumns+
 			` FROM finance.cash_session WHERE id=$1 AND tenant_id=$2`, id, tenantID))
+		if err != nil {
+			return err
+		}
+		item.OpenedByName, err = appUserName(ctx, tx, tenantID, item.UserID)
 		return err
 	})
 	if err != nil {
@@ -804,7 +815,11 @@ func (r *Repository) recordCashMovement(ctx context.Context, key string, item Ca
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if err := requireOpenCashSession(ctx, tx, tenantID, item.SessionID); err != nil {
+		if strictReplay {
+			if err := requireOpenCashSessionOwnedBy(ctx, tx, tenantID, item.SessionID, item.ActorUserID); err != nil {
+				return err
+			}
+		} else if err := requireOpenCashSession(ctx, tx, tenantID, item.SessionID); err != nil {
 			return err
 		}
 		result, err = scanCashMovement(tx.QueryRow(ctx, `INSERT INTO finance.cash_movement

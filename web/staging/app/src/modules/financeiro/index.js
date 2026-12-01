@@ -8,8 +8,11 @@
 // preguiçosa: uma aba só faz sua busca quando é aberta pela primeira vez.
 import { h } from "preact";
 import { useEffect, useState } from "preact/hooks";
+import { QueryClientProvider } from "@tanstack/preact-query";
 import { TabBar, ComingSoonPanel } from "../../TabBar.js";
 import { authorizedFetch } from "../../session.js";
+import { getQueryClient } from "../../tenant/query.js";
+import { TitlesTable } from "./TitlesTable.jsx";
 import { FINANCEIRO_TABS, defaultTabId, recordVisited } from "./tabs.js";
 
 function useAsyncList(loader, deps) {
@@ -44,11 +47,17 @@ function CaixaPanel({ ctx }) {
 }
 
 function ParcelasPanel({ ctx }) {
-  const state = useAsyncList(async () => {
-    const result = await ctx.clientAPI.listTitles({});
-    return result.items || result.titles || [];
-  }, [ctx]);
-  return renderList(state, (item) => `Título ${item.id} — ${item.status || item.situation || ""}`);
+  const user = ctx.session.currentUser ? ctx.session.currentUser() : null;
+  if (!user || !user.id || !user.companyId) {
+    // Sem sessão resolvida ainda: nunca monta a tabela sem tenant/user —
+    // a queryKey exige os dois (financeTitlesKey, ADR 0052 decisão 5).
+    return h("div", { class: "cw-skeleton", "aria-busy": "true" }, "Carregando…");
+  }
+  return h(
+    QueryClientProvider,
+    { client: getQueryClient() },
+    h(TitlesTable, { tenantId: user.companyId, userId: user.id, api: ctx.clientAPI, status: "all" }),
+  );
 }
 
 function renderList(state, formatItem) {

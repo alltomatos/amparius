@@ -26,13 +26,26 @@ cp assets/brand/amparius-logo.svg "$destination/manager/assets/brand/"
 # Client web por módulos (CW-01..CW-06), servido na raiz de hml.amparius.com
 # (Caddy: root /srv/amparius-preview/app; /app redireciona para /). `dist/` é gitignored: o deploy constrói a partir do lockfile no
 # checkout da VPS antes de rodar este script. Sourcemaps não vão para a prévia.
-if [ ! -f web/staging/app/dist/app.js ] || [ ! -f web/staging/app/dist/app.css ]; then
+# Os nomes em dist/ levam hash de conteudo (app-<hash>.js/.css e chunks); o
+# index.html gerado pelo build referencia esses nomes, entao a checagem usa glob.
+entry_js=$(ls web/staging/app/dist/app-*.js 2>/dev/null | head -n 1 || true)
+entry_css=$(ls web/staging/app/dist/app-*.css 2>/dev/null | head -n 1 || true)
+if [ -z "$entry_js" ] || [ -z "$entry_css" ]; then
   echo "web/staging/app/dist ausente: rode 'npm ci && npm run build' em web/staging/app" >&2
   exit 1
 fi
+# O index.html precisa apontar para os arquivos que existem em dist/.
+for ref in "$(basename "$entry_js")" "$(basename "$entry_css")"; do
+  if ! grep -q "$ref" web/staging/app/index.html; then
+    echo "web/staging/app/index.html nao referencia $ref: rode 'npm run build' em web/staging/app" >&2
+    exit 1
+  fi
+done
 mkdir -p "$destination/app/dist"
 cp web/staging/app/index.html "$destination/app/index.html"
 cp web/staging/app/dist/*.js web/staging/app/dist/*.css "$destination/app/dist/"
+# Recarrega a pagina quando o bfcache a reexibe apos um deploy novo.
+cp web/staging/app/bfcache-reload.js "$destination/app/"
 # Scripts clássicos reaproveitados pelo index.html do app (mesma pasta).
 cp web/staging/client-api.js web/staging/auth-catalog.js web/staging/auth-session.js \
   web/staging/company-switch.js "$destination/app/"

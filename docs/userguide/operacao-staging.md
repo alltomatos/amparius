@@ -255,14 +255,33 @@ disponível. Na raiz do checkout da VPS, execute:
 image=caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 sha=$(git rev-parse --short HEAD)
 release=/etc/amparius-staging/preview-$sha
+installed=/etc/amparius-staging/Caddyfile.$sha
+
+# 1. A prévia é imutável por commit: se já existe, não sobrescreva.
+test ! -e "$release" || { echo "previa $release ja existe" >&2; exit 1; }
+
+# 2. Só instale o Caddyfile a partir de árvore limpa.
+git diff --quiet -- deploy/staging/Caddyfile &&
+git diff --cached --quiet -- deploy/staging/Caddyfile ||
+  { echo "deploy/staging/Caddyfile com alteracao local" >&2; exit 1; }
+
 sh deploy/staging/prepare-preview.sh "$release"
-install -D -m 644 deploy/staging/Caddyfile "/etc/amparius-staging/Caddyfile.$sha"
+
+# 3. `install -D` sobrescreve em silêncio. Só instale se o arquivo não existir;
+#    se existir, exija conteúdo idêntico (um commit republicado não muda a config).
+if [ -e "$installed" ]; then
+  cmp -s deploy/staging/Caddyfile "$installed" ||
+    { echo "$installed ja existe com conteudo diferente" >&2; exit 1; }
+else
+  install -D -m 644 deploy/staging/Caddyfile "$installed"
+fi
+
 docker run --rm --network none \
-  -v "/etc/amparius-staging/Caddyfile.$sha:/etc/caddy/Caddyfile:ro" \
+  -v "$installed:/etc/caddy/Caddyfile:ro" \
   "$image" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 ufw allow 443/tcp comment 'amparius-staging-https'
 docker run -d --name amparius-staging-https --restart unless-stopped --network host \
-  -v "/etc/amparius-staging/Caddyfile.$sha:/etc/caddy/Caddyfile:ro" \
+  -v "$installed:/etc/caddy/Caddyfile:ro" \
   -v "$release:/srv/amparius-preview:ro" \
   -v amparius-staging-caddy-data:/data \
   -v amparius-staging-caddy-config:/config "$image"
@@ -270,7 +289,18 @@ docker run -d --name amparius-staging-https --restart unless-stopped --network h
 
 O Caddyfile é versionado por commit (`Caddyfile.<sha>`), como a VPS usa de
 fato, para que cada container parado de rollback mantenha a sua própria
-configuração. Se o edge já estiver instalado, salve a configuração e o caminho da versão
+configuração. Um container de rollback monta o arquivo pelo caminho: se um
+redeploy do mesmo commit com árvore suja regravar `Caddyfile.<sha>`, aquele
+container passa a carregar a configuração nova sem que ninguém perceba. Daí a
+guarda acima — árvore limpa e recusa de sobrescrita.
+
+O nome do arquivo é o commit em que ele foi **instalado**, não
+necessariamente o commit que o container serve: um deploy que não alterou o
+Caddyfile pode manter o `Caddyfile.<sha>` anterior, e é isso que o
+`docker inspect` do container mostra. Não presuma `Caddyfile.<sha-do-conteudo>`;
+leia o bind no próprio container (ver
+[Rollback do edge](../operations/hml-edge-rollback.md#pré-checagens-somente-leitura)).
+Se o edge já estiver instalado, salve a configuração e o caminho da versão
 anterior. Valide a nova configuração e os arquivos antes de substituir o
 container do edge, preservando o estado ACME. Para voltar, recrie somente
 o edge com a configuração e o diretório anteriores. O passo a passo verificado,

@@ -173,9 +173,61 @@ de valor a reconciliar contra `contract.total_amount`.
 
 **Mutuamente exclusivo com o caminho de item único**: um contrato tem OU
 `funeral.contract_item` (um ou mais) OU exatamente um `funeral.contract_package`
-— nunca os dois. Isso é regra de aplicação (handler de criação de contrato),
-não constraint de banco cruzando as duas tabelas; documentado aqui para quem
-implementar o handler.
+— nunca os dois. O projeto já tem convenção de impor invariante estrutural no
+banco (`EXCLUDE USING gist` em `0004_fiscal.sql`, `0019`, `0029`, `0030`) —
+deixar essa regra só em handler seria uma regressão desse padrão: qualquer
+caminho fora do handler (script de dados, nova rota, correção manual) poderia
+violar a regra sem o banco acusar. `EXCLUDE USING gist` não se aplica aqui
+porque a exclusão é entre **tabelas diferentes**, não entre linhas que se
+sobrepõem na mesma tabela — a ferramenta certa é um trigger `BEFORE INSERT`
+em cada uma das duas tabelas, verificando a outra:
+
+```sql
+CREATE FUNCTION funeral.enforce_contract_origin_exclusive()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF TG_TABLE_NAME = 'contract_item' THEN
+        IF EXISTS (
+            SELECT 1 FROM funeral.contract_package cp
+            WHERE cp.tenant_id = NEW.tenant_id AND cp.contract_id = NEW.contract_id
+        ) THEN
+            RAISE EXCEPTION 'contrato % ja tem pacote; nao pode ter item unico', NEW.contract_id
+                USING ERRCODE = '23505';
+        END IF;
+    ELSIF TG_TABLE_NAME = 'contract_package' THEN
+        IF EXISTS (
+            SELECT 1 FROM funeral.contract_item ci
+            WHERE ci.tenant_id = NEW.tenant_id AND ci.contract_id = NEW.contract_id
+        ) THEN
+            RAISE EXCEPTION 'contrato % ja tem item unico; nao pode ter pacote', NEW.contract_id
+                USING ERRCODE = '23505';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER contract_item_origin_exclusive
+    BEFORE INSERT ON funeral.contract_item
+    FOR EACH ROW EXECUTE FUNCTION funeral.enforce_contract_origin_exclusive();
+CREATE TRIGGER contract_package_origin_exclusive
+    BEFORE INSERT ON funeral.contract_package
+    FOR EACH ROW EXECUTE FUNCTION funeral.enforce_contract_origin_exclusive();
+```
+
+Uma `CHECK` com coluna derivada (`contract.item_origin`) foi descartada: exigiria
+que `contract_item`/`contract_package` escrevessem em `funeral.contract` a cada
+inserção (acoplamento extra, e `contract` já não é tocado por
+`contract_item` hoje) só para alimentar um `CHECK` que, de todo jeito, só
+teria efeito via trigger. O trigger direto nas duas tabelas filhas é mais
+simples e não exige nenhuma coluna nova. `contract_package_contract_uq`
+(`UNIQUE (tenant_id, contract_id)` em `contract_package`) já garante **no
+máximo um** pacote por contrato; o trigger cobre a exclusão **entre** as duas
+tabelas. `ERRCODE = '23505'` (unique_violation) para o handler Go tratar como
+409/conflito, igual a qualquer outra violação de unicidade do schema, sem
+precisar de um novo mapeamento de erro.
 
 ### 4. Contrato HTTP (follow-up, não é parte desta ADR)
 
@@ -188,6 +240,10 @@ Idempotency-Key na criação do contrato).
 
 ## Consequências
 
+- A exclusão mútua item único/pacote é garantida no banco por trigger
+  (`funeral.enforce_contract_origin_exclusive`), não só por handler — qualquer
+  caminho de escrita (migração de dados, script, correção manual) é bloqueado
+  da mesma forma.
 - `funeral.contract_installment` (ADR 0017) não muda de forma — continua
   somando a partir de `contract.total_amount`, que já existia.
 - `catalog.catalog_item`, `catalog.price_list` são reaproveitados; nenhuma

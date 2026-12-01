@@ -2,6 +2,7 @@ package identity_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 
@@ -110,6 +111,9 @@ func TestUIPreferenceDefaultsAndScopesByTenantRLS(t *testing.T) {
 	if pref.NavMode != identity.NavModeTop {
 		t.Fatalf("padrão esperado %q, obtido %q", identity.NavModeTop, pref.NavMode)
 	}
+	if pref.Locale != identity.LocalePtBR {
+		t.Fatalf("locale padrão esperado %q, obtido %q", identity.LocalePtBR, pref.Locale)
+	}
 
 	// 2. PutUIPreference grava e GetUIPreference devolve o valor persistido
 	// (upsert), critério CW-04 item 1/2.
@@ -136,6 +140,28 @@ func TestUIPreferenceDefaultsAndScopesByTenantRLS(t *testing.T) {
 		t.Fatal("navMode inválido deveria ser rejeitado")
 	}
 
+	// 4b. Locale: atualização parcial grava só o locale e preserva navMode;
+	// valor fora da lista e corpo sem campo são rejeitados antes do banco.
+	es419 := identity.LocaleEs419
+	localized, err := repository.PutUIPreferenceFields(ctxA, first.OwnerUserID, nil, &es419)
+	if err != nil {
+		t.Fatalf("PutUIPreferenceFields com locale válido não deveria falhar: %v", err)
+	}
+	if localized.Locale != identity.LocaleEs419 || localized.NavMode != identity.NavModeTop {
+		t.Fatalf("locale/navMode inesperados: %+v", localized)
+	}
+	pref, err = repository.GetUIPreference(ctxA, first.OwnerUserID)
+	if err != nil || pref.Locale != identity.LocaleEs419 {
+		t.Fatalf("locale persistido deveria ser lido de volta: pref=%+v err=%v", pref, err)
+	}
+	invalidLocale := "en-US"
+	if _, err := repository.PutUIPreferenceFields(ctxA, first.OwnerUserID, nil, &invalidLocale); !errors.Is(err, identity.ErrInvalidLocale) {
+		t.Fatalf("locale inválido deveria devolver ErrInvalidLocale, obtido %v", err)
+	}
+	if _, err := repository.PutUIPreferenceFields(ctxA, first.OwnerUserID, nil, nil); !errors.Is(err, identity.ErrEmptyUIPreference) {
+		t.Fatalf("corpo sem campos deveria devolver ErrEmptyUIPreference, obtido %v", err)
+	}
+
 	// 5. Isolamento por tenant sob RLS real: a preferência do tenant A nunca
 	// aparece lida a partir do contexto do tenant B, nem mesmo por acidente
 	// de mesmo user_id coincidente (aqui os user_id já são distintos, mas o
@@ -148,6 +174,9 @@ func TestUIPreferenceDefaultsAndScopesByTenantRLS(t *testing.T) {
 	if prefB.NavMode != identity.NavModeTop {
 		t.Fatalf("tenant B não deveria ver a preferência 'sidebar' salva no tenant A; obtido %q", prefB.NavMode)
 	}
+	if prefB.Locale != identity.LocalePtBR {
+		t.Fatalf("tenant B não deveria ver o locale de A; obtido %q", prefB.Locale)
+	}
 
 	// 6. Contexto sem tenant falha (fail-closed), igual ao padrão já usado em
 	// CompanyBelongsToTenant.
@@ -156,5 +185,9 @@ func TestUIPreferenceDefaultsAndScopesByTenantRLS(t *testing.T) {
 	}
 	if _, err := repository.PutUIPreference(context.Background(), first.OwnerUserID, identity.NavModeTop); err == nil {
 		t.Fatal("contexto sem tenant deveria falhar")
+	}
+	ptBR := identity.LocalePtBR
+	if _, err := repository.PutUIPreferenceFields(context.Background(), first.OwnerUserID, nil, &ptBR); err == nil {
+		t.Fatal("contexto sem tenant deveria falhar ao gravar locale")
 	}
 }

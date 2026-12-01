@@ -97,6 +97,8 @@ a página ou compartilhar o endereço abre a mesma aba.
 | Contas a pagar | em breve | Não chama a rede |
 | Contas a receber | em breve | Não chama a rede |
 
+Para a regra de operação e a mensagem de recusa do Caixa, consulte [Quem pode operar uma sessão](caixa-sessoes-e-conciliacao.md#quem-pode-operar-uma-sessão).
+
 **Parcelas** mostra as colunas **Vencimento**, **Descrição**, **Contraparte**,
 **Situação** e **Valor**:
 

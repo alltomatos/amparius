@@ -93,6 +93,7 @@ type cashMovementPayload struct {
 	AmountCents json.RawMessage `json:"amount_cents"`
 	Reason      *string         `json:"reason"`
 	OccurredAt  *string         `json:"occurred_at"`
+	UserID      *string         `json:"user_id"`
 }
 
 type ledgerEntryPayload struct {
@@ -700,7 +701,11 @@ func cashMovementFromPayload(p cashMovementPayload) (CashMovement, error) {
 	if err != nil {
 		return CashMovement{}, err
 	}
-	return CashMovement{SessionID: sessionID, Kind: kind, AmountCents: amount, Reason: reason, OccurredAt: occurredAt}, nil
+	actorUserID, err := optionalFinanceUUID("user_id", p.UserID)
+	if err != nil {
+		return CashMovement{}, err
+	}
+	return CashMovement{SessionID: sessionID, Kind: kind, AmountCents: amount, Reason: reason, OccurredAt: occurredAt, ActorUserID: actorUserID}, nil
 }
 
 func ledgerEntryFromPayload(p ledgerEntryPayload) (LedgerEntry, error) {
@@ -888,7 +893,7 @@ func cashSessionResponse(item CashSession) map[string]any {
 	if item.OpenedAt != nil {
 		openedAt = item.OpenedAt.UTC().Format(time.RFC3339Nano)
 	}
-	response := map[string]any{"id": item.ID.String(), "user_id": optionalID(item.UserID), "opened_at": openedAt, "opening_amount_cents": item.OpeningAmountCents, "status": item.Status}
+	response := map[string]any{"id": item.ID.String(), "user_id": optionalID(item.UserID), "opened_by_name": optionalString(item.OpenedByName), "opened_at": openedAt, "opening_amount_cents": item.OpeningAmountCents, "status": item.Status}
 	if item.ClosedAt != nil {
 		response["closed_at"] = item.ClosedAt.UTC().Format(time.RFC3339Nano)
 	} else {

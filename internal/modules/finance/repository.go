@@ -72,6 +72,10 @@ type CashSession struct {
 	ExpectedAmountCents, CountedAmountCents, DifferenceAmountCents *int64
 	ClosedBy                                                       uuid.UUID
 	CloseNote                                                      string
+	// OpenedByName is resolved via the Identity module's public service
+	// (AppUserNameResolver), never by querying identity.app_user directly
+	// (AGENTS.md §4); it stays empty when unresolved.
+	OpenedByName string
 }
 type CashMovement struct {
 	ID, TenantID, SessionID uuid.UUID
@@ -79,12 +83,23 @@ type CashMovement struct {
 	AmountCents             int64
 	Reason, IdempotencyKey  string
 	OccurredAt              time.Time
+	// ActorUserID is the authenticated requester, used only to enforce that
+	// movements are recorded by whoever opened the session; it is never
+	// persisted on finance.cash_movement.
+	ActorUserID uuid.UUID
 }
 type LedgerEntry struct {
 	ID, TenantID, AccountID, SourceID uuid.UUID
 	Competence                        time.Time
 	DebitCents, CreditCents           int64
 	Source                            string
+}
+
+// AppUserNameResolver é o contrato que Financeiro usa para obter nome de
+// usuário pelo serviço público do módulo Identity, sem SELECT direto em
+// identity.app_user (AGENTS.md §4). Implementado por *identity.Repository.
+type AppUserNameResolver interface {
+	AppUserNames(ctx context.Context, tenantID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]string, error)
 }
 
 // PartyNameResolver é o contrato que Financeiro usa para obter o nome da
@@ -98,6 +113,7 @@ type Repository struct {
 	database   *db.DB
 	logger     *slog.Logger
 	metrics    *observability.Metrics
+	userNames  AppUserNameResolver
 	partyNames PartyNameResolver
 }
 
@@ -108,6 +124,14 @@ func WithCashSessionObservability(logger *slog.Logger, metrics *observability.Me
 		repo.logger = logger
 		repo.metrics = metrics
 		metrics.AddCounter(cashDifferenceCounter, nil, 0)
+	}
+}
+
+// WithAppUserNameResolver injeta o serviço público do módulo Identity usado
+// para preencher CashSession.OpenedByName. Sem essa opção, o nome fica vazio.
+func WithAppUserNameResolver(resolver AppUserNameResolver) RepositoryOption {
+	return func(repo *Repository) {
+		repo.userNames = resolver
 	}
 }
 
@@ -809,6 +833,10 @@ func (r *Repository) GetCashSessionByID(ctx context.Context, id uuid.UUID) (Cash
 		var err error
 		item, err = scanCashSession(tx.QueryRow(ctx, `SELECT `+cashSessionColumns+
 			` FROM finance.cash_session WHERE id=$1 AND tenant_id=$2`, id, tenantID))
+		if err != nil {
+			return err
+		}
+		item.OpenedByName, err = r.appUserName(ctx, tenantID, item.UserID)
 		return err
 	})
 	if err != nil {
@@ -857,12 +885,12 @@ func (r *Repository) recordCashMovement(ctx context.Context, key string, item Ca
 		var err error
 		result, err = cashMovementByKey(ctx, tx, tenantID, key)
 		if err == nil {
-			return checkCashMovementReplay(item, result, strictReplay)
+			return checkCashMovementReplay(ctx, tx, tenantID, item, result, strictReplay)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if err := requireOpenCashSession(ctx, tx, tenantID, item.SessionID); err != nil {
+		if err := requireOpenCashSessionOwnedBy(ctx, tx, tenantID, item.SessionID, item.ActorUserID); err != nil {
 			return err
 		}
 		result, err = scanCashMovement(tx.QueryRow(ctx, `INSERT INTO finance.cash_movement
@@ -873,7 +901,7 @@ func (r *Repository) recordCashMovement(ctx context.Context, key string, item Ca
 		if errors.Is(err, pgx.ErrNoRows) {
 			result, err = cashMovementByKey(ctx, tx, tenantID, key)
 			if err == nil {
-				return checkCashMovementReplay(item, result, strictReplay)
+				return checkCashMovementReplay(ctx, tx, tenantID, item, result, strictReplay)
 			}
 		}
 		return err
@@ -884,13 +912,36 @@ func (r *Repository) recordCashMovement(ctx context.Context, key string, item Ca
 	return result, nil
 }
 
-func checkCashMovementReplay(input, stored CashMovement, strict bool) error {
+// checkCashMovementReplay valida o replay de uma chave de idempotência já
+// usada. Em modo estrito, um ator diferente de quem abriu a sessão recebe
+// ErrCashSessionNotOpener (403), nunca o movimento já registrado por outra
+// pessoa; só então os demais campos são comparados para detectar conflito.
+func checkCashMovementReplay(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, input, stored CashMovement, strict bool) error {
+	if strict {
+		openedBy, err := sessionOwnerID(ctx, tx, tenantID, stored.SessionID)
+		if err != nil {
+			return err
+		}
+		if openedBy != input.ActorUserID {
+			return ErrCashSessionNotOpener
+		}
+	}
 	if strict && (input.SessionID != stored.SessionID || input.Kind != stored.Kind ||
 		input.AmountCents != stored.AmountCents || input.Reason != stored.Reason ||
 		(!input.OccurredAt.IsZero() && !input.OccurredAt.Truncate(time.Microsecond).Equal(stored.OccurredAt))) {
 		return ErrIdempotencyConflict
 	}
 	return nil
+}
+
+func sessionOwnerID(ctx context.Context, tx pgx.Tx, tenantID, sessionID uuid.UUID) (uuid.UUID, error) {
+	var openedBy uuid.UUID
+	err := tx.QueryRow(ctx, `SELECT COALESCE(user_id, '00000000-0000-0000-0000-000000000000'::uuid)
+		FROM finance.cash_session WHERE tenant_id=$1 AND id=$2`, tenantID, sessionID).Scan(&openedBy)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, ErrNotFound
+	}
+	return openedBy, err
 }
 
 const cashMovementColumns = `id,tenant_id,session_id,kind,(amount * 100)::bigint,reason,occurred_at,COALESCE(idempotency_key,'')`

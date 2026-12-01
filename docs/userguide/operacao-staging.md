@@ -273,7 +273,9 @@ fato, para que cada container parado de rollback mantenha a sua própria
 configuração. Se o edge já estiver instalado, salve a configuração e o caminho da versão
 anterior. Valide a nova configuração e os arquivos antes de substituir o
 container do edge, preservando o estado ACME. Para voltar, recrie somente
-o edge com a configuração e o diretório anteriores.
+o edge com a configuração e o diretório anteriores. O passo a passo verificado,
+com as pré-checagens de mount, Caddyfile e cache ACME, está em
+[Rollback do edge](../operations/hml-edge-rollback.md).
 
 Verifique de uma rede externa, com validação normal de certificado TLS:
 

@@ -1,0 +1,369 @@
+// CW-01: login reescrito com os primitivos do shadcn (Button/Input/Label/Card)
+// sobre a tela de referência do spike (logo à esquerda, caixa à direita).
+//
+// O que NÃO muda: `auth-session.js`, `auth-catalog.js` e o contrato /v1/auth/*.
+// `createLoginFlow` continua sendo o único caminho para `session.login`, e o
+// retorno `company_selection_required` abre o seletor de empresa e reenvia com
+// companyId — mesmo fluxo de web/staging/login.js.
+//
+// Critérios da §3 de docs/design/ux-navegacao-modulos-client-web.md:
+//   1. sucesso sem MFA navega direto (onAuthenticated);
+//   2. MFA_REQUIRED abre o campo de código sem perder e-mail/senha;
+//   3. credencial inválida nunca enumera usuário — mesma mensagem sempre;
+//   4. offline desabilita o botão e mostra banner; reconectar reabilita;
+//   5. contraste garantido pelo painel de marca sólido (texto branco);
+//   6. sessão expirada preserva a rota de destino (resolvida no App).
+//
+// CSP: nenhum componente aplica estilo inline (nem por atributo, nem pela
+// propriedade de estilo do elemento); o spinner é `animate-spin` do Tailwind
+// compilado, não <style> em runtime.
+import { useEffect, useRef, useState } from "preact/hooks";
+import { createLoginFlow } from "./login-controller.js";
+import { Button } from "./components/ui/button.jsx";
+import { Input } from "./components/ui/input.jsx";
+import { Label } from "./components/ui/label.jsx";
+import {
+  Card,
+  CardContent,
+  CardFooter,
+  CardHeader,
+} from "./components/ui/card.jsx";
+
+// Códigos que respondem à mesma mensagem. Qualquer variação de "não existe",
+// "senha errada" ou "tenant ambíguo" cai aqui: o usuário nunca descobre se o
+// e-mail existe (anti-enumeração, §3 critério 3).
+// Lacuna de contrato conhecida: /v1/auth/login v1 recebe {email,password,
+// companyId} e não tem campo de OTP. O campo de código aparece e é preservado
+// (critério 2), mas o envio continua e-mail/senha até o contrato/backend
+// aceitarem o código — não inventar payload aqui (acionar o Engenheiro Go).
+const GENERIC_CREDENTIAL_CODES = new Set([
+  "INVALID_CREDENTIALS",
+  "AMBIGUOUS_TENANT_RESOLUTION",
+  "USER_NOT_FOUND",
+  "INVALID_PASSWORD",
+]);
+const GENERIC_CREDENTIAL_MESSAGE = "E-mail ou senha incorretos.";
+const ATTEMPTS_BEFORE_HINT = 3;
+const ATTEMPTS_HINT = "Se a senha não confere, fale com o administrador da sua empresa.";
+
+function catalogError(catalog, code) {
+  if (catalog && typeof catalog.errorMessage === "function") return catalog.errorMessage(code);
+  if (catalog && catalog.CATALOG && code) return catalog.CATALOG[`errors.AUTH.${code}`] || "";
+  return "";
+}
+
+function catalogText(catalog, key, fallback) {
+  if (catalog && typeof catalog.t === "function") {
+    const text = catalog.t(key);
+    if (text && text !== key) return text;
+  }
+  return fallback;
+}
+
+export function Login({ ctx, catalog, onAuthenticated }) {
+  const [form, setForm] = useState({ email: "", password: "", mfaCode: "" });
+  const [status, setStatus] = useState("idle"); // idle | loading | error | mfa
+  const [selecting, setSelecting] = useState(false);
+  const [message, setMessage] = useState("");
+  const [attempts, setAttempts] = useState(0);
+  const [companies, setCompanies] = useState([]);
+  const [pendingCompany, setPendingCompany] = useState("");
+  const [pendingCredentials, setPendingCredentials] = useState(null);
+  const [online, setOnline] = useState(
+    typeof navigator === "undefined" ? true : navigator.onLine,
+  );
+
+  const emailRef = useRef(null);
+  const codeRef = useRef(null);
+  const flow = createLoginFlow(ctx.session);
+
+  // §3 critério 4: reconectar remove o banner e reabilita o botão sem reload.
+  useEffect(() => {
+    function onOnline() {
+      setOnline(true);
+    }
+    function onOffline() {
+      setOnline(false);
+    }
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
+
+  // §3 idle: foco no e-mail; MFA: foco no código, sem tocar nos campos acima.
+  useEffect(() => {
+    if (selecting) return;
+    if (status === "mfa" && codeRef.current) {
+      codeRef.current.focus();
+    } else if (status === "idle" && emailRef.current) {
+      emailRef.current.focus();
+    }
+  }, [selecting, status]);
+
+  function setField(name, value) {
+    setForm((current) => ({ ...current, [name]: value }));
+  }
+
+  async function submit(e) {
+    e.preventDefault();
+    if (!online || status === "loading") return;
+
+    if (!selecting && !form.email.trim()) {
+      setStatus("error");
+      setMessage(catalogText(catalog, "auth.validation.email_required", "Informe o e-mail."));
+      attemptsReset();
+      return;
+    }
+    if (!selecting && !form.password) {
+      setStatus("error");
+      setMessage(catalogText(catalog, "auth.validation.password_required", "Informe a senha."));
+      attemptsReset();
+      return;
+    }
+
+    setStatus("loading");
+    setMessage("");
+    try {
+      const result = await flow.submit({
+        email: selecting && pendingCredentials ? pendingCredentials.email : form.email,
+        password: selecting && pendingCredentials ? pendingCredentials.password : form.password,
+        ...(selecting ? { companyId: pendingCompany } : {}),
+      });
+
+      if (result.status === "company_selection_required") {
+        // Senha validada: guarda as credenciais para o reenvio com companyId.
+        setPendingCredentials({ email: form.email, password: form.password });
+        setCompanies(result.companies);
+        setPendingCompany((result.companies[0] && result.companies[0].id) || "");
+        setStatus("idle");
+        setSelecting(true);
+        return;
+      }
+
+      onAuthenticated(form.email);
+    } catch (err) {
+      handleAuthError(err);
+    }
+  }
+
+  function handleAuthError(err) {
+    const code = err && err.code;
+
+    if (code === "MFA_REQUIRED") {
+      // §3 critério 2: estado muda, `form` fica intacto.
+      setStatus("mfa");
+      setMessage("");
+      return;
+    }
+    if (code === "MFA_INVALID" || code === "TOTP_INVALID") {
+      setStatus("mfa");
+      setMessage(catalogError(catalog, "TOTP_INVALID"));
+      return;
+    }
+
+    const nextAttempts = attempts + 1;
+    setAttempts(nextAttempts);
+    setStatus("error");
+
+    if (!code || GENERIC_CREDENTIAL_CODES.has(code)) {
+      setMessage(GENERIC_CREDENTIAL_MESSAGE);
+      return;
+    }
+    setMessage(catalogError(catalog, code) || GENERIC_CREDENTIAL_MESSAGE);
+  }
+
+  function attemptsReset() {
+    setAttempts(0);
+  }
+
+  function backToCredentials() {
+    setPendingCredentials(null);
+    setSelecting(false);
+    setCompanies([]);
+    setPendingCompany("");
+    setStatus("idle");
+    setMessage("");
+    attemptsReset();
+  }
+
+  const busy = status === "loading";
+  const disabled = busy || !online;
+  const title = selecting ? "Escolha a empresa" : status === "mfa" ? "Confirme o código" : "Entrar";
+  const description = selecting
+    ? "Este e-mail tem mais de uma empresa vinculada."
+    : status === "mfa"
+      ? "Informe o código de verificação para concluir a entrada."
+      : "Acesse com o e-mail corporativo da sua empresa.";
+  const submitLabel = selecting
+    ? "Entrar na empresa"
+    : status === "mfa"
+      ? "Verificar e entrar"
+      : "Entrar";
+
+  return (
+    <div class="cw-login-page grid min-h-screen grid-cols-1 lg:grid-cols-[1.1fr_1fr]">
+      <section class="cw-login-brand flex flex-col justify-center gap-6 px-6 py-10 lg:px-16">
+        <img
+          src="/assets/brand/amparius-logo.svg"
+          alt="Amparius — Sistema Funerário e Cemiterial"
+          width={240}
+          height={176}
+          class="h-auto w-56 rounded-lg bg-white/95 p-4 shadow-lg lg:w-64"
+        />
+        <div class="max-w-md text-white">
+          <h2 class="text-2xl font-semibold tracking-tight lg:text-3xl">
+            Gestão completa para o seu grupo funerário.
+          </h2>
+          <p class="mt-2 text-sm text-white/80 lg:text-base">
+            Financeiro, cemitério, cadastros e operação em um só lugar — com a
+            operação de balcão continuando mesmo sem internet.
+          </p>
+        </div>
+        <ul class="hidden max-w-md gap-2 text-sm text-white/80 lg:grid">
+          <li>Licença e papéis definem o que cada usuário vê.</li>
+          <li>Um login, várias empresas do mesmo grupo.</li>
+          <li>Trilha de auditoria em toda ação sensível.</li>
+        </ul>
+      </section>
+
+      <section class="flex items-center justify-center px-4 py-10 lg:px-10">
+        <Card class="w-full max-w-[400px] shadow-xl">
+          <CardHeader>
+            <h1 class="text-xl font-semibold leading-none tracking-tight">{title}</h1>
+            <p class="text-sm text-muted-foreground">{description}</p>
+          </CardHeader>
+
+          <CardContent>
+            {!online && (
+              <div
+                role="status"
+                class="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+              >
+                Sem conexão. O login precisa de internet; o atendimento no balcão
+                continua no aplicativo da loja.
+              </div>
+            )}
+
+            <form onSubmit={submit} class="grid gap-4" noValidate>
+              {selecting ? (
+                <div class="grid gap-2">
+                  <Label for="cw-company">Empresa</Label>
+                  <select
+                    id="cw-company"
+                    name="company"
+                    class="h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
+                    disabled={disabled}
+                    value={pendingCompany}
+                    onChange={(e) => setPendingCompany(e.currentTarget.value)}
+                  >
+                    {companies.map((company) => {
+                      const label = company.legalName || company.name || company.id;
+                      return (
+                        <option key={company.id} value={company.id}>
+                          {company.cnpj ? `${label} — ${company.cnpj}` : label}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <p class="text-xs text-muted-foreground">
+                    A troca de empresa não desconecta sua sessão.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div class="grid gap-2">
+                    <Label for="cw-email">E-mail</Label>
+                    <Input
+                      ref={emailRef}
+                      id="cw-email"
+                      name="email"
+                      type="email"
+                      autoComplete="email"
+                      inputMode="email"
+                      spellcheck={false}
+                      placeholder="nome@empresa.com.br"
+                      disabled={busy}
+                      value={form.email}
+                      onInput={(e) => setField("email", e.currentTarget.value)}
+                    />
+                  </div>
+
+                  <div class="grid gap-2">
+                    <Label for="cw-password">Senha</Label>
+                    <Input
+                      id="cw-password"
+                      name="password"
+                      type="password"
+                      autoComplete="current-password"
+                      placeholder="Sua senha"
+                      disabled={busy}
+                      value={form.password}
+                      onInput={(e) => setField("password", e.currentTarget.value)}
+                    />
+                  </div>
+
+                  {status === "mfa" && (
+                    <div class="grid gap-2">
+                      <Label for="cw-mfa">Código de verificação</Label>
+                      <Input
+                        ref={codeRef}
+                        id="cw-mfa"
+                        name="one-time-code"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        placeholder="000000"
+                        disabled={busy}
+                        value={form.mfaCode}
+                        onInput={(e) => setField("mfaCode", e.currentTarget.value)}
+                      />
+                      <p class="text-xs text-muted-foreground">
+                        O código é o mesmo do aplicativo autenticador da sua empresa.
+                      </p>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {message && (
+                <div class="grid gap-1" role="alert">
+                  <p class="text-sm font-medium text-destructive">{message}</p>
+                  {attempts >= ATTEMPTS_BEFORE_HINT && (
+                    <p class="text-xs text-muted-foreground">{ATTEMPTS_HINT}</p>
+                  )}
+                </div>
+              )}
+
+              <Button type="submit" class="mt-1 w-full" disabled={disabled || (selecting && !pendingCompany)}>
+                {busy ? (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      class="size-4 animate-spin rounded-full border-2 border-primary-foreground/40 border-t-primary-foreground"
+                    />
+                    Entrando…
+                  </>
+                ) : (
+                  submitLabel
+                )}
+              </Button>
+
+              {selecting && (
+                <Button type="button" variant="ghost" class="w-full" disabled={busy} onClick={backToCredentials}>
+                  Voltar
+                </Button>
+              )}
+            </form>
+          </CardContent>
+
+          <CardFooter class="justify-center">
+            <p class="text-xs text-muted-foreground">Acesso restrito · use o e-mail corporativo</p>
+          </CardFooter>
+        </Card>
+      </section>
+    </div>
+  );
+}

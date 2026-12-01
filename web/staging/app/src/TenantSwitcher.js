@@ -9,14 +9,14 @@
 // anterior (critério 1 de CW-05).
 import { h } from "preact";
 import { useEffect, useState } from "preact/hooks";
+import { useQueryClient } from "@tanstack/preact-query";
+import { switchCompanyTenant } from "./tenant/switch-company.js";
+import { createSwitchController } from "./tenant/switch-controller.js";
 
-export function createSwitchController(windowRef, ctx) {
-  const switchLib = windowRef.AmpariusCompanySwitch;
-  if (!switchLib || !ctx) return null;
-  return switchLib.createCompanySwitch({ session: ctx.session, clientAPI: ctx.clientAPI });
-}
+export { createSwitchController };
 
 export function TenantSwitcher({ controller, user, activeCompanyId, onCompanyChanged, onLogout }) {
+  const client = useQueryClient();
   const [state, setState] = useState({
     status: "loading",
     companies: [],
@@ -42,19 +42,38 @@ export function TenantSwitcher({ controller, user, activeCompanyId, onCompanyCha
   async function handleSwitch(companyId) {
     if (!controller || !companyId || companyId === state.active) return;
     const previous = state.active;
-    setState((s) => Object.assign({}, s, { status: "loading" }));
     try {
-      const result = await controller.switchTo(companyId);
-      if (!result.ok) {
-        // COMPANY_NOT_ALLOWED: mantém a empresa anterior (nunca troca "no
-        // escuro") e mostra o código devolvido pelo servidor.
-        setState((s) => Object.assign({}, s, { status: "error", active: previous, error: result.code }));
-        return;
-      }
-      setState((s) => Object.assign({}, s, { status: "idle", active: companyId, error: null }));
-      if (typeof onCompanyChanged === "function") onCompanyChanged(companyId);
+      // Ordem única da troca (src/tenant/switch-company.js): loading ANTES de
+      // qualquer mudança, switchTo, clear do cache, e só então o novo ativo.
+      // Nada aqui limpa cache nem troca o ativo por conta própria.
+      await switchCompanyTenant({
+        client,
+        companyId,
+        switchTo: (id) => controller.switchTo(id),
+        onBeforeSwitch: () => setState((s) => Object.assign({}, s, { status: "loading" })),
+        onSwitched: (id) => {
+          // Recarrega módulos/preferência da nova empresa antes de pintar o
+          // novo nome: os dois setStates caem no mesmo lote, sem frame com
+          // "empresa nova + grade antiga".
+          if (typeof onCompanyChanged === "function") onCompanyChanged(id);
+          setState((s) => Object.assign({}, s, { status: "idle", active: id, error: null }));
+        },
+        onRejected: (result) => {
+          // COMPANY_NOT_ALLOWED: mantém a empresa anterior (nunca troca "no
+          // escuro"), o cache dela intacto e mostra o código do servidor.
+          setState((s) =>
+            Object.assign({}, s, { status: "error", active: previous, error: result.code }),
+          );
+        },
+      });
     } catch (err) {
-      setState((s) => Object.assign({}, s, { status: "error", active: previous, error: (err && err.code) || "ERRO_DESCONHECIDO" }));
+      setState((s) =>
+        Object.assign({}, s, {
+          status: "error",
+          active: previous,
+          error: (err && err.code) || "ERRO_DESCONHECIDO",
+        }),
+      );
     }
   }
 

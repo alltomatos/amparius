@@ -37,7 +37,7 @@ export function AppShell({
   if (barMode === "sidebar") {
     return h(
       "div",
-      { class: "cw-shell cw-shell--sidebar" },
+      { class: "cw-shell--sidebar" },
       h(
         "aside",
         { class: "cw-sidebar" },
@@ -51,7 +51,7 @@ export function AppShell({
 
   return h(
     "div",
-    { class: "cw-shell cw-shell--top" },
+    { class: "cw-shell--top" },
     h(
       "header",
       { class: "cw-topbar" },

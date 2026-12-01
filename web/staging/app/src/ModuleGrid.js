@@ -2,6 +2,7 @@
 // ModuleIconBar; aqui em cards grandes (14px de raio, §1).
 import { h } from "preact";
 import { MODULE_ICONS } from "./icons.js";
+import { Icon } from "./components/icon.jsx";
 
 export function ModuleGrid({ status, modules, onSelect, onRetry }) {
   if (status === "loading") {
@@ -30,7 +31,6 @@ export function ModuleGrid({ status, modules, onSelect, onRetry }) {
     "div",
     { class: "cw-module-grid" },
     modules.map((m) => {
-      const Icon = MODULE_ICONS[m.id];
       return h(
         "button",
         {
@@ -40,7 +40,7 @@ export function ModuleGrid({ status, modules, onSelect, onRetry }) {
           "aria-label": m.label,
           onClick: () => onSelect(m.id),
         },
-        h(Icon, { size: 32 }),
+        h(Icon, { name: MODULE_ICONS[m.id], size: 32 }),
         h("span", { class: "cw-module-card-label" }, m.label),
       );
     }),

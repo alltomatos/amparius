@@ -1,0 +1,23 @@
+{
+  "$comment": "Orçamento de bundle do client web (ADR 0052, decisão 7). Unidade: bytes gzip (KB decimal = 1000 bytes). O build FALHA acima de cada teto; não é só relatório.",
+  "unit": "gzip-bytes",
+  "cssMaxGzipBytes": 11000,
+  "flows": {
+    "app": {
+      "entry": "src/app.js",
+      "maxGzipBytes": 36000
+    },
+    "login": {
+      "entry": "src/entries/login.js",
+      "maxGzipBytes": 36000
+    },
+    "home": {
+      "entry": "src/entries/home.js",
+      "maxGzipBytes": 40000
+    },
+    "financeiro": {
+      "entry": "src/entries/financeiro.js",
+      "maxGzipBytes": 120000
+    }
+  }
+}

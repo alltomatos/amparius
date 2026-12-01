@@ -1,26 +1,158 @@
-/* Tokens reaproveitados de docs/design/frontend-spec.md §7.1 (§1 do desenho
-   CW: não cria tokens novos, só a exceção de raio documentada). */
+/* Fonte visual única do client web: docs/design/frontend-spec.md §7.1 (tokens)
+   e §7.2 (componentes). Tailwind v4, CSS-first: sem tailwind.config (ADR 0052,
+   decisão 2). Os tokens da marca alimentam as variáveis semânticas do shadcn —
+   não o contrário. O CSS legado das telas atuais continua abaixo, sem reescrita
+   nesta fatia. */
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
 :root {
+  /* Marca (§7.1) */
   --color-brand-900: #00274c;
   --color-brand-500: #0073cf;
   --color-surface: #ffffff;
-  --color-border: #e2e8f0;
   --color-text: #1f2937;
+  --color-border: #e2e8f0;
+  --color-success: #15803d;
+  --color-warning: #b45309;
+  --color-danger: #b91c1c;
+
+  /* Espaçamento (grid de 8 px, meio passo 4 px) e raios */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 40px;
   --radius-control: 8px;
   --radius-surface-apple: 14px;
-  --space-4: 16px;
-  --space-6: 24px;
+  --focus-ring: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-brand-500);
+  --content-max: 1200px;
+
+  /* Variáveis semânticas do shadcn apontando para a marca */
+  --background: #ffffff;
+  --foreground: #1f2937;
+  --card: #ffffff;
+  --card-foreground: #1f2937;
+  --popover: #ffffff;
+  --popover-foreground: #1f2937;
+  --primary: #0073cf;
+  --primary-foreground: #ffffff;
+  --secondary: #f1f5f9;
+  --secondary-foreground: #00274c;
+  --muted: #f1f5f9;
+  --muted-foreground: #64748b;
+  --accent: #e0f2fe;
+  --accent-foreground: #00274c;
+  --destructive: #b91c1c;
+  --destructive-foreground: #ffffff;
+  --border: #e2e8f0;
+  --input: #e2e8f0;
+  --ring: #0073cf;
+  --radius: 8px;
 }
+
 @media (prefers-color-scheme: dark) {
   :root {
     --color-surface: #11182a;
     --color-text: #f1f5f9;
     --color-border: #243049;
+    --background: #11182a;
+    --foreground: #f1f5f9;
+    --card: #16203a;
+    --card-foreground: #f1f5f9;
+    --popover: #16203a;
+    --popover-foreground: #f1f5f9;
+    --primary: #2b8fe0;
+    --primary-foreground: #06121f;
+    --secondary: #1c2942;
+    --secondary-foreground: #e6eefb;
+    --muted: #1c2942;
+    --muted-foreground: #9fb0c7;
+    --accent: #1f3556;
+    --accent-foreground: #e6eefb;
+    --destructive: #f87171;
+    --destructive-foreground: #1b0b0b;
+    --border: #243049;
+    --input: #2c3b58;
+    --ring: #2b8fe0;
   }
 }
 
-* { box-sizing: border-box; }
-body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--color-text); }
+@theme inline {
+  --font-sans:
+    system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  --color-brand-900: #00274c;
+  --color-brand-500: #0073cf;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-control: 8px;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    box-sizing: border-box;
+  }
+  html {
+    /* Compensa a scrollbar que o Radix esconde ao abrir Dialog/Select: sem o
+       <style> injetado (bloqueado pela CSP), o layout não desloca. */
+    scrollbar-gutter: stable;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    margin: 0;
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.5;
+    color: var(--color-text);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-brand-500);
+    outline-offset: 2px;
+  }
+}
+
+/* ---- CSS legado das telas atuais (sem reescrita nesta fatia) ---- */
+
+.cw-skeleton { padding: var(--space-6); opacity: .6; }
+.cw-logo-button {
+  background: none; border: none; cursor: pointer; min-height: 44px;
+  font: inherit; font-weight: 600; color: var(--color-brand-900);
+}
+.cw-user-name { font-size: 13px; opacity: .7; }
+.cw-module { display: flex; flex-direction: column; gap: var(--space-4); }
+.cw-module-content { display: flex; flex-direction: column; gap: var(--space-4); }
+.cw-list { display: flex; flex-direction: column; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
 
 .cw-shell--top { display: flex; flex-direction: column; min-height: 100vh; }
 .cw-topbar {
@@ -51,6 +183,7 @@ body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 .cw-module-icon--active { color: var(--color-brand-500); opacity: 1; font-weight: 600; }
 .cw-module-icon-label { font-size: 12px; }
+.cw-module-card-label { font-size: 13px; font-weight: 500; }
 
 .cw-module-grid {
   display: grid; gap: var(--space-4);
@@ -75,24 +208,18 @@ body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
 .cw-state-panel--error { color: #b91c1c; }
 .cw-state-panel--neutral { opacity: .6; }
 
+/* CW-01: só a superfície do gradiente fica no CSS do produto. O formulário
+   usa os primitivos do shadcn (Button/Input/Label/Card) e utilitários
+   Tailwind — CSS externo compilado, nada de style= nem .style. inline.
+   Classes antigas do login (cw-login-input/field/field-icon/sr-only/split/
+   form-panel/spinner/card/submit/back/offline-banner) foram removidas: nunca
+   existiram no styles.css e por isso o card sumia e os rótulos apareciam. */
 .cw-login-page {
-  min-height: 100vh; display: flex; align-items: center; justify-content: center;
-  gap: var(--space-6); flex-wrap: wrap; padding: var(--space-6);
-  background: linear-gradient(160deg, var(--color-brand-900), var(--color-surface));
+  background: var(--background);
 }
-.cw-login-brand { flex: 1 1 320px; display: flex; align-items: center; justify-content: center; max-width: 420px; }
-.cw-login-brand-logo { width: 100%; max-width: 280px; height: auto; }
-.cw-login-card { width: 360px; background: var(--color-surface); border-radius: var(--radius-surface-apple); box-shadow: 0 1px 2px rgba(0, 0, 0, .06); padding: var(--space-6); display: flex; flex-direction: column; gap: 12px; }
-@media (max-width: 599px) {
-  .cw-login-page { flex-direction: column; padding: var(--space-4); }
-  .cw-login-brand { max-width: 220px; }
-  .cw-login-card { width: 100%; max-width: 360px; }
+.cw-login-brand {
+  background: linear-gradient(160deg, var(--color-brand-900) 0%, #0b3f6e 85%);
 }
-.cw-login-submit { background: var(--color-brand-500); color: #fff; border: none; border-radius: var(--radius-control); padding: 10px; font-weight: 600; cursor: pointer; min-height: 40px; }
-.cw-login-title { font-size: 18px; text-align: center; margin: 0; color: var(--color-brand-900); }
-.cw-login-hint { font-size: 13px; opacity: .7; text-align: center; margin: 0; }
-.cw-login-back { background: none; border: none; color: var(--color-brand-500); cursor: pointer; min-height: 40px; }
-.cw-offline-banner { background: #fef3c7; color: #92400e; padding: 8px; border-radius: var(--radius-control); font-size: 13px; }
 .cw-error-text { color: #b91c1c; font-size: 13px; }
 .cw-hint-text { color: var(--color-text); opacity: .6; font-size: 12px; }
 

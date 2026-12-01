@@ -1,0 +1,142 @@
+// Shell autenticado, carregado por import() depois do login (ADR 0052,
+// decisão 7): o usuário deslogado paga só CW-01, não a navegação de módulos,
+// TanStack Query e o AppShell. A entrada publicada (src/app.js) mede o login;
+// este chunk só é baixado quando `authenticated` vira true.
+//
+// Visibilidade: a grade/barra usam SOMENTE
+// GET /v1/users/me/visible-modules (autosserviço, já intersecta licença e
+// permissão no servidor). A UI não consulta entitlements nem replica o mapa
+// papel→permissão.
+import { h } from "preact";
+import { useEffect, useState } from "preact/hooks";
+import { authorizedFetch } from "./session.js";
+import { visibleModules } from "./modules.js";
+import { ModuleGrid } from "./ModuleGrid.js";
+import { ModuleShell } from "./ModuleShell.js";
+import { AppShell } from "./AppShell.js";
+import { fetchNavPreference } from "./NavPreferenceToggle.js";
+import { QueryClientProvider } from "@tanstack/preact-query";
+import { queryClient } from "./tenant/query.js";
+import { resetTenantSession } from "./tenant/switch-company.js";
+
+export function parseRoute(hash) {
+  const h2 = (hash || "#/").replace(/^#/, "");
+  if (h2 === "/" || h2 === "") return { name: "home" };
+  if (h2 === "/settings/navigation") return { name: "settings" };
+  const m = h2.match(/^\/m\/([^/]+)(?:\/([^/]+))?$/);
+  if (m) return { name: "module", moduleId: m[1], tab: m[2] };
+  return { name: "home" };
+}
+
+export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut }) {
+  const [route, setRoute] = useState(parseRoute(location.hash));
+  const [modules, setModules] = useState({ status: "loading", moduleCodes: [] });
+  const [navMode, setNavMode] = useState("top");
+  // dataVersion invalida módulos/preferência depois da troca de empresa.
+  const [dataVersion, setDataVersion] = useState(0);
+
+  useEffect(() => {
+    function onHash() {
+      setRoute(parseRoute(location.hash));
+    }
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  useEffect(() => {
+    loadVisibleModules(ctx, setModules);
+    fetchNavPreference(ctx).then((r) => setNavMode(r.navMode));
+  }, [dataVersion]);
+
+  const visible = visibleModules(modules.moduleCodes);
+  const visibleIds = new Set(visible.map((m) => m.id));
+  const currentUser = ctx.session.currentUser ? ctx.session.currentUser() : null;
+
+  function goHome() {
+    location.hash = "#/home";
+  }
+  function selectModule(id) {
+    location.hash = `#/m/${id}`;
+  }
+  function changeTab(tab) {
+    location.hash = `#/m/${route.moduleId}/${tab}`;
+  }
+  function handleCompanyChanged() {
+    // O cache já foi cancelado e limpo no ponto único da troca
+    // (src/tenant/switch-company.js), dentro do TenantSwitcher. Aqui só se
+    // recarrega o que depende da empresa: visible-modules e a preferência.
+    // Mantém a grade em "loading" até a resposta da nova empresa; nunca exibe
+    // os módulos da anterior (critério 1 de CW-05).
+    setModules({ status: "loading", moduleCodes: [] });
+    setDataVersion((v) => v + 1);
+  }
+  async function handleLogout() {
+    await resetTenantSession(queryClient);
+    await ctx.session.logout();
+    if (typeof onLoggedOut === "function") onLoggedOut();
+  }
+
+  let body;
+  if (route.name === "settings") {
+    body = h(ModuleShell, {
+      moduleId: "configuracoes",
+      allowed: true,
+      ctx,
+      navMode,
+      onNavModeChange: setNavMode,
+    });
+  } else if (route.name === "module") {
+    body =
+      modules.status === "loading"
+        ? h("div", { class: "cw-skeleton", "aria-busy": "true" }, "Carregando módulo…")
+        : h(ModuleShell, {
+            moduleId: route.moduleId,
+            allowed: visibleIds.has(route.moduleId),
+            activeTab: route.tab,
+            onTabChange: changeTab,
+            ctx,
+            navMode,
+            onNavModeChange: setNavMode,
+          });
+  } else {
+    body = h(ModuleGrid, {
+      status: modules.status,
+      modules: visible,
+      onSelect: selectModule,
+      onRetry: () => loadVisibleModules(ctx, setModules),
+    });
+  }
+
+  return h(QueryClientProvider, {
+    client: queryClient,
+    children: h(AppShell, {
+      modules: visible,
+      modulesLoading: modules.status === "loading",
+      activeModule: route.moduleId,
+      navMode,
+      onSelectModule: selectModule,
+      onGoHome: goHome,
+      switcher,
+      user: { email: userEmail },
+      activeCompanyId: currentUser && currentUser.companyId,
+      onCompanyChanged: handleCompanyChanged,
+      onLogout: handleLogout,
+      children: body,
+    }),
+  });
+}
+
+async function loadVisibleModules(ctx, setModules) {
+  setModules((s) => ({ status: "loading", moduleCodes: s && s.moduleCodes ? s.moduleCodes : [] }));
+  try {
+    const res = await authorizedFetch(ctx, "/v1/users/me/visible-modules");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const payload = await res.json();
+    const moduleCodes = Array.isArray(payload.modules) ? payload.modules : [];
+    setModules({ status: "success", moduleCodes });
+  } catch {
+    setModules({ status: "error", moduleCodes: [] });
+  }
+}
+
+export default AuthenticatedApp;

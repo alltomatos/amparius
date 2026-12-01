@@ -1,0 +1,63 @@
+// Shell autenticado (chunk carregado por import() após o login).
+//
+// Prova que ele renderiza sozinho, com a sessão injetada, e que a grade mostra
+// SOMENTE os módulos devolvidos por visible-modules — sem depender do backend.
+import { describe, expect, it } from "vitest";
+import { render, screen } from "@testing-library/preact";
+
+import { AuthenticatedApp, parseRoute } from "@/AuthenticatedApp";
+
+function fakeCtx(modules) {
+  return {
+    apiBase: "",
+    fetchImpl: async (url) => {
+      const path = String(url);
+      if (path.includes("/v1/users/me/visible-modules")) {
+        return { ok: true, status: 200, json: async () => ({ modules }) };
+      }
+      if (path.includes("/v1/users/me/ui-preference")) {
+        return { ok: true, status: 200, json: async () => ({ navMode: "top" }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    },
+    session: {
+      getAccessToken: () => "token",
+      currentUser: () => ({ companyId: "tenant-a" }),
+      logout: async () => {},
+    },
+  };
+}
+
+describe("shell autenticado", () => {
+  it("parseRoute reconhece home, módulo, aba e configurações", () => {
+    expect(parseRoute("#/home")).toEqual({ name: "home" });
+    expect(parseRoute("#/m/financeiro")).toEqual({ name: "module", moduleId: "financeiro", tab: undefined });
+    expect(parseRoute("#/m/financeiro/titulos")).toEqual({
+      name: "module",
+      moduleId: "financeiro",
+      tab: "titulos",
+    });
+    expect(parseRoute("#/settings/navigation")).toEqual({ name: "settings" });
+    expect(parseRoute("#/desconhecido")).toEqual({ name: "home" });
+  });
+
+  it("renderiza a grade apenas com o que o servidor liberou, e o usuário no shell", async () => {
+    render(
+      <AuthenticatedApp
+        ctx={fakeCtx(["finance"])}
+        switcher={null}
+        userEmail="marina@exemplo.test"
+        onLoggedOut={() => {}}
+      />,
+    );
+
+    expect(await screen.findByText("marina@exemplo.test")).toBeInTheDocument();
+
+    // A barra e a grade usam o mesmo mapa; basta que exista ao menos um botão.
+    expect((await screen.findAllByRole("button", { name: "Financeiro" })).length).toBeGreaterThan(0);
+    expect(screen.queryAllByRole("button", { name: "Funerário" })).toHaveLength(0);
+    expect(screen.queryAllByRole("button", { name: "Cadastros" })).toHaveLength(0);
+    expect(screen.getAllByRole("button", { name: "Configurações" }).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Sair" })).toBeInTheDocument();
+  });
+});

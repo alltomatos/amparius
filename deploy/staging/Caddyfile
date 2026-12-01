@@ -117,7 +117,7 @@ hml.amparius.com {
 	# antiga (index.html, client-demo.js, client-live.js) foi aposentada aqui:
 	# `/` entrega a tela de login nova, sem depender de /app na URL. Metodos
 	# restritos a GET/HEAD; mutacoes vao para as rotas /v1 de (tenant_auth_api).
-	# CSP estrita: sem 'unsafe-inline' em style-src (o client web nao usa
+	# CSP estrita: sem 'unsafe-inline' em style-src; so o hash do style do Radix Select (ADR 0052).
 	# <style>, style= nem element.style).
 	# Arquivos de /dist/* tem hash de conteudo no nome (muda a cada build):
 	# podem ser cacheados por um ano. index.html, config.js e bfcache-reload.js

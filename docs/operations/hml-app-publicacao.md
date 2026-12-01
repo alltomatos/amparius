@@ -15,6 +15,14 @@ verificação pós-deploy, o rollback e a lição do deploy concorrente.
 > Verificação: `/` → 200 com CSP `style-src 'self'`; `/app/` → 308 para `/`;
 > `/_dev/`, `/v1/context`, `/painel/` → 404.
 
+> **Atualização de 01/12/2026 (rebuild shadcn, commit `01ce119`):** o login,
+> a home, o shell e a aba Parcelas do Financeiro foram reescritos com
+> shadcn/ui + Tailwind v4 (ADR 0052); a tabela de títulos passou a mostrar
+> `party_name`, e a CSP do client web ganhou o hash do Radix Select. Nada
+> abaixo descreve essa rodada: o runbook dela é
+> [hml-shadcn-publicacao.md](hml-shadcn-publicacao.md). As rotas de `/app` e a
+> migração 44→45 continuam como aqui descritas; a API não teve migração nova.
+
 Referências: PR [#126](https://github.com/alltomatos/amparius/pull/126),
 [#127](https://github.com/alltomatos/amparius/pull/127) e
 [#129](https://github.com/alltomatos/amparius/pull/129) (rodada 2, branch

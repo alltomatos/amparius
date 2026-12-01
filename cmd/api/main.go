@@ -193,7 +193,7 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 		catalogHandler = catalog.NewDevelopmentHTTPHandler(catalogRepository)
 		authenticatedRoutes = append(authenticatedRoutes, catalog.AuthenticatedRoutes(catalogRepository)...)
 
-		financeRepository, err := finance.NewRepository(database, finance.WithCashSessionObservability(logger, metrics), finance.WithPartyNameResolver(partyRepository))
+		financeRepository, err := finance.NewRepository(database, finance.WithCashSessionObservability(logger, metrics), finance.WithAppUserNameResolver(repository), finance.WithPartyNameResolver(partyRepository))
 		if err != nil {
 			closeAll()
 			return nil, func() {}, fmt.Errorf("criar repositório financeiro: %w", err)
@@ -315,7 +315,7 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 		}
 		authenticatedRoutes = append(authenticatedRoutes, catalog.AuthenticatedRoutes(catalogRepository)...)
 
-		financeRepository, err := finance.NewRepository(database, finance.WithCashSessionObservability(logger, metrics), finance.WithPartyNameResolver(partyRepository))
+		financeRepository, err := finance.NewRepository(database, finance.WithCashSessionObservability(logger, metrics), finance.WithAppUserNameResolver(repository), finance.WithPartyNameResolver(partyRepository))
 		if err != nil {
 			closeAll()
 			return nil, func() {}, fmt.Errorf("criar repositório financeiro: %w", err)

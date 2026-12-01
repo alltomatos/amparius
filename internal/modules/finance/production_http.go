@@ -203,6 +203,8 @@ func writeFinanceProductionServiceError(w http.ResponseWriter, r *http.Request, 
 		writeFinanceProductionError(w, r, http.StatusConflict, "CASH_SESSION_ALREADY_OPEN", "já existe caixa aberto para o usuário")
 	case errors.Is(err, ErrCashSessionAlreadyClosed):
 		writeFinanceProductionError(w, r, http.StatusConflict, "CASH_SESSION_ALREADY_CLOSED", "sessão de caixa já fechada")
+	case errors.Is(err, ErrCashSessionNotOpener):
+		writeFinanceProductionError(w, r, http.StatusForbidden, "CASH_SESSION_NOT_OPENER", "apenas quem abriu a sessão de caixa pode operá-la")
 	case errors.Is(err, ErrInvalidAmount), errors.Is(err, ErrInvalidIdempotencyKey), errors.Is(err, ErrTenantMismatch), errors.Is(err, ErrInvalidHTTPFinanceRequest):
 		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "dados financeiros inválidos")
 	default:

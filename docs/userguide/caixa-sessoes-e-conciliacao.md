@@ -5,6 +5,23 @@ ID da ajuda: `caixa-sessoes-e-conciliacao`
 Use este guia para operar e conferir o caixa no Amparius online. As
 consultas exigem `finance:read` e os registros exigem `finance:write`.
 
+## Quem pode operar uma sessão
+
+Na versão do FIN-02A em revisão, somente quem abriu a sessão pode
+registrar suprimento ou sangria e fechar o caixa. Se outro usuário do
+mesmo grupo econômico tentar operar a sessão, o servidor recusa a ação
+com a mensagem “apenas quem abriu a sessão de caixa pode operá-la”
+(`403 CASH_SESSION_NOT_OPENER`). Peça a quem abriu a sessão que realize
+a operação. Consultas continuam disponíveis conforme a permissão de
+leitura. Papéis específicos de caixa, tolerância e substituição por gerente
+seguem pendentes de decisão na Q3.
+
+A versão está na branch `feat/fin-caixa-opener-only`. A publicação em
+homologação segue pendente. Na aba **Financeiro → Caixa/sessões**, ainda
+falta exibir o nome de quem abriu a sessão na lista e no detalhe,
+tratar a recusa com a mensagem específica e validar esse fluxo no
+navegador. A mensagem acima é a resposta do servidor.
+
 ## Abrir o caixa e lançar movimentos
 
 1. Informe o valor em dinheiro disponível no início do turno. O valor pode

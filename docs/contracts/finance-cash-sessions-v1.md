@@ -24,8 +24,10 @@ títulos.
 A sessão expõe `id`, `user_id`, `opened_by_name`, `status`, `opened_at`,
 `closed_at`, `opening_amount_cents`, `expected_amount_cents`,
 `counted_amount_cents`, `difference_amount_cents`, `closed_by` e `note`.
-`opened_by_name` é resolvido de `identity.app_user` no mesmo tenant e vem
-`null` quando o usuário não existe mais. Os campos do fechamento são nulos
+`opened_by_name` é resolvido via o serviço público do módulo Identity
+(`identity.Repository.AppUserNames`, AGENTS.md §4) no mesmo tenant —
+Financeiro não lê `identity.app_user` diretamente. Vem `null` quando o
+usuário não existe mais. Os campos do fechamento são nulos
 enquanto a sessão está aberta. No detalhe e na conciliação o esperado de
 sessão aberta é calculado na leitura. Essas duas respostas também incluem
 `movement_in_cents`, `movement_out_cents` e `payments_by_method_cents`. O

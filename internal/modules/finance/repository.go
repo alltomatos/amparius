@@ -68,8 +68,9 @@ type CashSession struct {
 	ExpectedAmountCents, CountedAmountCents, DifferenceAmountCents *int64
 	ClosedBy                                                       uuid.UUID
 	CloseNote                                                      string
-	// OpenedByName is resolved from identity.app_user for the same tenant; it
-	// is never looked up across tenants and stays empty when unresolved.
+	// OpenedByName is resolved via the Identity module's public service
+	// (AppUserNameResolver), never by querying identity.app_user directly
+	// (AGENTS.md §4); it stays empty when unresolved.
 	OpenedByName string
 }
 type CashMovement struct {
@@ -90,10 +91,18 @@ type LedgerEntry struct {
 	Source                            string
 }
 
+// AppUserNameResolver é o contrato que Financeiro usa para obter nome de
+// usuário pelo serviço público do módulo Identity, sem SELECT direto em
+// identity.app_user (AGENTS.md §4). Implementado por *identity.Repository.
+type AppUserNameResolver interface {
+	AppUserNames(ctx context.Context, tenantID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]string, error)
+}
+
 type Repository struct {
-	database *db.DB
-	logger   *slog.Logger
-	metrics  *observability.Metrics
+	database  *db.DB
+	logger    *slog.Logger
+	metrics   *observability.Metrics
+	userNames AppUserNameResolver
 }
 
 type RepositoryOption func(*Repository)
@@ -103,6 +112,14 @@ func WithCashSessionObservability(logger *slog.Logger, metrics *observability.Me
 		repo.logger = logger
 		repo.metrics = metrics
 		metrics.AddCounter(cashDifferenceCounter, nil, 0)
+	}
+}
+
+// WithAppUserNameResolver injeta o serviço público do módulo Identity usado
+// para preencher CashSession.OpenedByName. Sem essa opção, o nome fica vazio.
+func WithAppUserNameResolver(resolver AppUserNameResolver) RepositoryOption {
+	return func(repo *Repository) {
+		repo.userNames = resolver
 	}
 }
 
@@ -761,7 +778,7 @@ func (r *Repository) GetCashSessionByID(ctx context.Context, id uuid.UUID) (Cash
 		if err != nil {
 			return err
 		}
-		item.OpenedByName, err = appUserName(ctx, tx, tenantID, item.UserID)
+		item.OpenedByName, err = r.appUserName(ctx, tenantID, item.UserID)
 		return err
 	})
 	if err != nil {

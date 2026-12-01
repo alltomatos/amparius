@@ -26,4 +26,19 @@ Analista. A publicação aguarda validação de integração em homologação.
    `web/staging/auth-catalog.js` e `web/staging/auth-session.js`.
    A lacuna é aceita para o caminho de rollback e fica fora desta fatia.
 
+## Validação do candidato em homologação
+
+Em 01/12/2026, os backups da célula e do control plane passaram na
+conferência SHA-256 e foram restaurados em bases separadas. O goose
+v3.24.3 aplicou a migração 0046 na cópia da célula. A API candidata
+`staging-5f36aa1` respondeu `ready` na porta de loopback.
+
+Com login real, GET retornou `pt-BR`, PUT gravou `es-419` e o GET
+seguinte confirmou a gravação com `navMode` preservado. No navegador,
+o client apontou para essa API via túnel SSH. Configurações mudou
+imediatamente para espanhol e recuperou a preferência após recarregar e
+entrar novamente. Lembrar-me repôs o e-mail e deixou a senha em branco.
+O idioma original foi restaurado na cópia. A promoção pública fica
+registrada após os checks do PR e os testes pós-deploy.
+
 [Guia do cliente web](../userguide/client-web-navegacao-modulos.md)

@@ -810,16 +810,12 @@ func (r *Repository) recordCashMovement(ctx context.Context, key string, item Ca
 		var err error
 		result, err = cashMovementByKey(ctx, tx, tenantID, key)
 		if err == nil {
-			return checkCashMovementReplay(item, result, strictReplay)
+			return checkCashMovementReplay(ctx, tx, tenantID, item, result, strictReplay)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if strictReplay {
-			if err := requireOpenCashSessionOwnedBy(ctx, tx, tenantID, item.SessionID, item.ActorUserID); err != nil {
-				return err
-			}
-		} else if err := requireOpenCashSession(ctx, tx, tenantID, item.SessionID); err != nil {
+		if err := requireOpenCashSessionOwnedBy(ctx, tx, tenantID, item.SessionID, item.ActorUserID); err != nil {
 			return err
 		}
 		result, err = scanCashMovement(tx.QueryRow(ctx, `INSERT INTO finance.cash_movement
@@ -830,7 +826,7 @@ func (r *Repository) recordCashMovement(ctx context.Context, key string, item Ca
 		if errors.Is(err, pgx.ErrNoRows) {
 			result, err = cashMovementByKey(ctx, tx, tenantID, key)
 			if err == nil {
-				return checkCashMovementReplay(item, result, strictReplay)
+				return checkCashMovementReplay(ctx, tx, tenantID, item, result, strictReplay)
 			}
 		}
 		return err
@@ -841,13 +837,36 @@ func (r *Repository) recordCashMovement(ctx context.Context, key string, item Ca
 	return result, nil
 }
 
-func checkCashMovementReplay(input, stored CashMovement, strict bool) error {
+// checkCashMovementReplay valida o replay de uma chave de idempotência já
+// usada. Em modo estrito, um ator diferente de quem abriu a sessão recebe
+// ErrCashSessionNotOpener (403), nunca o movimento já registrado por outra
+// pessoa; só então os demais campos são comparados para detectar conflito.
+func checkCashMovementReplay(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, input, stored CashMovement, strict bool) error {
+	if strict {
+		openedBy, err := sessionOwnerID(ctx, tx, tenantID, stored.SessionID)
+		if err != nil {
+			return err
+		}
+		if openedBy != input.ActorUserID {
+			return ErrCashSessionNotOpener
+		}
+	}
 	if strict && (input.SessionID != stored.SessionID || input.Kind != stored.Kind ||
 		input.AmountCents != stored.AmountCents || input.Reason != stored.Reason ||
 		(!input.OccurredAt.IsZero() && !input.OccurredAt.Truncate(time.Microsecond).Equal(stored.OccurredAt))) {
 		return ErrIdempotencyConflict
 	}
 	return nil
+}
+
+func sessionOwnerID(ctx context.Context, tx pgx.Tx, tenantID, sessionID uuid.UUID) (uuid.UUID, error) {
+	var openedBy uuid.UUID
+	err := tx.QueryRow(ctx, `SELECT COALESCE(user_id, '00000000-0000-0000-0000-000000000000'::uuid)
+		FROM finance.cash_session WHERE tenant_id=$1 AND id=$2`, tenantID, sessionID).Scan(&openedBy)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, ErrNotFound
+	}
+	return openedBy, err
 }
 
 const cashMovementColumns = `id,tenant_id,session_id,kind,(amount * 100)::bigint,reason,occurred_at,COALESCE(idempotency_key,'')`

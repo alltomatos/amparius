@@ -93,6 +93,7 @@ type cashMovementPayload struct {
 	AmountCents json.RawMessage `json:"amount_cents"`
 	Reason      *string         `json:"reason"`
 	OccurredAt  *string         `json:"occurred_at"`
+	UserID      *string         `json:"user_id"`
 }
 
 type ledgerEntryPayload struct {
@@ -700,7 +701,11 @@ func cashMovementFromPayload(p cashMovementPayload) (CashMovement, error) {
 	if err != nil {
 		return CashMovement{}, err
 	}
-	return CashMovement{SessionID: sessionID, Kind: kind, AmountCents: amount, Reason: reason, OccurredAt: occurredAt}, nil
+	actorUserID, err := optionalFinanceUUID("user_id", p.UserID)
+	if err != nil {
+		return CashMovement{}, err
+	}
+	return CashMovement{SessionID: sessionID, Kind: kind, AmountCents: amount, Reason: reason, OccurredAt: occurredAt, ActorUserID: actorUserID}, nil
 }
 
 func ledgerEntryFromPayload(p ledgerEntryPayload) (LedgerEntry, error) {

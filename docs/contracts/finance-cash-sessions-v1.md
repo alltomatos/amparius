@@ -38,7 +38,11 @@ Apenas o usuário que abriu a sessão pode registrar movimento
 (`POST /v1/finance/cash-movements`) ou fechá-la
 (`POST /v1/finance/cash-sessions/{id}/close`) enquanto ela estiver aberta;
 qualquer outro usuário autenticado do mesmo tenant recebe
-`403 CASH_SESSION_NOT_OPENER`. Papéis, tolerância e substituição por
+`403 CASH_SESSION_NOT_OPENER`. A regra vale também no replay de uma
+`Idempotency-Key` já usada: se a chave já tiver um movimento registrado por
+outro usuário, o replay por um usuário diferente recebe
+`403 CASH_SESSION_NOT_OPENER` em vez do movimento já criado ou de
+`409 IDEMPOTENCY_CONFLICT`. Papéis, tolerância e substituição por
 gerente ficam para uma decisão de negócio futura (Q3) e não são tratados
 aqui.
 

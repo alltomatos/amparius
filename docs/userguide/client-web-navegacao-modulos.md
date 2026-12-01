@@ -97,6 +97,12 @@ a página ou compartilhar o endereço abre a mesma aba.
 | Contas a pagar | em breve | Não chama a rede |
 | Contas a receber | em breve | Não chama a rede |
 
+Em **Financeiro → Caixa/sessões**, use **Abrir caixa** e informe o valor de
+abertura. Em uma sessão aberta, **Registrar movimento** solicita tipo, valor e
+motivo. Em **Fechar caixa**, informe o valor contado e, se necessário, uma
+observação. Se houver diferença, confira e confirme o fechamento. As ações de
+escrita exigem permissão financeira.
+
 Para a regra de operação e a mensagem de recusa do Caixa, consulte [Quem pode operar uma sessão](caixa-sessoes-e-conciliacao.md#quem-pode-operar-uma-sessão).
 
 **Parcelas** mostra as colunas **Vencimento**, **Descrição**, **Contraparte**,

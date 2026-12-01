@@ -97,6 +97,45 @@
 		}
 	}
 
+	# FIN-02A: caixa (abrir, fechar, movimentos, conciliacao). Metodos exatos,
+	# UUID validado por regex, corpo maximo de 4 KB. Pagamentos, POST de titulos
+	# e /_dev seguem 404 na borda. Tenant, empresa e papel vem do token na API.
+	@cash_open_move {
+		method POST
+		path_regexp ^/v1/finance/(cash-sessions|cash-movements)$
+	}
+	handle @cash_open_move {
+		request_body {
+			max_size 4KB
+		}
+		reverse_proxy 127.0.0.1:18080 {
+			header_down Cache-Control "no-store"
+		}
+	}
+
+	@cash_close {
+		method POST
+		path_regexp ^/v1/finance/cash-sessions/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/close$
+	}
+	handle @cash_close {
+		request_body {
+			max_size 4KB
+		}
+		reverse_proxy 127.0.0.1:18080 {
+			header_down Cache-Control "no-store"
+		}
+	}
+
+	@cash_read {
+		method GET
+		path_regexp ^/v1/finance/cash-sessions/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(/movements|/reconciliation)?$
+	}
+	handle @cash_read {
+		reverse_proxy 127.0.0.1:18080 {
+			header_down Cache-Control "no-store"
+		}
+	}
+
 	@finance_titles {
 		method GET
 		path /v1/finance/titles

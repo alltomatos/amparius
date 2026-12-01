@@ -476,6 +476,7 @@ describe("CashSessionDetail", () => {
     expect(await form.findByRole("alert")).toHaveTextContent(/Somente quem abriu a sessão/);
     expect(form.getByLabelText("Valor (R$)")).toHaveValue("50,00");
     expect(form.getByLabelText("Motivo")).toHaveValue("Sangria");
+    expect(form.getByLabelText("Valor (R$)")).not.toHaveAttribute("aria-invalid");
     expect(form.getByRole("button", { name: "Saída" })).toHaveAttribute("aria-pressed", "true");
     expect(submit).toBeEnabled();
     await user.click(submit);
@@ -500,6 +501,7 @@ describe("CashSessionDetail", () => {
     expect(await form.findByRole("alert")).toHaveTextContent(/Somente quem abriu a sessão/);
     expect(form.getByLabelText("Valor contado (R$)")).toHaveValue("780,50");
     expect(form.getByLabelText("Observação (opcional)")).toHaveValue("Conferido");
+    expect(form.getByLabelText("Valor contado (R$)")).not.toHaveAttribute("aria-invalid");
     await user.click(form.getByRole("button", { name: "Fechar caixa" }));
     await user.click(form.getByRole("button", { name: "Confirmar fechamento" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

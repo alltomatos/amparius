@@ -151,6 +151,7 @@ export function MovementDialog({ open, onOpenChange, api, sessionId, onCreated, 
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState(() => newIdempotencyKey());
+  const invalidFields = error && error.code !== "CASH_SESSION_NOT_OPENER";
 
   useEffect(() => {
     if (!open) return;
@@ -244,7 +245,7 @@ export function MovementDialog({ open, onOpenChange, api, sessionId, onCreated, 
               autoComplete="off"
               placeholder="0,00"
               value={amount}
-              aria-invalid={error ? "true" : undefined}
+              aria-invalid={invalidFields ? "true" : undefined}
               aria-describedby={error ? "cash-movement-error" : undefined}
               onInput={(event) => setAmount(event.currentTarget.value)}
             />
@@ -258,7 +259,7 @@ export function MovementDialog({ open, onOpenChange, api, sessionId, onCreated, 
               autoComplete="off"
               placeholder="Ex.: sangria para o cofre"
               value={reason}
-              aria-invalid={error ? "true" : undefined}
+              aria-invalid={invalidFields ? "true" : undefined}
               aria-describedby={error ? "cash-movement-error" : undefined}
               onInput={(event) => setReason(event.currentTarget.value)}
             />
@@ -292,6 +293,7 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState(() => newIdempotencyKey());
+  const invalidFields = error && error.code !== "CASH_SESSION_NOT_OPENER";
 
   useEffect(() => {
     if (!open) return;
@@ -389,7 +391,7 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
                   autoComplete="off"
                   placeholder="0,00"
                   value={counted}
-                  aria-invalid={error ? "true" : undefined}
+                  aria-invalid={invalidFields ? "true" : undefined}
                   aria-describedby={error ? "cash-close-error" : undefined}
                   onInput={(event) => setCounted(event.currentTarget.value)}
                 />

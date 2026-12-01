@@ -35,6 +35,9 @@ type Title struct {
 	AmountCents                                 int64
 	DueDate                                     time.Time
 	Status, Origin, Description, IdempotencyKey string
+	// PartyName vem de um LEFT JOIN com party.party restrito ao mesmo tenant
+	// (listTitles). Vazio quando PartyID é nulo ou não resolve no tenant.
+	PartyName string
 }
 type Installment struct {
 	ID, TenantID, TitleID uuid.UUID
@@ -357,7 +360,13 @@ func (r *Repository) GetTitleByID(ctx context.Context, id uuid.UUID) (Title, err
 	var result Title
 	var amount string
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT id,tenant_id,COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),direction,amount::text,due_date,status,origin,COALESCE(description,''),COALESCE(idempotency_key,'') FROM finance.title WHERE id=$1 AND tenant_id=$2`, id, tenantID).Scan(&result.ID, &result.TenantID, &result.PartyID, &result.Direction, &amount, &result.DueDate, &result.Status, &result.Origin, &result.Description, &result.IdempotencyKey)
+		return tx.QueryRow(ctx, `
+			SELECT t.id,t.tenant_id,COALESCE(t.party_id,'00000000-0000-0000-0000-000000000000'::uuid),
+			       t.direction,t.amount::text,t.due_date,t.status,t.origin,COALESCE(t.description,''),COALESCE(t.idempotency_key,''),
+			       COALESCE(p.name,'')
+			FROM finance.title t
+			LEFT JOIN party.party p ON p.tenant_id = t.tenant_id AND p.id = t.party_id
+			WHERE t.id=$1 AND t.tenant_id=$2`, id, tenantID).Scan(&result.ID, &result.TenantID, &result.PartyID, &result.Direction, &amount, &result.DueDate, &result.Status, &result.Origin, &result.Description, &result.IdempotencyKey, &result.PartyName)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Title{}, ErrNotFound
@@ -399,16 +408,18 @@ func (r *Repository) listTitles(ctx context.Context, filter TitleListFilter, lim
 	}
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT id,tenant_id,COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),
-			       direction,amount::text,due_date,status,origin,COALESCE(description,''),COALESCE(idempotency_key,'')
-			FROM finance.title
-			WHERE tenant_id=$1
-			  AND ($2='' OR status=$2)
-			  AND ($3='' OR direction=$3)
-			  AND ($4::date IS NULL OR due_date >= $4)
-			  AND ($5::date IS NULL OR due_date <= $5)
-			  AND ($6::date IS NULL OR (due_date,id) > ($6,$7::uuid))
-			ORDER BY due_date,id
+			SELECT t.id,t.tenant_id,COALESCE(t.party_id,'00000000-0000-0000-0000-000000000000'::uuid),
+			       t.direction,t.amount::text,t.due_date,t.status,t.origin,COALESCE(t.description,''),COALESCE(t.idempotency_key,''),
+			       COALESCE(p.name,'')
+			FROM finance.title t
+			LEFT JOIN party.party p ON p.tenant_id = t.tenant_id AND p.id = t.party_id
+			WHERE t.tenant_id=$1
+			  AND ($2='' OR t.status=$2)
+			  AND ($3='' OR t.direction=$3)
+			  AND ($4::date IS NULL OR t.due_date >= $4)
+			  AND ($5::date IS NULL OR t.due_date <= $5)
+			  AND ($6::date IS NULL OR (t.due_date,t.id) > ($6,$7::uuid))
+			ORDER BY t.due_date,t.id
 			LIMIT $8`, tenantID, filter.Status, filter.Direction, filter.DueFrom, filter.DueTo, afterDate, afterID, limit)
 		if err != nil {
 			return err
@@ -417,7 +428,7 @@ func (r *Repository) listTitles(ctx context.Context, filter TitleListFilter, lim
 		for rows.Next() {
 			var item Title
 			var amount string
-			if err := rows.Scan(&item.ID, &item.TenantID, &item.PartyID, &item.Direction, &amount, &item.DueDate, &item.Status, &item.Origin, &item.Description, &item.IdempotencyKey); err != nil {
+			if err := rows.Scan(&item.ID, &item.TenantID, &item.PartyID, &item.Direction, &amount, &item.DueDate, &item.Status, &item.Origin, &item.Description, &item.IdempotencyKey, &item.PartyName); err != nil {
 				return err
 			}
 			item.AmountCents, err = numericToCents(amount)

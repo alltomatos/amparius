@@ -12,6 +12,8 @@
 // Não usa hook do TanStack Query: o QueryClient é opcional (`client`) e só
 // existe quando algum módulo consultou o servidor. Sem ele, o clear da troca
 // acontece sobre a instância única já criada (tenant/query.js).
+import { useMessages } from "./i18n.js";
+import messages from "./locales/shell.pt-BR.json";
 import { useEffect, useState } from "preact/hooks";
 import { switchCompanyTenant } from "./tenant/switch-company.js";
 import { createSwitchController } from "./tenant/switch-controller.js";
@@ -27,6 +29,7 @@ export function TenantSwitcher({
   onCompanyChanged,
   onLogout,
 }) {
+  const t = useMessages(messages);
   const [state, setState] = useState({
     status: "loading",
     companies: [],
@@ -94,7 +97,7 @@ export function TenantSwitcher({
     <div class="flex min-w-0 items-center gap-2">
       {state.status !== "empty" && (
         <select
-          aria-label="Trocar de empresa"
+          aria-label={t("shell.company.switch")}
           disabled={state.status === "loading"}
           value={state.active || ""}
           onChange={(e) => handleSwitch(e.currentTarget.value)}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/alltomatos/amparius/internal/modules/finance"
+	"github.com/alltomatos/amparius/internal/modules/party"
 	"github.com/alltomatos/amparius/internal/platform/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -242,16 +243,20 @@ func TestRepositoryFinanceTenantIsolationAndPaymentBalance(t *testing.T) {
 	if rows, err := repository.ListTitles(ctxB, 10); err != nil || len(rows) != 0 {
 		t.Fatalf("listagem isolada: rows=%d err=%v", len(rows), err)
 	}
-	cashSession, err := repository.CreateCashSession(ctxA, finance.CashSession{OpeningAmountCents: 10000, Status: "open"})
+	cashOpener, cashOther := uuid.New(), uuid.New()
+	cashSession, err := repository.CreateCashSession(ctxA, finance.CashSession{UserID: cashOpener, OpeningAmountCents: 10000, Status: "open"})
 	if err != nil {
 		t.Fatalf("criar sessao de caixa: %v", err)
 	}
-	if _, err := repository.CreateCashMovementIdempotent(ctxA, "cash-replay-001", finance.CashMovement{SessionID: cashSession.ID, Kind: "in", AmountCents: 1000, Reason: "suprimento"}); err != nil {
+	if _, err := repository.CreateCashMovementIdempotent(ctxA, "cash-replay-001", finance.CashMovement{SessionID: cashSession.ID, Kind: "in", AmountCents: 1000, Reason: "suprimento", ActorUserID: cashOpener}); err != nil {
 		t.Fatalf("criar movimento de caixa: %v", err)
 	}
-	cashAgain, err := repository.CreateCashMovementIdempotent(ctxA, "cash-replay-001", finance.CashMovement{SessionID: cashSession.ID, Kind: "in", AmountCents: 900, Reason: "alterado"})
+	cashAgain, err := repository.CreateCashMovementIdempotent(ctxA, "cash-replay-001", finance.CashMovement{SessionID: cashSession.ID, Kind: "in", AmountCents: 900, Reason: "alterado", ActorUserID: cashOpener})
 	if err != nil || cashAgain.AmountCents != 1000 || cashAgain.Reason != "suprimento" {
 		t.Fatalf("replay de caixa duplicou ou alterou o registro: %+v err=%v", cashAgain, err)
+	}
+	if _, err := repository.CreateCashMovementIdempotent(ctxA, "cash-replay-002", finance.CashMovement{SessionID: cashSession.ID, Kind: "in", AmountCents: 500, Reason: "suprimento", ActorUserID: cashOther}); !errors.Is(err, finance.ErrCashSessionNotOpener) {
+		t.Fatalf("caminho não estrito deveria rejeitar movimento de quem não abriu a sessão, recebido: %v", err)
 	}
 	if _, err := repository.CreateLedgerEntry(ctxA, finance.LedgerEntry{AccountID: account.ID, Competence: time.Date(2026, 11, 23, 0, 0, 0, 0, time.UTC), DebitCents: 10000, Source: "test"}); err != nil {
 		t.Fatalf("criar debito no ledger: %v", err)
@@ -385,7 +390,11 @@ func TestRepositoryFinanceTitlePartyNameTenantIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	repository, err := finance.NewRepository(database)
+	partyRepository, err := party.NewRepository(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repository, err := finance.NewRepository(database, finance.WithPartyNameResolver(partyRepository))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -516,7 +525,11 @@ func TestRepositoryFinanceGetTitleByIDPartyNameTenantIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	repository, err := finance.NewRepository(database)
+	partyRepository, err := party.NewRepository(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repository, err := finance.NewRepository(database, finance.WithPartyNameResolver(partyRepository))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,6 +10,8 @@
 // trocar de empresa sem logout não pode herdar nem repopular cache do tenant
 // anterior. A troca em si é tratada fora deste componente, no ponto único
 // de cancelQueries+clear (src/tenant/switch-company.js).
+import { useMessages } from "../../i18n.js";
+import messages from "../../locales/finance.pt-BR.json";
 import { useState } from "preact/hooks";
 import { useQuery } from "@tanstack/preact-query";
 import { createColumnHelper, rowPaginationFeature, tableFeatures, useTable } from "@tanstack/preact-table";
@@ -23,12 +25,12 @@ import { financeTitlesKey } from "../../tenant/query.js";
 
 const features = tableFeatures({ rowPaginationFeature });
 
-const STATUS_LABEL = {
-  open: "Em aberto",
-  partially_paid: "Parcial",
-  paid: "Baixado",
-  cancelled: "Cancelado",
-};
+const statusLabels = (t) => ({
+  open: t("finance.titles.open"),
+  partially_paid: t("finance.titles.partial"),
+  paid: t("finance.titles.paid"),
+  cancelled: t("finance.titles.cancelled"),
+});
 const STATUS_VARIANT = {
   open: "secondary",
   partially_paid: "outline",
@@ -37,13 +39,13 @@ const STATUS_VARIANT = {
 };
 
 const helper = createColumnHelper();
-const columns = helper.columns([
+const createColumns = (t) => helper.columns([
   helper.accessor("due_date", {
-    header: "Vencimento",
+    header: t("finance.titles.due_date"),
     cell: (ctx) => <span class="tabular-nums">{formatDueDate(ctx.getValue())}</span>,
   }),
   helper.accessor("description", {
-    header: "Descrição",
+    header: t("finance.titles.description"),
     cell: (ctx) => (
       <span class="block max-w-[22rem] truncate" title={ctx.getValue() || ""}>
         {ctx.getValue() || "—"}
@@ -54,25 +56,24 @@ const columns = helper.columns([
   // devolve party_id, nunca party_name — resolução de nome é demanda de
   // backend (encaminhada ao Engenheiro Go), não inventamos o campo aqui.
   helper.accessor("party_name", {
-    header: "Contraparte",
-    cell: (ctx) => ctx.getValue() || "Contraparte não resolvida",
+    header: t("finance.titles.counterparty"),
+    cell: (ctx) => ctx.getValue() || t("finance.titles.counterparty_unknown"),
   }),
   helper.accessor("status", {
-    header: "Situação",
+    header: t("finance.titles.status"),
     cell: (ctx) => (
       <Badge variant={STATUS_VARIANT[ctx.getValue()] || "outline"}>
-        {STATUS_LABEL[ctx.getValue()] || ctx.getValue()}
+        {statusLabels(t)[ctx.getValue()] || ctx.getValue()}
       </Badge>
     ),
   }),
   helper.accessor("amount_cents", {
-    header: "Valor",
+    header: t("finance.titles.amount"),
     meta: { align: "right" },
     cell: (ctx) => <span class="tabular-nums font-medium">{formatCents(ctx.getValue())}</span>,
   }),
 ]);
 
-const COLUMN_COUNT = columns.length;
 const EMPTY = [];
 
 /**
@@ -82,6 +83,8 @@ const EMPTY = [];
  * @param direction/status filtros; "all" em status desliga o filtro.
  */
 export function TitlesTable({ tenantId, userId, api, direction, status = "all" }) {
+  const t = useMessages(messages);
+  const columns = createColumns(t);
   const pageSizeDefault = 10;
   // Escopo = empresa + usuário + filtros. A tabela não remonta na troca de
   // empresa; sem escopar pageIndex/cursors, a página 2 da empresa B saía com o
@@ -142,7 +145,7 @@ export function TitlesTable({ tenantId, userId, api, direction, status = "all" }
   return (
     <div class="grid min-w-0 gap-3">
       <div class="overflow-hidden rounded-lg border">
-        <Table aria-label="Títulos do Financeiro">
+        <Table aria-label={t("finance.titles.list")}>
           <TableHeader>
             {headers.map((group) => (
               <TableRow key={group.id}>
@@ -161,18 +164,18 @@ export function TitlesTable({ tenantId, userId, api, direction, status = "all" }
             {query.isPending &&
               Array.from({ length: 4 }, (_, i) => (
                 <TableRow key={`skeleton-${i}`} aria-hidden="true">
-                  <TableCell colSpan={COLUMN_COUNT}>
+                  <TableCell colSpan={columns.length}>
                     <div class="h-6 w-full animate-pulse rounded bg-muted" />
                   </TableCell>
                 </TableRow>
               ))}
             {!query.isPending && query.isError && (
               <TableRow>
-                <TableCell colSpan={COLUMN_COUNT}>
+                <TableCell colSpan={columns.length}>
                   <div role="alert" class="flex items-center justify-between gap-3 py-6 text-sm">
-                    <span class="text-muted-foreground">Não foi possível carregar os títulos.</span>
+                    <span class="text-muted-foreground">{t("finance.titles.error")}</span>
                     <Button type="button" variant="outline" size="sm" onClick={() => query.refetch()}>
-                      Tentar novamente
+                      {t("finance.titles.retry")}
                     </Button>
                   </div>
                 </TableCell>
@@ -180,15 +183,15 @@ export function TitlesTable({ tenantId, userId, api, direction, status = "all" }
             )}
             {!query.isPending && !query.isError && rows.length === 0 && (
               <TableRow>
-                <TableCell colSpan={COLUMN_COUNT} class="py-10 text-center text-sm text-muted-foreground" role="status">
-                  Nenhum título para os filtros escolhidos.
+                <TableCell colSpan={columns.length} class="py-10 text-center text-sm text-muted-foreground" role="status">
+                  {t("finance.titles.empty")}
                 </TableCell>
               </TableRow>
             )}
             {!query.isPending &&
               !query.isError &&
               table.getRowModel().rows.map((row) => (
-                <TableRow key={row.id} tabIndex={0} aria-label={row.original.description || `Título ${row.original.id}`}>
+                <TableRow key={row.id} tabIndex={0} aria-label={row.original.description || t("finance.titles.row", { id: row.original.id })}>
                   {row.getAllCells().map((cell) => (
                     <TableCell
                       key={cell.id}
@@ -205,7 +208,7 @@ export function TitlesTable({ tenantId, userId, api, direction, status = "all" }
 
       <div class="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
         <span>
-          Página {pageIndex + 1}
+          {t("finance.titles.page")} {pageIndex + 1}
           {query.isFetching && !query.isPending ? " · atualizando…" : ""}
         </span>
         <div class="flex items-center gap-2">
@@ -217,10 +220,10 @@ export function TitlesTable({ tenantId, userId, api, direction, status = "all" }
             onClick={() => table.previousPage()}
           >
             <Icon name="chevron-left" />
-            Anterior
+            {t("finance.titles.previous")}
           </Button>
           <Button type="button" variant="outline" size="sm" disabled={!nextCursor} onClick={() => table.nextPage()}>
-            Próxima
+            {t("finance.titles.next")}
             <Icon name="chevron-right" />
           </Button>
         </div>

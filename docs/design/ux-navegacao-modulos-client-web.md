@@ -1,6 +1,6 @@
 # UX — Navegação por módulos do client web (Preact)
 
-- **Status:** implementado e publicado em hml (`/app/`, beta) em 30/11/2026; o desenho abaixo foi a referência da implementação.
+- **Status:** implementado e publicado em hml em 30/11/2026; a raiz do subdomínio passou a servir o client web (ADR 0051) e, em 01/12/2026, login/home/shell/Financeiro foram reconstruídos com shadcn/ui + Tailwind v4 (ADR 0052, commit `01ce119`). As regras de navegação e visibilidade deste desenho continuam valendo; o rebuild trocou o visual para shadcn/Tailwind, e `AppShell` envolve a navegação. `ModuleShell` (carga lazy) e `TabBar` (abas do Financeiro) continuam em uso nesta fatia.
 - **Escopo:** `web/staging` / `app.amparius.com`, navegação por ícones de módulo substituindo sidebar, ADR 0050.
 - **Fora de escopo:** offline/contingência (fica no client Rust, ADR 0036/0046), control plane (ADR 0045/0046 cobrem `manager.amparius.com`), contrato HTTP novo (usa `/v1/context`, `/v1/companies` já existentes; preferência de menu precisa de endpoint/migration novos, listados em "Dependências").
 - **Requisitos fechados com Ronaldo (não reabertos aqui):** os 10 itens do brief — grade de ícones na home, módulo com abas internas, barra fixa no topo, opção de sidebar em Configurações, preferência salva no servidor por usuário/tenant com RLS, módulos ocultos por licença+papel, troca de empresa à direita sem logout, barra rolável no mobile com rótulo, ícones SVG com paleta da logo em linguagem Apple-like, login redesenhado no mesmo padrão.

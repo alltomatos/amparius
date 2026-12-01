@@ -8,6 +8,8 @@
 //   tenant/user cruzaria empresas (ADR 0052, decisão 5);
 // - o cancelQueries()+clear() da troca de empresa é global (src/tenant/
 //   switch-company.js) e continua valendo: aqui só se usam as chaves escopadas.
+import { useMessages } from "../../i18n.js";
+import messages from "../../locales/finance.pt-BR.json";
 import { useRef, useState } from "preact/hooks";
 import { QueryClientProvider, useQueryClient } from "@tanstack/preact-query";
 
@@ -19,23 +21,25 @@ import { CashSessionDetail } from "./CashSessionDetail.jsx";
 import { OpenCashDialog } from "./CashDialogs.jsx";
 
 export function CaixaPanel({ ctx }) {
+  const t = useMessages(messages);
   const user = ctx.session.currentUser ? ctx.session.currentUser() : null;
   if (!user || !user.id || !user.companyId) {
     // Sem sessão resolvida ainda: nunca monta a tabela sem tenant/user.
     return (
       <div class="p-6 text-sm text-muted-foreground" aria-busy="true">
-        Carregando…
+        {t("finance.cash.loading")}
       </div>
     );
   }
   return (
     <QueryClientProvider client={getQueryClient()}>
-      <CaixaView user={user} api={ctx.clientAPI} />
+      <CaixaView key={`${user.companyId}:${user.id}`} user={user} api={ctx.clientAPI} />
     </QueryClientProvider>
   );
 }
 
 function CaixaView({ user, api }) {
+  const t = useMessages(messages);
   const client = useQueryClient();
   const [status, setStatus] = useState("all");
   const [selectedId, setSelectedId] = useState(null);
@@ -56,7 +60,7 @@ function CaixaView({ user, api }) {
   }
 
   function handleOpened(session) {
-    setNotice("Sessão de caixa aberta.");
+    setNotice("finance.cash.opened");
     if (session && session.id) setSelectedId(session.id);
     refreshCash();
   }
@@ -70,9 +74,9 @@ function CaixaView({ user, api }) {
     <div class="grid gap-4">
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div class="grid gap-1">
-          <h2 class="text-lg font-semibold">Caixa</h2>
+          <h2 class="text-lg font-semibold">{t("finance.cash.title")}</h2>
           <p class="text-sm text-muted-foreground">
-            Abertura, movimentos, reconciliação e fechamento das sessões de caixa.
+            {t("finance.cash.description")}
           </p>
         </div>
         <Button
@@ -82,27 +86,23 @@ function CaixaView({ user, api }) {
           aria-describedby={!canWrite ? "cash-write-block" : undefined}
           onClick={() => setOpenDialog(true)}
         >
-          Abrir caixa
+          {t("finance.cash.open")}
         </Button>
       </div>
 
       {!canWrite ? (
         <p id="cash-write-block" class="text-sm text-muted-foreground">
-          Seu perfil tem acesso de leitura ao financeiro. Abrir caixa exige a permissão finance:write (owner, admin ou
-          manager).
+          {t("finance.cash.read_only")}
         </p>
       ) : null}
 
       {notice ? (
         <p role="status" class="text-sm text-muted-foreground">
-          {notice}
+          {t(notice)}
         </p>
       ) : null}
 
       <CashSessionsTable
-        // Remonta ao trocar empresa/usuário: página, cursores e filtro não
-        // atravessam tenants (P1 da fatia 5).
-        key={`${user.companyId}:${user.id}`}
         tenantId={user.companyId}
         userId={user.id}
         api={api}
@@ -120,6 +120,7 @@ function CaixaView({ user, api }) {
 
       {selectedId ? (
         <CashSessionDetail
+          key={selectedId}
           tenantId={user.companyId}
           userId={user.id}
           api={api}
@@ -139,7 +140,7 @@ function CaixaView({ user, api }) {
         onViewOpenSessions={() => {
           setStatus("open");
           setSelectedId(null);
-          setNotice("Mostrando apenas as sessões abertas.");
+          setNotice("finance.cash.open_only");
         }}
       />
     </div>

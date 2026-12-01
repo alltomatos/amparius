@@ -120,21 +120,30 @@ a superfície administrativa definida no ADR 0040. As duas superfícies são
 separadas: o cliente web não tem link para o painel e `hml.amparius.com` não
 serve `/painel/`.
 
-### Client web por módulos em `/app` (30/11/2026)
+### Client web por módulos na raiz de hml (30/11/2026, atualizado em 01/12/2026)
 
-O cliente web passou a ter uma segunda superfície, em beta:
-`https://hml.amparius.com/app/` (Preact, navegação por módulos). A home antiga
-continua na raiz e traz o link **Nova interface (beta)**; `/app` sem barra
-final redireciona com `308` para `/app/`. O login é o mesmo das duas telas.
+O client web é servido na **raiz** de `https://hml.amparius.com/` desde o
+ADR [0051](../adr/0051-raiz-do-subdominio-serve-client-web.md); `/app` e
+`/app/*` redirecionam com `308` para `/`. A home antiga foi aposentada. O
+login legado continua em `/login.html` como caminho de rollback.
 
-- O guia do usuário da interface nova é
+Em 01/12/2026 o login, a home, o shell e a aba Parcelas foram reescritos com
+shadcn/ui + Tailwind v4 (ADR 0052) e a tabela de títulos passou a mostrar
+`party_name`. O commit publicado é `01ce119`.
+
+- O guia do usuário é
   [client-web-navegacao-modulos.md](client-web-navegacao-modulos.md).
-- O runbook da publicação (build, migração 44→45, CSP, verificação, rollback e
-  o incidente de deploy concorrente) é
+- O runbook do rebuild é
+  [hml-shadcn-publicacao.md](../operations/hml-shadcn-publicacao.md).
+- O runbook da publicação anterior (rotas de `/app`, migração 44→45, CSP,
+  rollback e o incidente de deploy concorrente) é
   [hml-app-publicacao.md](../operations/hml-app-publicacao.md).
-- A borda libera apenas `GET /v1/users/me/visible-modules` e `GET/PUT
-  /v1/users/me/ui-preference` além das rotas de login e empresas. As rotas
-  financeiras que as abas do módulo usam ainda respondem `404` em hml.
+- A borda libera as rotas de login/empresas, `visible-modules`,
+  `ui-preference`, `GET /v1/finance/cash-sessions` e `GET /v1/finance/titles`.
+  Detalhe de título e qualquer `POST` de finance respondem `404` no edge; as
+  telas financeiras são somente leitura.
+- A CSP do client web não usa `unsafe-inline`: libera só o hash do style do
+  Radix Select; `manager.amparius.com` mantém a CSP anterior.
 
 A fila e as mutações são isoladas por aba e reiniciam ao recarregar. A
 política de conteúdo impede conexões da aplicação com API ou relay. Os probes públicos ficam em `hml.amparius.com`. Para testar rotas de

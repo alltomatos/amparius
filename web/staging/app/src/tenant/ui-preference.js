@@ -6,6 +6,7 @@
 // Fica separado de NavPreferenceToggle.jsx de propósito: o shell autenticado
 // só precisa LER a preferência (GET); o componente com os cartões de escolha
 // vive no chunk do módulo Configurações.
+import { normalizeLocale } from "../i18n.js";
 import { authorizedFetch } from "../session.js";
 
 export const NAV_MODES = ["top", "sidebar"];
@@ -27,7 +28,7 @@ export async function fetchNavPreference(ctx) {
       return { status: "error", navMode: DEFAULT_NAV_MODE, code: `HTTP_${res ? res.status : 0}` };
     }
     const payload = await res.json();
-    return { status: "success", navMode: normalizeNavMode(payload && payload.navMode) };
+    return { status: "success", navMode: normalizeNavMode(payload?.navMode), locale: normalizeLocale(payload?.locale) };
   } catch {
     return { status: "error", navMode: DEFAULT_NAV_MODE, code: "NETWORK" };
   }
@@ -50,4 +51,16 @@ export async function saveNavPreference(ctx, navMode) {
   } catch {
     return { ok: false, navMode: value, code: "NETWORK" };
   }
+}
+
+export async function saveLocalePreference(ctx, locale) {
+  const res = await authorizedFetch(ctx, PREFERENCE_PATH, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ locale }),
+  });
+  if (!res?.ok) throw new Error(`HTTP ${res?.status}`);
+  const payload = await res.json();
+  if (payload?.locale !== locale) throw new Error("Unexpected locale");
+  return payload.locale;
 }

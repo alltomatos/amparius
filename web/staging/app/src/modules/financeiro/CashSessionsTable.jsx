@@ -6,6 +6,8 @@
 // as linhas do tenant anterior nem por um frame (ADR 0052, decisão 5). O custo
 // é o esqueleto a cada página; o benefício é que dado de outra empresa nunca
 // aparece na tela.
+import { useMessages } from "../../i18n.js";
+import messages from "../../locales/finance.pt-BR.json";
 import { useState } from "preact/hooks";
 import { useQuery } from "@tanstack/preact-query";
 import { createColumnHelper, rowPaginationFeature, tableFeatures, useTable } from "@tanstack/preact-table";
@@ -14,71 +16,58 @@ import { Badge } from "../../components/ui/badge.jsx";
 import { Button } from "../../components/ui/button.jsx";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table.jsx";
 import { Icon } from "../../components/icon.jsx";
-import { SESSION_STATUS_VARIANT, sessionStatusLabel } from "./cash.js";
+import { SESSION_STATUS_VARIANT, cashOperatorName, sessionStatusLabel } from "./cash.js";
 import { DifferenceCell } from "./CashDifference.jsx";
-import { formatCents, formatDateTime, shortId } from "./format.js";
+import { formatCents, formatDateTime } from "./format.js";
 import { financeCashSessionsKey } from "../../tenant/query.js";
 
 const features = tableFeatures({ rowPaginationFeature });
 
 const helper = createColumnHelper();
-const columns = helper.columns([
+const createColumns = (t) => helper.columns([
   helper.accessor("openedAt", {
-    header: "Aberta em",
+    header: t("finance.sessions.open_date"),
     cell: (ctx) => <span class="tabular-nums">{formatDateTime(ctx.getValue())}</span>,
   }),
   helper.accessor("closedAt", {
-    header: "Fechada em",
+    header: t("finance.sessions.close_date"),
     cell: (ctx) => <span class="tabular-nums">{formatDateTime(ctx.getValue())}</span>,
   }),
-  // O contrato devolve só user_id (cashSessionResponse em
-  // internal/modules/finance/http.go); resolver o nome do operador é demanda
-  // de backend, encaminhada ao Engenheiro Go. Até lá, id curto é o dado real.
-  helper.accessor("userId", {
-    header: "Operador",
-    cell: (ctx) => (
-      <span class="font-mono text-xs" title={ctx.getValue() || ""}>
-        {ctx.getValue() ? shortId(ctx.getValue()) : "Operador não informado"}
-      </span>
-    ),
+  helper.accessor("openedByName", {
+    header: t("finance.sessions.operator"),
+    cell: (ctx) => cashOperatorName(ctx.getValue(), t),
   }),
   helper.accessor("openingAmountCents", {
-    header: "Abertura",
+    header: t("finance.sessions.opening"),
     meta: { align: "right" },
     cell: (ctx) => <span class="tabular-nums">{formatCents(ctx.getValue())}</span>,
   }),
   helper.accessor("expectedAmountCents", {
-    header: "Esperado",
+    header: t("finance.sessions.expected"),
     meta: { align: "right" },
     cell: (ctx) => <span class="tabular-nums">{formatCents(ctx.getValue())}</span>,
   }),
   helper.accessor("countedAmountCents", {
-    header: "Contado",
+    header: t("finance.sessions.counted"),
     meta: { align: "right" },
     cell: (ctx) => <span class="tabular-nums">{formatCents(ctx.getValue())}</span>,
   }),
   helper.accessor("differenceAmountCents", {
-    header: "Diferença",
+    header: t("finance.sessions.difference"),
     meta: { align: "right" },
     cell: (ctx) => <DifferenceCell value={ctx.getValue()} />,
   }),
   helper.accessor("status", {
-    header: "Situação",
+    header: t("finance.sessions.status"),
     cell: (ctx) => (
       <Badge variant={SESSION_STATUS_VARIANT[ctx.getValue()] || "outline"}>
-        {sessionStatusLabel(ctx.getValue())}
+        {sessionStatusLabel(ctx.getValue(), t)}
       </Badge>
     ),
   }),
 ]);
 
-const COLUMN_COUNT = columns.length + 1;
 const EMPTY = [];
-const STATUS_FILTERS = [
-  { id: "all", label: "Todas" },
-  { id: "open", label: "Abertas" },
-  { id: "closed", label: "Fechadas" },
-];
 
 /**
  * @param tenantId id da empresa ativa (escopo obrigatório da queryKey).
@@ -98,6 +87,8 @@ export function CashSessionsTable({
   selectedId,
   onSelect,
 }) {
+  const t = useMessages(messages);
+  const columns = createColumns(t);
   const pageSizeDefault = 10;
   // Escopo da paginação = empresa + usuário + filtro. O módulo NÃO remonta na
   // troca de empresa, então guardar só pageIndex/cursors deixava o request da
@@ -134,16 +125,16 @@ export function CashSessionsTable({
 
   const actionColumn = helper.display({
     id: "actions",
-    header: "Detalhe",
+    header: t("finance.sessions.detail"),
     cell: (ctx) => (
       <Button
         type="button"
         variant={ctx.row.original.id === selectedId ? "secondary" : "outline"}
         size="sm"
-        aria-label={`Ver detalhe da sessão de ${formatDateTime(ctx.row.original.openedAt)}`}
+        aria-label={t("finance.sessions.view_detail", { date: formatDateTime(ctx.row.original.openedAt) })}
         onClick={() => onSelect(ctx.row.original.id)}
       >
-        Detalhe
+        {t("finance.sessions.detail")}
       </Button>
     ),
   });
@@ -171,24 +162,24 @@ export function CashSessionsTable({
 
   return (
     <div class="grid min-w-0 gap-3">
-      <div role="group" aria-label="Filtrar sessões por situação" class="flex flex-wrap items-center gap-2">
-        <span class="text-sm text-muted-foreground">Situação:</span>
-        {STATUS_FILTERS.map((filter) => (
+      <div role="group" aria-label={t("finance.sessions.filter")} class="flex flex-wrap items-center gap-2">
+        <span class="text-sm text-muted-foreground">{t("finance.sessions.status_label")}</span>
+        {["all", "open", "closed"].map((filter) => (
           <Button
-            key={filter.id}
+            key={filter}
             type="button"
-            variant={status === filter.id ? "secondary" : "ghost"}
+            variant={status === filter ? "secondary" : "ghost"}
             size="sm"
-            aria-pressed={status === filter.id ? "true" : "false"}
-            onClick={() => onStatusChange && onStatusChange(filter.id)}
+            aria-pressed={status === filter ? "true" : "false"}
+            onClick={() => onStatusChange && onStatusChange(filter)}
           >
-            {filter.label}
+            {t("finance.sessions." + filter)}
           </Button>
         ))}
       </div>
 
       <div class="overflow-hidden rounded-lg border">
-        <Table aria-label="Sessões de caixa do Financeiro">
+        <Table aria-label={t("finance.sessions.list")}>
           <TableHeader>
             {headers.map((group) => (
               <TableRow key={group.id}>
@@ -207,18 +198,18 @@ export function CashSessionsTable({
             {query.isPending &&
               Array.from({ length: 4 }, (_, i) => (
                 <TableRow key={`skeleton-${i}`} aria-hidden="true">
-                  <TableCell colSpan={COLUMN_COUNT}>
+                  <TableCell colSpan={columns.length + 1}>
                     <div class="h-6 w-full animate-pulse rounded bg-muted" />
                   </TableCell>
                 </TableRow>
               ))}
             {!query.isPending && query.isError && (
               <TableRow>
-                <TableCell colSpan={COLUMN_COUNT}>
+                <TableCell colSpan={columns.length + 1}>
                   <div role="alert" class="flex items-center justify-between gap-3 py-6 text-sm">
-                    <span class="text-muted-foreground">Não foi possível carregar as sessões de caixa.</span>
+                    <span class="text-muted-foreground">{t("finance.sessions.error")}</span>
                     <Button type="button" variant="outline" size="sm" onClick={() => query.refetch()}>
-                      Tentar novamente
+                      {t("finance.sessions.retry")}
                     </Button>
                   </div>
                 </TableCell>
@@ -226,8 +217,8 @@ export function CashSessionsTable({
             )}
             {!query.isPending && !query.isError && rows.length === 0 && (
               <TableRow>
-                <TableCell colSpan={COLUMN_COUNT} class="py-10 text-center text-sm text-muted-foreground" role="status">
-                  Nenhuma sessão de caixa para os filtros escolhidos.
+                <TableCell colSpan={columns.length + 1} class="py-10 text-center text-sm text-muted-foreground" role="status">
+                  {t("finance.sessions.empty")}
                 </TableCell>
               </TableRow>
             )}
@@ -238,9 +229,10 @@ export function CashSessionsTable({
                   key={row.id}
                   tabIndex={0}
                   class={row.original.id === selectedId ? "bg-muted/50" : undefined}
-                  aria-label={`Sessão de caixa de ${formatDateTime(row.original.openedAt)}, ${sessionStatusLabel(
-                    row.original.status,
-                  )}`}
+                  aria-label={t("finance.sessions.row", {
+                    date: formatDateTime(row.original.openedAt),
+                    status: sessionStatusLabel(row.original.status, t),
+                  })}
                 >
                   {row.getAllCells().map((cell) => (
                     <TableCell
@@ -258,7 +250,7 @@ export function CashSessionsTable({
 
       <div class="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
         <span>
-          Página {pageIndex + 1}
+          {t("finance.sessions.page")} {pageIndex + 1}
           {query.isFetching && !query.isPending ? " · atualizando…" : ""}
         </span>
         <div class="flex items-center gap-2">
@@ -270,10 +262,10 @@ export function CashSessionsTable({
             onClick={() => table.previousPage()}
           >
             <Icon name="chevron-left" />
-            Anterior
+            {t("finance.sessions.previous")}
           </Button>
           <Button type="button" variant="outline" size="sm" disabled={!nextCursor} onClick={() => table.nextPage()}>
-            Próxima
+            {t("finance.sessions.next")}
             <Icon name="chevron-right" />
           </Button>
         </div>

@@ -7,7 +7,9 @@
 import { h, render } from "preact";
 import { Suspense, lazy } from "preact/compat";
 import { useEffect, useState } from "preact/hooks";
+import { DEFAULT_LOCALE, Language, normalizeLocale } from "./i18n.js";
 import { bootstrapSession } from "./session.js";
+import loginMessages from "./locales/login.pt-BR.json";
 import { Login } from "./Login.jsx";
 import { destinationAfterLogin } from "./login-redirect.js";
 import { createSwitchController } from "./tenant/switch-controller.js";
@@ -27,10 +29,10 @@ function App() {
   }, [ctxRef.current]);
 
   const ctx = ctxRef.current;
-  if (!ctx) return h("div", { class: "cw-skeleton" }, "Carregando…");
+  if (!ctx) return h("div", { class: "cw-skeleton" }, loginMessages["auth.login.boot"]);
 
   if (!authenticated) {
-    return h(Login, {
+    return h(AnonymousLogin, {
       ctx,
       catalog: window.AmpariusAuthCatalog,
       onAuthenticated: (email) => {
@@ -44,7 +46,7 @@ function App() {
 
   return h(
     Suspense,
-    { fallback: h("div", { class: "cw-skeleton", "aria-busy": "true" }, "Carregando…") },
+    { fallback: h("div", { class: "cw-skeleton", "aria-busy": "true" }, loginMessages["auth.login.boot"]) },
     h(AuthenticatedApp, {
       ctx,
       switcher: ctxRef.switcher,
@@ -56,6 +58,25 @@ function App() {
       },
     }),
   );
+}
+
+function AnonymousLogin(props) {
+  const [language, setLanguage] = useState({ locale: DEFAULT_LOCALE, messages: {} });
+  useEffect(() => {
+    const suggested = navigator.language;
+    const locale = normalizeLocale(suggested?.split("-")[0] === "es" ? "es-419" : suggested);
+    if (locale === DEFAULT_LOCALE) return;
+    let active = true;
+    import("./locales/load-login.js").then(({ loadMessages }) => loadMessages(locale)).then((messages) => {
+      if (active) setLanguage({ locale, messages });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    document.documentElement.lang = language.locale;
+    return () => { document.documentElement.lang = DEFAULT_LOCALE; };
+  }, [language.locale]);
+  return h(Language.Provider, { value: language }, h(Login, props));
 }
 
 function useBootstrap() {

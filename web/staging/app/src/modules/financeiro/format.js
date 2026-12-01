@@ -32,15 +32,3 @@ export function formatDateTime(value) {
   if (Number.isNaN(parsed.getTime())) return String(value);
   return dateTimeFormatter.format(parsed);
 }
-
-/**
- * Sessões e movimentos devolvem só user_id (internal/modules/finance/
- * http.go, cashSessionResponse) — o nome do operador é demanda de backend,
- * não inventamos o dado aqui. O identificador curto é honesto e cabe na
- * coluna; o completo fica no title.
- */
-export function shortId(value) {
-  if (!value) return "";
-  const text = String(value);
-  return text.length > 8 ? `${text.slice(0, 8)}…` : text;
-}

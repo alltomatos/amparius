@@ -5,6 +5,8 @@
 // (o App já leu uma vez, mas outra aba/dispositivo pode ter mudado) e grava
 // com PUT. Estados obrigatórios: `loading` na leitura, `saving` na gravação e
 // `error` nos dois — falha nunca vira valor aplicado (nada de otimista).
+import { useMessages } from "./i18n.js";
+import messages from "./locales/shell.pt-BR.json";
 import { useEffect, useState } from "preact/hooks";
 import { Button } from "./components/ui/button.jsx";
 import { Card, CardContent, CardHeader } from "./components/ui/card.jsx";
@@ -16,12 +18,12 @@ import {
   saveNavPreference,
 } from "./tenant/ui-preference.js";
 
-const OPTIONS = [
-  { value: "top", label: "Ícones no topo", hint: "Padrão — barra fixa com os módulos." },
-  { value: "sidebar", label: "Menu lateral", hint: "Coluna fixa à esquerda." },
-];
-
 export function NavPreferenceToggle({ ctx, initial, onApplied }) {
+  const t = useMessages(messages);
+  const OPTIONS = [
+    { value: "top", label: t("settings.navigation.top"), hint: t("settings.navigation.top_hint") },
+    { value: "sidebar", label: t("settings.navigation.sidebar"), hint: t("settings.navigation.sidebar_hint") },
+  ];
   const [value, setValue] = useState(initial || DEFAULT_NAV_MODE);
   const [status, setStatus] = useState(initial ? "idle" : "loading");
   const [saving, setSaving] = useState(false);
@@ -35,7 +37,7 @@ export function NavPreferenceToggle({ ctx, initial, onApplied }) {
       if (cancelled) return;
       if (result.status === "error") {
         setStatus("error");
-        setError(`Não foi possível ler sua preferência (${result.code}).`);
+        setError({ key: "settings.navigation.read_error", code: result.code });
         return;
       }
       setValue(result.navMode);
@@ -56,7 +58,7 @@ export function NavPreferenceToggle({ ctx, initial, onApplied }) {
     setSaving(false);
     if (!result.ok) {
       // Mantém a opção anterior: só aplica o que o servidor confirmou.
-      setError(`Não foi possível salvar a preferência (${result.code}).`);
+      setError({ key: "settings.navigation.save_error", code: result.code });
       return;
     }
     setValue(result.navMode);
@@ -69,17 +71,17 @@ export function NavPreferenceToggle({ ctx, initial, onApplied }) {
     <Card className="gap-4">
       <CardHeader>
         <h2 id="nav-preference-title" class="text-sm font-semibold">
-          Preferência de navegação
+          {t("settings.navigation.title")}
         </h2>
         <p class="text-sm text-muted-foreground">
-          Vale para o seu usuário nesta empresa e é gravada no servidor.
+          {t("settings.navigation.description")}
         </p>
       </CardHeader>
 
       <CardContent className="grid gap-3">
         {status === "loading" ? (
           <p role="status" class="text-sm text-muted-foreground">
-            Carregando sua preferência…
+            {t("settings.navigation.loading")}
           </p>
         ) : (
           <div role="radiogroup" aria-labelledby="nav-preference-title" class="grid gap-3 sm:grid-cols-2">
@@ -120,13 +122,13 @@ export function NavPreferenceToggle({ ctx, initial, onApplied }) {
 
         {saving && (
           <p role="status" class="text-xs text-muted-foreground">
-            Salvando…
+            {t("settings.navigation.saving")}
           </p>
         )}
 
         {error && (
           <div role="alert" class="grid gap-2">
-            <p class="text-sm font-medium text-destructive">{error}</p>
+            <p class="text-sm font-medium text-destructive">{t(error.key, { code: error.code })}</p>
             <Button
               type="button"
               variant="outline"
@@ -137,7 +139,7 @@ export function NavPreferenceToggle({ ctx, initial, onApplied }) {
                 setReloadKey((key) => key + 1);
               }}
             >
-              Tentar novamente
+              {t("settings.navigation.retry")}
             </Button>
           </div>
         )}

@@ -9,6 +9,8 @@
 //
 // Usa o Button do shadcn (variant ghost) e o mesmo mapa de `src/icons.js` do
 // ModuleGrid — não existe segundo conjunto de ícones.
+import { useMessages } from "./i18n.js";
+import messages from "./locales/shell.pt-BR.json";
 import { Button } from "./components/ui/button.jsx";
 import { Icon } from "./components/icon.jsx";
 import { MODULE_ICONS } from "./icons.js";
@@ -18,10 +20,11 @@ import { cn } from "./lib/utils.js";
 export const MODULE_LABEL_CLASS = "min-[600px]:max-[959px]:sr-only";
 
 export function ModuleIconBar({ modules, activeModule, mode = "top", onSelect }) {
+  const t = useMessages(messages);
   const sidebar = mode === "sidebar";
   return (
     <nav
-      aria-label="Módulos"
+      aria-label={t("shell.menu.label")}
       class={cn(
         "flex min-w-0 items-center gap-1",
         sidebar ? "flex-col items-stretch" : "overflow-x-auto",
@@ -34,8 +37,8 @@ export function ModuleIconBar({ modules, activeModule, mode = "top", onSelect })
             key={m.id}
             type="button"
             variant="ghost"
-            title={m.label}
-            aria-label={m.label}
+            title={t(`shell.module.${m.id}`, {}, m.label)}
+            aria-label={t(`shell.module.${m.id}`, {}, m.label)}
             aria-current={active ? "page" : undefined}
             onClick={() => onSelect(m.id)}
             className={cn(
@@ -49,7 +52,7 @@ export function ModuleIconBar({ modules, activeModule, mode = "top", onSelect })
               size={sidebar ? 20 : 22}
               class={sidebar ? "size-[20px] shrink-0" : "size-[22px] shrink-0"}
             />
-            <span class={cn("text-xs leading-tight", MODULE_LABEL_CLASS)}>{m.label}</span>
+            <span class={cn("text-xs leading-tight", MODULE_LABEL_CLASS)}>{t(`shell.module.${m.id}`, {}, m.label)}</span>
           </Button>
         );
       })}

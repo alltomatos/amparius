@@ -18,6 +18,9 @@
 // propriedade de estilo do elemento); o spinner é `animate-spin` do Tailwind
 // compilado, não <style> em runtime.
 import { useEffect, useRef, useState } from "preact/hooks";
+import { readRememberedEmail, rememberEmail } from "./remember-email.js";
+import { useMessages } from "./i18n.js";
+import messages from "./locales/login.pt-BR.json";
 import { createLoginFlow } from "./login-controller.js";
 import { Button } from "./components/ui/button.jsx";
 import { Input } from "./components/ui/input.jsx";
@@ -42,14 +45,11 @@ const GENERIC_CREDENTIAL_CODES = new Set([
   "USER_NOT_FOUND",
   "INVALID_PASSWORD",
 ]);
-const GENERIC_CREDENTIAL_MESSAGE = "E-mail ou senha incorretos.";
 const ATTEMPTS_BEFORE_HINT = 3;
-const ATTEMPTS_HINT = "Se a senha não confere, fale com o administrador da sua empresa.";
 // Decisão do Analista (opção a) para o contrato /v1/auth/login v1, que não tem
 // campo de OTP: em `status === "mfa"` NÃO se chama o fluxo de novo. A tela
 // informa que o recurso ainda não está habilitado em vez de inventar payload.
-export const MFA_NOT_ENABLED_MESSAGE =
-  "Verificação em duas etapas ainda não habilitada. Fale com o administrador da sua empresa.";
+export const MFA_NOT_ENABLED_MESSAGE = messages["auth.login.mfa_disabled"];
 
 function catalogError(catalog, code) {
   if (catalog && typeof catalog.errorMessage === "function") return catalog.errorMessage(code);
@@ -57,16 +57,10 @@ function catalogError(catalog, code) {
   return "";
 }
 
-function catalogText(catalog, key, fallback) {
-  if (catalog && typeof catalog.t === "function") {
-    const text = catalog.t(key);
-    if (text && text !== key) return text;
-  }
-  return fallback;
-}
-
 export function Login({ ctx, catalog, onAuthenticated }) {
-  const [form, setForm] = useState({ email: "", password: "", mfaCode: "" });
+  const t = useMessages(messages);
+  const [form, setForm] = useState(() => ({ email: readRememberedEmail(), password: "", mfaCode: "" }));
+  const [remember, setRemember] = useState(() => Boolean(form.email));
   const [status, setStatus] = useState("idle"); // idle | loading | error | mfa
   const [selecting, setSelecting] = useState(false);
   const [message, setMessage] = useState("");
@@ -109,6 +103,7 @@ export function Login({ ctx, catalog, onAuthenticated }) {
   }, [selecting, status]);
 
   function setField(name, value) {
+    if (name === "email" && !value.trim()) rememberEmail("");
     setForm((current) => ({ ...current, [name]: value }));
   }
 
@@ -121,13 +116,13 @@ export function Login({ ctx, catalog, onAuthenticated }) {
 
     if (!selecting && !form.email.trim()) {
       setStatus("error");
-      setMessage(catalogText(catalog, "auth.validation.email_required", "Informe o e-mail."));
+      setMessage(t("auth.login.email_required"));
       attemptsReset();
       return;
     }
     if (!selecting && !form.password) {
       setStatus("error");
-      setMessage(catalogText(catalog, "auth.validation.password_required", "Informe a senha."));
+      setMessage(t("auth.login.password_required"));
       attemptsReset();
       return;
     }
@@ -151,6 +146,7 @@ export function Login({ ctx, catalog, onAuthenticated }) {
         return;
       }
 
+      if (remember) rememberEmail(form.email.trim());
       onAuthenticated(form.email);
     } catch (err) {
       handleAuthError(err);
@@ -177,10 +173,10 @@ export function Login({ ctx, catalog, onAuthenticated }) {
     setStatus("error");
 
     if (!code || GENERIC_CREDENTIAL_CODES.has(code)) {
-      setMessage(GENERIC_CREDENTIAL_MESSAGE);
+      setMessage(t("auth.login.credentials"));
       return;
     }
-    setMessage(catalogError(catalog, code) || GENERIC_CREDENTIAL_MESSAGE);
+    setMessage(catalogError(catalog, code) || t("auth.login.credentials"));
   }
 
   function attemptsReset() {
@@ -199,41 +195,40 @@ export function Login({ ctx, catalog, onAuthenticated }) {
 
   const busy = status === "loading";
   const disabled = busy || !online || status === "mfa";
-  const title = selecting ? "Escolha a empresa" : status === "mfa" ? "Confirme o código" : "Entrar";
+  const title = selecting ? t("auth.login.company_title") : status === "mfa" ? t("auth.login.mfa_title") : t("auth.login.submit");
   const description = selecting
-    ? "Este e-mail tem mais de uma empresa vinculada."
+    ? t("auth.login.company_description")
     : status === "mfa"
-      ? "Informe o código de verificação para concluir a entrada."
-      : "Acesse com o e-mail corporativo da sua empresa.";
+      ? t("auth.login.mfa_description")
+      : t("auth.login.description");
   const submitLabel = selecting
-    ? "Entrar na empresa"
+    ? t("auth.login.submit_company")
     : status === "mfa"
-      ? "Verificar e entrar"
-      : "Entrar";
+      ? t("auth.login.submit_mfa")
+      : t("auth.login.submit");
 
   return (
     <div class="cw-login-page grid min-h-screen grid-cols-1 lg:grid-cols-[1.1fr_1fr]">
       <section class="cw-login-brand flex flex-col justify-center gap-6 px-6 py-10 lg:px-16">
         <img
           src="/assets/brand/amparius-logo.svg"
-          alt="Amparius — Sistema Funerário e Cemiterial"
+          alt={t("auth.login.brand_alt")}
           width={240}
           height={176}
           class="h-auto w-56 rounded-lg bg-white/95 p-4 shadow-lg lg:w-64"
         />
         <div class="max-w-md text-white">
           <h2 class="text-2xl font-semibold tracking-tight lg:text-3xl">
-            Gestão completa para o seu grupo funerário.
+            {t("auth.login.brand_title")}
           </h2>
           <p class="mt-2 text-sm text-white/80 lg:text-base">
-            Financeiro, cemitério, cadastros e operação em um só lugar — com a
-            operação de balcão continuando mesmo sem internet.
+            {t("auth.login.brand_description")}
           </p>
         </div>
         <ul class="hidden max-w-md gap-2 text-sm text-white/80 lg:grid">
-          <li>Licença e papéis definem o que cada usuário vê.</li>
-          <li>Um login, várias empresas do mesmo grupo.</li>
-          <li>Trilha de auditoria em toda ação sensível.</li>
+          <li>{t("auth.login.brand_permissions")}</li>
+          <li>{t("auth.login.brand_companies")}</li>
+          <li>{t("auth.login.brand_audit")}</li>
         </ul>
       </section>
 
@@ -250,15 +245,14 @@ export function Login({ ctx, catalog, onAuthenticated }) {
                 role="status"
                 class="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
               >
-                Sem conexão. O login precisa de internet; o atendimento no balcão
-                continua no aplicativo da loja.
+                {t("auth.login.offline")}
               </div>
             )}
 
             <form onSubmit={submit} class="grid gap-4" noValidate>
               {selecting ? (
                 <div class="grid gap-2">
-                  <Label for="cw-company">Empresa</Label>
+                  <Label for="cw-company">{t("auth.login.company")}</Label>
                   <select
                     id="cw-company"
                     name="company"
@@ -277,13 +271,13 @@ export function Login({ ctx, catalog, onAuthenticated }) {
                     })}
                   </select>
                   <p class="text-xs text-muted-foreground">
-                    A troca de empresa não desconecta sua sessão.
+                    {t("auth.login.company_hint")}
                   </p>
                 </div>
               ) : (
                 <>
                   <div class="grid gap-2">
-                    <Label for="cw-email">E-mail</Label>
+                    <Label for="cw-email">{t("auth.login.email")}</Label>
                     <Input
                       ref={emailRef}
                       id="cw-email"
@@ -300,22 +294,36 @@ export function Login({ ctx, catalog, onAuthenticated }) {
                   </div>
 
                   <div class="grid gap-2">
-                    <Label for="cw-password">Senha</Label>
+                    <Label for="cw-password">{t("auth.login.password")}</Label>
                     <Input
                       id="cw-password"
                       name="password"
                       type="password"
                       autoComplete="current-password"
-                      placeholder="Sua senha"
+                      placeholder={t("auth.login.password_placeholder")}
                       disabled={busy}
                       value={form.password}
                       onInput={(e) => setField("password", e.currentTarget.value)}
                     />
                   </div>
 
+                  <Label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={remember}
+                      disabled={busy}
+                      onChange={(event) => {
+                        const checked = event.currentTarget.checked;
+                        setRemember(checked);
+                        if (!checked) rememberEmail("");
+                      }}
+                    />
+                    {t("auth.login.remember")}
+                  </Label>
+
                   {status === "mfa" && (
                     <div class="grid gap-2">
-                      <Label for="cw-mfa">Código de verificação</Label>
+                      <Label for="cw-mfa">{t("auth.login.mfa")}</Label>
                       <Input
                         ref={codeRef}
                         id="cw-mfa"
@@ -329,7 +337,7 @@ export function Login({ ctx, catalog, onAuthenticated }) {
                         onInput={(e) => setField("mfaCode", e.currentTarget.value)}
                       />
                       <p role="alert" class="text-xs font-medium text-amber-800">
-                        {MFA_NOT_ENABLED_MESSAGE}
+                        {t("auth.login.mfa_disabled")}
                       </p>
                     </div>
                   )}
@@ -340,7 +348,7 @@ export function Login({ ctx, catalog, onAuthenticated }) {
                 <div class="grid gap-1" role="alert">
                   <p class="text-sm font-medium text-destructive">{message}</p>
                   {attempts >= ATTEMPTS_BEFORE_HINT && (
-                    <p class="text-xs text-muted-foreground">{ATTEMPTS_HINT}</p>
+                    <p class="text-xs text-muted-foreground">{t("auth.login.attempts_hint")}</p>
                   )}
                 </div>
               )}
@@ -352,7 +360,7 @@ export function Login({ ctx, catalog, onAuthenticated }) {
                       aria-hidden="true"
                       class="size-4 animate-spin rounded-full border-2 border-primary-foreground/40 border-t-primary-foreground"
                     />
-                    Entrando…
+                    {t("auth.login.loading")}
                   </>
                 ) : (
                   submitLabel
@@ -361,14 +369,14 @@ export function Login({ ctx, catalog, onAuthenticated }) {
 
               {selecting && (
                 <Button type="button" variant="ghost" className="w-full" disabled={busy} onClick={backToCredentials}>
-                  Voltar
+                  {t("auth.login.back")}
                 </Button>
               )}
             </form>
           </CardContent>
 
           <CardFooter class="justify-center">
-            <p class="text-xs text-muted-foreground">Acesso restrito · use o e-mail corporativo</p>
+            <p class="text-xs text-muted-foreground">{t("auth.login.footer")}</p>
           </CardFooter>
         </Card>
       </section>

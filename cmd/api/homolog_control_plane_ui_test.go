@@ -156,6 +156,11 @@ func newHomologFixture(t testing.TB) *homologFixture {
 			"DELETE FROM identity.user_company WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.onboarding_request WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.user_role WHERE tenant_id = ANY($1::uuid[])",
+			// user_group/group_permission/access_group referenciam app_user e passaram
+			// a existir em todo onboarding (migration 0051, RBAC-01B): saem antes.
+			"DELETE FROM identity.user_group WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.group_permission WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.access_group WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.app_user WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.role WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.establishment WHERE tenant_id = ANY($1::uuid[])",

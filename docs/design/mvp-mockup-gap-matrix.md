@@ -58,7 +58,7 @@ foi verificada localmente. A validação com OIDC/MFA reais e API Go segue pende
 | SaaS 08 / CP-07 · Provedores | **Ausente.** | **Parcial:** modelo no DER e ADR 0008; falta ciclo autorizado de provedor/modelo e secret ref. |
 | SaaS 09 / CP-07 · Modelos e cota | **Ausente.** | **Parcial:** desenho de allowlist, fallback e teto em BRL; faltam endpoints e consumo da configuração. |
 | SaaS 10 / CP-07 · Consumo | **Ausente.** | **Parcial:** modelo de trilha e consumo no DER; faltam agregados e tela autorizada. |
-| CP-01/02/04/08 · Acesso, tenant, empresa, usuários | **Ausente** como jornada autenticada. | **Parcial:** middleware RBAC e [ADR 0024](../adr/0024-autenticacao-oidc-mfa-rbac-escopo.md). O bootstrap atual deixa rotas administrativas em falha fechada. |
+| CP-01/02/04/08 · Acesso, tenant, empresa, usuários | **Ausente** como jornada autenticada; CP-08 sem tela. | **Parcial:** administração de grupos, matriz e vínculos entregue por API na #146 ([ADR 0056](../adr/0056-rbac-grupos-permissoes-efetivas.md), [contrato](../contracts/identity-rbac-admin-v1.md)); convite/onboarding e middleware de permissão efetiva existem, mas o bootstrap de produção segue em falha fechada. |
 
 ## Ordem de implementação e critérios
 

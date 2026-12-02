@@ -7,8 +7,17 @@ embute um fornecedor externo.
 
 Para um usuário ser aceito, o provisionamento precisa deixar a conta
 `identity.app_user` ativa, associar o `auth_subject` emitido pelo IdP, habilitar
-MFA e criar um vínculo em `identity.user_company`. Os papéis são atribuídos em
-`identity.user_role`; declarar um role no token não concede acesso.
+MFA e criar um vínculo em `identity.user_company`. A autorização lê a
+**permissão efetiva** dos grupos em `identity.user_group` (ADR 0056); os papéis
+em `identity.user_role`/`identity.role` são apenas semente dos grupos-semente e
+legado. Declarar um role ou uma permissão no token não concede acesso.
+
+Usuário sem grupo, com grupo sem permissão ou com permissão só em outra empresa
+não entra: o login responde `403 NO_PERMISSION` com a mensagem "Usuário sem
+permissão de acesso.", sem token e sem refresh. Administração de grupos,
+matriz de permissões e vínculos está no contrato
+[identity-rbac-admin-v1](../contracts/identity-rbac-admin-v1.md) e no guia
+[Administração de acessos](administracao-acessos-rbac.md).
 
 O cliente envia somente o bearer token. Tenant e empresa são derivados da
 identidade validada e conferidos contra o banco; não devem ser enviados no
@@ -41,7 +50,7 @@ party-pf-v1](../contracts/party-pf-v1.md) e o [ADR 0041](../adr/0041-cadastro-pf
   ocupa a vaga de uma pessoa física.
 - O tenant e a empresa vêm do token validado. A empresa da sessão precisa estar
   vinculada ao usuário; sem o vínculo a chamada retorna `403 SCOPE_FORBIDDEN`.
-  Um papel sem a permissão retorna `403 PERMISSION_DENIED`.
+  Uma permissão efetiva ausente retorna `403 PERMISSION_DENIED`.
 - Sem credencial, a resposta é `401 AUTHENTICATION_REQUIRED`. Enquanto o
   provedor OIDC/MFA não estiver conectado ao bootstrap, toda chamada a
   `/v1/parties` retorna `503 AUTHENTICATION_UNAVAILABLE`.

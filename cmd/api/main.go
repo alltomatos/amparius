@@ -19,6 +19,7 @@ import (
 	"github.com/alltomatos/amparius/internal/modules/finance"
 	"github.com/alltomatos/amparius/internal/modules/funeral"
 	"github.com/alltomatos/amparius/internal/modules/identity"
+	"github.com/alltomatos/amparius/internal/modules/inventory"
 	"github.com/alltomatos/amparius/internal/modules/outbox"
 	"github.com/alltomatos/amparius/internal/modules/party"
 	"github.com/alltomatos/amparius/internal/platform/audit"
@@ -213,6 +214,13 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 
 		authenticatedRoutes = append(authenticatedRoutes, funeral.AuthenticatedRoutes(funeralRepository)...)
 
+		inventoryRepository, err := inventory.NewRepository(database, outboxRepository)
+		if err != nil {
+			closeAll()
+			return nil, func() {}, fmt.Errorf("criar repositório de estoque: %w", err)
+		}
+		authenticatedRoutes = append(authenticatedRoutes, inventory.AuthenticatedRoutes(inventoryRepository)...)
+
 		var checker funeral.AccessChecker
 		if cfg.ControlPlaneDSN != "" {
 			controlDatabase, controlErr := db.New(ctx, cfg.ControlPlaneDSN)
@@ -335,6 +343,13 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 		authenticatedRoutes = append(authenticatedRoutes, funeral.AuthenticatedRoutes(funeralRepository)...)
 		authenticatedRoutes = append(authenticatedRoutes, funeral.AgendaAuthenticatedRoute(funeralRepository, checker))
 
+		inventoryRepository, err := inventory.NewRepository(database, outboxRepository)
+		if err != nil {
+			closeAll()
+			return nil, func() {}, fmt.Errorf("criar repositório de estoque: %w", err)
+		}
+		authenticatedRoutes = append(authenticatedRoutes, inventory.AuthenticatedRoutes(inventoryRepository)...)
+
 		partyHandler := party.NewProductionHTTPHandler(partyRepository)
 		deceasedHandler := party.NewProductionDeceasedHTTPHandler(partyRepository, policyProvider)
 		familyLinkHandler := party.NewProductionFamilyLinkHTTPHandler(partyRepository, policyProvider)
@@ -378,6 +393,10 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 	// closed via auth.RequireAuthenticated quando ele ainda não existe).
 	if identityRepository != nil {
 		selfServiceRoutes = append(selfServiceRoutes, identity.SelfServiceUIPreferenceRoutes(identityRepository)...)
+		// Administração de grupos/permissões/vínculos (ADR 0056 §2, RBAC-01B):
+		// rotas de negócio com permissão fina, montadas sempre que a identidade
+		// tem repositório; sem emissor de tenant o middleware nega (fail-closed).
+		authenticatedRoutes = append(authenticatedRoutes, identity.RBACAdminRoutes(identityRepository)...)
 	}
 	// Módulos visíveis (CW-02/05/06, §10.3 do desenho): endpoint agregado de
 	// autosserviço porque manager/operator não têm entitlement:read. A licença
@@ -457,6 +476,11 @@ func buildTenantAuthentication(cfg config.Config, repository *identity.Repositor
 		logger.Warn("autenticador de tenant indisponível com chave de assinatura presente, /v1/auth/* inteiro responde 503 em vez de um boot parcial")
 		return nil, nil
 	}
+	// Plugam a permissão efetiva por grupos e a comparação de `pver` por
+	// requisição (ADR 0056, RBAC-01B) sobre o RolePolicy estático acima, que
+	// permanece como fallback quando nenhum dos dois estiver configurado.
+	authenticator.SetEffectivePermissions(repository)
+	authenticator.SetPermissionVersionChecker(repository)
 	return authenticator, loginService
 }
 

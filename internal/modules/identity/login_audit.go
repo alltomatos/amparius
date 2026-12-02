@@ -25,6 +25,11 @@ const (
 	// empresa vinculada (AUTH-01D.0, migration 0043): nem sucesso (nenhum
 	// token emitido), nem falha de credencial.
 	LoginAuditCompanySelectionRequired LoginAuditResult = "company_selection_required"
+	// LoginAuditNoPermission é gravado quando a senha confere mas o usuário
+	// não tem nenhum grupo com permissão efetiva (ADR 0056 §4, RBAC-01B):
+	// cobre indistintamente "sem grupo" e "grupo sem permissão" — nenhum
+	// token é emitido e a resposta HTTP é idêntica nos dois casos.
+	LoginAuditNoPermission LoginAuditResult = "no_permission"
 )
 
 // WriteLoginAudit grava uma linha de auditoria sem PII. ctx precisa carregar

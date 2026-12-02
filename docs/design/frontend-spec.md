@@ -28,7 +28,7 @@ Definir, antes de qualquer implementação, um contrato estável de telas, estad
 | --- | --- |
 | Tenant é contexto, não parâmetro de confiança | `tenant_id` vem do token autenticado. Header `X-Tenant-Id`, se existir, é apenas dica de UI e nunca autoridade. |
 | Empresa é âncora de licença | `COMPANY` concentra CNPJ/entitlement; `ESTABLISHMENT` herda o entitlement e não possui licença própria. |
-| Falha fechada | Role desconhecida, empresa fora do tenant, módulo sem entitlement ou token inválido negam acesso. |
+| Falha fechada | Grupo ou permissão ausente, empresa fora do tenant, módulo sem entitlement ou token inválido negam acesso. |
 | Offline não é exceção | Toda tela `CL-*` declara o que funciona offline e o que entra em contingência. |
 | Auditoria é produto | Toda concessão, revogação, mudança de quota, uso de IA e conflito de sincronização gera evidência navegável. |
 |Estado explícito | Nenhuma tela fica “em branco”. Sempre há `idle`, `loading`, `empty`, `error` ou `success`. |
@@ -51,7 +51,7 @@ Rotas abaixo são rotas do produto, não endpoints da API.
 | CP-05 | `/cp/companies/:companyId/entitlements` | Entitlements | Listar módulos, status, quota e validade | `owner`, `admin`, `auditor` |
 | CP-06 | `/cp/companies/:companyId/entitlements/:module` | Detalhe da licença | Ver histórico, conceder, revogar e ajustar quota | `owner`, `admin` |
 | CP-07 | `/cp/ai` | IA e quota | Gerenciar providers, modelos, fallback, quota e uso | `owner`, `admin`, `auditor` |
-| CP-08 | `/cp/users` | Usuários e RBAC | Convidar, atribuir papéis e vínculo empresa | `owner`, `admin` |
+| CP-08 | `/cp/users` | Usuários e grupos | Ver grupos, matriz de permissões e vínculos; convite continua no onboarding | `owner`, `admin`, `access_manager` (leitura: `auditor`) |
 | CP-09 | `/cp/audit` | Auditoria | Consultar eventos com filtro por ator, ação, entidade e período | `owner`, `admin`, `auditor` |
 
 ### 4.2 Cliente de loja (`CL`)
@@ -264,13 +264,31 @@ A UI nunca traduz um erro de licença em “sem internet”. São causas distint
 - **Estimativa:** preços por milhão de tokens são apenas informativos; não bloqueiam chamadas.
 - **Edge:** provider com `kind=embedding` não aparece em lista de chat para satisfazer uma tela de conversa.
 
-### CP-08 — Usuários e RBAC
+### CP-08 — Usuários e grupos
 
-- **Objetivo:** convidar usuários, atribuir papéis e vincular empresas.
-- **Elementos:** lista, filtro por papel/empresa, convite, detalhe com `roles` e `companies`.
-- **Papéis:** `owner`, `admin`, `manager`, `operator`, `auditor`; qualquer outro valor falha fechado.
-- **Erros:** `VALIDATION_ERROR`, `PERMISSION_DENIED`, `STALE_VERSION`.
-- **LGPD:** e-mail mascarado em listagens compartilhadas; acesso integral depende de papel.
+- **Objetivo:** ver grupos de acesso, editar a matriz de permissões e
+  administrar vínculos usuário→grupo (ADR 0056, contrato
+  `identity-rbac-admin-v1`).
+- **Elementos:** lista de grupos com marca de grupo-semente; modal de criação
+  (código + nome); matriz de permissões por módulo/ação/empresa; lista de
+  usuários com vínculos e versão de permissão.
+- **Ajuda contextual:** `administracao-acessos-rbac`,
+  `admin-acessos-lista-grupos`, `admin-acessos-modal-novo-grupo`,
+  `admin-acessos-modal-renomear-grupo`, `admin-acessos-matriz-permissoes`,
+  `admin-acessos-lista-usuarios`, `admin-acessos-modal-vincular-grupo`,
+  `admin-acessos-modal-remover-vinculo`.
+- **Regras:** grupos-semente não são editáveis; a matriz substitui o conjunto
+  inteiro com `version` e `Idempotency-Key`; `own` aparece desabilitado;
+  ninguém concede acima do próprio acesso (`PERMISSION_ESCALATION`).
+- **Erros:** `VALIDATION_ERROR`, `PERMISSION_DENIED`, `PERMISSION_ESCALATION`,
+  `GROUP_PROTECTED`, `RESERVED_GROUP`, `VERSION_CONFLICT`, `NO_PERMISSION`,
+  `PERMISSION_VERSION_MISMATCH`, `PERMISSION_RESOLUTION_FAILED`,
+  `IDENTITY_UNAVAILABLE`.
+- **Limite desta fatia:** não há criação/desativação de usuário nem convite
+  nesta tela; o convite continua em `/v1/auth/invite` +
+  `/v1/auth/bootstrap/complete` (follow-up #148).
+- **LGPD:** e-mail mascarado em listagens compartilhadas; acesso integral
+  depende de permissão de administração de acesso.
 
 ### CP-09 — Auditoria
 

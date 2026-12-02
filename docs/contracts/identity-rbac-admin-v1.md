@@ -3,7 +3,8 @@
 Status: vigente desde 02/12/2026 (RBAC-01B / #146, ADR 0056) ·
 Implementação: `internal/modules/identity/rbac_admin.go` e
 `rbac_admin_http.go` · Rotas montadas em `cmd/api` via
-`identity.RBACAdminRoutes`.
+`identity.RBACAdminRoutes` · Guia do usuário:
+[administracao-acessos-rbac](../userguide/administracao-acessos-rbac.md).
 
 Administração de grupos de acesso, matriz de permissões e vínculos
 usuário→grupo. Substitui, para esta finalidade, a leitura de
@@ -19,6 +20,10 @@ legado (ADR 0056 §2).
   (`app.tenant_id`) é a primeira barreira.
 - `companyId` em uma permissão ou em um vínculo é um **recurso** dentro do
   tenant; empresa de outro tenant viola a FK e responde `400`.
+- O alcance efetivo é a **interseção vínculo×permissão**: permissão global em
+  vínculo restrito à empresa A vale só em A; permissão da empresa A em vínculo
+  global vale só em A; os dois globais valem em todo o tenant; empresas
+  diferentes não concedem nada. Vínculo global não amplia permissão de empresa.
 - Não existe negação explícita de permissão: grupos somente somam acesso, e
   `record_scope = "all"` vence `"own"`.
 
@@ -152,8 +157,8 @@ Criação de usuário **não** é feita por esta API. O fluxo oficial continua
 `POST /v1/auth/bootstrap/complete` (senha definida pelo próprio usuário, nunca
 em claro na API). Desde a migration 0051 o convite já cria o vínculo de grupo
 do papel convidado. Criar/desativar usuário diretamente por `/v1/identity/users`
-fica como follow-up explícito (issue de acompanhamento), com desenho próprio de
-convite, status e auditoria.
+fica como follow-up explícito ([#148](https://github.com/alltomatos/amparius/issues/148),
+com desenho próprio de convite, status e auditoria).
 
 ## Erros
 
@@ -171,6 +176,7 @@ convite, status e auditoria.
 | 404 | `GROUP_NOT_FOUND` | grupo inexistente no tenant |
 | 404 | `USER_NOT_FOUND` | usuário inexistente no tenant |
 | 409 | `VERSION_CONFLICT` | versão do grupo vencida |
+| 503 | `PERMISSION_VERSION_CHECK_FAILED` | falha ao conferir a versão de permissão (fail-closed) |
 | 503 | `PERMISSION_RESOLUTION_FAILED` | falha de leitura da permissão efetiva (fail-closed) |
 | 503 | `IDENTITY_UNAVAILABLE` | falha de banco/identidade |
 

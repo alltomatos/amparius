@@ -70,8 +70,8 @@ O arquivo é [`deploy/staging/Caddyfile`](../../deploy/staging/Caddyfile), site
 
 Os dois `GET` de finance usam `path` **exato** (sem barra final e sem
 subcaminho) e só o método GET: detalhe e escrita continuam fechados. Tenant,
-empresa e papel vêm do token validado na API; a borda não filtra nem decide
-licença.
+empresa e permissão efetiva vêm do token validado na API; a borda não filtra
+nem decide licença.
 
 `/app/` é estático: nenhuma chamada de mutação do cliente vai para `/app/*`;
 tudo passa pelas rotas `/v1` acima. Barra dupla no caminho (`//v1/...`) é

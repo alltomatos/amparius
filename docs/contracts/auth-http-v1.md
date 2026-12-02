@@ -15,7 +15,11 @@ escopo candidato. O vínculo efetivo é resolvido no banco:
 2. `identity.app_user.mfa_enabled` precisa ser `true`;
 3. `identity.user_company` precisa conter o par usuário/CNPJ;
 4. `identity.company` precisa confirmar o CNPJ no mesmo tenant, sob RLS;
-5. os papéis são lidos de `identity.user_role` e avaliados pela allowlist RBAC.
+5. a claim `pver` do token precisa coincidir com
+   `identity.app_user.permission_version`;
+6. a permissão efetiva é resolvida em `identity.user_group` +
+   `identity.group_permission` (ADR 0056); papel declarado no token não concede
+   acesso.
 
 Depois disso, o caso de uso recebe `db.TenantFromContext`,
 `db.CompanyFromContext` e `auth.PrincipalFromContext`.
@@ -26,7 +30,9 @@ Depois disso, o caso de uso recebe `db.TenantFromContext`,
 |---|---:|---|
 | bearer ausente, malformado ou identidade inválida | 401 | `AUTHENTICATION_REQUIRED` |
 | MFA não elevado ou escopo não permitido | 403 | `MFA_REQUIRED` / `SCOPE_FORBIDDEN` |
-| papel sem a permissão requerida | 403 | `PERMISSION_DENIED` |
+| permissão efetiva ausente | 403 | `PERMISSION_DENIED` |
+| permissões alteradas desde a emissão do token | 403 | `PERMISSION_VERSION_MISMATCH` |
+| falha ao resolver ou conferir a permissão | 503 | `PERMISSION_RESOLUTION_FAILED` / `PERMISSION_VERSION_CHECK_FAILED` |
 | OIDC/MFA/RLS indisponível ou configuração incompleta | 503 | `AUTHENTICATION_UNAVAILABLE` |
 
 Todos os envelopes são genéricos e não incluem PII, token ou detalhes do

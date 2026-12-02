@@ -212,7 +212,8 @@ as decisões originais:
 5. **Ciclo de vida de usuário.** Criação continua no convite/onboarding
    (`/v1/auth/invite` + `/v1/auth/bootstrap/complete`), que agora cria o
    vínculo de grupo; endpoints administrativos de criação/desativação de
-   usuário ficam como follow-up explícito.
+   usuário ficam como follow-up explícito
+   ([#148](https://github.com/alltomatos/amparius/issues/148)).
 
 O critério (6) da verificação passa a incluir "gestor de acessos administra
 grupos e vínculos sem conseguir escalar privilégio".

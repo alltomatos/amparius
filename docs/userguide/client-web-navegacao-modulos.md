@@ -7,8 +7,9 @@ Rota: `https://hml.amparius.com/app/` (beta). A home antiga continua em
 
 Este guia explica a interface por módulos do cliente web: entrar, escolher
 módulo, usar as abas, trocar de empresa, sair e ajustar a navegação. Vale para
-qualquer empresa; o conteúdo que aparece depende da licença da empresa e do
-papel do usuário, decididos no servidor.
+qualquer empresa; o conteúdo que aparece depende da licença da empresa e da
+permissão efetiva do usuário — a soma dos grupos de acesso (ADR 0056) —,
+decididas no servidor.
 
 ## 1. Entrar
 
@@ -40,8 +41,8 @@ loja (cliente offline), que é outra superfície.
 Depois de entrar, a URL vai para `/app/#/home` e a tela mostra uma grade de
 cartões (ícone + nome).
 
-- Aparecem **somente** os módulos que a empresa tem licença ativa **e** que o
-  papel do usuário pode ler.
+- Aparecem **somente** os módulos que a empresa tem licença ativa **e** para os
+  quais o usuário tem permissão efetiva de leitura.
 - Módulo sem licença ou sem permissão **não aparece** — não fica cinza, não
   fica desabilitado e não mostra o motivo.
 - **Configurações** aparece sempre; não depende de licença.
@@ -58,7 +59,7 @@ Estados:
 
 "Sem permissão" é diferente de "sem licença": os dois resultam em ausência do
 cartão. Para liberar um módulo, o administrador ajusta a licença da empresa ou
-o papel do usuário; não existe botão na tela para isso.
+os grupos de acesso do usuário; não existe botão na tela para isso.
 
 ## 3. Módulo com abas
 
@@ -159,10 +160,9 @@ barra.
 ## 7. Estado atual (beta)
 
 - `/app` é **beta** e convive com a home antiga na raiz.
-- **Estoque** não aparece: o módulo existe na interface, mas o servidor não
-  devolve o código `inventory` porque não há permissão de leitura de estoque na
-  política de papéis. Quando a política ganhar essa permissão, o cartão passa a
-  aparecer sem mudança na tela.
+- **Estoque** não aparece: o módulo existe na interface, mas o servidor ainda
+  não devolve o código `inventory` para esta configuração. Quando o módulo for
+  liberado, o cartão passa a aparecer sem mudança na tela.
 - **Vendas** não aparece: não existe módulo de vendas nem código de licença
   nesta versão.
 - **Pagamentos**, **Contas a pagar** e **Contas a receber** estão **em breve**.
@@ -177,7 +177,7 @@ barra.
 | "Credenciais inválidas." | E-mail ou senha não conferem | Conferir os dados; a mensagem é genérica de propósito |
 | "Sem conexão. O login precisa de internet…" | Navegador offline | Reconectar; o botão volta sozinho |
 | "Não foi possível carregar os módulos." | Falha ao consultar a lista de módulos | **Tentar novamente**; se persistir, acionar o suporte |
-| "Este módulo não está disponível para seu acesso nesta empresa." | Link direto para módulo sem licença/permissão | Voltar à home; pedir ajuste de licença ou papel |
+| "Este módulo não está disponível para seu acesso nesta empresa." | Link direto para módulo sem licença/permissão | Voltar à home; pedir ajuste de licença ou de grupo de acesso |
 | "Não foi possível abrir este módulo." | Falha ao baixar o código do módulo | Recarregar a página; se persistir, acionar o suporte |
 | "Não foi possível carregar. Tentar novamente?" | Falha na lista de uma aba | **Tentar novamente**; se persistir, acionar o suporte |
 | Empresa não troca e mostra um código | Troca recusada pelo servidor | A empresa anterior segue ativa; informar o código ao suporte |
@@ -194,9 +194,9 @@ barra.
 
 ## 10. Regras que não mudam (para suporte e assistente de IA)
 
-1. Quem decide o que aparece é o **servidor**: licença ativa da empresa
-   interseção com permissão de leitura do papel. A interface não replica
-   autorização e não tem lista própria de permissões.
+1. Quem decide o que aparece é o **servidor**: licença ativa da empresa em
+   interseção com a permissão efetiva de leitura (soma dos grupos). A interface
+   não replica autorização e não tem lista própria de permissões.
 2. Módulo ausente é módulo sem acesso — não existe "modo cinza" nem motivo
    exibido na tela.
 3. A empresa e o tenant vêm do token; o cliente não envia `X-Tenant-Id` nem

@@ -3,7 +3,12 @@
 - **Status:** implementado e publicado em hml (`/app/`, beta) em 30/11/2026; o desenho abaixo foi a referência da implementação.
 - **Escopo:** `web/staging` / `app.amparius.com`, navegação por ícones de módulo substituindo sidebar, ADR 0050.
 - **Fora de escopo:** offline/contingência (fica no client Rust, ADR 0036/0046), control plane (ADR 0045/0046 cobrem `manager.amparius.com`), contrato HTTP novo (usa `/v1/context`, `/v1/companies` já existentes; preferência de menu precisa de endpoint/migration novos, listados em "Dependências").
-- **Requisitos fechados com Ronaldo (não reabertos aqui):** os 10 itens do brief — grade de ícones na home, módulo com abas internas, barra fixa no topo, opção de sidebar em Configurações, preferência salva no servidor por usuário/tenant com RLS, módulos ocultos por licença+papel, troca de empresa à direita sem logout, barra rolável no mobile com rótulo, ícones SVG com paleta da logo em linguagem Apple-like, login redesenhado no mesmo padrão.
+- **Requisitos fechados com Ronaldo (não reabertos aqui):** os 10 itens do brief — grade de ícones na home, módulo com abas internas, barra fixa no topo, opção de sidebar em Configurações, preferência salva no servidor por usuário/tenant com RLS, módulos ocultos por licença+acesso, troca de empresa à direita sem logout, barra rolável no mobile com rótulo, ícones SVG com paleta da logo em linguagem Apple-like, login redesenhado no mesmo padrão.
+
+> **Nota de terminologia (ADR 0056):** neste documento, "papel" significa a
+> **permissão efetiva** do usuário — a soma dos grupos de acesso, restrita à
+> empresa do contexto. A regra de visibilidade não mudou: módulo só aparece com
+> licença ativa e permissão de leitura; o que mudou é a fonte da permissão.
 
 IDs de tela novos: prefixo **`CW-`** (client web), para não colidir com `CP-*` (control plane) nem `CL-*` (cliente Rust/offline, que são outra superfície segundo ADR 0050 §escopo).
 

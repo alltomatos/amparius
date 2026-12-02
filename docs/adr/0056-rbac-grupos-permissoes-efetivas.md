@@ -194,9 +194,13 @@ Revisão independente apontou cinco correções, aplicadas nesta data sem altera
 as decisões originais:
 
 1. **Anti-escalada (regra de subconjunto).** A administração de acesso só
-   concede, edita, atribui ou remove o que o próprio administrador possui, na
-   mesma empresa; conceder para todas as empresas exige concessão global do
-   administrador. Grupos-semente são imutáveis pela API e seus códigos são
+   concede, edita, atribui ou remove o que o próprio administrador possui.
+   Conceder permissão e atribuir vínculo exigem cobertura na empresa
+   correspondente (a do vínculo, na atribuição); conceder para todas as
+   empresas exige concessão global do administrador. A remoção de vínculo é
+   conservadora: o `DELETE` não recebe empresa, então o vínculo é avaliado
+   como global, e uma permissão global exige cobertura global quando
+   aplicável (alinhado a `docs/contracts/identity-rbac-admin-v1.md`, regra 4). Grupos-semente são imutáveis pela API e seus códigos são
    reservados. Um `access_manager` não vincula ninguém ao grupo `owner`.
 2. **Login por empresa.** A permissão efetiva é avaliada na empresa que irá
    para o token, em login, refresh e conclusão de bootstrap — não apenas no

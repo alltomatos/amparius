@@ -554,7 +554,7 @@ empresa (`UNIQUE (tenant_id, company_id, code)`), então dois CNPJs do mesmo
 tenant podem ter `atendimento`. A RLS exige tenant e empresa (`app.company_id`);
 sem empresa no contexto nenhum centro é visível. `finance.title.cost_center_id`
 é opcional e validado pelo trigger `finance.assert_cost_center_company` contra a
-empresa do contexto — título sem centro continua válido. Na migration `0046`
+empresa do contexto — título sem centro continua válido. Na migration `0047`
 cada centro existente foi para a empresa ativa mais antiga do tenant; sem
 empresa ativa a migration falha em vez de inventar CNPJ.
 

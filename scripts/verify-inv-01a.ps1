@@ -1,5 +1,5 @@
 # Amparius - verificacao da INV-01A (#141 / ADR 0054) em PostgreSQL DESCARTAVEL.
-# Sobe um container proprio (porta 55439, sem volume), migra ate a 0045, clona
+# Sobe um container proprio (porta 55439, sem volume), migra ate a 0046, clona
 # bancos para os cenarios e prova: backfill deterministico, falha explicita sem
 # empresa ativa, down/up e o contrato de RLS com amparius_app sem BYPASSRLS.
 # Nunca toca no PostgreSQL compartilhado do docker-compose (porta 5432).
@@ -10,7 +10,7 @@ param([switch]$Keep)
 $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
-$name = "amparius-inv01a-pg"
+$name = "amparius-inv01a-integracao-pg"
 $port = 55439
 $goose = "github.com/pressly/goose/v3/cmd/goose@v3.24.3"
 $admin = "postgres://amparius:amparius@127.0.0.1:${port}"
@@ -35,7 +35,7 @@ function Invoke-Goose([string]$Database, [string[]]$Arguments, [switch]$AllowFai
 
 if (docker ps -aq -f "name=^${name}$") { docker rm -f $name | Out-Null }
 Write-Host "==> container descartavel $name na porta $port"
-docker run -d --name $name -e POSTGRES_USER=amparius -e POSTGRES_PASSWORD=amparius -e POSTGRES_DB=amparius -p "${port}:5432" postgres:16-alpine | Out-Null
+docker run -d --name $name -e POSTGRES_USER=amparius -e POSTGRES_PASSWORD=amparius -e POSTGRES_DB=amparius -p "127.0.0.1:${port}:5432" postgres:16-alpine | Out-Null
 for ($i = 0; $i -lt 30; $i++) {
   $null = docker exec $name pg_isready -U amparius -d postgres
   if ($LASTEXITCODE -eq 0) { break }
@@ -46,16 +46,16 @@ try {
   Write-Host "==> papel de aplicacao sem SUPERUSER/BYPASSRLS"
   Invoke-Psql "postgres" "CREATE ROLE amparius_app LOGIN PASSWORD 'amparius_app' NOSUPERUSER NOBYPASSRLS"
 
-  Write-Host "==> 1) goose validate (somente arquivos)"
-  go run "github.com/pressly/goose/v3/cmd/goose@v3.30.2" -dir migrations validate 2>&1 | ForEach-Object { Write-Host $_ }
+  Write-Host "==> 1) goose validate (mesma versao do CI: v3.24.3; checa ordem/duplicidade, nao sintaxe SQL)"
+  go run $goose -dir migrations validate 2>&1 | ForEach-Object { Write-Host $_ }
   if ($LASTEXITCODE -ne 0) { throw "goose validate falhou" }
 
-  Write-Host "==> 2) migra template ate a 0045"
-  Invoke-Psql "postgres" "CREATE DATABASE inv01a_tpl45"
-  Invoke-Goose "inv01a_tpl45" @("up-to", "45") -Retries 5 | Out-Null
+  Write-Host "==> 2) migra template ate a 0046"
+  Invoke-Psql "postgres" "CREATE DATABASE inv01a_tpl46"
+  Invoke-Goose "inv01a_tpl46" @("up-to", "46") -Retries 5 | Out-Null
 
   Write-Host "==> 3) cenario backfill: mesma empresa ativa mais antiga para todos os centros"
-  Invoke-Psql "postgres" "CREATE DATABASE inv01a_backfill TEMPLATE inv01a_tpl45"
+  Invoke-Psql "postgres" "CREATE DATABASE inv01a_backfill TEMPLATE inv01a_tpl46"
   Invoke-Psql "inv01a_backfill" @"
 INSERT INTO identity.tenant (id, name, document, regime, status) VALUES
   ('aaaaaaaa-0000-7000-8000-000000000001', 'INV-01A backfill', 'inv01a-backfill', 'economic_group', 'active');
@@ -67,6 +67,8 @@ INSERT INTO finance.cost_center (id, tenant_id, code, name, status) VALUES
   ('aaaaaaaa-0000-7000-8000-000000000022', 'aaaaaaaa-0000-7000-8000-000000000001', 'transporte', 'Transporte', 'active');
 "@
   Invoke-Goose "inv01a_backfill" @("up") -Retries 2 | Out-Null
+  Write-Host "==> 3b) goose status apos o up (mesma checagem do CI)"
+  Invoke-Goose "inv01a_backfill" @("status") | Out-Null
   Invoke-Psql "inv01a_backfill" @"
 DO `$`$
 DECLARE v_wrong int;
@@ -93,7 +95,7 @@ SELECT policyname FROM pg_policies WHERE schemaname = 'finance' AND tablename = 
   Invoke-Goose "inv01a_backfill" @("up") -Retries 2 | Out-Null
 
   Write-Host "==> 5) cenario fail: tenant sem empresa ativa faz a migration FALHAR"
-  Invoke-Psql "postgres" "CREATE DATABASE inv01a_fail TEMPLATE inv01a_tpl45"
+  Invoke-Psql "postgres" "CREATE DATABASE inv01a_fail TEMPLATE inv01a_tpl46"
   Invoke-Psql "inv01a_fail" @"
 INSERT INTO identity.tenant (id, name, document, regime, status) VALUES
   ('bbbbbbbb-0000-7000-8000-000000000001', 'Sem empresa', 'inv01a-sem-empresa', 'economic_group', 'active'),
@@ -114,9 +116,8 @@ FROM information_schema.columns
 WHERE table_schema = 'finance' AND table_name = 'cost_center' AND column_name = 'company_id';
 "@
 
-  Write-Host "==> 6) banco da aplicacao: migration + grants de fixture + testes Go"
-  Invoke-Psql "postgres" "CREATE DATABASE inv01a_app TEMPLATE inv01a_tpl45"
-  Invoke-Psql "inv01a_app" "GRANT INSERT, DELETE ON identity.tenant, identity.company TO amparius_app"
+  Write-Host "==> 6) banco da aplicacao: migration + testes Go"
+  Invoke-Psql "postgres" "CREATE DATABASE inv01a_app TEMPLATE inv01a_tpl46"
   Invoke-Goose "inv01a_app" @("up") -Retries 3 | Out-Null
   $env:AMPA_TEST_POSTGRES_DSN = "postgres://amparius_app:amparius_app@127.0.0.1:${port}/inv01a_app?sslmode=disable"
   $env:AMPA_TEST_POSTGRES_ADMIN_DSN = "$admin/inv01a_app?sslmode=disable"

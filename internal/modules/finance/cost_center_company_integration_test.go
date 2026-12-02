@@ -55,23 +55,21 @@ func TestCostCenterCompanyIsolation(t *testing.T) {
 
 	tenantID := uuid.New()
 	tenantScope := db.WithTenant(ctx, tenantID)
-	if err := database.WithTenantTx(tenantScope, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx,
-			`INSERT INTO identity.tenant (id, name, document, regime, status) VALUES ($1, $2, $3, $4, $5)`,
-			tenantID, "INV-01A "+tenantID.String(), "inv01a-"+tenantID.String(), "economic_group", "active")
-		return err
-	}); err != nil {
+	// amparius_app s? tem GRANT SELECT em identity.tenant/identity.company
+	// (migration 0009): o fixture usa o pool admin para criar os dois, como
+	// em cash_session_http_test.go.
+	if _, err := adminPool.Exec(ctx,
+		`INSERT INTO identity.tenant (id, name, document, regime, status) VALUES ($1, $2, $3, $4, $5)`,
+		tenantID, "INV-01A "+tenantID.String(), "inv01a-"+tenantID.String(), "economic_group", "active"); err != nil {
 		t.Fatalf("criar tenant: %v", err)
 	}
 
 	createCompany := func(name string, createdAt time.Time) uuid.UUID {
 		var companyID uuid.UUID
-		if err := database.WithTenantTx(tenantScope, func(ctx context.Context, tx pgx.Tx) error {
-			return tx.QueryRow(ctx,
-				`INSERT INTO identity.company (tenant_id, document, name, kind, status, created_at)
-				 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-				tenantID, "cnpj-"+name+"-"+tenantID.String(), name, "funeral", "active", createdAt).Scan(&companyID)
-		}); err != nil {
+		if err := adminPool.QueryRow(ctx,
+			`INSERT INTO identity.company (tenant_id, document, name, kind, status, created_at)
+			 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+			tenantID, "cnpj-"+name+"-"+tenantID.String(), name, "funeral", "active", createdAt).Scan(&companyID); err != nil {
 			t.Fatalf("criar empresa %s: %v", name, err)
 		}
 		return companyID

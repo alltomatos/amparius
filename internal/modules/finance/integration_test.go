@@ -177,11 +177,11 @@ func TestRepositoryFinanceTenantIsolationAndPaymentBalance(t *testing.T) {
 			t.Errorf("cleanup Finance deixou %d tenant(s) residuais", remaining)
 		}
 	})
+	// amparius_app s? tem GRANT SELECT em identity.tenant/identity.company
+	// (migration 0009): os fixtures usam o pool admin, como em
+	// cash_session_http_test.go.
 	createTenant := func(tenantID uuid.UUID) {
-		err := database.WithTenantTx(db.WithTenant(ctx, tenantID), func(ctx context.Context, tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, `INSERT INTO identity.tenant (id,name,document,regime,status) VALUES ($1,$2,$3,$4,$5)`, tenantID, "Finance "+tenantID.String(), "doc-"+tenantID.String(), "economic_group", "active")
-			return err
-		})
+		_, err := adminPool.Exec(ctx, `INSERT INTO identity.tenant (id,name,document,regime,status) VALUES ($1,$2,$3,$4,$5)`, tenantID, "Finance "+tenantID.String(), "doc-"+tenantID.String(), "economic_group", "active")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -189,12 +189,10 @@ func TestRepositoryFinanceTenantIsolationAndPaymentBalance(t *testing.T) {
 	createTenant(tenantA)
 	createTenant(tenantB)
 	var companyA uuid.UUID
-	if err := database.WithTenantTx(db.WithTenant(ctx, tenantA), func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `
+	if err := adminPool.QueryRow(ctx, `
 			INSERT INTO identity.company (tenant_id, document, name, kind, status)
 			VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-			tenantA, "cnpj-fin-"+tenantA.String(), "Finance Empresa", "funeral", "active").Scan(&companyA)
-	}); err != nil {
+		tenantA, "cnpj-fin-"+tenantA.String(), "Finance Empresa", "funeral", "active").Scan(&companyA); err != nil {
 		t.Fatalf("criar empresa do tenant A: %v", err)
 	}
 	ctxA := db.WithCompany(db.WithTenant(ctx, tenantA), companyA)

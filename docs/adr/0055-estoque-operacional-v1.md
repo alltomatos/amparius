@@ -2,8 +2,10 @@
 
 Status: aceito · 01/12/2026 · decisões de Ronaldo na rodada das 13 perguntas ·
 depende do ADR 0054 (centro de custo por CNPJ) · referencia ADRs 0003, 0004,
-0009, 0024, 0027, 0028, 0043, 0053. Revisão do Analista de Sistemas pendente
-antes da implementação.
+0009, 0024, 0027, 0028, 0043, 0053. Revisado pelo Analista de Sistemas em
+01/12/2026: três defeitos bloqueantes corrigidos nesta revisão (CHECK com
+subconsulta em `stock_lot`, PK que impunha `lot_id NOT NULL` em `stock_balance`
+e FK de centro de custo que não aplicava RLS) antes de liberar a implementação.
 
 ## Contexto
 
@@ -112,21 +114,35 @@ CREATE TABLE inventory.stock_lot (
     expires_on date,
     created_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT stock_lot_tenant_id_uq UNIQUE (tenant_id, id),
-    CONSTRAINT stock_lot_tenant_item_code_uq UNIQUE (tenant_id, company_id, catalog_item_id, lot_code),
-    CONSTRAINT stock_lot_expiry_ck CHECK (
-        expires_on IS NULL OR EXISTS (
-            SELECT 1 FROM inventory.item_setting s
-            WHERE s.tenant_id = stock_lot.tenant_id
-              AND s.company_id = stock_lot.company_id
-              AND s.catalog_item_id = stock_lot.catalog_item_id
-              AND s.expiry_required = true
-        )
-    )
+    CONSTRAINT stock_lot_tenant_item_code_uq UNIQUE (tenant_id, company_id, catalog_item_id, lot_code)
 );
+
+-- Correção de revisão (Analista, 01/12/2026): CHECK com subconsulta é
+-- ilegal no PostgreSQL ("cannot use subquery in check constraint").
+CREATE FUNCTION inventory.assert_lot_expiry() RETURNS trigger AS $$
+BEGIN
+    IF NEW.expires_on IS NULL THEN RETURN NEW; END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM inventory.item_setting s
+        WHERE s.tenant_id = NEW.tenant_id
+          AND s.company_id = NEW.company_id
+          AND s.catalog_item_id = NEW.catalog_item_id
+          AND s.expiry_required = true
+    ) THEN
+        RAISE EXCEPTION 'lote com validade exige item_setting.expiry_required';
+    END IF;
+    RETURN NEW;
+END $$ LANGUAGE plpgsql;
+
+CREATE TRIGGER stock_lot_expiry_guard
+    BEFORE INSERT OR UPDATE OF expires_on ON inventory.stock_lot
+    FOR EACH ROW EXECUTE FUNCTION inventory.assert_lot_expiry();
 ```
 
-`lot_tracked = true` exige lote em toda entrada e saída; `expiry_required =
-true` exige `expires_on` e impede consumo de lote vencido. Saída FEFO: ordenar
+O trigger valida `item_setting` do mesmo tenant+empresa+item; `expiry_required
+= false` com `expires_on` preenchido falha. `lot_tracked = true` exige lote em
+toda entrada e saída; `expiry_required = true` exige `expires_on` e impede
+consumo de lote vencido. Saída FEFO: ordenar
 por `expires_on` ascendente, depois `created_at`, depois `id`; lote sem
 validade entra depois dos demais. Item sem `lot_tracked` usa uma linha de
 saldo sem lote (`lot_id NULL`) e não tem validade. A checagem de validade é
@@ -137,6 +153,7 @@ disciplina de tabela datada do motor fiscal.
 
 ```sql
 CREATE TABLE inventory.stock_balance (
+    id uuid PRIMARY KEY DEFAULT public.uuidv7(),
     tenant_id uuid NOT NULL,
     company_id uuid NOT NULL,
     warehouse_id uuid NOT NULL,
@@ -144,7 +161,11 @@ CREATE TABLE inventory.stock_balance (
     lot_id uuid,
     quantity integer NOT NULL DEFAULT 0,
     updated_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (tenant_id, warehouse_id, catalog_item_id, lot_id),
+    CONSTRAINT stock_balance_tenant_id_uq UNIQUE (tenant_id, id),
+    -- Correção de revisão: PK com lot_id o tornava NOT NULL, contradizendo
+    -- "saldo sem lote". PostgreSQL 16 aceita NULLS NOT DISTINCT.
+    CONSTRAINT stock_balance_scope_uq UNIQUE NULLS NOT DISTINCT
+        (tenant_id, warehouse_id, catalog_item_id, lot_id),
     CONSTRAINT stock_balance_company_fk FOREIGN KEY (tenant_id, company_id)
         REFERENCES identity.company (tenant_id, id),
     CONSTRAINT stock_balance_warehouse_fk FOREIGN KEY (tenant_id, warehouse_id)
@@ -197,9 +218,15 @@ CREATE TABLE inventory.stock_movement (
     CONSTRAINT stock_movement_tenant_idem_uq UNIQUE (tenant_id, idempotency_key),
     CONSTRAINT stock_movement_warehouse_fk FOREIGN KEY (tenant_id, warehouse_id)
         REFERENCES inventory.warehouse (tenant_id, id),
-    CONSTRAINT stock_movement_cost_center_fk FOREIGN KEY (tenant_id, cost_center_id)
-        REFERENCES finance.cost_center (tenant_id, id)
+    CONSTRAINT stock_movement_cost_center_fk FOREIGN KEY (tenant_id, company_id, cost_center_id)
+        REFERENCES finance.cost_center (tenant_id, company_id, id)
 );
+
+-- Correção de revisão: uma FK simples (tenant_id, cost_center_id) não aplica
+-- RLS e aceitaria centro de outra empresa. A FK composta exige esta unicidade;
+-- a constraint entra na migration 0047, sem editar a 0046.
+ALTER TABLE finance.cost_center
+    ADD CONSTRAINT cost_center_tenant_company_id_uq UNIQUE (tenant_id, company_id, id);
 ```
 
 Toda movimentação usa `Idempotency-Key` persistida (AGENTS.md §3/§4, padrão
@@ -212,15 +239,17 @@ gancho de evento para consumo por serviço assina `funeral.service_order` ou
 evento de pacote e publica `inventory.consumption.requested` v1 — assinatura
 e composição automática de kit ficam para a fatia de floricultura (decisão 5).
 
-Toda tabela `inventory.*` tem `tenant_id`, RLS por `app.tenant_id` e política
-de empresa por `app.company_id`, índices começando por `(tenant_id,
-company_id, ...)`, grants mínimos a `amparius_app` e nenhum `DELETE`: saídas
-são novos movimentos, nunca apagão de histórico.
+Toda tabela `inventory.*` tem `tenant_id` e uma **única política de RLS
+tenant+empresa** (não duas aditivas — políticas permissivas se combinam com
+`OR` no PostgreSQL, como corrigido na ADR 0054), índices começando por
+`(tenant_id, company_id, ...)`, grants mínimos a `amparius_app` e nenhum
+`DELETE`: saídas são novos movimentos, nunca apagão de histórico. O
+`company_id` do movimento vem do contexto autenticado, nunca do payload.
 
 ### 6. Offline e reconciliação
 
 O relay ganha um tipo novo no contrato `docs/contracts/relay-operations-v1.md`
-sem mudar o formato do envelope: basta aceitar um novo valor de `kind`):
+sem mudar o formato do envelope: basta aceitar um novo valor de `kind`.
 
 | `kind` | Payload obrigatório | Regra |
 |---|---|---|

@@ -211,8 +211,8 @@ Ronaldo decidiu, explicitamente, a opção B descrita acima: reclassificação d
 centro de custo em título existente é permitida, mas somente com grant
 mínimo e trilha de auditoria completa — nunca alteração silenciosa.
 
-Migration `0053_finance_title_cost_center_reclassify.sql` (forward-only,
-`0046` intacta):
+Migration `0054_finance_title_cost_center_reclassify.sql` (forward-only,
+`0047` intacta):
 
 - `GRANT UPDATE (cost_center_id, cost_center_reclass_idempotency_key,
   updated_at, version) ON finance.title TO amparius_app` — grant restrito a
@@ -224,7 +224,7 @@ Migration `0053_finance_title_cost_center_reclassify.sql` (forward-only,
 - Coluna nova `cost_center_reclass_idempotency_key` com índice único parcial
   por `(tenant_id, cost_center_reclass_idempotency_key) WHERE ... IS NOT
   NULL` — mesmo padrão de idempotência de `0040` (fechamento de caixa).
-- O trigger `finance.assert_cost_center_company()` (de `0046`, disparado em
+- O trigger `finance.assert_cost_center_company()` (de `0047`, disparado em
   `BEFORE INSERT OR UPDATE OF cost_center_id`) já cobre a validação de
   empresa/tenant na reclassificação; nenhuma mudança nele foi necessária.
 

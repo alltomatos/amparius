@@ -91,12 +91,12 @@ func TestTitleCostCenterReclassify(t *testing.T) {
 
 	tenantID := uuid.New()
 	tenantScope := db.WithTenant(ctx, tenantID)
-	if err := database.WithTenantTx(tenantScope, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx,
-			`INSERT INTO identity.tenant (id, name, document, regime, status) VALUES ($1, $2, $3, $4, $5)`,
-			tenantID, "FIN-01D "+tenantID.String(), "fin01d-"+tenantID.String(), "economic_group", "active")
-		return err
-	}); err != nil {
+	// amparius_app só tem GRANT SELECT em identity.tenant/identity.company
+	// (migration 0009): o fixture usa o pool admin, como em
+	// cash_session_http_test.go.
+	if _, err := adminPool.Exec(ctx,
+		`INSERT INTO identity.tenant (id, name, document, regime, status) VALUES ($1, $2, $3, $4, $5)`,
+		tenantID, "FIN-01D "+tenantID.String(), "fin01d-"+tenantID.String(), "economic_group", "active"); err != nil {
 		t.Fatalf("criar tenant: %v", err)
 	}
 
@@ -137,18 +137,16 @@ func TestTitleCostCenterReclassify(t *testing.T) {
 	})
 
 	var companyA, companyB uuid.UUID
-	if err := database.WithTenantTx(tenantScope, func(ctx context.Context, tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx,
-			`INSERT INTO identity.company (tenant_id, document, name, kind, status, created_at)
-			 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-			tenantID, "cnpj-a-"+tenantID.String(), "Empresa A", "funeral", "active", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)).Scan(&companyA); err != nil {
-			return err
-		}
-		return tx.QueryRow(ctx,
-			`INSERT INTO identity.company (tenant_id, document, name, kind, status, created_at)
-			 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-			tenantID, "cnpj-b-"+tenantID.String(), "Empresa B", "funeral", "active", time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)).Scan(&companyB)
-	}); err != nil {
+	if err := adminPool.QueryRow(ctx,
+		`INSERT INTO identity.company (tenant_id, document, name, kind, status, created_at)
+		 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+		tenantID, "cnpj-a-"+tenantID.String(), "Empresa A", "funeral", "active", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)).Scan(&companyA); err != nil {
+		t.Fatalf("criar empresas: %v", err)
+	}
+	if err := adminPool.QueryRow(ctx,
+		`INSERT INTO identity.company (tenant_id, document, name, kind, status, created_at)
+		 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+		tenantID, "cnpj-b-"+tenantID.String(), "Empresa B", "funeral", "active", time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)).Scan(&companyB); err != nil {
 		t.Fatalf("criar empresas: %v", err)
 	}
 
@@ -196,7 +194,7 @@ func TestTitleCostCenterReclassify(t *testing.T) {
 		t.Fatalf("título criado inesperado: %+v", title)
 	}
 
-	// Rejeição cross-company na criação (trigger da 0046, já coberto por
+	// Rejeição cross-company na criação (trigger da 0047, já coberto por
 	// TestCostCenterCompanyIsolation; aqui confirma-se que persiste).
 	if _, err := repository.CreateTitle(ctxB, finance.Title{Direction: "receivable", CostCenterID: centerA1, AmountCents: 100, DueDate: time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC), Status: "open", Origin: "manual"}); err == nil {
 		t.Fatal("criação de título com centro de outra empresa deveria falhar")

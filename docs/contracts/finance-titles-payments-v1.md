@@ -151,11 +151,11 @@ Comportamento:
   `expected_version`. Só identificadores e código controlado: sem PII.
 - **Grant restrito:** `amparius_app` recebe `UPDATE` somente nas colunas
   `cost_center_id`, `cost_center_reclass_idempotency_key`, `updated_at` e
-  `version` de `finance.title` (migration `0053`). Nenhuma outra coluna do
+  `version` de `finance.title` (migration `0054`). Nenhuma outra coluna do
   título é gravável.
 - **Isolamento:** tenant vem do principal e a RLS vale na leitura e na
   gravação; título de outro tenant responde `404 FINANCE_REFERENCE_NOT_FOUND`.
-  O gatilho de `0046` rejeita centro de outra empresa ou de outro tenant.
+  O gatilho de `0047` rejeita centro de outra empresa ou de outro tenant.
 
 Erros específicos: `400 VALIDATION_ERROR` (`Idempotency-Key`, `id`,
 `cost_center_id`, `expected_version` ou `reason_code` ausente/inválido),

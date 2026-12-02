@@ -468,7 +468,7 @@ const financeAuditRetention = 5 * 365 * 24 * time.Hour
 // ReclassifyTitleCostCenter troca o centro de custo de um título já existente
 // (decisão de Ronaldo — opção B da issue #147: reclassificação permitida
 // somente com grant restrito e trilha auditada). O grant de `amparius_app`
-// cobre apenas cost_center_id, updated_at e version (migration 0053); a
+// cobre apenas cost_center_id, updated_at e version (migration 0054); a
 // concorrência é controlada por versão esperada e a chamada é idempotente por
 // chave: repetir a mesma chave com o mesmo destino devolve o mesmo resultado,
 // com conteúdo diferente devolve ErrIdempotencyConflict.

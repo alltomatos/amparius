@@ -238,6 +238,10 @@ type Service struct {
 	policy    RolePolicy
 	logger    *slog.Logger
 	mfaPolicy MFAPolicy
+	// permissions é o resolver de permissão efetiva por grupos (ADR 0056,
+	// RBAC-01B). Plugado via SetEffectivePermissions após NewService; nil
+	// preserva o comportamento anterior do RolePolicy estático (ADR 0024).
+	permissions EffectivePermissionResolver
 }
 
 // NewService constrói a autenticação. Todas as dependências são obrigatórias,

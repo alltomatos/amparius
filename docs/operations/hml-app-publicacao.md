@@ -77,9 +77,10 @@ O arquivo é [`deploy/staging/Caddyfile`](../../deploy/staging/Caddyfile), site
 | `/_dev/*`, `/v1/context`, `/painel/` e demais `/v1/*` não listados acima, incluindo `POST /v1/finance/cash-sessions`, `POST /v1/finance/payments`, `GET /v1/finance/titles/{id}` e `GET /v1/finance/cash-sessions/{id}` | qualquer | 404 na borda |
 
 Os dois `GET` de finance usam `path` **exato** (sem barra final e sem
-subcaminho) e só o método GET: detalhe e escrita continuam fechados. Tenant,
-empresa e papel vêm do token validado na API; a borda não filtra nem decide
-licença.
+subcaminho) e só o método GET: detalhe e escrita continuam fechados. Tenant e
+empresa vêm do token validado na API; a permissão efetiva não viaja no token —
+a API a resolve a cada requisição, pelos grupos e pela versão de permissão. A
+borda não filtra nem decide licença.
 
 `/app/` é estático: nenhuma chamada de mutação do cliente vai para `/app/*`;
 tudo passa pelas rotas `/v1` acima. Barra dupla no caminho (`//v1/...`) é

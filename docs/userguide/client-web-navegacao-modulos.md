@@ -4,11 +4,14 @@ ID da ajuda: `client-web-navegacao-modulos`
 
 Rota: `https://hml.amparius.com/` (homologação). O caminho antigo `/app` e
 `/app/*` redireciona para a raiz. A interface é a mesma para todas as empresas;
-o conteúdo depende da licença da empresa e do papel do usuário, decididos no
-servidor.
+o conteúdo depende da licença da empresa e da permissão efetiva do usuário,
+decididas no servidor.
 
-Este guia cobre o login, a home de módulos, o módulo Financeiro (abas e tabela
-de títulos), a barra superior, a troca de empresa e a preferência de navegação.
+Este guia explica a interface por módulos do cliente web: entrar, escolher
+módulo, usar as abas, trocar de empresa, sair e ajustar a navegação. Vale para
+qualquer empresa; o conteúdo que aparece depende da licença da empresa e da
+permissão efetiva do usuário — a soma dos grupos de acesso (ADR 0056) —,
+decididas no servidor.
 
 ## 1. Entrar
 
@@ -48,11 +51,11 @@ loja (cliente offline), que é outra superfície.
 ## 2. Home com grade de módulos
 
 Depois de entrar, a URL vai para `#/home` e a tela mostra **Módulos
-disponíveis**, com uma frase de contexto (quantos módulos o seu papel tem
+disponíveis**, com uma frase de contexto (quantos módulos você pode acessar
 nesta empresa) e uma grade de cartões (ícone + nome).
 
-- Aparecem **somente** os módulos que a empresa tem licença ativa **e** que o
-  papel do usuário pode ler.
+- Aparecem **somente** os módulos que a empresa tem licença ativa **e** para os
+  quais o usuário tem permissão efetiva de leitura.
 - Módulo sem licença ou sem permissão **não aparece** — não fica cinza, não
   fica desabilitado e não mostra o motivo.
 - **Configurações** aparece sempre; não depende de licença.
@@ -67,8 +70,9 @@ Estados:
 | Nenhum módulo de negócio liberado | A grade mostra apenas **Configurações** |
 | Um ou mais módulos | Um cartão por módulo liberado |
 
-Para liberar um módulo, o administrador ajusta a licença da empresa ou o papel
-do usuário; não existe botão na tela para isso.
+"Sem permissão" é diferente de "sem licença": os dois resultam em ausência do
+cartão. Para liberar um módulo, o administrador ajusta a licença da empresa ou
+os grupos de acesso do usuário; não existe botão na tela para isso.
 
 ## 3. Módulo com abas
 
@@ -194,9 +198,8 @@ Veja o [registro da fatia I18N-01C](../operations/hml-i18n-01c.md).
 
 - O client web está na **raiz** de `hml.amparius.com`; `/app` redireciona para
   lá. Produção (`app.amparius.com`) só entra quando Ronaldo promover.
-- **Estoque** não aparece: o módulo existe na interface, mas o servidor não
-  devolve o código `inventory` porque não há permissão de leitura de estoque na
-  política de papéis.
+- **Estoque** aparece quando a empresa tem licença ativa e o usuário tem
+  permissão efetiva de leitura de estoque.
 - **Vendas** não aparece: não existe módulo de vendas nem código de licença.
 - **Pagamentos**, **Contas a pagar** e **Contas a receber** estão **em breve**.
 - **Parcelas** é somente leitura. A interface de **Caixa/sessões** inclui
@@ -211,7 +214,7 @@ Veja o [registro da fatia I18N-01C](../operations/hml-i18n-01c.md).
 | "Sem conexão. O login precisa de internet…" | Navegador offline | Reconectar; o botão volta sozinho |
 | "Verificação em duas etapas ainda não habilitada…" | O servidor pediu código, mas o contrato atual não envia OTP | Falar com o administrador da empresa |
 | "Não foi possível carregar os módulos." | Falha ao consultar a lista de módulos | **Tentar novamente**; se persistir, acionar o suporte |
-| "Este módulo não está disponível para seu acesso nesta empresa." | Link direto para módulo sem licença/permissão | Voltar à home; pedir ajuste de licença ou papel |
+| "Este módulo não está disponível para seu acesso nesta empresa." | Link direto para módulo sem licença/permissão | Voltar à home; pedir ajuste de licença ou de grupo de acesso |
 | "Não foi possível abrir este módulo." | Falha ao baixar o código do módulo | Recarregar a página; se persistir, acionar o suporte |
 | "Não foi possível carregar os títulos." | Falha na consulta da tabela | **Tentar novamente** |
 | "Nenhum título para os filtros escolhidos." | Página vazia, não é erro | Ajustar filtros ou conferir a empresa ativa |
@@ -232,9 +235,9 @@ Veja o [registro da fatia I18N-01C](../operations/hml-i18n-01c.md).
 
 ## 10. Regras que não mudam (para suporte e assistente de IA)
 
-1. Quem decide o que aparece é o **servidor**: licença ativa da empresa
-   interseção com permissão de leitura do papel. A interface não replica
-   autorização.
+1. Quem decide o que aparece é o **servidor**: licença ativa da empresa em
+   interseção com a permissão efetiva de leitura (soma dos grupos). A interface
+   não replica autorização e não tem lista própria de permissões.
 2. Módulo ausente é módulo sem acesso — não existe "modo cinza" nem motivo
    exibido na tela.
 3. A empresa e o tenant vêm do token; o cliente não escolhe tenant por

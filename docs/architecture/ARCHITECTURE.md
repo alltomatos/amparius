@@ -57,7 +57,7 @@ Versão 0.1 · 21/11/2026
 
 | Módulo | Responsabilidade | Eventos públicos (exemplos) |
 |---|---|---|
-| `identity` | tenant, filial, usuário, papel, sessão, MFA | `tenant.created`, `user.invited` |
+| `identity` | tenant, filial, usuário, grupos de acesso, permissão efetiva, sessão, MFA | `tenant.created`, `user.invited` |
 | `party` | PF/PJ, endereço, contato, falecido, familiar | `party.created`, `party.merged` |
 | `catalog` | produto, serviço, plano, preço, NCM/LC116 | `catalog.item.updated` |
 | `finance` | plano de contas, título, parcela, baixa, caixa, ledger | `finance.title.created`, `finance.payment.settled` |
@@ -234,7 +234,7 @@ documento (intenção) → cálculo (motor) → XML (gerador) → validação (X
 
 ## 8. IA embutida
 
-- **Gateway MCP** interno: cada módulo expõe ferramentas tipadas; o gateway aplica tenant, papel, allowlist e limites.
+- **Gateway MCP** interno: cada módulo expõe ferramentas tipadas; o gateway aplica tenant, permissão efetiva, allowlist e limites.
 - **Agentes por papel**: atendimento, cobrança, fiscal, cemitério, análise. Padrão somente leitura.
 - **Execução com permissão**: escrita exige confirmação explícita e gera `ai_tool_call` auditado.
 - **Conhecimento**: documentos do tenant indexados com permissão por módulo; prompts versionados.
@@ -244,10 +244,20 @@ documento (intenção) → cálculo (motor) → XML (gerador) → validação (X
 ## 9. Segurança e LGPD
 
 - OIDC (Keycloak ou provedor gerenciado) + MFA; sessão curta no relay com refresh.
-- RBAC (papel) + ABAC (filial, módulo, registro).
+- RBAC por grupos: a permissão efetiva é a união dos grupos do usuário,
+  restrita à interseção entre o alcance do vínculo e o alcance da permissão
+  (módulo + ação + empresa + registro). Papéis fixos ficam só como semente
+  (ADR 0056). `record_scope = 'own'` é fail-closed enquanto não houver consulta
+  de negócio que filtre por dono.
 - A API Go compõe o contexto por `internal/platform/auth`: bearer OIDC
-  validado por adaptador injetado, subject ativo, MFA elevado, papel persistido
-  sob RLS e vínculo explícito em `identity.user_company`.
+  validado por adaptador injetado, subject ativo, MFA elevado, permissão
+  efetiva resolvida sob RLS e vínculo explícito em `identity.user_company`.
+  Cada requisição compara a claim `pver` com `identity.app_user.permission_version`;
+  divergência revoga a família de refresh e responde `403 PERMISSION_VERSION_MISMATCH`.
+- A administração de acesso obedece à regra de subconjunto (ninguém concede
+  acima do próprio acesso, na mesma empresa), grupos-semente são imutáveis e
+  funções `SECURITY DEFINER` com tenant por parâmetro exigem o `app.tenant_id`
+  da sessão (ADR 0056, migrations 0049–0053).
 - Rotas de produção usam `http.AuthenticatedRoute`; sem adaptador ou escopo
   válido a decisão é fail-closed. As rotas `/_dev/*` continuam opt-in e não
   são autenticação de produção (ADR 0024).

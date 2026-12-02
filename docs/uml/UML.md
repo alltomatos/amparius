@@ -122,7 +122,7 @@ sequenceDiagram
   participant PG as PostgreSQL
 
   U->>API: "cobre os títulos vencidos do mês"
-  API->>PG: carrega escopo do tenant + papel
+  API->>PG: carrega escopo do tenant + permissão efetiva (pver)
   API->>AG: prompt + tools permitidas + contexto
   AG->>API: tool_call: finance.list_overdue(range)
   API->>API: valida permissão (leitura) e PII

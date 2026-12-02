@@ -48,6 +48,21 @@ const (
 	PermissionFinancePost      Permission = "finance:post"
 	PermissionFuneralRead      Permission = "funeral:read"
 	PermissionFuneralWrite     Permission = "funeral:write"
+	PermissionInventoryRead    Permission = "inventory:read"
+	PermissionInventoryWrite   Permission = "inventory:write"
+
+	// Permissões finas de administração de acesso (ADR 0056 §2, RBAC-01B).
+	// São as mesmas concedidas ao grupo access_manager na migration 0048 e a
+	// owner/admin/auditor na migration 0050. O formato "módulo:ação" casa
+	// direto com identity.group_permission(module_code, action).
+	PermissionIdentityGroupRead            Permission = "identity.group:read"
+	PermissionIdentityGroupWrite           Permission = "identity.group:write"
+	PermissionIdentityUserRead             Permission = "identity.user:read"
+	PermissionIdentityUserWrite            Permission = "identity.user:write"
+	PermissionIdentityUserGroupRead        Permission = "identity.user_group:read"
+	PermissionIdentityUserGroupWrite       Permission = "identity.user_group:write"
+	PermissionIdentityGroupPermissionRead  Permission = "identity.group_permission:read"
+	PermissionIdentityGroupPermissionWrite Permission = "identity.group_permission:write"
 )
 
 // OIDCIdentity é o resultado já validado pelo adaptador OIDC. O adaptador é
@@ -58,6 +73,11 @@ type OIDCIdentity struct {
 	Subject   string
 	TenantID  uuid.UUID
 	CompanyID uuid.UUID
+	// PermissionVersion é a claim `pver` do emissor próprio de tenant (ADR
+	// 0056 §3, RBAC-01B). Zero para adaptadores OIDC externos que não a
+	// preenchem (ADR 0024, fora de escopo desta fatia); o verificador do
+	// emissor próprio (jwt.go) sempre normaliza para >= 1.
+	PermissionVersion int
 }
 
 // OIDCVerifier é o contrato para o provedor OIDC escolhido pela implantação.
@@ -125,6 +145,11 @@ type Principal struct {
 	CompanyID        uuid.UUID
 	Roles            []string
 	MFAAuthenticated bool
+	// PermissionVersion é a claim `pver` do token verificado (ADR 0056 §3).
+	// Zero quando o adaptador OIDC não a preenche (ADR 0024); o middleware só
+	// compara contra o banco quando um PermissionVersionChecker está
+	// configurado no Gate (RBAC-01B).
+	PermissionVersion int
 }
 
 type principalContextKey struct{}
@@ -181,13 +206,14 @@ func DefaultRolePolicy() (RolePolicy, error) {
 		PermissionCatalogRead, PermissionCatalogWrite,
 		PermissionFinanceRead, PermissionFinanceWrite, PermissionFinancePost,
 		PermissionFuneralRead, PermissionFuneralWrite,
+		PermissionInventoryRead, PermissionInventoryWrite,
 	}
 	return NewRolePolicy(map[string][]Permission{
 		"owner":    append(all, PermissionContextRead, PermissionEntitlementRead, PermissionEntitlementWrite),
 		"admin":    append(all, PermissionContextRead, PermissionEntitlementRead, PermissionEntitlementWrite),
-		"manager":  {PermissionContextRead, PermissionPartyRead, PermissionPartyWrite, PermissionCatalogRead, PermissionCatalogWrite, PermissionFinanceRead, PermissionFinanceWrite, PermissionFinancePost, PermissionFuneralRead, PermissionFuneralWrite},
-		"operator": {PermissionPartyRead, PermissionPartyWrite, PermissionCatalogRead, PermissionFinanceRead, PermissionFinancePost, PermissionFuneralRead, PermissionFuneralWrite},
-		"auditor":  {PermissionIdentityRead, PermissionEntitlementRead, PermissionPartyRead, PermissionCatalogRead, PermissionFinanceRead, PermissionFuneralRead},
+		"manager":  {PermissionContextRead, PermissionPartyRead, PermissionPartyWrite, PermissionCatalogRead, PermissionCatalogWrite, PermissionFinanceRead, PermissionFinanceWrite, PermissionFinancePost, PermissionFuneralRead, PermissionFuneralWrite, PermissionInventoryRead, PermissionInventoryWrite},
+		"operator": {PermissionPartyRead, PermissionPartyWrite, PermissionCatalogRead, PermissionFinanceRead, PermissionFinancePost, PermissionFuneralRead, PermissionFuneralWrite, PermissionInventoryRead, PermissionInventoryWrite},
+		"auditor":  {PermissionIdentityRead, PermissionEntitlementRead, PermissionPartyRead, PermissionCatalogRead, PermissionFinanceRead, PermissionFuneralRead, PermissionInventoryRead},
 	})
 }
 
@@ -235,6 +261,14 @@ type Service struct {
 	policy    RolePolicy
 	logger    *slog.Logger
 	mfaPolicy MFAPolicy
+	// permissions é o resolver de permissão efetiva por grupos (ADR 0056,
+	// RBAC-01B). Plugado via SetEffectivePermissions após NewService; nil
+	// preserva o comportamento anterior do RolePolicy estático (ADR 0024).
+	permissions EffectivePermissionResolver
+	// versions é o verificador de versão de permissão (ADR 0056 §3, RBAC-01B).
+	// Plugado via SetPermissionVersionChecker; nil desativa a comparação de
+	// `pver` por requisição (comportamento anterior, ADR 0024).
+	versions PermissionVersionChecker
 }
 
 // NewService constrói a autenticação. Todas as dependências são obrigatórias,
@@ -321,6 +355,7 @@ func (s *Service) Authenticate(ctx context.Context, authorization string) (Princ
 		UserID:   record.UserID,
 		TenantID: identity.TenantID, CompanyID: identity.CompanyID,
 		Roles: append([]string(nil), record.Roles...), MFAAuthenticated: true,
+		PermissionVersion: identity.PermissionVersion,
 	}, nil
 }
 

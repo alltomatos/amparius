@@ -301,6 +301,11 @@ func writeAuthServiceError(w http.ResponseWriter, r *http.Request, err error) {
 		writeAuthProductionError(w, r, http.StatusForbidden, "ACCOUNT_PENDING_AUTH", "conta pendente de ativação")
 	case errors.Is(err, ErrCompanyNotAllowed):
 		writeAuthProductionError(w, r, http.StatusForbidden, "COMPANY_NOT_ALLOWED", "empresa não vinculada ao usuário")
+	case errors.Is(err, ErrNoPermission):
+		// Mensagem exigida pela ADR 0056 §4 (rework #146): idêntica para "sem
+		// grupo", "grupo sem permissão" e "permissão só em outra empresa",
+		// sempre sem token/refresh na resposta.
+		writeAuthProductionError(w, r, http.StatusForbidden, "NO_PERMISSION", "Usuário sem permissão de acesso.")
 	case errors.Is(err, ErrRefreshInvalid):
 		writeAuthProductionError(w, r, http.StatusUnauthorized, "REFRESH_INVALID", "refresh token inválido")
 	case errors.Is(err, ErrRefreshReuseDetected):

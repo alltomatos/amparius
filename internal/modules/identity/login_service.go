@@ -34,6 +34,10 @@ var (
 	ErrCompanyNotAllowed    = errors.New("empresa não vinculada ao usuário")
 	ErrRefreshInvalid       = errors.New("refresh token inválido")
 	ErrRefreshReuseDetected = errors.New("reuso de refresh token detectado")
+	// ErrNoPermission cobre indistintamente "usuário sem grupo" e "grupo sem
+	// permissão efetiva" (ADR 0056 §4, RBAC-01B): a mensagem e a auditoria são
+	// idênticas nos dois casos para não revelar qual se aplica.
+	ErrNoPermission = errors.New("usuário sem permissão de acesso")
 )
 
 // maxCompanySelectionItems limita quantas empresas a resposta de seleção
@@ -229,6 +233,15 @@ func (s *LoginService) afterPasswordMatch(ctxTenant context.Context, matched Log
 		return SessionResult{}, ErrCompanyNotAllowed
 	}
 
+	hasPermission, err := s.repo.HasAnyEffectivePermissionInCompany(ctxTenant, matched.TenantID, matched.UserID, companyID)
+	if err != nil {
+		return SessionResult{}, err
+	}
+	if !hasPermission {
+		_ = s.repo.WriteLoginAudit(ctxTenant, matched.UserID, LoginAuditNoPermission)
+		return SessionResult{}, ErrNoPermission
+	}
+
 	if err := s.repo.RecordLoginSuccess(ctxTenant, matched.UserID, rehash); err != nil {
 		return SessionResult{}, err
 	}
@@ -240,8 +253,12 @@ func (s *LoginService) afterPasswordMatch(ctxTenant context.Context, matched Log
 }
 
 func (s *LoginService) issueSession(ctxTenant context.Context, tenantID, userID, companyID uuid.UUID, roles []string) (SessionResult, error) {
+	pver, err := s.repo.PermissionVersion(ctxTenant, tenantID, userID)
+	if err != nil {
+		return SessionResult{}, err
+	}
 	accessToken, accessTTL, err := s.issuer.Issue(ctxTenant, platformauth.TenantAccessClaims{
-		UserID: userID, TenantID: tenantID, CompanyID: companyID, Roles: roles,
+		UserID: userID, TenantID: tenantID, CompanyID: companyID, Roles: roles, PVer: pver,
 	})
 	if err != nil {
 		return SessionResult{}, fmt.Errorf("%w: %v", platformauth.ErrAuthenticationUnavailable, err)
@@ -301,6 +318,20 @@ func (s *LoginService) Refresh(ctx context.Context, rawToken string, companyID *
 		finalCompanyID = *companyID
 	}
 
+	// Permissão efetiva revalidada na empresa que irá para o token, antes de
+	// rotacionar: remover o último grupo/permissão invalida a sessão mesmo que
+	// o cliente chegue ao refresh antes de o middleware ver o `pver`
+	// divergente (ADR 0056 §3/§4, rework #146).
+	hasPermission, err := s.repo.HasAnyEffectivePermissionInCompany(ctxTenant, record.TenantID, record.UserID, finalCompanyID)
+	if err != nil {
+		return SessionResult{}, err
+	}
+	if !hasPermission {
+		_ = s.repo.RevokeRefreshFamily(ctxTenant, record.FamilyID, "no_permission")
+		_ = s.repo.WriteLoginAudit(ctxTenant, record.UserID, LoginAuditNoPermission)
+		return SessionResult{}, ErrNoPermission
+	}
+
 	rawNext, err := s.repo.RotateRefreshToken(ctxTenant, record, finalCompanyID, refreshTokenTTL)
 	if err != nil {
 		if errors.Is(err, ErrRefreshTokenAlreadyRotated) {
@@ -313,8 +344,12 @@ func (s *LoginService) Refresh(ctx context.Context, rawToken string, companyID *
 		return SessionResult{}, err
 	}
 
+	pver, err := s.repo.PermissionVersion(ctxTenant, record.TenantID, record.UserID)
+	if err != nil {
+		return SessionResult{}, err
+	}
 	accessToken, accessTTL, err := s.issuer.Issue(ctxTenant, platformauth.TenantAccessClaims{
-		UserID: record.UserID, TenantID: record.TenantID, CompanyID: finalCompanyID, Roles: subject.Roles,
+		UserID: record.UserID, TenantID: record.TenantID, CompanyID: finalCompanyID, Roles: subject.Roles, PVer: pver,
 	})
 	if err != nil {
 		return SessionResult{}, fmt.Errorf("%w: %v", platformauth.ErrAuthenticationUnavailable, err)
@@ -408,6 +443,17 @@ func (s *LoginService) completeCredential(ctx context.Context, rawToken, purpose
 	}
 	if !companyAllowed(subject.CompanyIDs, companyID) {
 		return SessionResult{}, ErrCompanyNotAllowed
+	}
+	// Bootstrap/recovery também passa pela permissão efetiva da empresa que
+	// será gravada no token: ninguém ativa senha para sair com sessão sem
+	// acesso (ADR 0056 §4, rework #146).
+	hasPermission, err := s.repo.HasAnyEffectivePermissionInCompany(ctxTenant, tenantID, userID, companyID)
+	if err != nil {
+		return SessionResult{}, err
+	}
+	if !hasPermission {
+		_ = s.repo.WriteLoginAudit(ctxTenant, userID, LoginAuditNoPermission)
+		return SessionResult{}, ErrNoPermission
 	}
 	if err := s.repo.WriteLoginAudit(ctxTenant, userID, LoginAuditSuccess); err != nil {
 		return SessionResult{}, err

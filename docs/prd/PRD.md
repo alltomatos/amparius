@@ -37,7 +37,7 @@ Ao mesmo tempo, 2026–2033 é a transição da **reforma tributária do consumo
 
 ### 4.1 Espinha dorsal (MVP obrigatório)
 
-- **Identidade e tenant**: empresa, filial, usuários, papéis, permissões, MFA, trilha de acesso.
+- **Identidade e tenant**: empresa, filial, usuários, grupos de acesso, permissões, MFA, trilha de acesso.
 - **Cadastro único**: pessoas físicas/jurídicas, endereços, contatos, representantes, falecidos e familiares.
 - **Catálogo**: produtos, serviços, planos, tabelas de preço, NCM, código de serviço (LC 116), CNAE.
 - **Financeiro**: plano de contas, centros de custo, contas bancárias, títulos a pagar/receber, parcelas, baixas, caixa, conciliação, ledger de partidas dobradas.
@@ -111,9 +111,10 @@ Folha de pagamento, eSocial completo, contabilidade completa (diário/razão ofi
 | ID | Módulo | Requisito |
 |---|---|---|
 | RF-001 | Identidade | Criar tenant com filial, regime tributário e certificado |
-| RF-002 | Identidade | Papéis owner/admin/operador/financeiro/contador com permissões por módulo |
+| RF-002 | Identidade | Grupos de acesso com permissão por módulo/ação e escopo opcional por empresa; papéis fixos viram grupos-semente |
 | RF-003 | Cadastro | Unificar PF/PJ, endereço, contato, representante e vínculos |
 | RF-004 | Cadastro | Cadastro de falecido e familiares com consentimento e retenção definida |
+| RF-005 | Identidade | Administrar grupos, matriz de permissões e vínculos com regra de subconjunto (sem escalada), grupos-semente protegidos e revogação imediata da sessão |
 | RF-010 | Catálogo | Produto/serviço com NCM, CST, cClassTrib, código LC 116 e vigência |
 | RF-020 | Financeiro | Título a receber/pagar com parcelas, juros, desconto e baixa parcial |
 | RF-021 | Financeiro | Caixa por usuário com abertura, sangria, suprimento e fechamento |
@@ -158,7 +159,7 @@ Folha de pagamento, eSocial completo, contabilidade completa (diário/razão ofi
 | Offline | mínimo 24 h de operação; sync em até 5 min após reconexão |
 | RPO/RTO | RPO 5 min; RTO 1 h |
 | Isolamento | RLS por tenant; teste automatizado de vazamento |
-| Segurança | OIDC + MFA; RBAC/ABAC; escopo tenant/CNPJ por vínculo persistido; segredos em cofre; criptografia em repouso |
+| Segurança | OIDC + MFA; permissão efetiva por grupos, por módulo/ação/empresa, com revogação imediata e fail-closed; escopo tenant/CNPJ por vínculo persistido; segredos em cofre; criptografia em repouso |
 | LGPD | base legal por finalidade, retenção, anonimização, trilha de consentimento |
 | Observabilidade | trace por requisição, log estruturado, métricas por tenant |
 | Acessibilidade | WCAG 2.2 AA nas telas críticas |

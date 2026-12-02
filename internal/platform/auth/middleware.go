@@ -19,6 +19,46 @@ type Gate interface {
 	Allows(Principal, Permission) bool
 }
 
+// EffectiveGate é implementado opcionalmente pelo Gate real (*Service) para
+// habilitar a permissão efetiva por grupos e o record_scope (ADR 0056 §1,
+// RBAC-01B). Um double de teste sem este método cai no Gate.Allows estático
+// (ADR 0024), preservando os testes de middleware existentes.
+type EffectiveGate interface {
+	AllowsEffective(ctx context.Context, principal Principal, permission Permission) (EffectivePermission, error)
+}
+
+// PermissionVersionGate é implementado opcionalmente pelo Gate real
+// (*Service) para habilitar a checagem de `pver` por requisição (ADR 0056
+// §3, RBAC-01B). Um double de teste sem este método simplesmente não tem a
+// verificação aplicada, preservando os testes de middleware existentes.
+type PermissionVersionGate interface {
+	CheckPermissionVersion(ctx context.Context, principal Principal) error
+	RevokeSessions(ctx context.Context, principal Principal, reason string) error
+}
+
+// enforcePermissionVersion aplica a comparação de `pver` quando o gate a
+// suporta. Retorna false quando a requisição já foi respondida (mismatch ou
+// falha de verificação) e o chamador deve parar.
+func enforcePermissionVersion(w http.ResponseWriter, r *http.Request, ctx context.Context, gate Gate, principal Principal, permission Permission, logger *slog.Logger) bool {
+	checker, ok := gate.(PermissionVersionGate)
+	if !ok {
+		return true
+	}
+	err := checker.CheckPermissionVersion(ctx, principal)
+	if err == nil {
+		return true
+	}
+	if errors.Is(err, ErrPermissionVersionMismatch) {
+		_ = checker.RevokeSessions(ctx, principal, "permission_version_mismatch")
+		logDecision(logger, r, permission, "PERMISSION_VERSION_MISMATCH")
+		writeAuthError(w, r, http.StatusForbidden, "PERMISSION_VERSION_MISMATCH", "sessão revogada: permissões alteradas")
+		return false
+	}
+	logDecision(logger, r, permission, "PERMISSION_VERSION_CHECK_FAILED")
+	writeAuthError(w, r, http.StatusServiceUnavailable, "PERMISSION_VERSION_CHECK_FAILED", "falha ao verificar versão de permissão")
+	return false
+}
+
 // Require protege uma rota com autenticação, MFA, escopo tenant/empresa e uma
 // permissão RBAC. O middleware nunca aceita escopo vindo de header ou corpo.
 func Require(gate Gate, permission Permission, logger *slog.Logger) func(http.Handler) http.Handler {
@@ -47,20 +87,54 @@ func Require(gate Gate, permission Permission, logger *slog.Logger) func(http.Ha
 				writeAuthError(w, r, status, code, message)
 				return
 			}
-			if !gate.Allows(principal, permission) {
-				logDecision(logger, r, permission, "PERMISSION_DENIED")
-				writeAuthError(w, r, http.StatusForbidden, "PERMISSION_DENIED", "permissão insuficiente")
-				return
-			}
+			// Escopo validado antes de qualquer consulta: sem tenant/empresa
+			// confiáveis não há como resolver permissão nem versão.
 			if principal.Subject == "" || principal.TenantID == uuid.Nil || principal.CompanyID == uuid.Nil || !principal.MFAAuthenticated {
 				logDecision(logger, r, permission, "SCOPE_FORBIDDEN")
 				writeAuthError(w, r, http.StatusForbidden, "SCOPE_FORBIDDEN", "escopo não autorizado")
 				return
 			}
+			// O resolver de permissão efetiva e o verificador de `pver` leem
+			// o banco sob RLS: precisam do tenant/empresa já no contexto
+			// (nunca de header ou corpo do cliente).
+			requestCtx := db.WithTenant(r.Context(), principal.TenantID)
+			requestCtx = db.WithCompany(requestCtx, principal.CompanyID)
 
-			ctx := WithPrincipal(r.Context(), principal)
-			ctx = db.WithTenant(ctx, principal.TenantID)
-			ctx = db.WithCompany(ctx, principal.CompanyID)
+			recordScope := RecordScopeAll
+			if effective, ok := gate.(EffectiveGate); ok {
+				eff, err := effective.AllowsEffective(requestCtx, principal, permission)
+				if err != nil {
+					if errors.Is(err, ErrGroupResolutionFailed) {
+						logDecision(logger, r, permission, "PERMISSION_RESOLUTION_FAILED")
+						writeAuthError(w, r, http.StatusServiceUnavailable, "PERMISSION_RESOLUTION_FAILED", "falha ao resolver permissão")
+						return
+					}
+					if errors.Is(err, ErrRecordScopeUnsupported) {
+						logDecision(logger, r, permission, "RECORD_SCOPE_UNSUPPORTED")
+						writeAuthError(w, r, http.StatusForbidden, "RECORD_SCOPE_UNSUPPORTED", "escopo de registro não suportado nesta versão")
+						return
+					}
+					logDecision(logger, r, permission, "PERMISSION_DENIED")
+					writeAuthError(w, r, http.StatusForbidden, "PERMISSION_DENIED", "permissão insuficiente")
+					return
+				}
+				if !eff.Allowed {
+					logDecision(logger, r, permission, "PERMISSION_DENIED")
+					writeAuthError(w, r, http.StatusForbidden, "PERMISSION_DENIED", "permissão insuficiente")
+					return
+				}
+				recordScope = eff.RecordScope
+			} else if !gate.Allows(principal, permission) {
+				logDecision(logger, r, permission, "PERMISSION_DENIED")
+				writeAuthError(w, r, http.StatusForbidden, "PERMISSION_DENIED", "permissão insuficiente")
+				return
+			}
+			if !enforcePermissionVersion(w, r, requestCtx, gate, principal, permission, logger) {
+				return
+			}
+
+			ctx := WithPrincipal(requestCtx, principal)
+			ctx = WithRecordScope(ctx, recordScope)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
@@ -97,10 +171,13 @@ func RequireAuthenticated(gate Gate, logger *slog.Logger) func(http.Handler) htt
 				writeAuthError(w, r, http.StatusForbidden, "SCOPE_FORBIDDEN", "escopo não autorizado")
 				return
 			}
+			requestCtx := db.WithTenant(r.Context(), principal.TenantID)
+			requestCtx = db.WithCompany(requestCtx, principal.CompanyID)
+			if !enforcePermissionVersion(w, r, requestCtx, gate, principal, "", logger) {
+				return
+			}
 
-			ctx := WithPrincipal(r.Context(), principal)
-			ctx = db.WithTenant(ctx, principal.TenantID)
-			ctx = db.WithCompany(ctx, principal.CompanyID)
+			ctx := WithPrincipal(requestCtx, principal)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}

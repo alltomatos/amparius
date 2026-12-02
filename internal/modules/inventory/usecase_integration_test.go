@@ -2,6 +2,7 @@ package inventory_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -359,6 +360,86 @@ func TestInventoryUseCases(t *testing.T) {
 		}
 		if event.Version != 1 {
 			t.Fatalf("version = %d, esperado 1", event.Version)
+		}
+	})
+
+	// 8) Teste de contrato dedicado: fixa event_type, version, aggregate_type,
+	// aggregate_id e payload do evento inventory.consumption.requested v1
+	// (ADR 0055 §5), conforme AGENTS.md §5. Campo novo no payload é opcional
+	// e não quebra este contrato; remoção ou mudança de tipo de campo
+	// existente quebra e exige nova versão do evento.
+	t.Run("contrato do evento inventory.consumption.requested v1", func(t *testing.T) {
+		referenceID := uuid.New()
+		event, err := repository.RequestConsumption(entryCtx, inventory.ConsumptionRequest{
+			WarehouseID: warehouseA, CatalogItemID: itemPackaged, Quantity: 7,
+			ReferenceType: "funeral.service_order", ReferenceID: referenceID,
+			IdempotencyKey: uniqueInvKey("contrato-consumo"),
+		})
+		if err != nil {
+			t.Fatalf("publicar evento de consumo: %v", err)
+		}
+
+		if event.EventType != "inventory.consumption.requested" {
+			t.Fatalf("event_type = %q, esperado %q", event.EventType, "inventory.consumption.requested")
+		}
+		if event.Version != 1 {
+			t.Fatalf("version = %d, esperado 1", event.Version)
+		}
+		if event.AggregateType != "inventory.consumption_request" {
+			t.Fatalf("aggregate_type = %q, esperado %q", event.AggregateType, "inventory.consumption_request")
+		}
+		if event.AggregateID != referenceID {
+			t.Fatalf("aggregate_id = %s, esperado %s (reference_id)", event.AggregateID, referenceID)
+		}
+		if event.TenantID != tenant1 {
+			t.Fatalf("tenant_id do evento = %s, esperado %s", event.TenantID, tenant1)
+		}
+
+		var payload struct {
+			WarehouseID   uuid.UUID `json:"warehouse_id"`
+			CatalogItemID uuid.UUID `json:"catalog_item_id"`
+			Quantity      int64     `json:"quantity"`
+			ReferenceType string    `json:"reference_type"`
+			ReferenceID   uuid.UUID `json:"reference_id"`
+			CompanyID     uuid.UUID `json:"company_id"`
+		}
+		if err := json.Unmarshal(event.Payload, &payload); err != nil {
+			t.Fatalf("payload não é JSON válido: %v (%s)", err, event.Payload)
+		}
+		if payload.WarehouseID != warehouseA {
+			t.Fatalf("payload.warehouse_id = %s, esperado %s", payload.WarehouseID, warehouseA)
+		}
+		if payload.CatalogItemID != itemPackaged {
+			t.Fatalf("payload.catalog_item_id = %s, esperado %s", payload.CatalogItemID, itemPackaged)
+		}
+		if payload.Quantity != 7 {
+			t.Fatalf("payload.quantity = %d, esperado 7", payload.Quantity)
+		}
+		if payload.ReferenceType != "funeral.service_order" {
+			t.Fatalf("payload.reference_type = %q, esperado %q", payload.ReferenceType, "funeral.service_order")
+		}
+		if payload.ReferenceID != referenceID {
+			t.Fatalf("payload.reference_id = %s, esperado %s", payload.ReferenceID, referenceID)
+		}
+		if payload.CompanyID != companyA {
+			t.Fatalf("payload.company_id = %s, esperado %s", payload.CompanyID, companyA)
+		}
+
+		var rawPayload map[string]json.RawMessage
+		if err := json.Unmarshal(event.Payload, &rawPayload); err != nil {
+			t.Fatalf("payload bruto inválido: %v", err)
+		}
+		allowedFields := map[string]bool{
+			"warehouse_id": true, "catalog_item_id": true, "quantity": true,
+			"reference_type": true, "reference_id": true, "company_id": true,
+		}
+		for field := range rawPayload {
+			if !allowedFields[field] {
+				t.Fatalf("payload do evento v1 contém campo não contratado: %s", field)
+			}
+			if strings.Contains(field, "name") || strings.Contains(field, "document") || strings.Contains(field, "cpf") {
+				t.Fatalf("payload do evento v1 parece conter PII: %s", field)
+			}
 		}
 	})
 }

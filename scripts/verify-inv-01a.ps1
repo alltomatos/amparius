@@ -46,8 +46,8 @@ try {
   Write-Host "==> papel de aplicacao sem SUPERUSER/BYPASSRLS"
   Invoke-Psql "postgres" "CREATE ROLE amparius_app LOGIN PASSWORD 'amparius_app' NOSUPERUSER NOBYPASSRLS"
 
-  Write-Host "==> 1) goose validate (somente arquivos)"
-  go run "github.com/pressly/goose/v3/cmd/goose@v3.30.2" -dir migrations validate 2>&1 | ForEach-Object { Write-Host $_ }
+  Write-Host "==> 1) goose validate (mesma versao do CI: v3.24.3; checa ordem/duplicidade, nao sintaxe SQL)"
+  go run $goose -dir migrations validate 2>&1 | ForEach-Object { Write-Host $_ }
   if ($LASTEXITCODE -ne 0) { throw "goose validate falhou" }
 
   Write-Host "==> 2) migra template ate a 0045"
@@ -67,6 +67,8 @@ INSERT INTO finance.cost_center (id, tenant_id, code, name, status) VALUES
   ('aaaaaaaa-0000-7000-8000-000000000022', 'aaaaaaaa-0000-7000-8000-000000000001', 'transporte', 'Transporte', 'active');
 "@
   Invoke-Goose "inv01a_backfill" @("up") -Retries 2 | Out-Null
+  Write-Host "==> 3b) goose status apos o up (mesma checagem do CI)"
+  Invoke-Goose "inv01a_backfill" @("status") | Out-Null
   Invoke-Psql "inv01a_backfill" @"
 DO `$`$
 DECLARE v_wrong int;

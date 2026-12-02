@@ -2,8 +2,10 @@
 
 Status: aceito · 01/12/2026 · decisão de Ronaldo na rodada das 13 perguntas
 (estoque/RBAC) · precede o ADR 0055 (estoque) · referencia ADRs 0003, 0007,
-0024, 0030, 0047, 0048. Revisão do Analista de Sistemas pendente antes da
-implementação.
+0024, 0030, 0047, 0048. Revisado pelo Analista de Sistemas em 01/12/2026:
+o SQL da migration 0046 foi aprovado e reproduzido de forma independente;
+esta ADR foi ajustada ao parecer (política RLS única, índice, grant e
+verificação). Nenhuma correção de SQL foi necessária.
 
 ## Contexto
 
@@ -71,8 +73,16 @@ ALTER TABLE finance.cost_center
 
 CREATE INDEX cost_center_tenant_company_idx
     ON finance.cost_center (tenant_id, company_id, id);
+
+-- Títulos por centro de custo (margem por área) e checagem da FK referenciante.
+CREATE INDEX title_tenant_cost_center_idx
+    ON finance.title (tenant_id, cost_center_id)
+    WHERE cost_center_id IS NOT NULL;
 ```
 
+O índice parcial em `finance.title` foi incluído na implementação e confirmado
+pelo Analista: os índices anteriores da tabela só começavam por
+`(tenant_id, due_date, id)`, então consultas por centro não tinham suporte.
 `UNIQUE (tenant_id, code)` é substituída — não mantida como restrição
 suplementar: dois CNPJs do mesmo tenant podem usar o mesmo código (ex.
 `atendimento`, `transporte`). O `Down` da migration remove apenas o que ela
@@ -81,19 +91,31 @@ forward-only vale para produção; o `Down` existe só para o ciclo Goose local.
 
 ### 2. RLS e escopo
 
-A política `finance.cost_center_tenant_isolation` de `0003` já isola por
-`app.tenant_id`. A migration acrescenta uma política de empresa:
+**Correção de revisão (01/12/2026).** A política `finance.cost_center_tenant_isolation`
+de `0003` é permissiva e `FOR ALL`. Como o PostgreSQL combina políticas
+permissivas com **OR**, acrescentar uma política de empresa ao lado da de
+tenant deixaria a leitura/escrita cross-company passar — o Analista reproduziu
+isso em banco descartável. A migration **substitui** a política de tenant por
+uma única política tenant **E** empresa, o mesmo padrão de `0020`/`0021`
+(`fiscal_config`/`certificate`):
 
 ```sql
-CREATE POLICY cost_center_company_isolation ON finance.cost_center
-    USING (company_id = current_setting('app.company_id', true)::uuid)
-    WITH CHECK (company_id = current_setting('app.company_id', true)::uuid);
+DROP POLICY cost_center_tenant_isolation ON finance.cost_center;
+
+CREATE POLICY cost_center_tenant_company_isolation ON finance.cost_center
+    USING (
+        tenant_id = current_setting('app.tenant_id')::uuid
+        AND company_id = NULLIF(current_setting('app.company_id', true), '')::uuid
+    )
+    WITH CHECK (
+        tenant_id = current_setting('app.tenant_id')::uuid
+        AND company_id = NULLIF(current_setting('app.company_id', true), '')::uuid
+    );
 ```
 
-Consequência prática: toda leitura ou escrita de centro de custo exige
-`db.WithCompany` no contexto. Relatórios que cruzam CNPJs não leem esta tabela
-diretamente — usam view somente leitura em `reporting` (AGENTS.md §4), sem
-`BYPASSRLS`. A política é aditiva à de tenant: as duas valem juntas.
+Sem `app.company_id` na transação nenhum centro é visível. Relatórios que
+cruzam CNPJs não leem esta tabela diretamente — usam view somente leitura em
+`reporting` (AGENTS.md §4), sem `BYPASSRLS`.
 
 ### 3. Uso em título e movimento
 
@@ -123,9 +145,14 @@ BEGIN
 END $$ LANGUAGE plpgsql;
 ```
 
-O mesmo contrato vale para `inventory.stock_movement.cost_center_id` (ADR
-0055). Não se cria `company_id` novo em `finance.title`: a empresa já vem do
-contexto confiável da autenticação (ADR 0048), e nenhum payload pode informá-la.
+Em `inventory.stock_movement.cost_center_id` a garantia é por **FK composta**
+`(tenant_id, company_id, cost_center_id)` contra
+`finance.cost_center (tenant_id, company_id, id)` (ADR 0055, revisada pelo
+Analista) — uma FK simples por `(tenant_id, id)` não aplica RLS e permitiria
+centro de outra empresa. O trigger acima continua específico de título, onde a
+empresa não é coluna da tabela. Não se cria `company_id` novo em
+`finance.title`: a empresa já vem do contexto confiável da autenticação
+(ADR 0048), e nenhum payload pode informá-la.
 
 Caixa, ledger e conta contábil não ganham centro de custo nesta fatia: o
 usuário decidiu o centro para título e movimento de estoque; o resto fica para
@@ -134,10 +161,17 @@ fatia posterior, com decisão própria.
 ### 4. Grants
 
 `amparius_app` já tem `SELECT/INSERT` em `finance.cost_center` desde `0015`; a
-nova migration não amplia privilégio. `UPDATE` em `finance.title` para
-preencher `cost_center_id` depende do grant existente em `0015` — se a fatia
-de implementação constatar que falta, a correção vem em nova migration, nunca
-por edição de `0015`.
+migration 0046 não amplia privilégio. `0015` concede apenas `SELECT/INSERT` em
+`finance.title`, então o ramo `UPDATE OF cost_center_id` do trigger é hoje
+inalcançável pelo papel da aplicação — decisão revisada e mantida: **não
+ampliar grant nesta fatia**. O campo é gravado na criação do título e fica
+dormente até a fatia de aplicação (issue #147).
+
+Para reclassificar um título existente será preciso escolher explicitamente
+entre (a) imutabilidade — correção por estorno/reemissão — ou (b) `GRANT UPDATE
+(cost_center_id, updated_at, version)` em migration nova **com trilha
+auditada**. `finance.title` não tem tabela de histórico (só bloqueio de
+`DELETE` em `0003`), então reclassificação sem trilha violaria AGENTS.md §9.4/§9.5.
 
 ## Consequências
 
@@ -145,8 +179,9 @@ por edição de `0015`.
   diferentes podem. Nenhum centro é global ao tenant.
 - o backfill é determinístico e auditável; se não houver empresa ativa, a
   implantação falha em vez de inventar vínculo.
-- leitura de centro de custo sem `company_id` no contexto falha fechado: é a
-  mesma regra de `Checker.Check` do entitlement (ADR 0007), aplicada ao dado.
+- leitura de centro de custo sem `company_id` no contexto retorna **zero
+  linhas**, não erro: quem lista centros precisa ter empresa selecionada.
+  Escrita sem empresa também é negada por `WITH CHECK`.
 - títulos e movimentos de estoque passam a poder carregar centro de custo
   opcional, sempre da empresa autenticada; a margem por área vira possível
   sem criar segundo conceito de centro.
@@ -155,12 +190,15 @@ por edição de `0015`.
 ## Verificação (a anexar na entrega da fatia de dados)
 
 ```text
-goose -dir migrations postgres '<dsn admin>' validate
-goose -dir migrations postgres '<dsn admin>' up
-go test ./internal/modules/finance -run 'TestFinanceIntegration' -count=1 -v
+goose -dir migrations validate                      # v3.24.3, a mesma do CI
+goose -dir migrations postgres '<dsn admin>' up     # prova substantiva: up do zero
+goose -dir migrations postgres '<dsn admin>' status
+go test ./internal/modules/finance -run 'TestCostCenterCompanyIsolation|TestRepositoryFinanceTenantIsolationAndPaymentBalance' -count=1 -v
 ```
 
-A prova de integração deve usar `amparius_app` sem `SUPERUSER/BYPASSRLS` e
+`validate` checa apenas ordem/duplicidade de arquivos, **não sintaxe SQL**; a
+prova real é o `up` do zero em banco descartável. A prova de integração deve
+usar `amparius_app` sem `SUPERUSER/BYPASSRLS` e
 verificar: (1) mesmo código em duas empresas do mesmo tenant é aceito; (2)
 centro da empresa A é invisível e rejeitado no contexto da empresa B; (3)
 título com centro de outra empresa falha; (4) título sem centro continua

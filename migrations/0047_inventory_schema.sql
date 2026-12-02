@@ -90,21 +90,24 @@ CREATE INDEX stock_lot_fefo_idx
 -- CHECK com subconsulta e ilegal no PostgreSQL ("cannot use subquery in check
 -- constraint"). A regra de validade so existe como trigger, validando o
 -- item_setting do mesmo tenant+empresa+item (correcao de revisao da ADR 0055).
+-- Parecer do Analista: expiry_required=true exige expires_on preenchido, e
+-- mudar catalog_item_id tambem precisa revalidar contra o novo item.
 -- +goose StatementBegin
 CREATE FUNCTION inventory.assert_lot_expiry() RETURNS trigger
 LANGUAGE plpgsql AS $$
+DECLARE v_expiry_required boolean;
 BEGIN
-    IF NEW.expires_on IS NULL THEN
-        RETURN NEW;
-    END IF;
-    IF NOT EXISTS (
-        SELECT 1
-        FROM inventory.item_setting s
-        WHERE s.tenant_id = NEW.tenant_id
-          AND s.company_id = NEW.company_id
-          AND s.catalog_item_id = NEW.catalog_item_id
-          AND s.expiry_required = true
-    ) THEN
+    SELECT s.expiry_required INTO v_expiry_required
+    FROM inventory.item_setting s
+    WHERE s.tenant_id = NEW.tenant_id
+      AND s.company_id = NEW.company_id
+      AND s.catalog_item_id = NEW.catalog_item_id;
+
+    IF v_expiry_required IS TRUE THEN
+        IF NEW.expires_on IS NULL THEN
+            RAISE EXCEPTION 'item com expiry_required exige validade no lote';
+        END IF;
+    ELSIF NEW.expires_on IS NOT NULL THEN
         RAISE EXCEPTION 'lote com validade exige item_setting.expiry_required';
     END IF;
     RETURN NEW;
@@ -113,7 +116,7 @@ $$;
 -- +goose StatementEnd
 
 CREATE TRIGGER stock_lot_expiry_guard
-    BEFORE INSERT OR UPDATE OF expires_on ON inventory.stock_lot
+    BEFORE INSERT OR UPDATE OF expires_on, catalog_item_id ON inventory.stock_lot
     FOR EACH ROW EXECUTE FUNCTION inventory.assert_lot_expiry();
 
 CREATE TABLE inventory.stock_balance (

@@ -566,6 +566,32 @@ func TestInventorySchemaContract(t *testing.T) {
 		})
 		expectPgError(t, err, "42501", "")
 	})
+
+	t.Run("8 expiry_required exige validade e revalida troca de item", func(t *testing.T) {
+		// (a) item com expiry_required = true exige validade: lote sem
+		// expires_on e rejeitado pelo trigger.
+		if _, err := insertLot(ctxA, companyA, itemLot, "FLOR-SEM-VALIDADE", nil); err == nil {
+			t.Fatal("lote sem validade em item com expiry_required deveria falhar")
+		} else {
+			expectPgError(t, err, "", "item com expiry_required exige validade no lote")
+		}
+
+		// (b) trocar o catalog_item_id do lote revalida a regra contra o novo
+		// item: o lote com validade de itemLot (expiry_required) nao pode
+		// migrar para itemSimple (expiry_required = false).
+		expires := time.Date(2027, 6, 30, 0, 0, 0, 0, time.UTC)
+		movedLot, err := insertLot(ctxA, companyA, itemLot, "FLOR-TROCA", &expires)
+		if err != nil {
+			t.Fatalf("lote com validade para troca: %v", err)
+		}
+		err = appTx(ctxA, func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx,
+				`UPDATE inventory.stock_lot SET catalog_item_id = $1 WHERE id = $2`,
+				itemSimple, movedLot)
+			return err
+		})
+		expectPgError(t, err, "", "lote com validade exige item_setting.expiry_required")
+	})
 }
 
 func mustTenant(t *testing.T, ctx context.Context) uuid.UUID {

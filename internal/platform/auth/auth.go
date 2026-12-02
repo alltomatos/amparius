@@ -50,6 +50,19 @@ const (
 	PermissionFuneralWrite     Permission = "funeral:write"
 	PermissionInventoryRead    Permission = "inventory:read"
 	PermissionInventoryWrite   Permission = "inventory:write"
+
+	// Permissões finas de administração de acesso (ADR 0056 §2, RBAC-01B).
+	// São as mesmas concedidas ao grupo access_manager na migration 0048 e a
+	// owner/admin/auditor na migration 0050. O formato "módulo:ação" casa
+	// direto com identity.group_permission(module_code, action).
+	PermissionIdentityGroupRead            Permission = "identity.group:read"
+	PermissionIdentityGroupWrite           Permission = "identity.group:write"
+	PermissionIdentityUserRead             Permission = "identity.user:read"
+	PermissionIdentityUserWrite            Permission = "identity.user:write"
+	PermissionIdentityUserGroupRead        Permission = "identity.user_group:read"
+	PermissionIdentityUserGroupWrite       Permission = "identity.user_group:write"
+	PermissionIdentityGroupPermissionRead  Permission = "identity.group_permission:read"
+	PermissionIdentityGroupPermissionWrite Permission = "identity.group_permission:write"
 )
 
 // OIDCIdentity é o resultado já validado pelo adaptador OIDC. O adaptador é

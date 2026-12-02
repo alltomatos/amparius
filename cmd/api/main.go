@@ -393,6 +393,10 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 	// closed via auth.RequireAuthenticated quando ele ainda não existe).
 	if identityRepository != nil {
 		selfServiceRoutes = append(selfServiceRoutes, identity.SelfServiceUIPreferenceRoutes(identityRepository)...)
+		// Administração de grupos/permissões/vínculos (ADR 0056 §2, RBAC-01B):
+		// rotas de negócio com permissão fina, montadas sempre que a identidade
+		// tem repositório; sem emissor de tenant o middleware nega (fail-closed).
+		authenticatedRoutes = append(authenticatedRoutes, identity.RBACAdminRoutes(identityRepository)...)
 	}
 	// Módulos visíveis (CW-02/05/06, §10.3 do desenho): endpoint agregado de
 	// autosserviço porque manager/operator não têm entitlement:read. A licença

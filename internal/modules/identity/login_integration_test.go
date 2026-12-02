@@ -97,14 +97,9 @@ func (f *loginFixture) onboard(t *testing.T, key string) identity.OnboardingResu
 		t.Fatal(err)
 	}
 	f.tenantIDs = append(f.tenantIDs, result.TenantID)
-	// seed_rbac_groups é bootstrap administrativo (SECURITY DEFINER, REVOKEd de
-	// amparius_app): deriva o grupo 'owner' do identity.user_role já gravado
-	// por create_onboarding (ADR 0056, RBAC-01B). Sem isso, o owner recém
-	// onboardado não teria nenhum identity.user_group e todo login bloquearia
-	// com "sem permissão de acesso".
-	if _, err := f.adminPool.Exec(f.ctx, `SELECT identity.seed_rbac_groups($1)`, result.TenantID); err != nil {
-		t.Fatalf("seed_rbac_groups: %v", err)
-	}
+	// Desde a migration 0051 (ADR 0056 / #146) o próprio create_onboarding
+	// cria os grupos-semente e vincula o owner ao grupo owner — nenhuma
+	// semente manual é necessária aqui.
 	return result
 }
 

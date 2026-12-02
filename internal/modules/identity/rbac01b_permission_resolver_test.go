@@ -229,17 +229,24 @@ func TestRBAC01BResolveEffectivePermission(t *testing.T) {
 	})
 
 	t.Run("4 isolamento entre dois tenants", func(t *testing.T) {
-		// memberID pertence ao tenant1; resolver com o contexto do tenant2
-		// (que nao conhece memberID) nao pode achar nada sob RLS.
-		eff, err := repository.ResolveEffectivePermission(ctx2, tenant2.TenantID, tenant2.OwnerUserID, tenant2.CompanyID, "finance", "read")
+		// Desde a migration 0051 o tenant novo nasce com o owner no grupo
+		// owner; logo o ponto de isolamento é outro: o membro criado somente
+		// no tenant1 não pode ser resolvido com o contexto do tenant2 (RLS),
+		// e o owner do tenant2 não herda nenhum grupo do tenant1.
+		eff, err := repository.ResolveEffectivePermission(ctx2, tenant2.TenantID, memberID, tenant2.CompanyID, "finance", "read")
 		if err != nil {
-			t.Fatalf("owner do tenant2 ainda nao tem grupo/permissao, mas a leitura nao deveria falhar: %v", err)
+			t.Fatalf("leitura sob o tenant2 não deveria falhar: %v", err)
 		}
 		if eff.Allowed {
-			t.Fatalf("owner do tenant2 nao tem nenhum grupo atribuido nesta fatia, nao deveria ter permissao: %+v", eff)
+			t.Fatalf("usuário do tenant1 não pode ter permissão no tenant2: %+v", eff)
 		}
 
-		// Tentar resolver o usuario do tenant1 informando o tenant2 no
+		eff, err = repository.ResolveEffectivePermission(ctx2, tenant2.TenantID, tenant2.OwnerUserID, tenant2.CompanyID, "finance", "read")
+		if err != nil || !eff.Allowed {
+			t.Fatalf("owner do tenant2 deveria ter o grupo owner semeado no próprio tenant, got=%+v err=%v", eff, err)
+		}
+
+		// Tentar resolver o usuário do tenant1 informando o tenant2 no
 		// contexto deve falhar fail-closed (tenant do contexto diverge).
 		if _, err := repository.ResolveEffectivePermission(ctx2, tenant1.TenantID, memberID, tenant1.CompanyID, "finance", "read"); err == nil {
 			t.Fatal("resolver com tenant do contexto diferente do tenant solicitado deveria falhar")

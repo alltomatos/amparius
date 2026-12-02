@@ -642,8 +642,11 @@ func nullableUUID(value uuid.UUID) *uuid.UUID {
 // ActorGrantSet são as permissões efetivas do administrador que está chamando
 // a API, na empresa do contexto. A administração de acesso só pode conceder
 // (ou atribuir) aquilo que este conjunto cobre — regra de subconjunto do
-// ADR 0056 §2 (rework #146). Só concessões de alcance "all" contam: com "own"
-// o administrador não pode conceder "all" sem se exceder.
+// ADR 0056 §2 (rework #146). Cada concessão carrega a empresa em que vale de
+// fato (interseção vínculo×permissão, ver ListEffectivePermissions): um
+// vínculo global não transforma permissão de uma empresa em concessão global.
+// Só concessões de alcance "all" contam: com "own" o administrador não pode
+// conceder "all" sem se exceder.
 type ActorGrantSet struct {
 	grants []platformauth.EffectiveGrant
 }
@@ -695,6 +698,9 @@ func (g ActorGrantSet) Allows(module, action string, companyID *uuid.UUID) bool 
 
 // CoversPermissions valida que o administrador pode atribuir ao usuário todas
 // as permissões do grupo. linkCompany é a empresa do vínculo (nil = todas).
+// A concessão efetiva é a interseção vínculo×permissão (rework #146): uma
+// permissão global com vínculo da empresa A exige cobertura apenas em A,
+// enquanto vínculo global com permissão global exige cobertura global.
 // Permissões que o vínculo tornaria inócuas (empresa da permissão diferente da
 // empresa do vínculo) não exigem cobertura, porque não concedem nada.
 func (g ActorGrantSet) CoversPermissions(permissions []GroupPermission, linkCompany *uuid.UUID) error {

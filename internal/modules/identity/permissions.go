@@ -175,9 +175,19 @@ func (r *Repository) hasAnyEffectivePermission(ctx context.Context, tenantID, us
 
 // ListEffectivePermissions implementa
 // platformauth.EffectivePermissionLister: devolve as permissões efetivas do
-// usuário na empresa do contexto, com a empresa de cada concessão preservada
-// (nil = todas as empresas do tenant). É a base da regra de subconjunto da
-// administração de acesso: um administrador só concede o que ele próprio tem.
+// usuário na empresa do contexto, com a empresa em que cada concessão
+// efetivamente vale. É a base da regra de subconjunto da administração de
+// acesso: um administrador só concede o que ele próprio tem.
+//
+// O escopo efetivo é a INTERSEÇÃO vínculo×permissão (rework #146): o grupo só
+// vale na empresa em que o usuário está vinculado (user_group.company_id) e a
+// permissão só vale na empresa em que foi concedida
+// (group_permission.company_id). Por isso a empresa projetada é
+// COALESCE(gp.company_id, ug.company_id): uma permissão global num vínculo
+// restrito à empresa A vale apenas em A, e nunca aparece como concessão global
+// (nil, que vale em todas as empresas do tenant). As condições da consulta já
+// garantem que, quando os dois lados são específicos, ambos são a empresa do
+// contexto — então a interseção nunca amplia escopo.
 func (r *Repository) ListEffectivePermissions(ctx context.Context, tenantID, userID, companyID uuid.UUID) ([]platformauth.EffectiveGrant, error) {
 	if tenantID == uuid.Nil || userID == uuid.Nil || companyID == uuid.Nil {
 		return nil, fmt.Errorf("parâmetros de permissão efetiva inválidos")
@@ -192,7 +202,9 @@ func (r *Repository) ListEffectivePermissions(ctx context.Context, tenantID, use
 	var grants []platformauth.EffectiveGrant
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT DISTINCT gp.module_code, gp.action, gp.company_id, gp.record_scope
+			SELECT DISTINCT gp.module_code, gp.action,
+			       COALESCE(gp.company_id, ug.company_id) AS effective_company_id,
+			       gp.record_scope
 			  FROM identity.user_group AS ug
 			  JOIN identity.group_permission AS gp
 			    ON gp.tenant_id = ug.tenant_id AND gp.group_id = ug.group_id
@@ -200,7 +212,7 @@ func (r *Repository) ListEffectivePermissions(ctx context.Context, tenantID, use
 			   AND ug.user_id = $2
 			   AND (ug.company_id IS NULL OR ug.company_id = $3)
 			   AND (gp.company_id IS NULL OR gp.company_id = $3)
-			 ORDER BY gp.module_code, gp.action, gp.company_id, gp.record_scope`,
+			 ORDER BY gp.module_code, gp.action, effective_company_id, gp.record_scope`,
 			tenantID, userID, companyID)
 		if err != nil {
 			return err

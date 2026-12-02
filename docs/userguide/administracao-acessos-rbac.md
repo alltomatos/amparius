@@ -45,7 +45,7 @@ para o mesmo módulo/ação/empresa, vence `all`.
 
 O tenant vem sempre do login; nenhuma tela o envia. Criar convite ou derivar
 vínculos a partir de papéis só opera no tenant da sessão — um tenant diferente
-falha sem gravar nada (guarda das funções privilegiadas, migration 0052).
+falha sem gravar nada (guarda das funções privilegiadas, migration 0053).
 
 ## Permissões de quem administra
 

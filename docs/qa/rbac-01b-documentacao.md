@@ -15,7 +15,7 @@ somente documentação.
 | Onde | O que estava errado | Correção |
 | --- | --- | --- |
 | `docs/userguide/authentication.md` | Dizia que os papéis são atribuídos em `identity.user_role` e que a autorização é por papel. | Passa a declarar que a autorização lê a permissão efetiva de `identity.user_group`/`identity.group_permission`; papéis são semente/legado; inclui `NO_PERMISSION` e o link do novo guia. |
-| `docs/data/DER.md` §1 | Diagrama sem `ACCESS_GROUP`, `GROUP_PERMISSION`, `USER_GROUP` e sem `permission_version`; texto dizia que os papéis eram avaliados pela allowlist RBAC. | Entidades e relações adicionadas; nova seção "RBAC por grupos e permissão efetiva" com interseção vínculo×permissão, `pver`, grupos protegidos e guard cross-tenant. Onboarding passa a citar o vínculo de grupo da migration 0051. |
+| `docs/data/DER.md` §1 | Diagrama sem `ACCESS_GROUP`, `GROUP_PERMISSION`, `USER_GROUP` e sem `permission_version`; texto dizia que os papéis eram avaliados pela allowlist RBAC. | Entidades e relações adicionadas; nova seção "RBAC por grupos e permissão efetiva" com interseção vínculo×permissão, `pver`, grupos protegidos e guard cross-tenant. Onboarding passa a citar o vínculo de grupo da migration 0052. |
 | `docs/architecture/ARCHITECTURE.md` §4 e §9 | Módulo `identity` e segurança descritos como "papel"; texto dizia "RBAC (papel) + ABAC". | `identity` lista grupos e permissão efetiva; §9 descreve grupos, interseção, `pver`, revogação, anti-escalada e guard `SECURITY DEFINER`. §8 passa a dizer que o gateway de IA aplica permissão efetiva. |
 | `docs/prd/PRD.md` RF-002 e RNF Segurança | RF-002 fixava cinco papéis com permissão por módulo, sem grupos. | RF-002 passa a grupos com escopo por empresa; novo RF-005 cobre a administração de acesso; RNF cita permissão efetiva com revogação imediata e fail-closed. |
 | `docs/design/frontend-spec.md` §3, CP-08 | CP-08 prometia "convidar, atribuir papéis e vínculo empresa", o que a fatia não entrega; erros citavam `STALE_VERSION`. | CP-08 descreve grupos, matriz e vínculos, lista os IDs de ajuda, os erros reais (`PERMISSION_ESCALATION`, `GROUP_PROTECTED`, `RESERVED_GROUP`, `VERSION_CONFLICT`, `NO_PERMISSION`, `PERMISSION_VERSION_MISMATCH`) e registra que convite/CRUD de usuário é follow-up #148. |
@@ -54,21 +54,19 @@ Nenhum valor fiscal, alíquota, CST, NCM ou CFOP é citado; exemplos usam
 
 ## Numeração de migrations
 
-Nesta branch, a cadeia RBAC é:
+A cadeia RBAC usa a numeração final da base (após a renumeração `3ba2ac8`):
 
-| Assunto | Arquivo nesta branch |
+| Assunto | Arquivo |
 | --- | --- |
-| Schema de grupos, permissões, vínculos e `permission_version` | `0048_identity_rbac_groups.sql` |
-| Resultado `no_permission` em `identity.login_audit` | `0049_identity_login_audit_no_permission.sql` |
-| Funções de administração e vínculo no convite | `0050_identity_rbac_admin.sql` |
-| Semente de grupos no onboarding/criação de tenant | `0051_identity_rbac_onboarding_seed.sql` |
-| Guard de tenant nas funções `SECURITY DEFINER` | `0052_identity_definer_tenant_guard.sql` |
+| Schema de grupos, permissões, vínculos e `permission_version` | `0049_identity_rbac_groups.sql` |
+| Resultado `no_permission` em `identity.login_audit` | `0050_identity_login_audit_no_permission.sql` |
+| Funções de administração e vínculo no convite | `0051_identity_rbac_admin.sql` |
+| Semente de grupos no onboarding/criação de tenant | `0052_identity_rbac_onboarding_seed.sql` |
+| Guard de tenant nas funções `SECURITY DEFINER` | `0053_identity_definer_tenant_guard.sql` |
 
-A `main` depois do commit de renumeração `3ba2ac8` (que resolveu a colisão com
-a cadeia financeira) desloca as mesmas migrations em +1: 0049, 0050, 0051, 0052
-e 0053. Ao integrar esta documentação com a `main`, os números citados no guia
-e no contrato devem acompanhar a renumeração; os nomes de tabela, função e
-comportamento não mudam.
+Esta é a sequência que vale na `main`; as referências deste documento, do guia
+e do contrato já usam 0049–0053. Nomes de tabela, função e comportamento não
+mudam em relação ao commit de código.
 
 ## Verificação executada
 

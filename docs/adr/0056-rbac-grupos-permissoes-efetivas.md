@@ -208,7 +208,7 @@ as decisões originais:
    implementar o filtro, junto com seu teste de isolamento.
 4. **`SECURITY DEFINER` com tenant por parâmetro.** `create_invite` e
    `link_user_groups_from_roles` passam a exigir que o tenant recebido seja o
-   `app.tenant_id` da sessão (migration 0052), fechando a brecha cross-tenant.
+   `app.tenant_id` da sessão (migration 0053), fechando a brecha cross-tenant.
 5. **Ciclo de vida de usuário.** Criação continua no convite/onboarding
    (`/v1/auth/invite` + `/v1/auth/bootstrap/complete`), que agora cria o
    vínculo de grupo; endpoints administrativos de criação/desativação de

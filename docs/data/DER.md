@@ -407,11 +407,11 @@ são reservados. A administração de acesso obedece à regra de subconjunto: s�
 concede, edita, atribui ou remove o que o próprio administrador possui, na
 mesma empresa. Funções `SECURITY DEFINER` que recebem tenant por parâmetro
 (`create_invite`, `link_user_groups_from_roles`) exigem que o tenant seja o
-`app.tenant_id` da sessão (migration 0052).
+`app.tenant_id` da sessão (migration 0053).
 
 `identity.app_user` é o armazenamento mínimo do usuário do tenant. O vínculo
 do proprietário é `identity.user_role` com `role.code = 'owner'` e, desde a
-migration 0051, o grupo-semente `owner` em `identity.user_group`. A migration
+migration 0052, o grupo-semente `owner` em `identity.user_group`. A migration
 `0009_identity_onboarding.sql` também cria `identity.onboarding_request`, cuja
 chave é global para garantir idempotência do bootstrap e cujo `tenant_id` é
 protegido por RLS.

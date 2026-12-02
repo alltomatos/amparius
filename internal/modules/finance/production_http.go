@@ -21,6 +21,7 @@ type FinanceOperationalService interface {
 	GetTitleByID(context.Context, uuid.UUID) (Title, error)
 	GetTitleBalance(context.Context, uuid.UUID) (TitleBalance, error)
 	ListTitlePage(context.Context, TitleListFilter) ([]Title, *TitleListPosition, error)
+	ReclassifyTitleCostCenter(ctx context.Context, idempotencyKey string, titleID, newCostCenterID uuid.UUID, expectedVersion int, reasonCode string) (Title, error)
 	ListInstallmentBalances(context.Context, uuid.UUID, int) ([]InstallmentBalance, error)
 	CreatePaymentIdempotent(context.Context, string, Payment) (Payment, error)
 	OpenCashSession(context.Context, string, CashSession) (CashSession, error)
@@ -45,6 +46,7 @@ func AuthenticatedRoutes(service FinanceOperationalService) []httpserver.Authent
 		{Pattern: "GET /v1/finance/titles", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listTitles)},
 		{Pattern: "GET /v1/finance/titles/{id}", Permission: auth.PermissionFinanceRead, Handler: h.available(h.getTitle)},
 		{Pattern: "GET /v1/finance/titles/{id}/installments", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listInstallments)},
+		{Pattern: "PATCH /v1/finance/titles/{id}/cost-center", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.reclassifyTitleCostCenter)},
 		{Pattern: "POST /v1/finance/payments", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.createPayment)},
 		{Pattern: "POST /v1/finance/cash-sessions", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.openCashSession)},
 		{Pattern: "GET /v1/finance/cash-sessions", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listCashSessions)},
@@ -152,6 +154,49 @@ func (h productionHandler) listInstallments(w http.ResponseWriter, r *http.Reque
 	writeFinanceProductionJSON(w, http.StatusOK, map[string]any{"items": response})
 }
 
+type titleCostCenterReclassifyPayload struct {
+	CostCenterID    *string `json:"cost_center_id"`
+	ExpectedVersion *int    `json:"expected_version"`
+	ReasonCode      *string `json:"reason_code"`
+}
+
+func (h productionHandler) reclassifyTitleCostCenter(w http.ResponseWriter, r *http.Request) {
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" || len([]rune(key)) > 200 {
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "Idempotency-Key inválida")
+		return
+	}
+	id, err := uuid.Parse(strings.TrimSpace(r.PathValue("id")))
+	if err != nil || id == uuid.Nil {
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "id de título inválido")
+		return
+	}
+	payload, err := decodeFinanceBody[titleCostCenterReclassifyPayload](w, r)
+	if err != nil {
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "reclassificação inválida")
+		return
+	}
+	newCostCenterID, err := optionalFinanceUUID("cost_center_id", payload.CostCenterID)
+	if err != nil {
+		writeFinanceProductionServiceError(w, r, ErrInvalidHTTPFinanceRequest)
+		return
+	}
+	if payload.ExpectedVersion == nil || *payload.ExpectedVersion <= 0 {
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "expected_version é obrigatório")
+		return
+	}
+	if payload.ReasonCode == nil || strings.TrimSpace(*payload.ReasonCode) == "" {
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "reason_code é obrigatório")
+		return
+	}
+	updated, err := h.service.ReclassifyTitleCostCenter(r.Context(), key, id, newCostCenterID, *payload.ExpectedVersion, *payload.ReasonCode)
+	if err != nil {
+		writeFinanceProductionServiceError(w, r, err)
+		return
+	}
+	writeFinanceProductionJSON(w, http.StatusOK, titleResponse(updated))
+}
+
 func installmentBalanceResponse(item InstallmentBalance) map[string]any {
 	response := installmentResponse(item.Installment)
 	response["paid_cents"] = item.PaidCents
@@ -205,8 +250,10 @@ func writeFinanceProductionServiceError(w http.ResponseWriter, r *http.Request, 
 		writeFinanceProductionError(w, r, http.StatusConflict, "CASH_SESSION_ALREADY_CLOSED", "sessão de caixa já fechada")
 	case errors.Is(err, ErrCashSessionNotOpener):
 		writeFinanceProductionError(w, r, http.StatusForbidden, "CASH_SESSION_NOT_OPENER", "apenas quem abriu a sessão de caixa pode operá-la")
-	case errors.Is(err, ErrInvalidAmount), errors.Is(err, ErrInvalidIdempotencyKey), errors.Is(err, ErrTenantMismatch), errors.Is(err, ErrInvalidHTTPFinanceRequest):
+	case errors.Is(err, ErrInvalidAmount), errors.Is(err, ErrInvalidIdempotencyKey), errors.Is(err, ErrTenantMismatch), errors.Is(err, ErrInvalidHTTPFinanceRequest), errors.Is(err, ErrInvalidReasonCode):
 		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "dados financeiros inválidos")
+	case errors.Is(err, ErrVersionConflict):
+		writeFinanceProductionError(w, r, http.StatusConflict, "VERSION_CONFLICT", "versão do título divergente: recarregue e tente novamente")
 	default:
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) {

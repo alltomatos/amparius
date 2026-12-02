@@ -204,3 +204,57 @@ centro da empresa A é invisível e rejeitado no contexto da empresa B; (3)
 título com centro de outra empresa falha; (4) título sem centro continua
 funcionando; (5) backfill com tenant sem empresa ativa faz a migration falhar
 em banco descartável.
+
+## §5. Execução da opção B (FIN-01D / issue #147) — 2026-12-02
+
+Ronaldo decidiu, explicitamente, a opção B descrita acima: reclassificação de
+centro de custo em título existente é permitida, mas somente com grant
+mínimo e trilha de auditoria completa — nunca alteração silenciosa.
+
+Migration `0053_finance_title_cost_center_reclassify.sql` (forward-only,
+`0046` intacta):
+
+- `GRANT UPDATE (cost_center_id, cost_center_reclass_idempotency_key,
+  updated_at, version) ON finance.title TO amparius_app` — grant restrito a
+  essas 4 colunas; nenhuma outra coluna de `finance.title` recebe `UPDATE`
+  nesta fatia. Confirmado empiricamente que grant por coluna não altera
+  `has_table_privilege(current_user, 'finance.title', 'UPDATE')` (permanece
+  `false`), preservando o contrato de privilégios já coberto por
+  `TestRepositoryFinanceTenantIsolationAndPaymentBalance`.
+- Coluna nova `cost_center_reclass_idempotency_key` com índice único parcial
+  por `(tenant_id, cost_center_reclass_idempotency_key) WHERE ... IS NOT
+  NULL` — mesmo padrão de idempotência de `0040` (fechamento de caixa).
+- O trigger `finance.assert_cost_center_company()` (de `0046`, disparado em
+  `BEFORE INSERT OR UPDATE OF cost_center_id`) já cobre a validação de
+  empresa/tenant na reclassificação; nenhuma mudança nele foi necessária.
+
+Trilha de auditoria: reaproveitada a tabela genérica `audit.log` (schema
+`audit`, `0033`), sem criar tabela nova. `Repository.ReclassifyTitleCostCenter`
+(`internal/modules/finance/repository.go`) grava, na mesma transação da
+`UPDATE`, uma entrada `audit.AppendTx` com `action =
+"finance.title.cost_center_reclassified"`, `resource_type = "finance.title"`,
+`resource_id = <title.id>` e `Detail` contendo `before`/`after`
+(`cost_center_id` antigo e novo) e `reason_code` — vocabulário controlado
+(`^[a-z][a-z0-9_]{1,63}$`) para nunca carregar texto livre/PII (AGENTS.md
+§9.4/§9.5).
+
+Concorrência: otimista por `version` (`UPDATE ... WHERE version = $esperado`),
+com `SELECT ... FOR UPDATE` prévio para distinguir "não encontrado" de
+"versão divergente" (`ErrVersionConflict`, HTTP 409). Idempotência: chave
+obrigatória via header `Idempotency-Key`, com replay do mesmo destino
+devolvendo o mesmo resultado sem nova auditoria, e replay com destino
+diferente rejeitado (`ErrIdempotencyConflict`, HTTP 409) — mesmo padrão do
+fechamento de caixa.
+
+Rota: `PATCH /v1/finance/titles/{id}/cost-center`, permissão
+`PermissionFinanceWrite` (reaproveitada; nenhuma permissão nova criada nesta
+fatia).
+
+Prova de integração real (`amparius_app` sem `SUPERUSER/BYPASSRLS`) em
+`internal/modules/finance/title_cost_center_reclassify_integration_test.go`:
+grant restrito a exatamente 4 colunas; criação com/sem centro; rejeição
+cross-company na criação e na reclassificação; reclassificação auditada com
+`before`/`after`/motivo no `audit.log`; replay idempotente (mesmo destino não
+duplica auditoria; destino diferente é conflito); versão divergente é
+conflito; concorrência real com duas goroutines disputando a mesma versão
+(exatamente 1 sucesso, 1 conflito).

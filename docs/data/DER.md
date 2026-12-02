@@ -558,6 +558,16 @@ empresa do contexto — título sem centro continua válido. Na migration `0047`
 cada centro existente foi para a empresa ativa mais antiga do tenant; sem
 empresa ativa a migration falha em vez de inventar CNPJ.
 
+Reclassificação auditada (migration `0053`, FIN-01D / issue #147, decisão de
+Ronaldo opção B): `cost_center_id` de um título existente só muda via `GRANT
+UPDATE` restrito a `(cost_center_id, cost_center_reclass_idempotency_key,
+updated_at, version)` — nenhuma outra coluna de `finance.title` é gravável
+por `amparius_app`. Cada reclassificação grava uma entrada append-only em
+`audit.log` (`action = finance.title.cost_center_reclassified`) com
+`cost_center_id` antes/depois e um motivo de vocabulário controlado;
+concorrência otimista por `version` e `Idempotency-Key` com índice único
+parcial impedem reaplicação silenciosa ou corrida entre duas requisições.
+
 ## 3. Setores: funerário, cemitério e floricultura
 
 > `cremation` é módulo próprio (ADR 0007), **não** sub-funcionalidade de `funeral`; suas entidades (crematório, cremação, urna) são modeladas no módulo `cremation` e não neste bloco inicial.

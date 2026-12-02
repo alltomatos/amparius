@@ -55,13 +55,14 @@ type accountPayload struct {
 }
 
 type titlePayload struct {
-	Direction   *string         `json:"direction"`
-	PartyID     *string         `json:"party_id"`
-	AmountCents json.RawMessage `json:"amount_cents"`
-	DueDate     *string         `json:"due_date"`
-	Status      *string         `json:"status"`
-	Origin      *string         `json:"origin"`
-	Description *string         `json:"description"`
+	Direction    *string         `json:"direction"`
+	PartyID      *string         `json:"party_id"`
+	CostCenterID *string         `json:"cost_center_id"`
+	AmountCents  json.RawMessage `json:"amount_cents"`
+	DueDate      *string         `json:"due_date"`
+	Status       *string         `json:"status"`
+	Origin       *string         `json:"origin"`
+	Description  *string         `json:"description"`
 }
 
 type installmentPayload struct {
@@ -588,6 +589,10 @@ func titleFromPayload(p titlePayload) (Title, error) {
 	if err != nil {
 		return Title{}, err
 	}
+	costCenterID, err := optionalFinanceUUID("cost_center_id", p.CostCenterID)
+	if err != nil {
+		return Title{}, err
+	}
 	amount, err := financeAmount(p.AmountCents, false)
 	if err != nil {
 		return Title{}, err
@@ -608,7 +613,7 @@ func titleFromPayload(p titlePayload) (Title, error) {
 	if err != nil {
 		return Title{}, err
 	}
-	return Title{PartyID: partyID, Direction: direction, AmountCents: amount, DueDate: dueDate, Status: status, Origin: origin, Description: optionalFinanceString(p.Description)}, nil
+	return Title{PartyID: partyID, CostCenterID: costCenterID, Direction: direction, AmountCents: amount, DueDate: dueDate, Status: status, Origin: origin, Description: optionalFinanceString(p.Description)}, nil
 }
 
 func installmentFromPayload(p installmentPayload) (Installment, error) {
@@ -870,7 +875,7 @@ func accountResponse(item Account) map[string]any {
 	return map[string]any{"id": item.ID.String(), "code": item.Code, "name": item.Name, "type": item.Type, "status": item.Status, "parent_id": optionalID(item.ParentID)}
 }
 func titleResponse(item Title) map[string]any {
-	return map[string]any{"id": item.ID.String(), "direction": item.Direction, "party_id": optionalID(item.PartyID), "party_name": optionalFinanceStringValue(item.PartyName), "amount_cents": item.AmountCents, "due_date": item.DueDate.Format("2006-01-02"), "status": item.Status, "origin": item.Origin, "description": item.Description}
+	return map[string]any{"id": item.ID.String(), "direction": item.Direction, "party_id": optionalID(item.PartyID), "party_name": optionalFinanceStringValue(item.PartyName), "cost_center_id": optionalID(item.CostCenterID), "amount_cents": item.AmountCents, "due_date": item.DueDate.Format("2006-01-02"), "status": item.Status, "origin": item.Origin, "description": item.Description, "version": item.Version}
 }
 
 // optionalFinanceStringValue devolve nil para string vazia (parte ausente ou

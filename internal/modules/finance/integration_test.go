@@ -138,6 +138,7 @@ func TestRepositoryFinanceTenantIsolationAndPaymentBalance(t *testing.T) {
 				"DELETE FROM finance.bank_account WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM finance.cost_center WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM finance.account WHERE tenant_id = ANY($1::uuid[])",
+				"DELETE FROM identity.company WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM identity.tenant WHERE id = ANY($1::uuid[])",
 			} {
 				if cleanupErr != nil {
@@ -186,13 +187,22 @@ func TestRepositoryFinanceTenantIsolationAndPaymentBalance(t *testing.T) {
 	}
 	createTenant(tenantA)
 	createTenant(tenantB)
-	ctxA := db.WithTenant(ctx, tenantA)
+	var companyA uuid.UUID
+	if err := database.WithTenantTx(db.WithTenant(ctx, tenantA), func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			INSERT INTO identity.company (tenant_id, document, name, kind, status)
+			VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+			tenantA, "cnpj-fin-"+tenantA.String(), "Finance Empresa", "funeral", "active").Scan(&companyA)
+	}); err != nil {
+		t.Fatalf("criar empresa do tenant A: %v", err)
+	}
+	ctxA := db.WithCompany(db.WithTenant(ctx, tenantA), companyA)
 	ctxB := db.WithTenant(ctx, tenantB)
 	var costCenterID, bankAccountID uuid.UUID
 	if err := database.WithTenantTx(ctxA, func(ctx context.Context, tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO finance.cost_center (tenant_id, code, name, status)
-			VALUES ($1, $2, $3, $4) RETURNING id`, tenantA, "CC-001", "Operacao", "active").Scan(&costCenterID); err != nil {
+			INSERT INTO finance.cost_center (tenant_id, company_id, code, name, status)
+			VALUES ($1, $2, $3, $4, $5) RETURNING id`, tenantA, companyA, "CC-001", "Operacao", "active").Scan(&costCenterID); err != nil {
 			return err
 		}
 		return tx.QueryRow(ctx, `

@@ -97,6 +97,14 @@ func (f *loginFixture) onboard(t *testing.T, key string) identity.OnboardingResu
 		t.Fatal(err)
 	}
 	f.tenantIDs = append(f.tenantIDs, result.TenantID)
+	// seed_rbac_groups é bootstrap administrativo (SECURITY DEFINER, REVOKEd de
+	// amparius_app): deriva o grupo 'owner' do identity.user_role já gravado
+	// por create_onboarding (ADR 0056, RBAC-01B). Sem isso, o owner recém
+	// onboardado não teria nenhum identity.user_group e todo login bloquearia
+	// com "sem permissão de acesso".
+	if _, err := f.adminPool.Exec(f.ctx, `SELECT identity.seed_rbac_groups($1)`, result.TenantID); err != nil {
+		t.Fatalf("seed_rbac_groups: %v", err)
+	}
 	return result
 }
 
@@ -138,6 +146,11 @@ func (f *loginFixture) cleanup(t *testing.T) {
 		"DELETE FROM identity.refresh_token WHERE tenant_id = ANY($1::uuid[])",
 		"DELETE FROM identity.user_company WHERE tenant_id = ANY($1::uuid[])",
 		"DELETE FROM identity.onboarding_request WHERE tenant_id = ANY($1::uuid[])",
+		// user_group/group_permission/access_group referenciam app_user/tenant
+		// (migration 0048, ADR 0056) e precisam sair antes de app_user/role.
+		"DELETE FROM identity.user_group WHERE tenant_id = ANY($1::uuid[])",
+		"DELETE FROM identity.group_permission WHERE tenant_id = ANY($1::uuid[])",
+		"DELETE FROM identity.access_group WHERE tenant_id = ANY($1::uuid[])",
 		"DELETE FROM identity.user_role WHERE tenant_id = ANY($1::uuid[])",
 		"DELETE FROM identity.app_user WHERE tenant_id = ANY($1::uuid[])",
 		"DELETE FROM identity.role WHERE tenant_id = ANY($1::uuid[])",

@@ -113,6 +113,18 @@ func (r *Repository) PermissionVersion(ctx context.Context, tenantID, userID uui
 	return version, nil
 }
 
+// RevokeSessions implementa platformauth.PermissionVersionChecker: encerra
+// todas as famílias de refresh token do usuário após uma divergência de
+// `pver` detectada em uma requisição autenticada (ADR 0056 §3). reason fica
+// registrado no refresh token revogado para auditoria/depuração.
+func (r *Repository) RevokeSessions(ctx context.Context, tenantID, userID uuid.UUID, reason string) error {
+	if tenantID == uuid.Nil || userID == uuid.Nil {
+		return fmt.Errorf("parâmetros de revogação de sessão inválidos")
+	}
+	ctxTenant := db.WithTenant(ctx, tenantID)
+	return r.RevokeAllRefreshTokens(ctxTenant, userID, reason)
+}
+
 // HasAnyEffectivePermission informa se o usuário tem ao menos uma permissão
 // efetiva em qualquer módulo/ação/empresa do tenant (ADR 0056 §4): usado pelo
 // login para decidir "Usuário sem permissão de acesso." sem revelar se o

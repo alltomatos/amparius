@@ -472,6 +472,11 @@ func buildTenantAuthentication(cfg config.Config, repository *identity.Repositor
 		logger.Warn("autenticador de tenant indisponível com chave de assinatura presente, /v1/auth/* inteiro responde 503 em vez de um boot parcial")
 		return nil, nil
 	}
+	// Plugam a permissão efetiva por grupos e a comparação de `pver` por
+	// requisição (ADR 0056, RBAC-01B) sobre o RolePolicy estático acima, que
+	// permanece como fallback quando nenhum dos dois estiver configurado.
+	authenticator.SetEffectivePermissions(repository)
+	authenticator.SetPermissionVersionChecker(repository)
 	return authenticator, loginService
 }
 

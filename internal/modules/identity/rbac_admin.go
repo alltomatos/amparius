@@ -29,7 +29,27 @@ var (
 	ErrInvalidAccessGroup = errors.New("grupo de acesso inválido")
 	// ErrAccessUserNotFound: usuário não existe no tenant do contexto.
 	ErrAccessUserNotFound = errors.New("usuário não encontrado")
+	// ErrPermissionEscalation: o administrador tentou conceder permissão que
+	// ele próprio não possui (ADR 0056 §2, rework #146). Regra de subconjunto.
+	ErrPermissionEscalation = errors.New("administrador não pode conceder permissão que não possui")
+	// ErrGroupProtected: grupos-semente (owner, admin, access_manager, ...)
+	// não são editáveis pela API; só a semente da migration os define.
+	ErrGroupProtected = errors.New("grupo de sistema não pode ser alterado pela API")
+	// ErrReservedGroupCode: código reservado a grupos-semente.
+	ErrReservedGroupCode = errors.New("código de grupo reservado a grupo de sistema")
 )
+
+// reservedAccessGroupCodes são os códigos criados por identity.seed_rbac_groups
+// (migrations 0048/0051). Criar um grupo com esses códigos pela API seria uma
+// forma de disputar o grupo-semente (o UNIQUE devolveria o grupo existente).
+var reservedAccessGroupCodes = map[string]struct{}{
+	"owner":          {},
+	"admin":          {},
+	"manager":        {},
+	"operator":       {},
+	"auditor":        {},
+	"access_manager": {},
+}
 
 // Limites do contrato identity-rbac-admin-v1. Mantêm o payload pequeno e
 // evitam matriz acidentalmente gigante.
@@ -120,8 +140,15 @@ func (p GroupPermissionInput) normalize() (GroupPermissionInput, error) {
 	if scope == "" {
 		scope = platformauth.RecordScopeAll
 	}
-	if scope != platformauth.RecordScopeAll && scope != platformauth.RecordScopeOwn {
-		return GroupPermissionInput{}, fmt.Errorf("%w: record_scope deve ser all ou own", ErrInvalidAccessGroup)
+	// Fail-closed (rework #146, bloqueador 3): não existe ainda nenhum caso de
+	// uso de negócio que filtre por dono do registro. Conceder `own` daria a
+	// impressão de restrição sem efeito — pior que negar. Enquanto o filtro
+	// (RLS/queries por app.user_id) não existir, `own` é recusado na concessão.
+	if scope == platformauth.RecordScopeOwn {
+		return GroupPermissionInput{}, fmt.Errorf("%w: record_scope \"own\" não é concedível até existir filtro por dono no módulo de negócio", ErrInvalidAccessGroup)
+	}
+	if scope != platformauth.RecordScopeAll {
+		return GroupPermissionInput{}, fmt.Errorf("%w: record_scope deve ser all", ErrInvalidAccessGroup)
 	}
 	if !moduleCodePattern.MatchString(module) || !actionPattern.MatchString(action) {
 		return GroupPermissionInput{}, fmt.Errorf("%w: module_code/action inválidos", ErrInvalidAccessGroup)
@@ -203,6 +230,11 @@ func (r *Repository) CreateAccessGroup(ctx context.Context, code, name string) (
 	if err != nil {
 		return AccessGroup{}, err
 	}
+	// Defesa em profundidade: o handler já recusa, mas nenhum chamador do
+	// repositório pode criar um código reservado a grupo-semente.
+	if err := EnsureCodeNotReserved(code); err != nil {
+		return AccessGroup{}, err
+	}
 	name, err = validateAccessGroupName(name)
 	if err != nil {
 		return AccessGroup{}, err
@@ -264,17 +296,21 @@ func (r *Repository) RenameAccessGroup(ctx context.Context, groupID uuid.UUID, n
 		return tx.QueryRow(ctx, `
 			UPDATE identity.access_group
 			   SET name = $3, version = version + 1, updated_at = now()
-			 WHERE tenant_id = $1 AND id = $2 AND version = $4
+			 WHERE tenant_id = $1 AND id = $2 AND version = $4 AND system_group = false
 			 RETURNING id, code, name, system_group, version, created_at, updated_at`,
 			tenantID, groupID, name, expectedVersion).
 			Scan(&group.ID, &group.Code, &group.Name, &group.SystemGroup,
 				&group.Version, &group.CreatedAt, &group.UpdatedAt)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		// Distingue "não existe" de "versão vencida" sem vazar dado de outro
-		// tenant: ambas as consultas são sob RLS.
-		if _, getErr := r.GetAccessGroup(ctx, groupID); errors.Is(getErr, ErrAccessGroupNotFound) {
+		// Distingue "não existe", "grupo-semente" e "versão vencida" sem vazar
+		// dado de outro tenant: todas as consultas são sob RLS.
+		existing, getErr := r.GetAccessGroup(ctx, groupID)
+		if errors.Is(getErr, ErrAccessGroupNotFound) {
 			return AccessGroup{}, ErrAccessGroupNotFound
+		}
+		if getErr == nil && existing.SystemGroup {
+			return AccessGroup{}, fmt.Errorf("%w: %s", ErrGroupProtected, existing.Code)
 		}
 		return AccessGroup{}, ErrAccessGroupConflict
 	}
@@ -357,13 +393,17 @@ func (r *Repository) ReplaceGroupPermissions(ctx context.Context, groupID uuid.U
 	var group AccessGroup
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var currentVersion int
+		var systemGroup bool
 		if err := tx.QueryRow(ctx, `
-			SELECT version FROM identity.access_group
-			 WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, tenantID, groupID).Scan(&currentVersion); err != nil {
+			SELECT version, system_group FROM identity.access_group
+			 WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, tenantID, groupID).Scan(&currentVersion, &systemGroup); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrAccessGroupNotFound
 			}
 			return err
+		}
+		if systemGroup {
+			return ErrGroupProtected
 		}
 		if currentVersion != expectedVersion {
 			return ErrAccessGroupConflict
@@ -393,7 +433,7 @@ func (r *Repository) ReplaceGroupPermissions(ctx context.Context, groupID uuid.U
 				&group.Version, &group.CreatedAt, &group.UpdatedAt)
 	})
 	if err != nil {
-		if errors.Is(err, ErrAccessGroupNotFound) || errors.Is(err, ErrAccessGroupConflict) {
+		if errors.Is(err, ErrAccessGroupNotFound) || errors.Is(err, ErrAccessGroupConflict) || errors.Is(err, ErrGroupProtected) {
 			return AccessGroup{}, err
 		}
 		var pgErr interface{ SQLState() string }
@@ -597,4 +637,95 @@ func nullableUUID(value uuid.UUID) *uuid.UUID {
 	}
 	copied := value
 	return &copied
+}
+
+// ActorGrantSet são as permissões efetivas do administrador que está chamando
+// a API, na empresa do contexto. A administração de acesso só pode conceder
+// (ou atribuir) aquilo que este conjunto cobre — regra de subconjunto do
+// ADR 0056 §2 (rework #146). Só concessões de alcance "all" contam: com "own"
+// o administrador não pode conceder "all" sem se exceder.
+type ActorGrantSet struct {
+	grants []platformauth.EffectiveGrant
+}
+
+// ActorGrantSet resolve o conjunto do próprio administrador. Sem permissão de
+// leitura o conjunto volta vazio e qualquer concessão é recusada (fail-closed).
+func (r *Repository) ActorGrantSet(ctx context.Context, userID uuid.UUID) (ActorGrantSet, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return ActorGrantSet{}, err
+	}
+	companyID, err := db.CompanyFromContext(ctx)
+	if err != nil {
+		return ActorGrantSet{}, err
+	}
+	if userID == uuid.Nil {
+		return ActorGrantSet{}, fmt.Errorf("administrador sem usuário no contexto")
+	}
+	grants, err := r.ListEffectivePermissions(ctx, tenantID, userID, companyID)
+	if err != nil {
+		return ActorGrantSet{}, err
+	}
+	return ActorGrantSet{grants: grants}, nil
+}
+
+// Allows informa se o administrador tem (module, action) em `companyID`.
+// companyID nil significa "todas as empresas do tenant" e só é coberto por
+// uma concessão global — conceder para todas as empresas exige o mesmo nível.
+func (g ActorGrantSet) Allows(module, action string, companyID *uuid.UUID) bool {
+	for _, grant := range g.grants {
+		if grant.ModuleCode != module || grant.Action != action {
+			continue
+		}
+		if grant.RecordScope != platformauth.RecordScopeAll {
+			continue
+		}
+		if companyID == nil {
+			if grant.CompanyID == nil {
+				return true
+			}
+			continue
+		}
+		if grant.CompanyID == nil || *grant.CompanyID == *companyID {
+			return true
+		}
+	}
+	return false
+}
+
+// CoversPermissions valida que o administrador pode atribuir ao usuário todas
+// as permissões do grupo. linkCompany é a empresa do vínculo (nil = todas).
+// Permissões que o vínculo tornaria inócuas (empresa da permissão diferente da
+// empresa do vínculo) não exigem cobertura, porque não concedem nada.
+func (g ActorGrantSet) CoversPermissions(permissions []GroupPermission, linkCompany *uuid.UUID) error {
+	for _, permission := range permissions {
+		target := linkCompany
+		if permission.CompanyID != nil {
+			if linkCompany != nil && *linkCompany != *permission.CompanyID {
+				continue
+			}
+			target = permission.CompanyID
+		}
+		if !g.Allows(permission.ModuleCode, permission.Action, target) {
+			return fmt.Errorf("%w: %s:%s", ErrPermissionEscalation, permission.ModuleCode, permission.Action)
+		}
+	}
+	return nil
+}
+
+// EnsureSystemGroupNotEditable bloqueia alteração de grupo-semente pela API.
+func EnsureSystemGroupNotEditable(group AccessGroup) error {
+	if group.SystemGroup {
+		return fmt.Errorf("%w: %s", ErrGroupProtected, group.Code)
+	}
+	return nil
+}
+
+// EnsureCodeNotReserved impede que a API crie um grupo com código de
+// grupo-semente.
+func EnsureCodeNotReserved(code string) error {
+	if _, reserved := reservedAccessGroupCodes[strings.ToLower(strings.TrimSpace(code))]; reserved {
+		return ErrReservedGroupCode
+	}
+	return nil
 }

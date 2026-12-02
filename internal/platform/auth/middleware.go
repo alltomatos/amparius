@@ -109,6 +109,11 @@ func Require(gate Gate, permission Permission, logger *slog.Logger) func(http.Ha
 						writeAuthError(w, r, http.StatusServiceUnavailable, "PERMISSION_RESOLUTION_FAILED", "falha ao resolver permissão")
 						return
 					}
+					if errors.Is(err, ErrRecordScopeUnsupported) {
+						logDecision(logger, r, permission, "RECORD_SCOPE_UNSUPPORTED")
+						writeAuthError(w, r, http.StatusForbidden, "RECORD_SCOPE_UNSUPPORTED", "escopo de registro não suportado nesta versão")
+						return
+					}
 					logDecision(logger, r, permission, "PERMISSION_DENIED")
 					writeAuthError(w, r, http.StatusForbidden, "PERMISSION_DENIED", "permissão insuficiente")
 					return

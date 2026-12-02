@@ -27,12 +27,40 @@ const (
 // acesso legítima.
 var ErrGroupResolutionFailed = errors.New("falha ao resolver permissão efetiva de grupos")
 
+// ErrRecordScopeUnsupported é a concessão (ou herança) de `record_scope =
+// "own"` quando nenhum caminho de negócio filtra por dono do registro. Como
+// conceder "own" sem filtro equivale a conceder "all" silenciosamente, o
+// middleware recusa a requisição com 403 próprio (rework #146, fail-closed).
+// A concessão em si já é recusada na API de administração; esta guarda cobre
+// linha legada criada fora dela.
+var ErrRecordScopeUnsupported = errors.New("record_scope \"own\" sem filtro por dono não é suportado nesta versão")
+
 // EffectivePermission é o resultado de unir as permissões de todos os grupos
 // do usuário para um módulo+ação+empresa. RecordScope só é significativo
 // quando Allowed é true.
 type EffectivePermission struct {
 	Allowed     bool
 	RecordScope string
+}
+
+// EffectiveGrant é uma permissão efetiva já resolvida, com a empresa em que
+// vale (nil = todas as empresas do tenant) e o alcance de registro. É usada
+// por quem precisa comparar conjuntos de permissões — a administração de
+// acesso exige que o administrador só conceda o que ele próprio possui
+// (ADR 0056 §2, rework RBAC-01B).
+type EffectiveGrant struct {
+	ModuleCode  string
+	Action      string
+	CompanyID   *uuid.UUID
+	RecordScope string
+}
+
+// EffectivePermissionLister enumera as permissões efetivas de um usuário no
+// tenant e na empresa do contexto. Implementado por internal/modules/identity
+// sob RLS; qualquer erro de leitura é devolvido como erro (nunca como lista
+// vazia silenciosa), para que o chamador bloqueie fail-closed.
+type EffectivePermissionLister interface {
+	ListEffectivePermissions(ctx context.Context, tenantID, userID, companyID uuid.UUID) ([]EffectiveGrant, error)
 }
 
 // EffectivePermissionResolver calcula a permissão efetiva (união dos grupos)
@@ -91,10 +119,12 @@ func (s *Service) AllowsEffective(ctx context.Context, principal Principal, perm
 	if !eff.Allowed {
 		return EffectivePermission{}, nil
 	}
-	if eff.RecordScope != RecordScopeOwn {
-		eff.RecordScope = RecordScopeAll
+	// Fail-closed (rework #146): sem consumidor que filtre por dono do
+	// registro, "own" no banco não pode virar acesso total na prática.
+	if eff.RecordScope == RecordScopeOwn {
+		return EffectivePermission{}, ErrRecordScopeUnsupported
 	}
-	return eff, nil
+	return EffectivePermission{Allowed: true, RecordScope: RecordScopeAll}, nil
 }
 
 type recordScopeContextKey struct{}

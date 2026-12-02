@@ -187,3 +187,32 @@ clique tem `403` e o refresh é revogado; (5) login sem grupo e login com grupo
 sem permissão retornam a mesma mensagem e gravam `no_permission` sem PII;
 (6) gestor de acessos cria grupo/usuário e não lê financeiro; (7) falha de
 leitura do grupo bloqueia com erro distinto de "sem permissão".
+
+## Emenda — rework RBAC-01B (02/12/2026)
+
+Revisão independente apontou cinco correções, aplicadas nesta data sem alterar
+as decisões originais:
+
+1. **Anti-escalada (regra de subconjunto).** A administração de acesso só
+   concede, edita, atribui ou remove o que o próprio administrador possui, na
+   mesma empresa; conceder para todas as empresas exige concessão global do
+   administrador. Grupos-semente são imutáveis pela API e seus códigos são
+   reservados. Um `access_manager` não vincula ninguém ao grupo `owner`.
+2. **Login por empresa.** A permissão efetiva é avaliada na empresa que irá
+   para o token, em login, refresh e conclusão de bootstrap — não apenas no
+   tenant. Sem permissão, a resposta é `403 NO_PERMISSION` com a mensagem
+   "Usuário sem permissão de acesso.", sem token e sem refresh.
+3. **`record_scope = 'own'` fail-closed.** Enquanto não existir consumidor de
+   negócio que filtre por dono do registro, `own` não é concedível pela API
+   (`400`); o critério (3) da verificação acima fica adiado para a fatia que
+   implementar o filtro, junto com seu teste de isolamento.
+4. **`SECURITY DEFINER` com tenant por parâmetro.** `create_invite` e
+   `link_user_groups_from_roles` passam a exigir que o tenant recebido seja o
+   `app.tenant_id` da sessão (migration 0052), fechando a brecha cross-tenant.
+5. **Ciclo de vida de usuário.** Criação continua no convite/onboarding
+   (`/v1/auth/invite` + `/v1/auth/bootstrap/complete`), que agora cria o
+   vínculo de grupo; endpoints administrativos de criação/desativação de
+   usuário ficam como follow-up explícito.
+
+O critério (6) da verificação passa a incluir "gestor de acessos administra
+grupos e vínculos sem conseguir escalar privilégio".

@@ -22,6 +22,30 @@ legado (ADR 0056 §2).
 - Não existe negação explícita de permissão: grupos somente somam acesso, e
   `record_scope = "all"` vence `"own"`.
 
+## Regra de subconjunto (anti-escalada)
+
+Revisão de 02/12/2026 (rework #146). Um administrador só concede, edita,
+atribui **e remove** aquilo que ele próprio possui:
+
+1. `PUT .../permissions` exige que cada permissão pedida exista no conjunto
+   efetivo do chamador, na mesma empresa — conceder em todas as empresas
+   (`companyId: null`) exige concessão global do próprio chamador. Violação →
+   `403 PERMISSION_ESCALATION`; nada é gravado.
+2. Só concessões de alcance `all` contam para administrar: quem tem apenas
+   `own` não pode conceder `all`.
+3. Grupos-semente (`owner`, `admin`, `manager`, `operator`, `auditor`,
+   `access_manager`) **não são editáveis nem renomeáveis** pela API
+   (`403 GROUP_PROTECTED`) e seus códigos são reservados na criação
+   (`403 RESERVED_GROUP`). A matriz deles vem só da semente da migration.
+4. Atribuir ou remover um vínculo usuário→grupo exige cobrir todas as
+   permissões do grupo na empresa do vínculo (`403 PERMISSION_ESCALATION`).
+   Assim, um `access_manager` não vincula ninguém ao grupo `owner`, e um
+   `owner` ainda pode vincular outro `owner` (não se excede).
+5. Toda função `SECURITY DEFINER` que recebe tenant por parâmetro
+   (`create_invite`, `link_user_groups_from_roles`) exige que o tenant seja o
+   `app.tenant_id` da sessão; caso contrário falha com `42501` sem efeito
+   (migration 0052).
+
 ## Permissões por rota
 
 | Rota | Permissão |
@@ -97,14 +121,53 @@ anterior carrega `pver` antigo; a próxima requisição autenticada responde
 `403 PERMISSION_VERSION_MISMATCH` e a família de refresh token é revogada (ADR
 0056 §3). Não há espera de cache.
 
+## Login, refresh e empresa
+
+Revisão de 02/12/2026 (rework #146):
+
+- `POST /v1/auth/login`, `POST /v1/auth/refresh` e
+  `POST /v1/auth/bootstrap/complete` verificam a permissão efetiva **na empresa
+  que irá para o token**, não só no tenant. Um usuário com permissão apenas na
+  empresa B é recusado na empresa A.
+- Sem permissão efetiva (sem grupo, grupo sem permissão ou permissão só em
+  outra empresa) a resposta é `403` com `code: "NO_PERMISSION"` e
+  `message: "Usuário sem permissão de acesso."` — a mesma nos três casos,
+  sem `accessToken` e sem `refreshToken`.
+- No refresh, a checagem acontece antes da rotação: a família é revogada com
+  `revoked_reason = 'no_permission'` e nenhum token novo é emitido.
+
+## `record_scope`
+
+`record_scope: "own"` **não é concedível** nesta fatia (rework #146): ainda não
+existe consumidor de negócio que filtre por dono do registro, e uma flag sem
+efeito é pior que a recusa. `PUT .../permissions` responde `400
+VALIDATION_ERROR` ao receber `own`; o valor `"all"` é o único aceito. Quando o
+filtro por dono existir em um módulo de negócio (query + RLS), uma fatia
+própria habilita `own` com teste de isolamento.
+
+## Ciclo de vida de usuário
+
+Criação de usuário **não** é feita por esta API. O fluxo oficial continua
+`POST /v1/auth/invite` (papéis + empresas → token de bootstrap) seguido de
+`POST /v1/auth/bootstrap/complete` (senha definida pelo próprio usuário, nunca
+em claro na API). Desde a migration 0051 o convite já cria o vínculo de grupo
+do papel convidado. Criar/desativar usuário diretamente por `/v1/identity/users`
+fica como follow-up explícito (issue de acompanhamento), com desenho próprio de
+convite, status e auditoria.
+
 ## Erros
 
 | Status | Código | Quando |
 | --- | --- | --- |
-| 400 | `VALIDATION_ERROR` | corpo inválido, campo desconhecido, `code`/`name`/`moduleCode`/`action`/`recordScope` inválidos, `companyId` malformado, `Idempotency-Key` ausente |
+| 400 | `VALIDATION_ERROR` | corpo inválido, campo desconhecido, `code`/`name`/`moduleCode`/`action`/`recordScope` inválidos (inclui `recordScope: "own"`), `companyId` malformado, `Idempotency-Key` ausente |
 | 401 | `UNAUTHENTICATED` | principal ausente no contexto (defesa em profundidade) |
 | 403 | `PERMISSION_DENIED` | permissão efetiva ausente |
+| 403 | `PERMISSION_ESCALATION` | administrador tentou conceder/atribuir acima do próprio acesso |
+| 403 | `GROUP_PROTECTED` | tentativa de editar grupo-semente |
+| 403 | `RESERVED_GROUP` | tentativa de criar grupo com código de grupo-semente |
+| 403 | `RECORD_SCOPE_UNSUPPORTED` | permissão herdada com `record_scope: "own"` (sem filtro por dono nesta versão) |
 | 403 | `PERMISSION_VERSION_MISMATCH` | `pver` divergente (sessão revogada) |
+| 403 | `NO_PERMISSION` | login/refresh/bootstrap sem permissão efetiva na empresa (mensagem fixa) |
 | 404 | `GROUP_NOT_FOUND` | grupo inexistente no tenant |
 | 404 | `USER_NOT_FOUND` | usuário inexistente no tenant |
 | 409 | `VERSION_CONFLICT` | versão do grupo vencida |

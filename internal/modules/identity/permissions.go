@@ -130,6 +130,20 @@ func (r *Repository) RevokeSessions(ctx context.Context, tenantID, userID uuid.U
 // login para decidir "Usuário sem permissão de acesso." sem revelar se o
 // caso é "sem grupo" ou "grupo sem permissão".
 func (r *Repository) HasAnyEffectivePermission(ctx context.Context, tenantID, userID uuid.UUID) (bool, error) {
+	return r.hasAnyEffectivePermission(ctx, tenantID, userID, nil)
+}
+
+// HasAnyEffectivePermissionInCompany é a checagem do login: permissão efetiva
+// da empresa que será gravada no token (ADR 0056 §4, rework #146). Um usuário
+// com permissão só na empresa B não pode entrar na empresa A.
+func (r *Repository) HasAnyEffectivePermissionInCompany(ctx context.Context, tenantID, userID, companyID uuid.UUID) (bool, error) {
+	if companyID == uuid.Nil {
+		return false, fmt.Errorf("empresa obrigatória para verificar permissão efetiva")
+	}
+	return r.hasAnyEffectivePermission(ctx, tenantID, userID, &companyID)
+}
+
+func (r *Repository) hasAnyEffectivePermission(ctx context.Context, tenantID, userID uuid.UUID, companyID *uuid.UUID) (bool, error) {
 	if tenantID == uuid.Nil || userID == uuid.Nil {
 		return false, fmt.Errorf("parâmetros de verificação de permissão inválidos")
 	}
@@ -149,10 +163,60 @@ func (r *Repository) HasAnyEffectivePermission(ctx context.Context, tenantID, us
 				  JOIN identity.group_permission AS gp
 				    ON gp.tenant_id = ug.tenant_id AND gp.group_id = ug.group_id
 				 WHERE ug.tenant_id = $1 AND ug.user_id = $2
-			)`, tenantID, userID).Scan(&exists)
+				   AND ($3::uuid IS NULL OR ug.company_id IS NULL OR ug.company_id = $3)
+				   AND ($3::uuid IS NULL OR gp.company_id IS NULL OR gp.company_id = $3)
+			)`, tenantID, userID, companyID).Scan(&exists)
 	})
 	if err != nil {
 		return false, fmt.Errorf("verificar permissão efetiva: %w", err)
 	}
 	return exists, nil
+}
+
+// ListEffectivePermissions implementa
+// platformauth.EffectivePermissionLister: devolve as permissões efetivas do
+// usuário na empresa do contexto, com a empresa de cada concessão preservada
+// (nil = todas as empresas do tenant). É a base da regra de subconjunto da
+// administração de acesso: um administrador só concede o que ele próprio tem.
+func (r *Repository) ListEffectivePermissions(ctx context.Context, tenantID, userID, companyID uuid.UUID) ([]platformauth.EffectiveGrant, error) {
+	if tenantID == uuid.Nil || userID == uuid.Nil || companyID == uuid.Nil {
+		return nil, fmt.Errorf("parâmetros de permissão efetiva inválidos")
+	}
+	ctxTenant, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if ctxTenant != tenantID {
+		return nil, fmt.Errorf("tenant do contexto diverge do tenant solicitado")
+	}
+	var grants []platformauth.EffectiveGrant
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT DISTINCT gp.module_code, gp.action, gp.company_id, gp.record_scope
+			  FROM identity.user_group AS ug
+			  JOIN identity.group_permission AS gp
+			    ON gp.tenant_id = ug.tenant_id AND gp.group_id = ug.group_id
+			 WHERE ug.tenant_id = $1
+			   AND ug.user_id = $2
+			   AND (ug.company_id IS NULL OR ug.company_id = $3)
+			   AND (gp.company_id IS NULL OR gp.company_id = $3)
+			 ORDER BY gp.module_code, gp.action, gp.company_id, gp.record_scope`,
+			tenantID, userID, companyID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var grant platformauth.EffectiveGrant
+			if err := rows.Scan(&grant.ModuleCode, &grant.Action, &grant.CompanyID, &grant.RecordScope); err != nil {
+				return err
+			}
+			grants = append(grants, grant)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("listar permissões efetivas: %w", err)
+	}
+	return grants, nil
 }

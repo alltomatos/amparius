@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -68,12 +69,12 @@ func decodeAuthError(t *testing.T, rec *httptest.ResponseRecorder) map[string]an
 }
 
 func TestRequireUsaPermissaoEfetivaDoGate(t *testing.T) {
-	stub := &gateStub{effective: EffectivePermission{Allowed: true, RecordScope: RecordScopeOwn}}
+	stub := &gateStub{effective: EffectivePermission{Allowed: true, RecordScope: RecordScopeAll}}
 	service := newStubGateService(t, stub)
 	handler := Require(service, PermissionPartyRead, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		scope, err := RecordScopeFromContext(r.Context())
-		if err != nil || scope != RecordScopeOwn {
-			t.Errorf("record_scope = %q/%v, esperado own", scope, err)
+		if err != nil || scope != RecordScopeAll {
+			t.Errorf("record_scope = %q/%v, esperado all", scope, err)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -83,6 +84,49 @@ func TestRequireUsaPermissaoEfetivaDoGate(t *testing.T) {
 	}
 	if !stub.called {
 		t.Fatal("AllowsEffective não foi consultado")
+	}
+}
+
+// TestRequireRecordScopeOwnFailClosed garante que "own" nunca vira acesso
+// total: sem filtro por dono no módulo de negócio, o middleware recusa
+// (rework #146, bloqueador 3).
+func TestRequireRecordScopeOwnFailClosed(t *testing.T) {
+	stub := &gateStub{effErr: ErrRecordScopeUnsupported}
+	service := newStubGateService(t, stub)
+	handler := Require(service, PermissionPartyRead, nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("handler não deveria rodar com record_scope own sem filtro")
+	}))
+	rec := stubGateRequest(handler)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, esperado 403", rec.Code)
+	}
+	if code := decodeAuthError(t, rec)["code"]; code != "RECORD_SCOPE_UNSUPPORTED" {
+		t.Fatalf("código = %v, esperado RECORD_SCOPE_UNSUPPORTED", code)
+	}
+}
+
+// effectiveResolverFunc é o adaptador do EffectivePermissionResolver para o
+// teste do caminho real de AllowsEffective.
+type effectiveResolverFunc func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, string) (EffectivePermission, error)
+
+func (f effectiveResolverFunc) ResolveEffectivePermission(ctx context.Context, tenantID, userID, companyID uuid.UUID, moduleCode, action string) (EffectivePermission, error) {
+	return f(ctx, tenantID, userID, companyID, moduleCode, action)
+}
+
+// TestAllowsEffectiveRecusaOwnNoResolverReal prova a mesma regra no Service
+// real (não no double): resolver devolve "own" e AllowsEffective falha fechado.
+func TestAllowsEffectiveRecusaOwnNoResolverReal(t *testing.T) {
+	service, _, tenantID, companyID := testService(t, "operator", true, true)
+	service.SetEffectivePermissions(effectiveResolverFunc(func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, string) (EffectivePermission, error) {
+		return EffectivePermission{Allowed: true, RecordScope: RecordScopeOwn}, nil
+	}))
+	principal := Principal{
+		Subject: "subject-1", UserID: uuid.Must(uuid.NewV7()),
+		TenantID: tenantID, CompanyID: companyID, MFAAuthenticated: true,
+	}
+	_, err := service.AllowsEffective(context.Background(), principal, PermissionPartyRead)
+	if !errors.Is(err, ErrRecordScopeUnsupported) {
+		t.Fatalf("own deveria ser recusado como não suportado, veio %v", err)
 	}
 }
 

@@ -2,6 +2,7 @@ package identity
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -66,6 +67,12 @@ func writeRBACAdminError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, ErrInvalidAccessGroup):
 		writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+	case errors.Is(err, ErrReservedGroupCode):
+		writeAuthProductionError(w, r, http.StatusForbidden, "RESERVED_GROUP", "código de grupo reservado a grupo de sistema")
+	case errors.Is(err, ErrGroupProtected):
+		writeAuthProductionError(w, r, http.StatusForbidden, "GROUP_PROTECTED", "grupo de sistema não pode ser alterado pela API")
+	case errors.Is(err, ErrPermissionEscalation):
+		writeAuthProductionError(w, r, http.StatusForbidden, "PERMISSION_ESCALATION", "administrador não pode conceder permissão que não possui")
 	case errors.Is(err, ErrAccessGroupNotFound):
 		writeAuthProductionError(w, r, http.StatusNotFound, "GROUP_NOT_FOUND", "grupo não encontrado")
 	case errors.Is(err, ErrAccessGroupConflict):
@@ -75,6 +82,23 @@ func writeRBACAdminError(w http.ResponseWriter, r *http.Request, err error) {
 	default:
 		writeAuthProductionError(w, r, http.StatusServiceUnavailable, "IDENTITY_UNAVAILABLE", "identidade indisponível")
 	}
+}
+
+// actorGrantSet resolve as permissões do administrador autenticado. Sem
+// principal no contexto não há como aplicar a regra de subconjunto: a
+// requisição é recusada antes de qualquer escrita.
+func (h rbacAdminHandler) actorGrantSet(w http.ResponseWriter, r *http.Request) (ActorGrantSet, bool) {
+	principal, err := platformauth.PrincipalFromContext(r.Context())
+	if err != nil || principal.UserID == uuid.Nil {
+		writeAuthProductionError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "autenticação necessária")
+		return ActorGrantSet{}, false
+	}
+	grants, err := h.repository.ActorGrantSet(r.Context(), principal.UserID)
+	if err != nil {
+		writeAuthProductionError(w, r, http.StatusServiceUnavailable, "IDENTITY_UNAVAILABLE", "identidade indisponível")
+		return ActorGrantSet{}, false
+	}
+	return grants, true
 }
 
 // requireIdempotencyKey valida o cabeçalho das mutações. As operações são
@@ -188,6 +212,10 @@ func (h rbacAdminHandler) createGroup(w http.ResponseWriter, r *http.Request) {
 		writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "corpo inválido")
 		return
 	}
+	if err := EnsureCodeNotReserved(request.Code); err != nil {
+		writeRBACAdminError(w, r, err)
+		return
+	}
 	group, err := h.repository.CreateAccessGroup(r.Context(), request.Code, request.Name)
 	if err != nil {
 		writeRBACAdminError(w, r, err)
@@ -225,6 +253,15 @@ func (h rbacAdminHandler) patchGroup(w http.ResponseWriter, r *http.Request) {
 	request, err := decodeAuthBody[patchAccessGroupRequest](w, r)
 	if err != nil {
 		writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "corpo inválido")
+		return
+	}
+	existing, err := h.repository.GetAccessGroup(r.Context(), groupID)
+	if err != nil {
+		writeRBACAdminError(w, r, err)
+		return
+	}
+	if err := EnsureSystemGroupNotEditable(existing); err != nil {
+		writeRBACAdminError(w, r, err)
 		return
 	}
 	group, err := h.repository.RenameAccessGroup(r.Context(), groupID, request.Name, request.Version)
@@ -301,6 +338,33 @@ func (h rbacAdminHandler) putPermissions(w http.ResponseWriter, r *http.Request)
 			CompanyID:   companyID,
 			RecordScope: permission.RecordScope,
 		})
+	}
+	// Grupo-semente é imutável pela API (rework #146): alterar a matriz de
+	// owner/admin/access_manager por HTTP seria escalada silenciosa.
+	existing, err := h.repository.GetAccessGroup(r.Context(), groupID)
+	if err != nil {
+		writeRBACAdminError(w, r, err)
+		return
+	}
+	if err := EnsureSystemGroupNotEditable(existing); err != nil {
+		writeRBACAdminError(w, r, err)
+		return
+	}
+	// Regra de subconjunto: o administrador só concede o que ele próprio tem.
+	grants, ok := h.actorGrantSet(w, r)
+	if !ok {
+		return
+	}
+	for _, input := range inputs {
+		normalized, err := input.normalize()
+		if err != nil {
+			writeRBACAdminError(w, r, err)
+			return
+		}
+		if !grants.Allows(normalized.ModuleCode, normalized.Action, normalized.CompanyID) {
+			writeRBACAdminError(w, r, fmt.Errorf("%w: %s:%s", ErrPermissionEscalation, normalized.ModuleCode, normalized.Action))
+			return
+		}
 	}
 	group, err := h.repository.ReplaceGroupPermissions(r.Context(), groupID, inputs, request.Version)
 	if err != nil {
@@ -418,6 +482,9 @@ func (h rbacAdminHandler) assignUserGroup(w http.ResponseWriter, r *http.Request
 		writeAuthProductionError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "autenticação necessária")
 		return
 	}
+	if err := h.ensureCanAdministerGroup(w, r, groupID, companyID); err != nil {
+		return
+	}
 	if err := h.repository.AssignUserGroup(r.Context(), userID, groupID, companyID, principal.UserID); err != nil {
 		writeRBACAdminError(w, r, err)
 		return
@@ -437,11 +504,39 @@ func (h rbacAdminHandler) removeUserGroup(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	if err := h.ensureCanAdministerGroup(w, r, groupID, nil); err != nil {
+		return
+	}
 	if err := h.repository.RemoveUserGroup(r.Context(), userID, groupID); err != nil {
 		writeRBACAdminError(w, r, err)
 		return
 	}
 	h.writeUserGroups(w, r, userID)
+}
+
+// ensureCanAdministerGroup impede que um administrador atribua (ou remova) um
+// vínculo cujo grupo tenha permissões que ele próprio não possui: sem isso um
+// access_manager poderia vincular alguém ao grupo owner e escalar privilégio
+// do outro usuário (rework #146, bloqueador 1).
+func (h rbacAdminHandler) ensureCanAdministerGroup(w http.ResponseWriter, r *http.Request, groupID uuid.UUID, linkCompany *uuid.UUID) error {
+	if _, err := h.repository.GetAccessGroup(r.Context(), groupID); err != nil {
+		writeRBACAdminError(w, r, err)
+		return err
+	}
+	permissions, err := h.repository.ListGroupPermissions(r.Context(), groupID)
+	if err != nil {
+		writeRBACAdminError(w, r, err)
+		return err
+	}
+	grants, ok := h.actorGrantSet(w, r)
+	if !ok {
+		return fmt.Errorf("administrador sem contexto")
+	}
+	if err := grants.CoversPermissions(permissions, linkCompany); err != nil {
+		writeRBACAdminError(w, r, err)
+		return err
+	}
+	return nil
 }
 
 func (h rbacAdminHandler) writeUserGroups(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {

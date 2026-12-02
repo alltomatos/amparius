@@ -233,7 +233,7 @@ func (s *LoginService) afterPasswordMatch(ctxTenant context.Context, matched Log
 		return SessionResult{}, ErrCompanyNotAllowed
 	}
 
-	hasPermission, err := s.repo.HasAnyEffectivePermission(ctxTenant, matched.TenantID, matched.UserID)
+	hasPermission, err := s.repo.HasAnyEffectivePermissionInCompany(ctxTenant, matched.TenantID, matched.UserID, companyID)
 	if err != nil {
 		return SessionResult{}, err
 	}
@@ -310,11 +310,19 @@ func (s *LoginService) Refresh(ctx context.Context, rawToken string, companyID *
 		return SessionResult{}, err
 	}
 
-	// Permissão efetiva revalidada antes de emitir o próximo access token:
-	// remover o último grupo/permissão invalida a sessão mesmo que o cliente
-	// consiga chegar ao refresh antes do middleware ver o `pver` divergente
-	// (ADR 0056 §3/§4). Sem permissão, nenhum token novo é emitido.
-	hasPermission, err := s.repo.HasAnyEffectivePermission(ctxTenant, record.TenantID, record.UserID)
+	finalCompanyID := record.CompanyID
+	if companyID != nil && *companyID != record.CompanyID {
+		if !companyAllowed(subject.CompanyIDs, *companyID) {
+			return SessionResult{}, ErrCompanyNotAllowed
+		}
+		finalCompanyID = *companyID
+	}
+
+	// Permissão efetiva revalidada na empresa que irá para o token, antes de
+	// rotacionar: remover o último grupo/permissão invalida a sessão mesmo que
+	// o cliente chegue ao refresh antes de o middleware ver o `pver`
+	// divergente (ADR 0056 §3/§4, rework #146).
+	hasPermission, err := s.repo.HasAnyEffectivePermissionInCompany(ctxTenant, record.TenantID, record.UserID, finalCompanyID)
 	if err != nil {
 		return SessionResult{}, err
 	}
@@ -322,14 +330,6 @@ func (s *LoginService) Refresh(ctx context.Context, rawToken string, companyID *
 		_ = s.repo.RevokeRefreshFamily(ctxTenant, record.FamilyID, "no_permission")
 		_ = s.repo.WriteLoginAudit(ctxTenant, record.UserID, LoginAuditNoPermission)
 		return SessionResult{}, ErrNoPermission
-	}
-
-	finalCompanyID := record.CompanyID
-	if companyID != nil && *companyID != record.CompanyID {
-		if !companyAllowed(subject.CompanyIDs, *companyID) {
-			return SessionResult{}, ErrCompanyNotAllowed
-		}
-		finalCompanyID = *companyID
 	}
 
 	rawNext, err := s.repo.RotateRefreshToken(ctxTenant, record, finalCompanyID, refreshTokenTTL)
@@ -443,6 +443,17 @@ func (s *LoginService) completeCredential(ctx context.Context, rawToken, purpose
 	}
 	if !companyAllowed(subject.CompanyIDs, companyID) {
 		return SessionResult{}, ErrCompanyNotAllowed
+	}
+	// Bootstrap/recovery também passa pela permissão efetiva da empresa que
+	// será gravada no token: ninguém ativa senha para sair com sessão sem
+	// acesso (ADR 0056 §4, rework #146).
+	hasPermission, err := s.repo.HasAnyEffectivePermissionInCompany(ctxTenant, tenantID, userID, companyID)
+	if err != nil {
+		return SessionResult{}, err
+	}
+	if !hasPermission {
+		_ = s.repo.WriteLoginAudit(ctxTenant, userID, LoginAuditNoPermission)
+		return SessionResult{}, ErrNoPermission
 	}
 	if err := s.repo.WriteLoginAudit(ctxTenant, userID, LoginAuditSuccess); err != nil {
 		return SessionResult{}, err

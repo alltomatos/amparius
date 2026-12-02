@@ -120,11 +120,10 @@ func TestDevelopmentFinanceHTTPPostgresTenantIsolationAndCleanup(t *testing.T) {
 		adminPool.Close()
 	})
 
+	// amparius_app s? tem GRANT SELECT em identity.tenant (migration 0009):
+	// o fixture usa o pool admin, como em cash_session_http_test.go.
 	for _, tenantID := range []uuid.UUID{tenantA, tenantB} {
-		if err := database.WithTenantTx(db.WithTenant(ctx, tenantID), func(ctx context.Context, tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, `INSERT INTO identity.tenant (id,name,document,regime,status) VALUES ($1,$2,$3,$4,$5)`, tenantID, "Finance HTTP "+tenantID.String(), "http-"+tenantID.String(), "economic_group", "active")
-			return err
-		}); err != nil {
+		if _, err := adminPool.Exec(ctx, `INSERT INTO identity.tenant (id,name,document,regime,status) VALUES ($1,$2,$3,$4,$5)`, tenantID, "Finance HTTP "+tenantID.String(), "http-"+tenantID.String(), "economic_group", "active"); err != nil {
 			t.Fatal(err)
 		}
 	}

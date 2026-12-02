@@ -375,9 +375,10 @@ existe JOIN entre schemas.
 erDiagram
   TENANT ||--o{ ACCOUNT : owns
   ACCOUNT ||--o{ ACCOUNT : parent_of
-  TENANT ||--o{ COST_CENTER : owns
+  COMPANY ||--o{ COST_CENTER : owns
   TENANT ||--o{ BANK_ACCOUNT : holds
   TENANT ||--o{ TITLE : has
+  COST_CENTER ||--o{ TITLE : classifies
   TITLE ||--o{ INSTALLMENT : split_into
   INSTALLMENT ||--o{ PAYMENT : settled_by
   BANK_ACCOUNT ||--o{ PAYMENT : receives
@@ -401,10 +402,17 @@ erDiagram
           uuid tenant_id FK
           text direction
           uuid party_id FK
+          uuid cost_center_id FK nullable
           numeric amount
           date due_date
           text status
           text origin }
+  COST_CENTER { uuid id PK
+                uuid tenant_id FK
+                uuid company_id FK
+                text code
+                text name
+                text status }
   INSTALLMENT { uuid id PK
                 uuid title_id FK
                 int number
@@ -537,6 +545,18 @@ erDiagram
                      char request_hash
                      char response_hash }
 ```
+
+### Centro de custo por CNPJ (ADR 0054)
+
+`finance.cost_center` pertence a uma empresa: `company_id NOT NULL` com FK
+composta `(tenant_id, company_id)` para `identity.company`. O código é único por
+empresa (`UNIQUE (tenant_id, company_id, code)`), então dois CNPJs do mesmo
+tenant podem ter `atendimento`. A RLS exige tenant e empresa (`app.company_id`);
+sem empresa no contexto nenhum centro é visível. `finance.title.cost_center_id`
+é opcional e validado pelo trigger `finance.assert_cost_center_company` contra a
+empresa do contexto — título sem centro continua válido. Na migration `0047`
+cada centro existente foi para a empresa ativa mais antiga do tenant; sem
+empresa ativa a migration falha em vez de inventar CNPJ.
 
 ## 3. Setores: funerário, cemitério e floricultura
 

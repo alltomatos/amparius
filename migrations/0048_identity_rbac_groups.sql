@@ -76,6 +76,10 @@ CREATE INDEX user_group_tenant_group_idx ON identity.user_group (tenant_id, grou
 ALTER TABLE identity.app_user
     ADD COLUMN permission_version integer NOT NULL DEFAULT 1 CHECK (permission_version > 0);
 
+-- Rework (#144): UPDATE pode mudar o próprio user_id de uma linha de
+-- user_group (ex.: corrigir um vínculo atribuído ao usuário errado). Nesse
+-- caso os DOIS usuários (o antigo e o novo) perdem/ganham permissão e
+-- precisam ser invalidados, não só NEW.user_id.
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION identity.bump_permission_version_for_user()
 RETURNS trigger
@@ -90,14 +94,30 @@ BEGIN
          WHERE tenant_id = OLD.tenant_id AND id = OLD.user_id;
         RETURN OLD;
     END IF;
+
     UPDATE identity.app_user
        SET permission_version = permission_version + 1
      WHERE tenant_id = NEW.tenant_id AND id = NEW.user_id;
+
+    IF TG_OP = 'UPDATE'
+       AND (NEW.user_id IS DISTINCT FROM OLD.user_id
+            OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id) THEN
+        UPDATE identity.app_user
+           SET permission_version = permission_version + 1
+         WHERE tenant_id = OLD.tenant_id AND id = OLD.user_id;
+    END IF;
+
     RETURN NEW;
 END;
 $$;
 -- +goose StatementEnd
 
+-- Rework (#144): UPDATE pode mudar group_permission.group_id (mover uma
+-- permissão de um grupo para outro) ou qualquer outra coluna da permissão
+-- (module_code/action/record_scope/company_id). Em qualquer um dos casos os
+-- usuários do grupo NOVO (quem passa a ter/perder a permissão alterada)
+-- precisam ser invalidados; se o group_id mudou, os usuários do grupo ANTIGO
+-- também, pois perderam a permissão que o vínculo antigo concedia.
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION identity.bump_permission_version_for_group()
 RETURNS trigger
@@ -106,23 +126,43 @@ SECURITY DEFINER
 SET search_path = identity, public
 AS $$
 DECLARE
-    v_tenant_id uuid;
-    v_group_id uuid;
+    v_old_tenant_id uuid;
+    v_old_group_id uuid;
+    v_new_tenant_id uuid;
+    v_new_group_id uuid;
 BEGIN
-    IF TG_OP = 'DELETE' THEN
-        v_tenant_id := OLD.tenant_id;
-        v_group_id := OLD.group_id;
-    ELSE
-        v_tenant_id := NEW.tenant_id;
-        v_group_id := NEW.group_id;
+    IF TG_OP IN ('UPDATE', 'DELETE') THEN
+        v_old_tenant_id := OLD.tenant_id;
+        v_old_group_id := OLD.group_id;
     END IF;
-    UPDATE identity.app_user u
-       SET permission_version = u.permission_version + 1
-      FROM identity.user_group ug
-     WHERE ug.tenant_id = v_tenant_id
-       AND ug.group_id = v_group_id
-       AND u.tenant_id = ug.tenant_id
-       AND u.id = ug.user_id;
+    IF TG_OP IN ('UPDATE', 'INSERT') THEN
+        v_new_tenant_id := NEW.tenant_id;
+        v_new_group_id := NEW.group_id;
+    END IF;
+
+    IF v_new_group_id IS NOT NULL THEN
+        UPDATE identity.app_user u
+           SET permission_version = u.permission_version + 1
+          FROM identity.user_group ug
+         WHERE ug.tenant_id = v_new_tenant_id
+           AND ug.group_id = v_new_group_id
+           AND u.tenant_id = ug.tenant_id
+           AND u.id = ug.user_id;
+    END IF;
+
+    IF v_old_group_id IS NOT NULL
+       AND (v_new_group_id IS NULL
+            OR v_old_group_id IS DISTINCT FROM v_new_group_id
+            OR v_old_tenant_id IS DISTINCT FROM v_new_tenant_id) THEN
+        UPDATE identity.app_user u
+           SET permission_version = u.permission_version + 1
+          FROM identity.user_group ug
+         WHERE ug.tenant_id = v_old_tenant_id
+           AND ug.group_id = v_old_group_id
+           AND u.tenant_id = ug.tenant_id
+           AND u.id = ug.user_id;
+    END IF;
+
     IF TG_OP = 'DELETE' THEN
         RETURN OLD;
     END IF;
@@ -300,10 +340,16 @@ $$;
 -- novo (ex.: após criar um tenant novo) sem duplicar nada.
 SELECT identity.seed_rbac_groups_all_tenants();
 
-REVOKE ALL ON FUNCTION identity.seed_rbac_groups(uuid) FROM PUBLIC;
-REVOKE ALL ON FUNCTION identity.seed_rbac_groups_all_tenants() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION identity.seed_rbac_groups(uuid) TO amparius_app;
-GRANT EXECUTE ON FUNCTION identity.seed_rbac_groups_all_tenants() TO amparius_app;
+-- Rework (#144, isolamento crítico): seed_rbac_groups(uuid) recebe um
+-- tenant_id arbitrário e é SECURITY DEFINER; se amparius_app pudesse
+-- executá-la, um usuário autenticado no tenant A poderia chamá-la com o
+-- tenant_id de B e mutar os dados de B (bypass de RLS via função). As duas
+-- funções são só bootstrap de migração/operação administrativa (nenhum
+-- código Go as chama — confirmado por busca no repositório) e continuam
+-- executáveis pelo dono da migração (role amparius). amparius_app NUNCA
+-- recebe EXECUTE nelas.
+REVOKE ALL ON FUNCTION identity.seed_rbac_groups(uuid) FROM PUBLIC, amparius_app;
+REVOKE ALL ON FUNCTION identity.seed_rbac_groups_all_tenants() FROM PUBLIC, amparius_app;
 
 -- +goose Down
 REVOKE ALL ON FUNCTION identity.seed_rbac_groups(uuid) FROM PUBLIC, amparius_app;

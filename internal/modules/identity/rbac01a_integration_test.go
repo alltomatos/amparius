@@ -132,17 +132,19 @@ func TestRBAC01AGroupsEffectivePermissions(t *testing.T) {
 		t.Fatalf("criar segundo usuario: %v", err)
 	}
 
-	t.Run("1 semente idempotente a partir de role/user_role", func(t *testing.T) {
-		seed := func(ctx context.Context, tenantID uuid.UUID) {
-			if err := appTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-				_, err := tx.Exec(ctx, `SELECT identity.seed_rbac_groups($1)`, tenantID)
-				return err
-			}); err != nil {
-				t.Fatalf("seed_rbac_groups: %v", err)
-			}
+	// seed_rbac_groups é bootstrap administrativo (SECURITY DEFINER, recebe
+	// tenant_id arbitrário): só o dono da migração (adminPool) pode chamá-la.
+	// amparius_app nunca recebe EXECUTE nela (ver subteste 10).
+	seedAsAdmin := func(t *testing.T, tenantID uuid.UUID) {
+		t.Helper()
+		if _, err := adminPool.Exec(ctx, `SELECT identity.seed_rbac_groups($1)`, tenantID); err != nil {
+			t.Fatalf("seed_rbac_groups: %v", err)
 		}
-		seed(ctx1, tenant1.TenantID)
-		seed(ctx1, tenant1.TenantID) // segunda chamada: não pode duplicar.
+	}
+
+	t.Run("1 semente idempotente a partir de role/user_role", func(t *testing.T) {
+		seedAsAdmin(t, tenant1.TenantID)
+		seedAsAdmin(t, tenant1.TenantID) // segunda chamada: não pode duplicar.
 
 		var ownerGroupCount, accessManagerCount int
 		if err := appTx(ctx1, func(ctx context.Context, tx pgx.Tx) error {
@@ -175,7 +177,7 @@ func TestRBAC01AGroupsEffectivePermissions(t *testing.T) {
 			t.Fatalf("owner deveria ter exatamente 1 vinculo ao grupo owner, veio %d", userGroupCount)
 		}
 
-		seed(ctx2, tenant2.TenantID)
+		seedAsAdmin(t, tenant2.TenantID)
 	})
 
 	t.Run("2 unicidade de vinculo usuario-grupo", func(t *testing.T) {
@@ -501,6 +503,164 @@ func TestRBAC01AGroupsEffectivePermissions(t *testing.T) {
 		}
 		if effectivePermissionCount != 0 {
 			t.Fatalf("usuario sem grupo nao pode ter permissao efetiva, veio %d", effectivePermissionCount)
+		}
+	})
+
+	t.Run("10 amparius_app nao pode executar seed_rbac_groups (bootstrap-only)", func(t *testing.T) {
+		var countBefore int
+		if err := appTx(ctx2, func(ctx context.Context, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM identity.access_group WHERE tenant_id = $1`, tenant2.TenantID).Scan(&countBefore)
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Tentativa de um usuario do tenant 1 chamar a funcao de seed passando
+		// o tenant_id do tenant 2 (ataque de escalonamento cross-tenant via
+		// SECURITY DEFINER). Deve ser negado antes de qualquer efeito.
+		err := appTx(ctx1, func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `SELECT identity.seed_rbac_groups($1)`, tenant2.TenantID)
+			return err
+		})
+		expectPgErrorRBAC(t, err, "42501")
+
+		err = appTx(ctx1, func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `SELECT identity.seed_rbac_groups_all_tenants()`)
+			return err
+		})
+		expectPgErrorRBAC(t, err, "42501")
+
+		var countAfter int
+		if err := appTx(ctx2, func(ctx context.Context, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM identity.access_group WHERE tenant_id = $1`, tenant2.TenantID).Scan(&countAfter)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if countAfter != countBefore {
+			t.Fatalf("tentativa negada nao pode ter efeito: antes=%d depois=%d", countBefore, countAfter)
+		}
+	})
+
+	t.Run("11 permission_version invalida todos os usuarios afetados", func(t *testing.T) {
+		groupX := uuid.Must(uuid.NewV7())
+		groupY := uuid.Must(uuid.NewV7())
+		if err := appTx(ctx1, func(ctx context.Context, tx pgx.Tx) error {
+			for _, g := range []uuid.UUID{groupX, groupY} {
+				if _, err := tx.Exec(ctx,
+					`INSERT INTO identity.access_group (tenant_id, id, code, name) VALUES ($1, $2, $3, $4)`,
+					tenant1.TenantID, g, "rbac01a_pver_"+g.String(), "Grupo pver"); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("criar grupos X/Y: %v", err)
+		}
+
+		userU1 := uuid.Must(uuid.NewV7())
+		userU2 := uuid.Must(uuid.NewV7())
+		for _, u := range []uuid.UUID{userU1, userU2} {
+			if _, err := adminPool.Exec(ctx,
+				`INSERT INTO identity.app_user (id, tenant_id, email, name, status)
+				 VALUES ($1, $2, $3, 'Usuario pver', 'active')`,
+				u, tenant1.TenantID, "pver-"+u.String()+"@rbac01a.invalid"); err != nil {
+				t.Fatalf("criar usuario pver: %v", err)
+			}
+		}
+
+		versionOf := func(userID uuid.UUID) int {
+			var v int
+			if err := appTx(ctx1, func(ctx context.Context, tx pgx.Tx) error {
+				return tx.QueryRow(ctx,
+					`SELECT permission_version FROM identity.app_user WHERE tenant_id = $1 AND id = $2`,
+					tenant1.TenantID, userID).Scan(&v)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return v
+		}
+
+		// U1 no grupo X, U2 fora de qualquer grupo.
+		if err := appTx(ctx1, func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx,
+				`INSERT INTO identity.user_group (tenant_id, user_id, group_id) VALUES ($1, $2, $3)`,
+				tenant1.TenantID, userU1, groupX)
+			return err
+		}); err != nil {
+			t.Fatalf("atribuir U1 ao grupo X: %v", err)
+		}
+
+		versionU1Before := versionOf(userU1)
+		versionU2Before := versionOf(userU2)
+
+		// Caso A: mover o vinculo de usuario de U1 para U2 (mesmo grupo X).
+		// Ambos perderam/ganharam o grupo e precisam ser invalidados.
+		if err := appTx(ctx1, func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx,
+				`UPDATE identity.user_group SET user_id = $1 WHERE tenant_id = $2 AND user_id = $3 AND group_id = $4`,
+				userU2, tenant1.TenantID, userU1, groupX)
+			return err
+		}); err != nil {
+			t.Fatalf("mover vinculo U1 -> U2: %v", err)
+		}
+		if v := versionOf(userU1); v <= versionU1Before {
+			t.Fatalf("U1 deveria ser invalidado ao perder o vinculo (movido para U2): antes=%d depois=%d", versionU1Before, v)
+		}
+		if v := versionOf(userU2); v <= versionU2Before {
+			t.Fatalf("U2 deveria ser invalidado ao ganhar o vinculo (movido de U1): antes=%d depois=%d", versionU2Before, v)
+		}
+
+		versionU2Before = versionOf(userU2)
+
+		// Caso B: mover a permissao do grupo X para o grupo Y, com U2 vinculado
+		// a X. Como nao ha permissao ainda em group_permission para X/Y, criamos
+		// uma e movemos o group_id para provar que os usuarios do grupo ANTIGO
+		// (X) e NOVO (Y) sao ambos invalidados.
+		var permID uuid.UUID
+		if err := appTx(ctx1, func(ctx context.Context, tx pgx.Tx) error {
+			return tx.QueryRow(ctx,
+				`INSERT INTO identity.group_permission (tenant_id, group_id, module_code, action)
+				 VALUES ($1, $2, 'catalog', 'read') RETURNING id`,
+				tenant1.TenantID, groupX).Scan(&permID)
+		}); err != nil {
+			t.Fatalf("conceder permissao inicial no grupo X: %v", err)
+		}
+
+		versionU2Before = versionOf(userU2)
+
+		// U3 no grupo Y, para provar que ele tambem e invalidado ao receber a
+		// permissao movida.
+		userU3 := uuid.Must(uuid.NewV7())
+		if _, err := adminPool.Exec(ctx,
+			`INSERT INTO identity.app_user (id, tenant_id, email, name, status)
+			 VALUES ($1, $2, $3, 'Usuario pver 3', 'active')`,
+			userU3, tenant1.TenantID, "pver3-"+userU3.String()+"@rbac01a.invalid"); err != nil {
+			t.Fatalf("criar usuario U3: %v", err)
+		}
+		if err := appTx(ctx1, func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx,
+				`INSERT INTO identity.user_group (tenant_id, user_id, group_id) VALUES ($1, $2, $3)`,
+				tenant1.TenantID, userU3, groupY)
+			return err
+		}); err != nil {
+			t.Fatalf("atribuir U3 ao grupo Y: %v", err)
+		}
+
+		versionU2Before = versionOf(userU2)
+		versionU3Before := versionOf(userU3)
+
+		if err := appTx(ctx1, func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx,
+				`UPDATE identity.group_permission SET group_id = $1 WHERE tenant_id = $2 AND id = $3`,
+				groupY, tenant1.TenantID, permID)
+			return err
+		}); err != nil {
+			t.Fatalf("mover permissao X -> Y: %v", err)
+		}
+		if v := versionOf(userU2); v <= versionU2Before {
+			t.Fatalf("U2 (grupo X, perdeu a permissao) deveria ser invalidado: antes=%d depois=%d", versionU2Before, v)
+		}
+		if v := versionOf(userU3); v <= versionU3Before {
+			t.Fatalf("U3 (grupo Y, ganhou a permissao) deveria ser invalidado: antes=%d depois=%d", versionU3Before, v)
 		}
 	})
 }

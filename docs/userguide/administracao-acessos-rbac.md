@@ -69,9 +69,10 @@ Ninguém concede, edita, atribui ou remove acima do que já possui:
 - conceder uma permissão exige que o administrador a tenha na mesma empresa;
 - conceder para todas as empresas exige que o administrador tenha a concessão
   global correspondente;
-- atribuir ou remover um vínculo exige cobrir todas as permissões do grupo na
-  empresa do vínculo — por isso um `access_manager` não vincula ninguém ao
-  grupo `owner`;
+- atribuir um vínculo exige cobrir todas as permissões do grupo na empresa do
+  vínculo; remover exige cobrir as permissões do grupo como se ele valesse para
+  todas as empresas — por isso um `access_manager` não vincula ninguém ao grupo
+  `owner`;
 - tentativa de excesso responde `403 PERMISSION_ESCALATION` e nada é gravado.
 
 Um `owner` pode vincular outro `owner` porque não se excede. Só concessões de
@@ -198,11 +199,18 @@ vínculo).
 
 **Propósito:** retirar de um usuário o acesso concedido por um grupo.
 
-**Campos:** usuário, grupo e empresa do vínculo.
+**Campos:** usuário e grupo. A empresa do vínculo é exibida para dar contexto,
+mas **não é enviada**: o vínculo é único por usuário + grupo, e a remoção o
+atinge por inteiro.
 
 **Ações:** remover (com chave de idempotência) e cancelar.
 
-**Estados:** removido; vínculo já inexistente (idempotente); erro de leitura.
+**Estados:** removido; vínculo já inexistente (idempotente); `403
+PERMISSION_ESCALATION` quando o administrador não cobre as permissões do grupo
+(a checagem é conservadora: o grupo é avaliado como se o vínculo valesse para
+todas as empresas); `404 USER_NOT_FOUND` ou `404 GROUP_NOT_FOUND` para usuário
+ou grupo inexistente ou de outro tenant; `400 VALIDATION_ERROR` para
+identificador malformado ou `Idempotency-Key` ausente; erro de leitura.
 
 **Efeito:** a remoção incrementa a versão de permissão do usuário. A sessão
 aberta deixa de valer no próximo clique (ver `admin-acessos-sessao-revogada`).

@@ -155,7 +155,7 @@ própria habilita `own` com teste de isolamento.
 Criação de usuário **não** é feita por esta API. O fluxo oficial continua
 `POST /v1/auth/invite` (papéis + empresas → token de bootstrap) seguido de
 `POST /v1/auth/bootstrap/complete` (senha definida pelo próprio usuário, nunca
-em claro na API). Desde a migration 0052 o convite já cria o vínculo de grupo
+em claro na API). Desde a migration 0051 o convite já cria o vínculo de grupo
 do papel convidado. Criar/desativar usuário diretamente por `/v1/identity/users`
 fica como follow-up explícito ([#148](https://github.com/alltomatos/amparius/issues/148),
 com desenho próprio de convite, status e auditoria).
@@ -183,6 +183,6 @@ com desenho próprio de convite, status e auditoria).
 ## Fora de escopo
 
 Criação de usuário continua no onboarding/convite (`POST /v1/auth/invite`
-seguido de `POST /v1/auth/bootstrap/complete`); desde a migration 0052 o
+seguido de `POST /v1/auth/bootstrap/complete`); desde a migration 0051 o
 convite já cria o vínculo de grupo do papel convidado. OIDC/MFA externo e
 NFS-e real seguem adiados (ADR 0056 §5).

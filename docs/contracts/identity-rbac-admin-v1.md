@@ -42,8 +42,12 @@ atribui **e remove** aquilo que ele próprio possui:
    `access_manager`) **não são editáveis nem renomeáveis** pela API
    (`403 GROUP_PROTECTED`) e seus códigos são reservados na criação
    (`403 RESERVED_GROUP`). A matriz deles vem só da semente da migration.
-4. Atribuir ou remover um vínculo usuário→grupo exige cobrir todas as
-   permissões do grupo na empresa do vínculo (`403 PERMISSION_ESCALATION`).
+4. Atribuir um vínculo usuário→grupo exige cobrir todas as permissões do
+   grupo na empresa do vínculo. Remover é mais conservador: o `DELETE` não
+   recebe empresa, então o vínculo é avaliado como se valesse para todas as
+   empresas — cada permissão é cobrada na empresa em que foi concedida e uma
+   permissão global exige cobertura global. Qualquer falha →
+   `403 PERMISSION_ESCALATION`.
    Assim, um `access_manager` não vincula ninguém ao grupo `owner`, e um
    `owner` ainda pode vincular outro `owner` (não se excede).
 5. Toda função `SECURITY DEFINER` que recebe tenant por parâmetro

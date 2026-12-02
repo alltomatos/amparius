@@ -19,6 +19,7 @@ import (
 	"github.com/alltomatos/amparius/internal/modules/finance"
 	"github.com/alltomatos/amparius/internal/modules/funeral"
 	"github.com/alltomatos/amparius/internal/modules/identity"
+	"github.com/alltomatos/amparius/internal/modules/inventory"
 	"github.com/alltomatos/amparius/internal/modules/outbox"
 	"github.com/alltomatos/amparius/internal/modules/party"
 	"github.com/alltomatos/amparius/internal/platform/audit"
@@ -213,6 +214,13 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 
 		authenticatedRoutes = append(authenticatedRoutes, funeral.AuthenticatedRoutes(funeralRepository)...)
 
+		inventoryRepository, err := inventory.NewRepository(database, outboxRepository)
+		if err != nil {
+			closeAll()
+			return nil, func() {}, fmt.Errorf("criar repositório de estoque: %w", err)
+		}
+		authenticatedRoutes = append(authenticatedRoutes, inventory.AuthenticatedRoutes(inventoryRepository)...)
+
 		var checker funeral.AccessChecker
 		if cfg.ControlPlaneDSN != "" {
 			controlDatabase, controlErr := db.New(ctx, cfg.ControlPlaneDSN)
@@ -334,6 +342,13 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 		}
 		authenticatedRoutes = append(authenticatedRoutes, funeral.AuthenticatedRoutes(funeralRepository)...)
 		authenticatedRoutes = append(authenticatedRoutes, funeral.AgendaAuthenticatedRoute(funeralRepository, checker))
+
+		inventoryRepository, err := inventory.NewRepository(database, outboxRepository)
+		if err != nil {
+			closeAll()
+			return nil, func() {}, fmt.Errorf("criar repositório de estoque: %w", err)
+		}
+		authenticatedRoutes = append(authenticatedRoutes, inventory.AuthenticatedRoutes(inventoryRepository)...)
 
 		partyHandler := party.NewProductionHTTPHandler(partyRepository)
 		deceasedHandler := party.NewProductionDeceasedHTTPHandler(partyRepository, policyProvider)

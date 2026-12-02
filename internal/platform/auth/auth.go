@@ -48,6 +48,8 @@ const (
 	PermissionFinancePost      Permission = "finance:post"
 	PermissionFuneralRead      Permission = "funeral:read"
 	PermissionFuneralWrite     Permission = "funeral:write"
+	PermissionInventoryRead    Permission = "inventory:read"
+	PermissionInventoryWrite   Permission = "inventory:write"
 )
 
 // OIDCIdentity é o resultado já validado pelo adaptador OIDC. O adaptador é
@@ -181,13 +183,14 @@ func DefaultRolePolicy() (RolePolicy, error) {
 		PermissionCatalogRead, PermissionCatalogWrite,
 		PermissionFinanceRead, PermissionFinanceWrite, PermissionFinancePost,
 		PermissionFuneralRead, PermissionFuneralWrite,
+		PermissionInventoryRead, PermissionInventoryWrite,
 	}
 	return NewRolePolicy(map[string][]Permission{
 		"owner":    append(all, PermissionContextRead, PermissionEntitlementRead, PermissionEntitlementWrite),
 		"admin":    append(all, PermissionContextRead, PermissionEntitlementRead, PermissionEntitlementWrite),
-		"manager":  {PermissionContextRead, PermissionPartyRead, PermissionPartyWrite, PermissionCatalogRead, PermissionCatalogWrite, PermissionFinanceRead, PermissionFinanceWrite, PermissionFinancePost, PermissionFuneralRead, PermissionFuneralWrite},
-		"operator": {PermissionPartyRead, PermissionPartyWrite, PermissionCatalogRead, PermissionFinanceRead, PermissionFinancePost, PermissionFuneralRead, PermissionFuneralWrite},
-		"auditor":  {PermissionIdentityRead, PermissionEntitlementRead, PermissionPartyRead, PermissionCatalogRead, PermissionFinanceRead, PermissionFuneralRead},
+		"manager":  {PermissionContextRead, PermissionPartyRead, PermissionPartyWrite, PermissionCatalogRead, PermissionCatalogWrite, PermissionFinanceRead, PermissionFinanceWrite, PermissionFinancePost, PermissionFuneralRead, PermissionFuneralWrite, PermissionInventoryRead, PermissionInventoryWrite},
+		"operator": {PermissionPartyRead, PermissionPartyWrite, PermissionCatalogRead, PermissionFinanceRead, PermissionFinancePost, PermissionFuneralRead, PermissionFuneralWrite, PermissionInventoryRead, PermissionInventoryWrite},
+		"auditor":  {PermissionIdentityRead, PermissionEntitlementRead, PermissionPartyRead, PermissionCatalogRead, PermissionFinanceRead, PermissionFuneralRead, PermissionInventoryRead},
 	})
 }
 

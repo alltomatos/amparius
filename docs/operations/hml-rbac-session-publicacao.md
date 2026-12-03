@@ -5,7 +5,7 @@ documenta evidências e rollback. Produção (`app.amparius.com`) não foi tocad
 O rollback está **descrito, não aplicado**.
 
 Referências: contrato [auth-login-v1](../contracts/auth-login-v1.md)
-(`user.effectivePermissions`), guia de usuário de acessos (já incluído no
+(`user.effectivePermissions`), [guia de usuário de acessos](../userguide/administracao-acessos-rbac.md) (incluído no
 candidato), runbook anterior [hml-app-publicacao.md](hml-app-publicacao.md) e
 [hml-shadcn-publicacao.md](hml-shadcn-publicacao.md).
 
@@ -43,8 +43,8 @@ candidato), runbook anterior [hml-app-publicacao.md](hml-app-publicacao.md) e
 
 ## 3. O que não foi verificado
 
-- Não há login público autenticado em hml: os testes autenticados (item 7)
-  rodaram na **cópia isolada**, não no ambiente público.
+- O login no ambiente público ficou sem verificação. Os testes autenticados
+  (item 7) rodaram na **cópia isolada**.
 - O rollback não foi executado.
 
 ## 4. Rollback (descrito, não aplicado)

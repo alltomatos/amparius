@@ -2,9 +2,28 @@
 
 ID da ajuda: `administracao-acessos-rbac`
 
-Status: apenas API (issue #146 / RBAC-01B, ADR 0056). Ainda não existe tela no
-cliente web nem no control plane; este guia descreve o comportamento que a tela
-futura e o assistente de IA devem seguir. Contrato:
+No cliente web, abra **Configurações → Administração de acessos**
+(`/app/#/settings/access`). O menu exige `identity.group:read` no contexto
+da empresa ativa. Se essa concessão estiver ausente ou não puder ser
+confirmada, o link direto mostra acesso negado (403) e não consulta dados.
+
+Selecione um grupo para ver os detalhes. Com escrita de grupos, é possível
+criar grupos e renomear grupos personalizados. Para editar a matriz de um
+grupo personalizado, é preciso ter leitura e escrita de permissões. Revise
+todas as linhas antes de salvar, pois a gravação substitui a matriz inteira.
+
+Para consultar vínculos, selecione um usuário na lista, se tiver permissão
+para listá-los, ou informe o ID do usuário. Salvar ou remover um vínculo exige
+leitura e escrita de vínculos. Confira o alcance antes de salvar. **Empresa
+ativa** restringe o vínculo à empresa em uso. **Todo o tenant** abrange todas
+as empresas do tenant, sujeito às permissões do grupo.
+
+Se a sessão estiver inválida ou expirada (401), entre novamente. Em caso de
+acesso negado (403), confira a empresa ativa e suas permissões. Se houver um
+conflito ao salvar (409), clique em **Atualizar dados** e revise o estado atual
+antes de reenviar. Se o código de grupo já estiver em uso, escolha outro.
+
+Contrato:
 [identity-rbac-admin-v1](../contracts/identity-rbac-admin-v1.md).
 
 ## O modelo em uma frase
@@ -139,8 +158,9 @@ ID da ajuda: `admin-acessos-matriz-permissoes`
 **Propósito:** ver e substituir o conjunto de permissões de um grupo.
 
 **Campos por linha:** módulo, ação, empresa (todas ou uma empresa do tenant) e
-alcance de registro. O alcance aceito nesta versão é somente `all`; `own`
-aparece desabilitado com a explicação "filtro por dono ainda não disponível".
+alcance de registro. O editor exibe **Todos os registros** e salva apenas
+`all`. O filtro por dono (`own`) está indisponível. A API rejeita tentativas
+de concedê-lo com `400 VALIDATION_ERROR`.
 
 **Ações:** adicionar linha, remover linha, salvar a matriz inteira, recarregar.
 
@@ -279,8 +299,6 @@ ID da ajuda: `admin-acessos-erros`
 
 ## O que esta fatia não faz
 
-- **Não tem tela.** Tudo acima está disponível somente pela API; o cliente web
-  e o control plane ainda não têm a jornada de administração de acessos.
 - **Não cria nem desativa usuário.** O cadastro continua no convite
   (`POST /v1/auth/invite`) seguido do cadastro do próprio usuário
   (`POST /v1/auth/bootstrap/complete`). CRUD administrativo de usuário é o

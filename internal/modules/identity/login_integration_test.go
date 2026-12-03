@@ -143,6 +143,10 @@ func (f *loginFixture) cleanup(t *testing.T) {
 		"DELETE FROM identity.onboarding_request WHERE tenant_id = ANY($1::uuid[])",
 		// user_group/group_permission/access_group referenciam app_user/tenant
 		// (migration 0048, ADR 0056) e precisam sair antes de app_user/role.
+		// group_mutation_idempotency (migration 0055, rework #146) não tem FK
+		// para access_group, mas é tenant-scoped e some junto, sem afetar
+		// auditoria (login_audit, acima) nem outros tenants.
+		"DELETE FROM identity.group_mutation_idempotency WHERE tenant_id = ANY($1::uuid[])",
 		"DELETE FROM identity.user_group WHERE tenant_id = ANY($1::uuid[])",
 		"DELETE FROM identity.group_permission WHERE tenant_id = ANY($1::uuid[])",
 		"DELETE FROM identity.access_group WHERE tenant_id = ANY($1::uuid[])",

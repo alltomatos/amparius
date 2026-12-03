@@ -2,6 +2,9 @@ package identity
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -37,6 +40,12 @@ var (
 	ErrGroupProtected = errors.New("grupo de sistema não pode ser alterado pela API")
 	// ErrReservedGroupCode: código reservado a grupos-semente.
 	ErrReservedGroupCode = errors.New("código de grupo reservado a grupo de sistema")
+	// ErrGroupIdempotencyConflict: a mesma Idempotency-Key foi reutilizada com
+	// um corpo diferente (rework #146, smoke staging-41f8301).
+	ErrGroupIdempotencyConflict = errors.New("chave de idempotência reutilizada com outro pedido")
+	// ErrAccessGroupCodeTaken: o código já pertence a outro grupo criado sob
+	// outra Idempotency-Key — não é replay, é colisão real de código.
+	ErrAccessGroupCodeTaken = errors.New("código de grupo já está em uso")
 )
 
 // reservedAccessGroupCodes são os códigos criados por identity.seed_rbac_groups
@@ -258,6 +267,110 @@ func (r *Repository) CreateAccessGroup(ctx context.Context, code, name string) (
 		return AccessGroup{}, fmt.Errorf("criar grupo de acesso: %w", err)
 	}
 	return group, nil
+}
+
+// CreateAccessGroupIdempotent é a porta usada pela rota HTTP (contrato exige
+// Idempotency-Key). Diferente de CreateAccessGroup, persiste o fingerprint do
+// corpo associado à chave em identity.group_mutation_idempotency: replay com
+// o MESMO corpo devolve o mesmo grupo (200/201 idempotente); replay da MESMA
+// chave com corpo DIFERENTE falha com ErrGroupIdempotencyConflict (409), em
+// vez de criar/retornar outra coisa em silêncio (rework #146, smoke
+// staging-41f8301).
+func (r *Repository) CreateAccessGroupIdempotent(ctx context.Context, idempotencyKey, code, name string) (AccessGroup, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return AccessGroup{}, err
+	}
+	key := strings.TrimSpace(idempotencyKey)
+	if key == "" || len([]rune(key)) > 200 {
+		return AccessGroup{}, ErrInvalidAccessGroup
+	}
+	code, err = validateAccessGroupCode(code)
+	if err != nil {
+		return AccessGroup{}, err
+	}
+	if err := EnsureCodeNotReserved(code); err != nil {
+		return AccessGroup{}, err
+	}
+	name, err = validateAccessGroupName(name)
+	if err != nil {
+		return AccessGroup{}, err
+	}
+	const operation = "create_access_group"
+	hash := groupMutationRequestHash(operation, code, name)
+
+	var group AccessGroup
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO identity.group_mutation_idempotency (tenant_id, idempotency_key, operation, request_hash)
+			VALUES ($1, $2, $3, $4)
+			ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+			tenantID, key, operation, hash); err != nil {
+			return fmt.Errorf("reservar idempotência de grupo: %w", err)
+		}
+
+		var storedOperation, storedHash string
+		var cachedResult []byte
+		if err := tx.QueryRow(ctx, `
+			SELECT operation, request_hash, result
+			  FROM identity.group_mutation_idempotency
+			 WHERE tenant_id = $1 AND idempotency_key = $2
+			 FOR UPDATE`, tenantID, key).Scan(&storedOperation, &storedHash, &cachedResult); err != nil {
+			return fmt.Errorf("ler idempotência de grupo: %w", err)
+		}
+		if storedOperation != operation || storedHash != hash {
+			return ErrGroupIdempotencyConflict
+		}
+		if cachedResult != nil {
+			return json.Unmarshal(cachedResult, &group)
+		}
+
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO identity.access_group (tenant_id, code, name, system_group)
+			VALUES ($1, $2, $3, false)
+			ON CONFLICT (tenant_id, code) DO NOTHING
+			RETURNING id, code, name, system_group, version, created_at, updated_at`,
+			tenantID, code, name).
+			Scan(&group.ID, &group.Code, &group.Name, &group.SystemGroup,
+				&group.Version, &group.CreatedAt, &group.UpdatedAt); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				// Código já pertence a outro grupo criado sob outra chave:
+				// colisão real, não replay desta Idempotency-Key.
+				return ErrAccessGroupCodeTaken
+			}
+			return fmt.Errorf("criar grupo de acesso: %w", err)
+		}
+
+		encoded, err := json.Marshal(group)
+		if err != nil {
+			return fmt.Errorf("serializar replay de grupo: %w", err)
+		}
+		command, err := tx.Exec(ctx, `
+			UPDATE identity.group_mutation_idempotency
+			   SET result = $3
+			 WHERE tenant_id = $1 AND idempotency_key = $2`, tenantID, key, encoded)
+		if err != nil || command.RowsAffected() != 1 {
+			if err == nil {
+				err = errors.New("registro de idempotência de grupo ausente")
+			}
+			return fmt.Errorf("gravar replay de grupo: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return AccessGroup{}, err
+	}
+	return group, nil
+}
+
+func groupMutationRequestHash(operation, code, name string) string {
+	encoded, _ := json.Marshal(struct {
+		Operation string `json:"operation"`
+		Code      string `json:"code"`
+		Name      string `json:"name"`
+	}{operation, code, name})
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:])
 }
 
 func (r *Repository) getAccessGroupByCode(ctx context.Context, tenantID uuid.UUID, code string) (AccessGroup, error) {

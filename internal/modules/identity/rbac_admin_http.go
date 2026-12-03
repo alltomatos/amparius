@@ -77,6 +77,10 @@ func writeRBACAdminError(w http.ResponseWriter, r *http.Request, err error) {
 		writeAuthProductionError(w, r, http.StatusNotFound, "GROUP_NOT_FOUND", "grupo não encontrado")
 	case errors.Is(err, ErrAccessGroupConflict):
 		writeAuthProductionError(w, r, http.StatusConflict, "VERSION_CONFLICT", "grupo alterado por outra sessão")
+	case errors.Is(err, ErrGroupIdempotencyConflict):
+		writeAuthProductionError(w, r, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "Idempotency-Key reutilizada com corpo diferente")
+	case errors.Is(err, ErrAccessGroupCodeTaken):
+		writeAuthProductionError(w, r, http.StatusConflict, "GROUP_CODE_TAKEN", "código de grupo já está em uso")
 	case errors.Is(err, ErrAccessUserNotFound):
 		writeAuthProductionError(w, r, http.StatusNotFound, "USER_NOT_FOUND", "usuário não encontrado")
 	default:
@@ -101,16 +105,24 @@ func (h rbacAdminHandler) actorGrantSet(w http.ResponseWriter, r *http.Request) 
 	return grants, true
 }
 
-// requireIdempotencyKey valida o cabeçalho das mutações. As operações são
-// idempotentes por construção, então a chave é exigida (contrato) e limitada,
-// sem tabela de replay: repetir o mesmo pedido converge para o mesmo estado.
+// requireIdempotencyKey valida o cabeçalho das mutações que convergem para o
+// mesmo estado por natureza (ex.: PATCH com version otimista). A criação de
+// grupo não tem esse resguardo próprio e usa requireIdempotencyKeyValue, que
+// devolve a chave para persistir o fingerprint do corpo (rework #146, smoke
+// staging-41f8301: replay com corpo diferente devolvia 201 em vez de 409
+// IDEMPOTENCY_CONFLICT).
 func requireIdempotencyKey(w http.ResponseWriter, r *http.Request) bool {
+	_, ok := requireIdempotencyKeyValue(w, r)
+	return ok
+}
+
+func requireIdempotencyKeyValue(w http.ResponseWriter, r *http.Request) (string, bool) {
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if key == "" || len([]rune(key)) > 200 {
 		writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "Idempotency-Key é obrigatória")
-		return false
+		return "", false
 	}
-	return true
+	return key, true
 }
 
 func rbacGroupID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
@@ -204,7 +216,8 @@ type createAccessGroupRequest struct {
 }
 
 func (h rbacAdminHandler) createGroup(w http.ResponseWriter, r *http.Request) {
-	if !requireIdempotencyKey(w, r) {
+	key, ok := requireIdempotencyKeyValue(w, r)
+	if !ok {
 		return
 	}
 	request, err := decodeAuthBody[createAccessGroupRequest](w, r)
@@ -216,7 +229,7 @@ func (h rbacAdminHandler) createGroup(w http.ResponseWriter, r *http.Request) {
 		writeRBACAdminError(w, r, err)
 		return
 	}
-	group, err := h.repository.CreateAccessGroup(r.Context(), request.Code, request.Name)
+	group, err := h.repository.CreateAccessGroupIdempotent(r.Context(), key, request.Code, request.Name)
 	if err != nil {
 		writeRBACAdminError(w, r, err)
 		return

@@ -123,8 +123,8 @@ incrementado na mesma transação de qualquer alteração em `user_group` ou
 `pver` ao access token. Toda requisição autenticada compara `pver` do token
 com o valor persistido:
 
-- diferente → `403 PERMISSION_DENIED`, refresh token da família revogado e
-  sessão encerrada; o cliente precisa logar de novo;
+- diferente → `403 PERMISSION_VERSION_MISMATCH`, refresh token da família
+  revogado e sessão encerrada; o cliente precisa logar de novo;
 - sem grupo ou sem permissão efetiva naquele módulo/ação/empresa → `403`;
 - escopo `own` → filtro por `app.user_id` na query (RLS) e no cache offline.
 

@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { QueryClientProvider, useQuery, useQueryClient } from "@tanstack/preact-query";
+import { QueryClientProvider, useQueries, useQuery, useQueryClient } from "@tanstack/preact-query";
+import { Icon } from "../../components/icon.jsx";
+import { MODULE_DEFS } from "../../modules.js";
+import { MODULE_ICONS } from "../../icons.js";
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "../../components/ui/dialog.jsx";
 import { Button } from "../../components/ui/button.jsx";
 import { Input } from "../../components/ui/input.jsx";
 import { Card, CardContent } from "../../components/ui/card.jsx";
 import { getQueryClient } from "../../tenant/query.js";
 import { accessError, accessRequest, accessScope } from "./access-api.js";
-import { canAccess } from "./access-route.js";
+import { accessModuleId, canAccess } from "./access-route.js";
 
 const groupsPath = "/groups";
 const part = encodeURIComponent;
 
-export default function AccessAdmin({ ctx }) {
+export default function AccessAdmin({ ctx, activeTab = "grupos" }) {
   const user = ctx.session.currentUser?.();
   const scope = canAccess(user) && accessScope(ctx);
   if (!scope) return <p role="alert">403 — Acesso negado.</p>;
@@ -18,7 +22,7 @@ export default function AccessAdmin({ ctx }) {
   const model = { ctx, key, scope, can: (permission) => canAccess(user, "identity." + permission) };
   return (
     <QueryClientProvider client={getQueryClient()}>
-      <Admin key={JSON.stringify(key)} model={model} />
+      <Admin key={JSON.stringify([key, activeTab])} model={model} tab={activeTab} />
     </QueryClientProvider>
   );
 }
@@ -28,7 +32,7 @@ function requestInScope(model, path, permission, options) {
   const user = model.ctx.session.currentUser?.();
   if (!current || !canAccess(user) || !canAccess(user, "identity." + permission) ||
       Object.keys(model.scope).some((key) => model.scope[key] !== current[key])) {
-    throw Object.assign(new Error("Escopo ou concess?o alterados"), { status: 403 });
+    throw Object.assign(new Error("Escopo ou concessão alterados"), { status: 403 });
   }
   return accessRequest(model.ctx, path, options);
 }
@@ -41,11 +45,15 @@ function permissionFor(path, action) {
 }
 
 function useRead(model, path, enabled = true) {
-  return useQuery({
+  return useQuery(readOptions(model, path, enabled));
+}
+
+function readOptions(model, path, enabled = true) {
+  return {
     queryKey: [...model.key, path],
     queryFn: ({ signal }) => requestInScope(model, path, permissionFor(path, "read"), { signal }),
     enabled,
-  });
+  };
 }
 
 function ReadState({ query, children }) {
@@ -110,36 +118,98 @@ function WriteForm({ model, path, method, payload, children, label, allowRemoval
   );
 }
 
-function Admin({ model }) {
-  const groups = useRead(model, groupsPath);
-  const [groupId, selectGroup] = useState("");
+const tabs = [
+  { id: "menus", label: "Menus", icon: "menus" },
+  { id: "usuarios", label: "Usuários", icon: "user" },
+  { id: "grupos", label: "Grupos", icon: "users" },
+];
+
+function Modal({ label, title, children }) {
+  return <Dialog>
+    <DialogTrigger asChild><Button variant="outline" className="h-auto min-h-9 max-w-full whitespace-normal break-words text-left">{label}</Button></DialogTrigger>
+    <DialogContent aria-describedby={undefined} className="max-h-[85dvh] overflow-y-auto">
+      <DialogTitle className="break-words pr-6">{title}</DialogTitle>
+      {children}
+    </DialogContent>
+  </Dialog>;
+}
+
+function Admin({ model, tab }) {
+  const page = tabs.find((item) => item.id === tab) ?? tabs[2];
   const heading = useRef(null);
   useEffect(() => heading.current?.focus(), []);
-  return (
-    <section class="mx-auto grid w-full max-w-[1000px] gap-4">
-      <a href="#/settings/navigation">Configurações</a>
-      <h1 ref={heading} tabIndex={-1} class="text-xl font-semibold">Administração de acessos</h1>
-      <ReadState query={groups}>{({ items }) => <>
-        <label>Grupo
-          <select class="block w-full rounded-md border bg-background p-2" value={groupId}
-            onChange={(event) => selectGroup(event.currentTarget.value)}>
-            <option value="">Selecione um grupo</option>
-            {items.map((group) => <option key={group.id} value={group.id}>{group.name} ({group.code})</option>)}
-          </select>
-        </label>
-        {!items.length && <p>Nenhum grupo cadastrado.</p>}
-        {model.can("group:write") && <WriteForm model={model} path={groupsPath} method="POST"
+  return <section class="mx-auto grid w-full min-w-0 max-w-[1000px] gap-4">
+    <nav aria-label="Cadastros" class="flex flex-wrap gap-2">
+      {tabs.map(({ id, label, icon }) => <Button key={id} asChild variant={page.id === id ? "default" : "outline"}>
+        <a href={"#/cadastros/" + id} aria-current={page.id === id ? "page" : undefined}>
+          <Icon name={icon} />{label}
+        </a>
+      </Button>)}
+    </nav>
+    <h1 ref={heading} tabIndex={-1} class="text-xl font-semibold">{page.label}</h1>
+    {page.id === "menus" ? <MenuCatalog /> :
+      page.id === "usuarios" ? <UserDirectory model={model} /> : <Groups model={model} />}
+  </section>;
+}
+
+function MenuCatalog() {
+  return <Card><CardContent className="grid gap-4">
+    <p class="text-sm text-muted-foreground">Catálogo fixo do client web, somente para consulta. A ordem e as rotas mostram a estrutura do aplicativo. Os menus disponíveis para cada usuário dependem das licenças e permissões.</p>
+    <ol class="divide-y">
+      {MODULE_DEFS.map((module, index) => <li key={module.id} class="grid gap-2 py-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <span>{index + 1}.</span><Icon name={MODULE_ICONS[module.id]} />
+          <strong>{module.label}</strong>
+          <code class="text-sm">{module.route ?? "#/m/" + module.id}</code>
+        </div>
+        {module.id === accessModuleId && <ol class="grid gap-2 pl-6">
+          {tabs.map(({ id, label, icon }, order) => <li key={id} class="flex flex-wrap items-center gap-2">
+            <span>{order + 1}.</span><Icon name={icon} />{label}
+            <code class="text-sm">#/cadastros/{id}</code>
+          </li>)}
+        </ol>}
+      </li>)}
+    </ol>
+  </CardContent></Card>;
+}
+
+function matches(search, ...values) {
+  return values.some((value) => value?.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
+}
+
+function Groups({ model }) {
+  const groups = useRead(model, groupsPath);
+  const [search, setSearch] = useState("");
+  return <Card><CardContent className="grid gap-4">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <label class="grid gap-1">Buscar grupos
+        <Input type="search" value={search} onInput={(event) => setSearch(event.currentTarget.value)} />
+      </label>
+      {model.can("group:write") && <Modal label="Novo grupo" title="Novo grupo">
+        <WriteForm model={model} path={groupsPath} method="POST"
           payload={(data) => ({ code: data.get("code").trim(), name: data.get("name").trim() })}
           label="Criar grupo">
-          <label>Código do novo grupo<Input name="code" required /></label>
-          <label>Nome do novo grupo<Input name="name" required /></label>
-        </WriteForm>}
-        {groupId && <GroupDetail key={groupId} model={model} groupId={groupId} />}
-        {(model.can("user:read") || model.can("user_group:read")) &&
-          <UserLinks model={model} groups={items} />}
-      </>}</ReadState>
-    </section>
-  );
+          <label>Código<Input name="code" required /></label>
+          <label>Nome<Input name="name" required /></label>
+        </WriteForm>
+      </Modal>}
+    </div>
+    <ReadState query={groups}>{({ items }) => {
+      const results = items.filter((group) => matches(search, group.name, group.code));
+      if (!results.length) return <p role="status">{items.length ? "Nenhum grupo corresponde à busca." : "Nenhum grupo cadastrado."}</p>;
+      return <ul class="divide-y">{results.map((group) => <li key={group.id}
+        class="flex flex-wrap items-center justify-between gap-3 py-3">
+        <div class="min-w-0 break-words">
+          <strong>{group.name}</strong>
+          <p class="text-sm text-muted-foreground">{group.code}{group.systemGroup && " · Grupo de sistema"}</p>
+          <p class="text-sm text-muted-foreground">Usuários vinculados: total indisponível</p>
+        </div>
+        <Modal label={"Detalhes de " + group.name} title={group.name}>
+          <GroupDetail model={model} groupId={group.id} />
+        </Modal>
+      </li>)}</ul>;
+    }}</ReadState>
+  </CardContent></Card>;
 }
 
 function GroupDetail({ model, groupId }) {
@@ -147,7 +217,7 @@ function GroupDetail({ model, groupId }) {
   const detail = useRead(model, path);
   return <Card><CardContent className="grid gap-4">
     <ReadState query={detail}>{(group) => <>
-      <h2 class="font-semibold">{group.name}</h2>
+
       <p>Código: {group.code} · Versão: {group.version}{group.systemGroup && " · Grupo de sistema"}</p>
       {model.can("group:write") && !group.systemGroup &&
         <WriteForm model={model} path={path} method="PATCH" label="Salvar nome"
@@ -163,13 +233,20 @@ function Permissions({ model, path, systemGroup }) {
   const query = useRead(model, path);
   return <section class="grid gap-2">
     <h3 class="font-semibold">Permissões do grupo</h3>
-    <ReadState query={query}>{({ items, version }) => <>
-      {items.length ? <ul>{items.map((item) => <li key={item.id}>
-        {item.moduleCode}:{item.action} · {item.recordScope} · {item.companyId ?? "Todo o tenant"}
-      </li>)}</ul> : <p>Nenhuma permissão cadastrada.</p>}
-      {model.can("group_permission:write") && !systemGroup &&
-        <PermissionEditor key={version} model={model} path={path} version={version} items={items} />}
-    </>}</ReadState>
+    <ReadState query={query}>{({ items, version }) => {
+      const unsupportedScope = items.some((item) => item.recordScope !== "all");
+      const unsupportedCompany = items.some((item) => item.companyId && item.companyId !== model.scope.companyId);
+      const canEdit = model.can("group_permission:write") && !systemGroup;
+      return <>
+        {items.length ? <ul>{items.map((item) => <li key={item.id}>
+          {item.moduleCode}:{item.action} · {item.recordScope === "all" ? "Todos os registros" : "Alcance indisponível"} · {companyLabel(model, item.companyId)}
+        </li>)}</ul> : <p>Nenhuma permissão cadastrada.</p>}
+        {canEdit && (unsupportedScope
+          ? <p role="alert">A edição está indisponível enquanto houver permissões com alcance incompatível.</p>
+          : unsupportedCompany ? <p role="alert">A edição exige acesso ao cadastro das empresas vinculadas.</p>
+          : <PermissionEditor key={version} model={model} path={path} version={version} items={items} />)}
+      </>;
+    }}</ReadState>
   </section>;
 }
 
@@ -190,7 +267,10 @@ function PermissionEditor({ model, path, version, items }) {
       <legend>Permissão {index + 1}</legend>
       <label>Módulo<Input name={"module" + item.row} defaultValue={item.moduleCode} required /></label>
       <label>Ação<Input name={"action" + item.row} defaultValue={item.action} required /></label>
-      <label>ID da empresa (opcional)<Input name={"company" + item.row} defaultValue={item.companyId ?? ""} /></label>
+      <label>Empresa<select name={"company" + item.row} defaultValue={item.companyId ?? ""}>
+        <option value="">Todo o tenant</option>
+        <option value={model.scope.companyId}>Empresa ativa</option>
+      </select></label>
       <p>Alcance: Todos os registros</p>
       <Button type="button" variant="outline" aria-label={"Remover permissão " + (index + 1)}
         onClick={() => setRows(rows.filter((row) => row.row !== item.row))}>Remover</Button>
@@ -201,32 +281,116 @@ function PermissionEditor({ model, path, version, items }) {
   </WriteForm>;
 }
 
-function UserLinks({ model, groups }) {
-  const [userId, selectUser] = useState("");
-  const [groupId, selectGroup] = useState("");
-  const listUsers = model.can("user:read");
-  const users = useRead(model, "/users?limit=200", listUsers);
-  const path = "/users/" + part(userId) + "/groups";
+function companyLabel(model, companyId) {
+  if (!companyId) return "Todo o tenant";
+  return companyId === model.scope.companyId ? "Empresa ativa" : "Outra empresa";
+}
+
+function UserDirectory({ model }) {
+  const canList = model.can("user:read");
   const canReadLinks = model.can("user_group:read");
-  const links = useRead(model, path, canReadLinks && Boolean(userId));
-  return <Card><CardContent className="grid gap-2">
-    <h2 class="font-semibold">Vínculos de usuários</h2>
-    {listUsers && <ReadState query={users}>{({ items }) => <label>Usuário
-      <select value={userId} onChange={(event) => selectUser(event.currentTarget.value)}>
-        <option value="">Selecione um usuário</option>
-        {items.map((user) => <option key={user.id} value={user.id}>{user.name} ({user.email})</option>)}
-      </select>
-    </label>}</ReadState>}
-    {canReadLinks && <form onSubmit={(event) => {
-      event.preventDefault();
-      selectUser(new FormData(event.currentTarget).get("userId").trim());
-    }}>
-      <label>ID do usuário<Input name="userId" required pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" /></label>
-      <Button type="submit">Consultar vínculos</Button>
-    </form>}
-    {canReadLinks && userId && <ReadState query={links}>{({ items }) => <>
-      {items.length ? <ul>{items.map((item) => <li key={item.groupId}>
-        {item.groupName} · {item.companyId ?? "Todo o tenant"}
+  const users = useRead(model, "/users?limit=200", canList);
+  const groups = useRead(model, groupsPath, canList && canReadLinks);
+  if (!canList) return <p role="status">A listagem de usuários exige permissão de leitura de usuários.</p>;
+  return <Card><CardContent className="grid gap-4">
+    <ReadState query={users}>{({ items }) => <UserList model={model} users={items} groups={groups} />}</ReadState>
+  </CardContent></Card>;
+}
+
+const pageSize = 12;
+const userGroupsPath = (userId) => "/users/" + part(userId) + "/groups";
+
+function UserList({ model, users, groups }) {
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
+  const [groupId, setGroupId] = useState("");
+  const [page, setPage] = useState(0);
+  const canReadLinks = model.can("user_group:read");
+  const statuses = [...new Set(users.map((user) => user.status).filter(Boolean))];
+  const results = users.filter((user) => (!status || user.status === status) && matches(search, user.name, user.email));
+  const lastPage = Math.max(0, Math.ceil(results.length / pageSize) - 1);
+  const currentPage = Math.min(page, lastPage);
+  const pageUsers = results.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+  const links = useQueries({
+    queries: canReadLinks ? pageUsers.map((user) => readOptions(model, userGroupsPath(user.id))) : [],
+  });
+  const filterByGroup = canReadLinks && Boolean(groupId);
+  const matchesGroup = (query) => query?.isSuccess && query.data.items.some((item) => item.groupId === groupId);
+  return <>
+    <div class="flex flex-wrap gap-3">
+      <label class="grid gap-1">Buscar usuários
+        <Input type="search" value={search} onInput={(event) => {
+          setSearch(event.currentTarget.value);
+          setPage(0);
+        }} />
+      </label>
+      <label class="grid gap-1">Status
+        <select class="h-9 rounded-md border bg-background px-2" value={status} onChange={(event) => {
+          setStatus(event.currentTarget.value);
+          setPage(0);
+        }}>
+          <option value="">Todos</option>
+          {statuses.map((value) => <option key={value} value={value}>{statusLabel(value)}</option>)}
+        </select>
+      </label>
+      {canReadLinks && <ReadState query={groups}>{({ items }) => <label class="grid gap-1">Grupo nesta página
+        <select aria-describedby="group-filter-scope" class="h-9 rounded-md border bg-background px-2" value={groupId}
+          onChange={(event) => setGroupId(event.currentTarget.value)}>
+          <option value="">Todos</option>
+          {items.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+        </select>
+      </label>}</ReadState>}
+    </div>
+    {canReadLinks && <p id="group-filter-scope" class="text-sm text-muted-foreground">
+      O filtro por grupo verifica apenas os usuários desta página, até 12 por vez.
+    </p>}
+    {filterByGroup && links.some((query) => query.isPending) &&
+      <p role="status">Verificando vínculos nesta página…</p>}
+    {filterByGroup && links.some((query) => query.isError) &&
+      <p role="alert">Alguns vínculos desta página não puderam ser verificados. A lista mostra apenas vínculos confirmados.</p>}
+    {users.length === 200 && <p role="status">A busca abrange os 200 usuários retornados pela API.</p>}
+    {!results.length && <p role="status">{users.length ? "Nenhum usuário corresponde aos filtros." : "Nenhum usuário cadastrado."}</p>}
+    {filterByGroup && links.every((query) => query.isSuccess && !matchesGroup(query)) &&
+      pageUsers.length > 0 && <p role="status">Nenhum usuário deste grupo nesta página.</p>}
+    <ul class="divide-y">{pageUsers.map((user, index) => {
+      const query = links[index];
+      if (filterByGroup && !matchesGroup(query)) return null;
+      const name = user.name || user.email;
+      return <li key={user.id} class="flex flex-wrap items-center gap-3 py-3">
+        <span aria-hidden="true" class="grid size-9 shrink-0 place-items-center rounded-full bg-muted font-semibold">
+          {name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}
+        </span>
+        <div class="min-w-0 flex-1 break-words">
+          <strong>{name}</strong><p class="text-sm text-muted-foreground">{user.email}</p>
+          {query && <ReadState query={query}>{({ items }) => items.length ? <ul class="mt-1 flex flex-wrap gap-1">
+            {items.map((item) => <li key={item.groupId} class="rounded-full border px-2 text-xs">{item.groupName}</li>)}
+          </ul> : <p class="text-xs text-muted-foreground">Sem grupos</p>}</ReadState>}
+        </div>
+        <span class="rounded-full border px-2 py-1 text-xs">{statusLabel(user.status)}</span>
+        {canReadLinks && <Modal label={"Gerenciar vínculos de " + name} title={name}>
+          <ReadState query={groups}>{({ items }) => <UserLinks model={model} groups={items} userId={user.id} />}</ReadState>
+        </Modal>}
+      </li>;
+    })}</ul>
+    {lastPage > 0 && <nav aria-label="Páginas de usuários" class="flex flex-wrap items-center gap-2">
+      <Button variant="outline" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>Anterior</Button>
+      <span>Página {currentPage + 1} de {lastPage + 1}</span>
+      <Button variant="outline" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>Próxima</Button>
+    </nav>}
+  </>;
+}
+
+function statusLabel(status) {
+  return ({ active: "Ativo", inactive: "Inativo", suspended: "Suspenso", pending_auth: "Aguardando ativação" })[status] ?? status ?? "Indisponível";
+}
+
+function UserLinks({ model, groups, userId }) {
+  const [groupId, selectGroup] = useState("");
+  const path = userGroupsPath(userId);
+  const links = useRead(model, path);
+  return <ReadState query={links}>{({ items }) => <>
+      {items.length ? <ul>{items.map((item) => <li key={item.groupId} class="mb-2 rounded-md border px-3 py-2 text-sm">
+        {item.groupName} · {companyLabel(model, item.companyId)}
       </li>)}</ul> : <p>Nenhum vínculo cadastrado.</p>}
       {model.can("user_group:write") && <>
         <label>Grupo do vínculo
@@ -248,6 +412,5 @@ function UserLinks({ model, groups }) {
           </label>
         </WriteForm>}
       </>}
-    </>}</ReadState>}
-  </CardContent></Card>;
+    </>}</ReadState>;
 }

@@ -2,18 +2,24 @@
 
 ID da ajuda: `administracao-acessos-rbac`
 
-No cliente web, abra **Configurações → Administração de acessos**
-(`/app/#/settings/access`). O menu exige `identity.group:read` no contexto
-da empresa ativa. Se essa concessão estiver ausente ou não puder ser
-confirmada, o link direto mostra acesso negado (403) e não consulta dados.
+No cliente web, abra **Cadastros → Grupos** (`/app/#/cadastros/grupos`).
+O endereço antigo (`/app/#/settings/access`) leva à mesma tela. O atalho em
+**Configurações** também abre **Grupos**. Cadastros exige `identity.group:read`
+na empresa ativa. Se essa concessão estiver ausente ou não puder ser
+confirmada, o link direto informa que o módulo está indisponível e não consulta dados.
 
 Selecione um grupo para ver os detalhes. Com escrita de grupos, é possível
 criar grupos e renomear grupos personalizados. Para editar a matriz de um
 grupo personalizado, é preciso ter leitura e escrita de permissões. Revise
 todas as linhas antes de salvar, pois a gravação substitui a matriz inteira.
 
-Para consultar vínculos, selecione um usuário na lista, se tiver permissão
-para listá-los, ou informe o ID do usuário. Salvar ou remover um vínculo exige
+Em **Cadastros → Menus**, consulte a hierarquia fixa do client web. A lista
+é somente para leitura. **Catálogo** é o módulo comercial, cuja visibilidade
+depende de licença e acesso próprios.
+
+Em **Cadastros → Usuários**, abra **Gerenciar vínculos** no usuário desejado.
+O filtro por grupo se aplica apenas à página atual, de até 12 usuários.
+Salvar ou remover um vínculo exige
 leitura e escrita de vínculos. Confira o alcance antes de salvar. **Empresa
 ativa** restringe o vínculo à empresa em uso. **Todo o tenant** abrange todas
 as empresas do tenant, sujeito às permissões do grupo.

@@ -1,4 +1,3 @@
-import { lazy, Suspense } from "preact/compat";
 import { accessRoute, canAccess } from "./access-route.js";
 import { loadMessages } from "../../locales/load-app.js";
 // Módulo Configurações (sempre visível) — aba "Navegação" (CW-04 §8).
@@ -10,9 +9,7 @@ import { Label } from "../../components/ui/label.jsx";
 import { saveLocalePreference } from "../../tenant/ui-preference.js";
 import { NavPreferenceToggle } from "../../NavPreferenceToggle.jsx";
 
-const AccessAdmin = lazy(() => import("./AccessAdmin.jsx"));
-
-export default function ConfiguracoesModule({ ctx, activeTab, navMode, onNavModeChange, onLanguageChange, preferenceLoading }) {
+export default function ConfiguracoesModule({ ctx, navMode, onNavModeChange, onLanguageChange, preferenceLoading }) {
   const t = useMessages(messages);
   const { locale } = useContext(Language);
   const [saving, setSaving] = useState(false);
@@ -45,10 +42,6 @@ export default function ConfiguracoesModule({ ctx, activeTab, navMode, onNavMode
   }
 
   const allowed = canAccess(ctx.session.currentUser?.());
-  if (activeTab === "access") {
-    if (!allowed) return <p role="alert">403 — Acesso negado.</p>;
-    return <Suspense fallback={<p role="status">Carregando…</p>}><AccessAdmin ctx={ctx} /></Suspense>;
-  }
 
   return (
     <section class="mx-auto grid w-full max-w-[1000px] gap-4" aria-label={t("shell.module.configuracoes")}>

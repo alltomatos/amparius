@@ -12,7 +12,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Flower2,
+  ListTree,
   LogOut,
+  User,
   Package,
   Settings,
   Users,
@@ -26,6 +28,8 @@ export const ICONS = {
   "chevron-left": ChevronLeft,
   "chevron-right": ChevronRight,
   "flower-2": Flower2,
+  menus: ListTree,
+  user: User,
   "log-out": LogOut,
   package: Package,
   settings: Settings,
@@ -38,7 +42,8 @@ export const ICONS = {
 export const MODULE_ICONS = {
   financeiro: "wallet",
   funerario: "flower-2",
-  cadastros: "users",
+  cadastros: "menus",
+  access_control: "users",
   estoque: "package",
   configuracoes: "settings",
 };

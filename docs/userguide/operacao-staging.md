@@ -155,14 +155,14 @@ ssh -N -L 127.0.0.1:18080:127.0.0.1:18080 omniroute
 
 ### Administração de acessos no client web
 
-Em **Configurações → Administração de acessos**, selecione um grupo para
+Em **Cadastros → Grupos**, selecione um grupo para
 consultar seu detalhe. O item aparece conforme a permissão
 `identity.group:read` da empresa ativa. A escrita de grupos habilita a
 criação de grupos e a edição do nome de grupos personalizados.
 
 A consulta e a edição das permissões e dos vínculos de usuários têm
-concessões próprias. Para consultar vínculos, selecione um usuário ou
-informe seu ID. Ao salvar um vínculo, confira a empresa selecionada.
+concessões próprias. Em **Cadastros → Usuários**, selecione **Gerenciar
+vínculos** no usuário desejado. Ao salvar, confira a empresa selecionada.
 O alcance **Todo o tenant** abrange todas as empresas do tenant.
 
 Se a sessão expirar (401), entre novamente. Se a operação for negada (403),

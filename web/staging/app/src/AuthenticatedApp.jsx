@@ -4,10 +4,10 @@ import { loadMessages } from "./locales/load-app.js";
 // TanStack Query nem o AppShell. A entrada publicada (src/app.js) mede o
 // login; este chunk só é baixado quando `authenticated` vira true.
 //
-// Visibilidade: a grade/barra usam SOMENTE
+// Módulos licenciados na grade/barra usam
 // GET /v1/users/me/visible-modules (autosserviço, já intersecta licença e
 // permissão no servidor). A UI não consulta entitlements nem replica o mapa
-// papel→permissão.
+// papel→permissão. Cadastros de identidade usa a permissão efetiva da sessão.
 //
 // Peso: este chunk é medido pelo fluxo `home-app` (budgets.json). Por isso ele
 // NÃO importa o QueryClient do TanStack — o cache por tenant é criado sob
@@ -15,8 +15,9 @@ import { loadMessages } from "./locales/load-app.js";
 import { Language, DEFAULT_LOCALE, normalizeLocale, translator } from "./i18n.js";
 import { useEffect, useState } from "preact/hooks";
 import { authorizedFetch } from "./session.js";
-import { visibleModules } from "./modules.js";
+import { findModule, visibleModules } from "./modules.js";
 import messages from "./locales/shell.pt-BR.json";
+import { accessModuleId, accessRoute, legacyAccessRoute } from "./modules/configuracoes/access-route.js";
 import { Home } from "./Home.jsx";
 import { ModuleShell } from "./ModuleShell.js";
 import { AppShell } from "./AppShell.jsx";
@@ -24,10 +25,11 @@ import { fetchNavPreference } from "./tenant/ui-preference.js";
 import { resetTenantSession } from "./tenant/switch-company.js";
 
 export function parseRoute(hash) {
-  const h2 = (hash || "#/").replace(/^#/, "");
+  const h2 = (hash === legacyAccessRoute ? accessRoute : hash || "#/").replace(/^#/, "");
   if (h2 === "/" || h2 === "") return { name: "home" };
   if (h2 === "/settings/navigation") return { name: "settings" };
-  if (h2 === "/settings/access") return { name: "settings", tab: "access" };
+  const registry = h2.match(/^\/cadastros\/(menus|usuarios|grupos)$/);
+  if (registry) return { name: "module", moduleId: accessModuleId, tab: registry[1] };
   const m = h2.match(/^\/m\/([^/]+)(?:\/([^/]+))?$/);
   if (m) return { name: "module", moduleId: m[1], tab: m[2] };
   return { name: "home" };
@@ -44,8 +46,10 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut }) {
 
   useEffect(() => {
     function onHash() {
+      if (location.hash === legacyAccessRoute) history.replaceState(history.state, "", accessRoute);
       setRoute(parseRoute(location.hash));
     }
+    onHash();
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
@@ -77,15 +81,15 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut }) {
     return () => { document.documentElement.lang = DEFAULT_LOCALE; };
   }, [language.locale]);
 
-  const visible = visibleModules(modules.moduleCodes);
+  const currentUser = ctx.session.currentUser?.();
+  const visible = visibleModules(modules.moduleCodes, currentUser);
   const visibleIds = new Set(visible.map((m) => m.id));
-  const currentUser = ctx.session.currentUser ? ctx.session.currentUser() : null;
 
   function goHome() {
     location.hash = "#/home";
   }
   function selectModule(id) {
-    location.hash = `#/m/${id}`;
+    location.hash = findModule(id)?.route ?? `#/m/${id}`;
   }
   function changeTab(tab) {
     location.hash = `#/m/${route.moduleId}/${tab}`;
@@ -113,7 +117,7 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut }) {
   let body;
   if (route.name === "settings") {
     body = (
-      <ModuleShell
+      <ModuleShell key="settings"
         moduleId="configuracoes"
         activeTab={route.tab}
         allowed
@@ -131,7 +135,7 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut }) {
           {t("shell.module.loading")}
         </div>
       ) : (
-        <ModuleShell
+        <ModuleShell key={route.moduleId}
           moduleId={route.moduleId}
           allowed={visibleIds.has(route.moduleId)}
           activeTab={route.tab}

@@ -1,8 +1,9 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/preact";
 import userEvent from "@testing-library/user-event";
+import AccessAdmin from "@/modules/configuracoes/AccessAdmin.jsx";
 import Configuracoes from "@/modules/configuracoes/index.jsx";
-import { parseRoute } from "@/AuthenticatedApp.jsx";
+import { AuthenticatedApp, parseRoute } from "@/AuthenticatedApp.jsx";
 import { resetQueryClientForTests } from "@/tenant/query.js";
 
 const group = { id: "group", name: "Recepção", code: "recepcao", version: 3 };
@@ -27,8 +28,8 @@ it("oculta o item sem concessão e bloqueia o deep link sem consultar dados", ()
   expect(screen.queryByRole("link", { name: "Administração de acessos" })).toBeNull();
   ctx.fetchImpl.mockClear();
   const route = parseRoute("#/settings/access");
-  expect(route).toEqual({ name: "settings", tab: "access" });
-  page.rerender(<Configuracoes ctx={ctx} activeTab={route.tab} />);
+  expect(route).toEqual({ name: "module", moduleId: "access_control", tab: "grupos" });
+  page.rerender(<AccessAdmin ctx={ctx} activeTab={route.tab} />);
   expect(screen.getByRole("alert")).toHaveTextContent("403");
   expect(ctx.fetchImpl).not.toHaveBeenCalled();
 });
@@ -36,10 +37,10 @@ it("oculta o item sem concessão e bloqueia o deep link sem consultar dados", ()
 it("exibe o item para leitura e omite formulários e consultas sem concessão", async () => {
   const ctx = context(["identity.group:read"]);
   const page = render(<Configuracoes ctx={ctx} preferenceLoading />);
-  expect(screen.getByRole("link", { name: "Administração de acessos" })).toHaveAttribute("href", "#/settings/access");
-  page.rerender(<Configuracoes ctx={ctx} activeTab="access" />);
+  expect(screen.getByRole("link", { name: "Administração de acessos" })).toHaveAttribute("href", "#/cadastros/grupos");
+  page.rerender(<AccessAdmin ctx={ctx} activeTab="grupos" />);
   const user = userEvent.setup();
-  await user.selectOptions(await screen.findByLabelText("Grupo"), group.id);
+  await user.click(await screen.findByRole("button", { name: "Detalhes de " + group.name }));
   await screen.findByRole("heading", { name: group.name });
   expect(screen.queryByRole("button", { name: "Criar grupo" })).toBeNull();
   expect(screen.queryByLabelText("Nome do grupo")).toBeNull();
@@ -51,17 +52,17 @@ it("exibe o item para leitura e omite formulários e consultas sem concessão", 
 
 it("mostra 403 ao consultar permissões e não monta o editor", async () => {
   const ctx = context(["identity.group:read", "identity.group_permission:read", "identity.group_permission:write"], 403);
-  render(<Configuracoes ctx={ctx} activeTab="access" />);
-  await userEvent.setup().selectOptions(await screen.findByLabelText("Grupo"), group.id);
+  render(<AccessAdmin ctx={ctx} activeTab="grupos" />);
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Detalhes de " + group.name }));
   expect(await screen.findByRole("alert")).toHaveTextContent("403");
   expect(screen.queryByRole("button", { name: "Salvar permissões" })).toBeNull();
 });
 
 it("envia a versão e chave de idempotência e bloqueia novo envio após 409", async () => {
   const ctx = context(["identity.group:read", "identity.group:write"], 409);
-  render(<Configuracoes ctx={ctx} activeTab="access" />);
+  render(<AccessAdmin ctx={ctx} activeTab="grupos" />);
   const user = userEvent.setup();
-  await user.selectOptions(await screen.findByLabelText("Grupo"), group.id);
+  await user.click(await screen.findByRole("button", { name: "Detalhes de " + group.name }));
   await user.click(await screen.findByRole("button", { name: "Salvar nome" }));
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("409"));
   const [, request] = ctx.fetchImpl.mock.calls.find(([, init]) => init.method === "PATCH");
@@ -72,24 +73,145 @@ it("envia a versão e chave de idempotência e bloqueia novo envio após 409", a
 
 it("consulta permissões e vínculos sem apresentar escrita quando só há leitura", async () => {
   const ctx = context(["identity.group:read", "identity.group_permission:read", "identity.user_group:read"]);
-  render(<Configuracoes ctx={ctx} activeTab="access" />);
+  render(<AccessAdmin ctx={ctx} activeTab="grupos" />);
   const user = userEvent.setup();
-  await user.selectOptions(await screen.findByLabelText("Grupo"), group.id);
+  await user.click(await screen.findByRole("button", { name: "Detalhes de " + group.name }));
   expect(await screen.findByText("Nenhuma permissão cadastrada.")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Salvar permissões" })).toBeNull();
-  const userId = "01234567-0123-4567-89ab-0123456789ab";
-  await user.type(screen.getByLabelText("ID do usuário"), userId);
-  await user.click(screen.getByRole("button", { name: "Consultar vínculos" }));
-  expect(await screen.findByText("Nenhum vínculo cadastrado.")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Salvar vínculo" })).toBeNull();
-  expect(ctx.fetchImpl.mock.calls.some(([path]) => path === "/v1/identity/users/" + userId + "/groups")).toBe(true);
+  await user.keyboard("{Escape}");
+  render(<AccessAdmin ctx={ctx} activeTab="usuarios" />);
+  expect(screen.getByText(/exige permissão de leitura de usuários/)).toBeVisible();
+  expect(screen.queryByLabelText("ID do usuário")).toBeNull();
   expect(ctx.fetchImpl.mock.calls.some(([path]) => path.startsWith("/v1/identity/users?"))).toBe(false);
 });
 
 it("mostra 401 e oculta dados quando a API rejeita a sessão", async () => {
   const ctx = context(["identity.group:read"]);
   ctx.fetchImpl.mockResolvedValue({ ok: false, status: 401 });
-  render(<Configuracoes ctx={ctx} activeTab="access" />);
+  render(<AccessAdmin ctx={ctx} activeTab="grupos" />);
   expect(await screen.findByRole("alert")).toHaveTextContent("401");
-  expect(screen.queryByLabelText("Grupo")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Detalhes de/ })).toBeNull();
+});
+
+it("não expõe o código de alcance legado nem converte a matriz para todos os registros", async () => {
+  const ctx = context(["identity.group:read", "identity.group_permission:read", "identity.group_permission:write"]);
+  const fetchGroup = ctx.fetchImpl.getMockImplementation();
+  ctx.fetchImpl.mockImplementation((url, init) => url.endsWith("/permissions")
+    ? Promise.resolve({ ok: true, json: async () => ({
+      version: 3,
+      items: [{ id: "legacy", moduleCode: "finance", action: "read", recordScope: "own" }],
+    }) })
+    : fetchGroup(url, init));
+  render(<AccessAdmin ctx={ctx} activeTab="grupos" />);
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Detalhes de " + group.name }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("alcance incompatível");
+  expect(screen.queryByText(/\bown\b/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Salvar permissões" })).toBeNull();
+});
+
+
+it("navega para Menus e resolve as três rotas de Cadastros", async () => {
+  const ctx = context(["identity.group:read"]);
+  const page = render(<AccessAdmin ctx={ctx} activeTab="grupos" />);
+  const menus = screen.getByRole("link", { name: "Menus" });
+  expect(menus).toHaveAttribute("href", "#/cadastros/menus");
+  await userEvent.setup().click(menus);
+  expect(location.hash).toBe("#/cadastros/menus");
+  const route = parseRoute(location.hash);
+  expect(route).toEqual({ name: "module", moduleId: "access_control", tab: "menus" });
+  page.rerender(<AccessAdmin ctx={ctx} activeTab={route.tab} />);
+  expect(screen.getByRole("heading", { name: "Menus" })).toBeVisible();
+  expect(screen.getByText(/somente para consulta/)).toBeVisible();
+  expect(screen.getAllByText("#/cadastros/grupos")).toHaveLength(2);
+  expect(screen.getByText("#/m/cadastros")).toBeVisible();
+  expect(parseRoute("#/cadastros/usuarios").tab).toBe("usuarios");
+  expect(parseRoute("#/cadastros/grupos").tab).toBe("grupos");
+});
+
+it("bloqueia a rota de usuários sem leitura de grupos e não consulta a API", () => {
+  const ctx = context(["identity.user:read"]);
+  render(<AccessAdmin ctx={ctx} activeTab="usuarios" />);
+  expect(screen.getByRole("alert")).toHaveTextContent("403");
+  expect(ctx.fetchImpl).not.toHaveBeenCalled();
+});
+
+it("mostra um estado vazio para usuários", async () => {
+  const ctx = context(["identity.group:read", "identity.user:read"]);
+  render(<AccessAdmin ctx={ctx} activeTab="usuarios" />);
+  expect(await screen.findByText("Nenhum usuário cadastrado.")).toBeVisible();
+});
+
+function shellContext(catalog, groupRead) {
+  const ctx = context(groupRead ? ["identity.group:read"] : []);
+  const fetchIdentity = ctx.fetchImpl.getMockImplementation();
+  ctx.fetchImpl.mockImplementation((url, init) => {
+    if (url === "/v1/users/me/visible-modules") {
+      return Promise.resolve({ ok: true, json: async () => ({ modules: catalog ? ["catalog"] : [] }) });
+    }
+    if (url === "/v1/users/me/ui-preference") {
+      return Promise.resolve({ ok: true, json: async () => ({ navMode: "top", locale: "pt-BR" }) });
+    }
+    return fetchIdentity(url, init);
+  });
+  return ctx;
+}
+
+it.each([[false, false], [false, true], [true, false], [true, true]])(
+  "mantém Catálogo e Cadastros independentes (catalog=%s, group:read=%s)",
+  async (catalog, groupRead) => {
+    history.replaceState(null, "", "#/home");
+    const ctx = shellContext(catalog, groupRead);
+    render(<AuthenticatedApp ctx={ctx} />);
+    await screen.findByRole("heading", { name: "Módulos disponíveis" });
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Configurações" })).toHaveLength(2));
+    expect(screen.queryAllByRole("button", { name: "Catálogo" })).toHaveLength(catalog ? 2 : 0);
+    expect(screen.queryAllByRole("button", { name: "Cadastros" })).toHaveLength(groupRead ? 2 : 0);
+    if (groupRead) {
+      await userEvent.setup().click(screen.getAllByRole("button", { name: "Cadastros" })[0]);
+      expect(await screen.findByRole("heading", { name: "Grupos" })).toBeVisible();
+      expect(location.hash).toBe("#/cadastros/grupos");
+    }
+  },
+);
+
+it.each([false, true])("substitui o alias pelo endereço canônico (autorizado=%s)", async (groupRead) => {
+  history.replaceState(null, "", "#/settings/access");
+  const ctx = shellContext(true, groupRead);
+  render(<AuthenticatedApp ctx={ctx} />);
+  if (groupRead) {
+    expect(await screen.findByRole("heading", { name: "Grupos" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Detalhes de " + group.name })).toBeVisible();
+  } else {
+    expect(await screen.findByRole("alert")).toHaveTextContent(/não está disponível/);
+    expect(ctx.fetchImpl.mock.calls.some(([url]) => url.startsWith("/v1/identity"))).toBe(false);
+  }
+  expect(location.hash).toBe("#/cadastros/grupos");
+});
+
+it("restringe o filtro por grupo à página e omite usuários com vínculo não verificado", async () => {
+  const ctx = context(["identity.group:read", "identity.user:read", "identity.user_group:read"]);
+  const fetchIdentity = ctx.fetchImpl.getMockImplementation();
+  const users = Array.from({ length: 13 }, (_, index) => ({
+    id: "user-" + (index + 1), name: "Pessoa " + (index + 1), email: "teste" + index + "@example.test", status: "active",
+  }));
+  const result = (items) => ({ ok: true, json: async () => ({ items }) });
+  ctx.fetchImpl.mockImplementation(async (url, init) => {
+    if (url === "/v1/identity/users?limit=200") return result(users);
+    if (url === "/v1/identity/users/user-1/groups") return { ok: false, status: 403 };
+    if (url === "/v1/identity/users/user-13/groups") return result([{ groupId: group.id, groupName: group.name }]);
+    if (url.startsWith("/v1/identity/users/")) return result([]);
+    return fetchIdentity(url, init);
+  });
+  render(<AccessAdmin ctx={ctx} activeTab="usuarios" />);
+  const user = userEvent.setup();
+  const filter = await screen.findByLabelText("Grupo nesta página");
+  expect(filter).toHaveAccessibleDescription(/até 12 por vez/);
+  await user.selectOptions(filter, group.id);
+  expect(await screen.findByText(/Alguns vínculos desta página/)).toBeVisible();
+  expect(screen.queryByText("Pessoa 1")).toBeNull();
+  expect(screen.queryByText("Pessoa 13")).toBeNull();
+  expect(ctx.fetchImpl.mock.calls.some(([url]) => url.endsWith("/user-13/groups"))).toBe(false);
+  await user.click(screen.getByRole("button", { name: "Próxima" }));
+  expect(await screen.findByText("Pessoa 13")).toBeVisible();
+  expect(screen.getByText("Página 2 de 2")).toBeVisible();
 });

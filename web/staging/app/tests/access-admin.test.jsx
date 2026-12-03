@@ -22,6 +22,24 @@ function context(permissions, failure = 0) {
   return { fetchImpl, apiBase: "", session: { currentUser: () => sessionUser, getAccessToken: () => token } };
 }
 
+it("abre a criação de departamento pelo teclado e mantém o contrato de grupos", async () => {
+  const ctx = context(["identity.group:read", "identity.group:write"]);
+  render(<AccessAdmin ctx={ctx} activeTab="grupos" />);
+  const user = userEvent.setup();
+  const trigger = screen.getByRole("button", { name: "Novo departamento" });
+  trigger.focus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("dialog", { name: "Novo departamento" })).toBeVisible();
+  await user.type(screen.getByLabelText("Código"), " compras ");
+  await user.type(screen.getByLabelText("Nome"), " Compras ");
+  await user.click(screen.getByRole("button", { name: "Criar departamento" }));
+  await waitFor(() => {
+    const [url, request] = ctx.fetchImpl.mock.calls.find(([, init]) => init.method === "POST") ?? [];
+    expect(url).toBe("/v1/identity/groups");
+    expect(JSON.parse(request.body)).toEqual({ code: "compras", name: "Compras" });
+  });
+});
+
 it("oculta o item sem concessão e bloqueia o deep link sem consultar dados", () => {
   const ctx = context(undefined);
   const page = render(<Configuracoes ctx={ctx} preferenceLoading />);
@@ -42,9 +60,9 @@ it("exibe o item para leitura e omite formulários e consultas sem concessão", 
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Detalhes de " + group.name }));
   await screen.findByRole("heading", { name: group.name });
-  expect(screen.queryByRole("button", { name: "Criar grupo" })).toBeNull();
-  expect(screen.queryByLabelText("Nome do grupo")).toBeNull();
-  expect(screen.queryByRole("heading", { name: "Permissões do grupo" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Novo departamento" })).toBeNull();
+  expect(screen.queryByLabelText("Nome do departamento")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Permissões do departamento" })).toBeNull();
   expect(screen.queryByRole("heading", { name: "Vínculos de usuários" })).toBeNull();
   expect(ctx.fetchImpl.mock.calls.filter(([url]) => url.startsWith("/v1/identity")).map(([url]) => url))
     .toEqual(["/v1/identity/groups", "/v1/identity/groups/group"]);
@@ -168,7 +186,7 @@ it.each([[false, false], [false, true], [true, false], [true, true]])(
     expect(screen.queryAllByRole("button", { name: "Cadastros" })).toHaveLength(groupRead ? 2 : 0);
     if (groupRead) {
       await userEvent.setup().click(screen.getAllByRole("button", { name: "Cadastros" })[0]);
-      expect(await screen.findByRole("heading", { name: "Grupos" })).toBeVisible();
+      expect(await screen.findByRole("heading", { name: "Departamentos" })).toBeVisible();
       expect(location.hash).toBe("#/cadastros/grupos");
     }
   },
@@ -179,7 +197,7 @@ it.each([false, true])("substitui o alias pelo endereço canônico (autorizado=%
   const ctx = shellContext(true, groupRead);
   render(<AuthenticatedApp ctx={ctx} />);
   if (groupRead) {
-    expect(await screen.findByRole("heading", { name: "Grupos" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Departamentos" })).toBeVisible();
     expect(await screen.findByRole("button", { name: "Detalhes de " + group.name })).toBeVisible();
   } else {
     expect(await screen.findByRole("alert")).toHaveTextContent(/não está disponível/);
@@ -188,7 +206,7 @@ it.each([false, true])("substitui o alias pelo endereço canônico (autorizado=%
   expect(location.hash).toBe("#/cadastros/grupos");
 });
 
-it("restringe o filtro por grupo à página e omite usuários com vínculo não verificado", async () => {
+it("restringe o filtro por departamento à página e omite usuários com vínculo não verificado", async () => {
   const ctx = context(["identity.group:read", "identity.user:read", "identity.user_group:read"]);
   const fetchIdentity = ctx.fetchImpl.getMockImplementation();
   const users = Array.from({ length: 13 }, (_, index) => ({
@@ -204,7 +222,7 @@ it("restringe o filtro por grupo à página e omite usuários com vínculo não 
   });
   render(<AccessAdmin ctx={ctx} activeTab="usuarios" />);
   const user = userEvent.setup();
-  const filter = await screen.findByLabelText("Grupo nesta página");
+  const filter = await screen.findByLabelText("Departamento nesta página");
   expect(filter).toHaveAccessibleDescription(/até 12 por vez/);
   await user.selectOptions(filter, group.id);
   expect(await screen.findByText(/Alguns vínculos desta página/)).toBeVisible();

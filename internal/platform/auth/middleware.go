@@ -100,6 +100,17 @@ func Require(gate Gate, permission Permission, logger *slog.Logger) func(http.Ha
 			requestCtx := db.WithTenant(r.Context(), principal.TenantID)
 			requestCtx = db.WithCompany(requestCtx, principal.CompanyID)
 
+			// A versão de permissão (pver) é verificada antes de resolver a
+			// permissão efetiva: um token stale deve sempre ser rejeitado
+			// como PERMISSION_VERSION_MISMATCH, mesmo quando a perda do
+			// último grupo/permissão também tornaria a requisição negada
+			// por PERMISSION_DENIED. Checar pver primeiro não abre brecha -
+			// a sessão revogada é encerrada de forma incondicional, nunca
+			// concede acesso que a checagem de permissão negaria.
+			if !enforcePermissionVersion(w, r, requestCtx, gate, principal, permission, logger) {
+				return
+			}
+
 			recordScope := RecordScopeAll
 			if effective, ok := gate.(EffectiveGate); ok {
 				eff, err := effective.AllowsEffective(requestCtx, principal, permission)
@@ -127,9 +138,6 @@ func Require(gate Gate, permission Permission, logger *slog.Logger) func(http.Ha
 			} else if !gate.Allows(principal, permission) {
 				logDecision(logger, r, permission, "PERMISSION_DENIED")
 				writeAuthError(w, r, http.StatusForbidden, "PERMISSION_DENIED", "permissão insuficiente")
-				return
-			}
-			if !enforcePermissionVersion(w, r, requestCtx, gate, principal, permission, logger) {
 				return
 			}
 

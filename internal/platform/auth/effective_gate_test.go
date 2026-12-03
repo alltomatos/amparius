@@ -181,6 +181,37 @@ func TestRequirePverDivergenteRevogaSessaoEResponde403(t *testing.T) {
 	}
 }
 
+// TestRequirePverDivergenteComPermissaoPerdidaAindaEhMismatch cobre o FAIL do
+// smoke final de RBAC-01B/0055: quando o usuário perdeu o último
+// grupo/permissão (AllowsEffective nega) e o token é stale (pver divergente),
+// a resposta contratada é PERMISSION_VERSION_MISMATCH, não PERMISSION_DENIED.
+// O middleware precisa verificar `pver` antes de resolver a permissão
+// efetiva para não vazar, por diferença de código de erro, se a negação é
+// por falta de permissão ou por sessão revogada.
+func TestRequirePverDivergenteComPermissaoPerdidaAindaEhMismatch(t *testing.T) {
+	stub := &gateStub{
+		effective:  EffectivePermission{Allowed: false},
+		versionErr: ErrPermissionVersionMismatch,
+	}
+	service := newStubGateService(t, stub)
+	handler := Require(service, PermissionPartyRead, nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("handler não deveria rodar com pver divergente e sem permissão")
+	}))
+	rec := stubGateRequest(handler)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, esperado 403", rec.Code)
+	}
+	if code := decodeAuthError(t, rec)["code"]; code != "PERMISSION_VERSION_MISMATCH" {
+		t.Fatalf("código = %v, esperado PERMISSION_VERSION_MISMATCH (não PERMISSION_DENIED)", code)
+	}
+	if len(stub.revoked) != 1 || stub.revoked[0] != "permission_version_mismatch" {
+		t.Fatalf("família de refresh não foi revogada: %v", stub.revoked)
+	}
+	if stub.called {
+		t.Fatal("AllowsEffective não deveria ser consultado quando pver já diverge: pver é verificado primeiro")
+	}
+}
+
 func TestRequireFalhaAoVerificarPverBloqueiaCom503(t *testing.T) {
 	stub := &gateStub{
 		effective:  EffectivePermission{Allowed: true, RecordScope: RecordScopeAll},

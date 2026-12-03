@@ -78,9 +78,20 @@ Quem recebe essas permissões (migrations 0049 e 0051/0052): grupo
 
 Toda mutação (`POST`, `PATCH`, `PUT`, `DELETE`) exige o cabeçalho
 `Idempotency-Key` (1 a 200 caracteres); ausente ou inválido → `400`
-`VALIDATION_ERROR`. As operações são idempotentes por construção — código único
-do grupo, upsert do vínculo, substituição da matriz com versão —, então repetir
-o mesmo pedido converge para o mesmo estado, sem efeito duplicado.
+`VALIDATION_ERROR`. As demais mutações
+(`PATCH`, `PUT`, `DELETE`) são idempotentes por construção — upsert do vínculo,
+substituição da matriz com versão — e repetir o mesmo pedido converge para o
+mesmo estado.
+
+`POST /v1/identity/groups` persiste a chave (tabela
+`identity.group_mutation_idempotency`, migration 0055) com `operation` e
+`request_hash` do corpo:
+
+- **Replay idêntico** (mesma chave, mesmo corpo): `201` com o mesmo `id` do
+  grupo já criado; nenhum grupo novo.
+- **Mesma chave com corpo diferente:** `409 IDEMPOTENCY_CONFLICT`.
+- **Mesmo `code` usado por outra chave:** `409 GROUP_CODE_TAKEN`; não cria
+  duplicata.
 
 ## Recursos
 
@@ -179,6 +190,8 @@ com desenho próprio de convite, status e auditoria).
 | 403 | `NO_PERMISSION` | login/refresh/bootstrap sem permissão efetiva na empresa (mensagem fixa) |
 | 404 | `GROUP_NOT_FOUND` | grupo inexistente no tenant |
 | 404 | `USER_NOT_FOUND` | usuário inexistente no tenant |
+| 409 | `IDEMPOTENCY_CONFLICT` | `Idempotency-Key` reutilizada com corpo diferente (mensagem: "Idempotency-Key reutilizada com corpo diferente") |
+| 409 | `GROUP_CODE_TAKEN` | `code` de grupo já em uso, sob outra chave (mensagem: "código de grupo já está em uso") |
 | 409 | `VERSION_CONFLICT` | versão do grupo vencida |
 | 503 | `PERMISSION_VERSION_CHECK_FAILED` | falha ao conferir a versão de permissão (fail-closed) |
 | 503 | `PERMISSION_RESOLUTION_FAILED` | falha de leitura da permissão efetiva (fail-closed) |

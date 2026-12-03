@@ -111,8 +111,11 @@ depois, na matriz.
 
 **Estados:** salvando; criado (abrir a matriz ou voltar à lista); erro de
 validação com o campo destacado; código reservado (`403 RESERVED_GROUP`);
-código já existente (a criação é idempotente pelo código — o grupo existente é
-devolvido, não duplicado).
+repetição do mesmo envio (mesma chave e mesmo conteúdo): devolve o grupo já
+criado, sem duplicar; chave reutilizada com conteúdo diferente
+(`409 IDEMPOTENCY_CONFLICT`: reabra o modal para gerar um novo envio); código
+já ocupado por outro grupo (`409 GROUP_CODE_TAKEN`: "código de grupo já está em
+uso" — escolha outro código).
 
 ## `admin-acessos-modal-renomear-grupo` — Renomear grupo
 

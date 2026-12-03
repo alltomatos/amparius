@@ -1,5 +1,7 @@
 import { authorizedFetch } from "../../session.js";
 
+export const invitePath = "/v1/auth/invite";
+
 export function accessScope(ctx) {
   const user = ctx.session.currentUser?.();
   try {
@@ -17,7 +19,7 @@ export function accessScope(ctx) {
 export async function accessRequest(ctx, path, { method = "GET", body, signal, idempotencyKey } = {}) {
   const headers = method === "GET" ? {} : { "Idempotency-Key": idempotencyKey };
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const response = await authorizedFetch(ctx, "/v1/identity" + path, {
+  const response = await authorizedFetch(ctx, path === invitePath ? path : "/v1/identity" + path, {
     method, headers, signal, body: JSON.stringify(body),
   });
   if (!response.ok) throw Object.assign(new Error("Falha na operação"), { status: response.status });

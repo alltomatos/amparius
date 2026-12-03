@@ -11,14 +11,18 @@ confirmada, o link direto informa que o módulo está indisponível e não consu
 Em **Departamentos**, use **Novo departamento** para abrir o formulário e **Criar departamento** para salvar.
 Cada departamento corresponde a um grupo de acesso no RBAC.
 
-Selecione um departamento para ver os detalhes. Com escrita de grupos, é possível
-criar grupos e renomear grupos personalizados. Para editar a matriz de um
-grupo personalizado, é preciso ter leitura e escrita de permissões. Revise
+Selecione um departamento para ver os detalhes. Com permissão de escrita, use
+**Novo departamento** ou renomeie um departamento personalizado. Para editar
+a matriz de um departamento, é preciso ter leitura e escrita de permissões. Revise
 todas as linhas antes de salvar, pois a gravação substitui a matriz inteira.
 
 Em **Cadastros → Menus**, consulte a hierarquia fixa do client web. A lista
 é somente para leitura. **Catálogo** é o módulo comercial, cuja visibilidade
 depende de licença e acesso próprios.
+
+Em **Cadastros → Usuários**, use **Novo usuário** para convidar alguém para
+a empresa ativa. Informe nome, e-mail e código do papel. Copie o código de
+ativação antes de fechar e entregue-o ao convidado por um canal seguro.
 
 Em **Cadastros → Usuários**, abra **Gerenciar vínculos** no usuário desejado.
 O filtro por departamento se aplica apenas à página atual, de até 12 usuários.
@@ -308,10 +312,8 @@ ID da ajuda: `admin-acessos-erros`
 
 ## O que esta fatia não faz
 
-- **Não cria nem desativa usuário.** O cadastro continua no convite
-  (`POST /v1/auth/invite`) seguido do cadastro do próprio usuário
-  (`POST /v1/auth/bootstrap/complete`). CRUD administrativo de usuário é o
-  follow-up [#148](https://github.com/alltomatos/amparius/issues/148).
+- A edição e a desativação de usuários são tratadas na
+  [#148](https://github.com/alltomatos/amparius/issues/148).
 - **Não concede `record_scope = "own"`.** Não há, nesta versão, consulta de
   negócio que filtre por dono do registro; conceder `own` sem filtro daria a
   impressão de restrição sem efeito.

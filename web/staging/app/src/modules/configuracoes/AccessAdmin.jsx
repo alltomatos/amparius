@@ -8,7 +8,7 @@ import { Button } from "../../components/ui/button.jsx";
 import { Input } from "../../components/ui/input.jsx";
 import { Card, CardContent } from "../../components/ui/card.jsx";
 import { getQueryClient } from "../../tenant/query.js";
-import { accessError, accessRequest, accessScope } from "./access-api.js";
+import { accessError, accessRequest, accessScope, invitePath } from "./access-api.js";
 import { accessModuleId, canAccess } from "./access-route.js";
 
 const groupsPath = "/groups";
@@ -27,10 +27,14 @@ export default function AccessAdmin({ ctx, activeTab = "grupos" }) {
   );
 }
 
+function canInvite(user) {
+  return canAccess(user, "identity:write") || Array.isArray(user?.roles) && user.roles.some((role) => role === "owner" || role === "admin");
+}
+
 function requestInScope(model, path, permission, options) {
   const current = accessScope(model.ctx);
   const user = model.ctx.session.currentUser?.();
-  if (!current || !canAccess(user) || !canAccess(user, "identity." + permission) ||
+  if (!current || !canAccess(user) || !(path === invitePath ? canInvite(user) : canAccess(user, "identity." + permission)) ||
       Object.keys(model.scope).some((key) => model.scope[key] !== current[key])) {
     throw Object.assign(new Error("Escopo ou concessão alterados"), { status: 403 });
   }
@@ -63,7 +67,7 @@ function ReadState({ query, children }) {
   return children(query.data);
 }
 
-function WriteForm({ model, path, method, payload, children, label, allowRemoval = false }) {
+function WriteForm({ model, path, method, payload, children, label, allowRemoval = false, onSaved }) {
   const client = useQueryClient();
   const active = useRef(null);
   const retry = useRef(null);
@@ -83,7 +87,7 @@ function WriteForm({ model, path, method, payload, children, label, allowRemoval
     active.current = controller;
     setState({ pending: true });
     try {
-      await requestInScope(model, path, permissionFor(path, "write"), {
+      const result = await requestInScope(model, path, permissionFor(path, "write"), {
         method: requestMethod,
         idempotencyKey: retry.current.idempotencyKey,
         body,
@@ -91,6 +95,7 @@ function WriteForm({ model, path, method, payload, children, label, allowRemoval
       });
       if (controller.signal.aborted) return;
       retry.current = null;
+      onSaved?.(result);
       setState({ saved: true });
       await client.invalidateQueries({ queryKey: model.key });
     } catch (error) {
@@ -190,7 +195,7 @@ function Groups({ model }) {
       <label class="grid gap-1">Buscar departamentos
         <Input type="search" value={search} onInput={(event) => setSearch(event.currentTarget.value)} />
       </label>
-      {model.can("group:write") && <Modal label="Novo departamento" title="Novo departamento">
+      {model.can("group:write") && <Modal label="Novo departamento" title="Novo departamento" icon="plus">
         <WriteForm model={model} path={groupsPath} method="POST"
           payload={(data) => ({ code: data.get("code").trim(), name: data.get("name").trim() })}
           label="Criar departamento">
@@ -296,10 +301,42 @@ function UserDirectory({ model }) {
   const canReadLinks = model.can("user_group:read");
   const users = useRead(model, "/users?limit=200", canList);
   const groups = useRead(model, groupsPath, canList && canReadLinks);
-  if (!canList) return <p role="status">A listagem de usuários exige permissão de leitura de usuários.</p>;
   return <Card><CardContent className="grid gap-4">
-    <ReadState query={users}>{({ items }) => <UserList model={model} users={items} groups={groups} />}</ReadState>
+    {canInvite(model.ctx.session.currentUser?.()) && <div class="flex justify-end">
+      <Modal label="Novo usuário" title="Convidar usuário" icon="user-plus">
+        <InviteUser model={model} />
+      </Modal>
+    </div>}
+    {canList
+      ? <ReadState query={users}>{({ items }) => <UserList model={model} users={items} groups={groups} />}</ReadState>
+      : <p role="status">A listagem de usuários exige permissão de leitura de usuários.</p>}
   </CardContent></Card>;
+}
+
+function InviteUser({ model }) {
+  const [invitation, setInvitation] = useState(null);
+  const code = useRef(null);
+  useEffect(() => code.current?.focus(), [invitation]);
+  if (invitation) return <div class="grid gap-2">
+    <p role="status">Convite criado. Copie o código antes de fechar e entregue-o ao convidado por um canal seguro.</p>
+    <label>Código de ativação
+      <Input ref={code} readOnly value={invitation.bootstrapToken} />
+    </label>
+  </div>;
+  return <>
+    <p class="text-sm text-muted-foreground">Crie um convite para a empresa ativa. A entrega do código de ativação é manual.</p>
+    <WriteForm model={model} path={invitePath} method="POST" label="Gerar convite"
+      onSaved={setInvitation} payload={(data) => ({
+        name: data.get("name").trim(),
+        email: data.get("email").trim(),
+        roleCodes: [data.get("role").trim()],
+        companyIds: [model.scope.companyId],
+      })}>
+      <label>Nome<Input name="name" required /></label>
+      <label>E-mail<Input name="email" type="email" required /></label>
+      <label>Código do papel<Input name="role" required pattern={".*\\S.*"} /></label>
+    </WriteForm>
+  </>;
 }
 
 const pageSize = 12;

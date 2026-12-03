@@ -38,6 +38,59 @@ it("abre a criação de departamento pelo teclado e mantém o contrato de grupos
     expect(url).toBe("/v1/identity/groups");
     expect(JSON.parse(request.body)).toEqual({ code: "compras", name: "Compras" });
   });
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(trigger).toHaveFocus());
+});
+
+it("exibe Departamentos na navegação e no catálogo de menus", () => {
+  render(<AccessAdmin ctx={context(["identity.group:read"])} activeTab="menus" />);
+  expect(screen.getByRole("link", { name: "Departamentos" })).toHaveAttribute("href", "#/cadastros/grupos");
+  expect(screen.getAllByText("Departamentos")).toHaveLength(2);
+  expect(screen.queryByText("Grupos")).toBeNull();
+});
+
+it("convida na empresa ativa pelo teclado e trata falha e sucesso", async () => {
+  const ctx = context(["identity.group:read", "identity.user:read", "identity:write"]);
+  const fetch = ctx.fetchImpl.getMockImplementation();
+  let finishInvite;
+  ctx.fetchImpl.mockImplementation((url, init) => url === "/v1/auth/invite"
+    ? new Promise((resolve) => { finishInvite = resolve; })
+    : fetch(url, init));
+  render(<AccessAdmin ctx={ctx} activeTab="usuarios" />);
+  const user = userEvent.setup();
+  const trigger = screen.getByRole("button", { name: "Novo usuário" });
+  trigger.focus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("dialog", { name: "Convidar usuário" })).toBeVisible();
+  expect(screen.getByLabelText("Nome")).toHaveFocus();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(trigger).toHaveFocus());
+  await user.keyboard(" ");
+  await user.type(screen.getByLabelText("Nome"), "Pessoa Exemplo");
+  await user.type(screen.getByLabelText("E-mail"), "pessoa@example.test");
+  await user.type(screen.getByLabelText("Código do papel"), "operator");
+  const submit = screen.getByRole("button", { name: "Gerar convite" });
+  await user.click(submit);
+  expect(submit).toBeDisabled();
+  expect(screen.getByText("Salvando…")).toHaveAttribute("role", "status");
+  const [, init] = ctx.fetchImpl.mock.calls.find(([url]) => url === "/v1/auth/invite");
+  expect(init.method).toBe("POST");
+  expect(init.headers["Idempotency-Key"]).toBeTruthy();
+  expect(JSON.parse(init.body)).toEqual({
+    name: "Pessoa Exemplo", email: "pessoa@example.test", roleCodes: ["operator"], companyIds: ["company"],
+  });
+  finishInvite({ ok: false, status: 403 });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Acesso negado");
+  expect(submit).toBeEnabled();
+  await user.click(submit);
+  finishInvite({ ok: true, json: async () => ({ bootstrapToken: "codigo-ficticio" }) });
+  expect(await screen.findByLabelText("Código de ativação")).toHaveValue("codigo-ficticio");
+  await waitFor(() => expect(screen.getByLabelText("Código de ativação")).toHaveFocus());
+});
+
+it("omite o convite para quem só pode consultar usuários", () => {
+  render(<AccessAdmin ctx={context(["identity.group:read", "identity.user:read"])} activeTab="usuarios" />);
+  expect(screen.queryByRole("button", { name: "Novo usuário" })).toBeNull();
 });
 
 it("oculta o item sem concessão e bloqueia o deep link sem consultar dados", () => {

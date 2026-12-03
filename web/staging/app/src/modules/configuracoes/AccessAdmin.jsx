@@ -28,7 +28,7 @@ export default function AccessAdmin({ ctx, activeTab = "grupos" }) {
 }
 
 function canInvite(user) {
-  return canAccess(user, "identity:write") || Array.isArray(user?.roles) && user.roles.some((role) => role === "owner" || role === "admin");
+  return canAccess(user, "identity:write");
 }
 
 function requestInScope(model, path, permission, options) {

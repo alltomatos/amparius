@@ -10,8 +10,8 @@ const group = { id: "group", name: "Recepção", code: "recepcao", version: 3 };
 
 beforeEach(resetQueryClientForTests);
 
-function context(permissions, failure = 0) {
-  const sessionUser = { id: "user", companyId: "company", effectivePermissions: permissions };
+function context(permissions, failure = 0, roles = []) {
+  const sessionUser = { id: "user", companyId: "company", effectivePermissions: permissions, roles };
   const token = "x." + btoa(JSON.stringify({ tenant_id: "tenant", company_id: "company", sub: "user" })) + ".x";
   const fetchImpl = vi.fn(async (url, init) => {
     const status = url.endsWith("/permissions") ? failure : init.method === "PATCH" ? failure : 0;
@@ -90,6 +90,12 @@ it("convida na empresa ativa pelo teclado e trata falha e sucesso", async () => 
 
 it("omite o convite para quem só pode consultar usuários", () => {
   render(<AccessAdmin ctx={context(["identity.group:read", "identity.user:read"])} activeTab="usuarios" />);
+  expect(screen.queryByRole("button", { name: "Novo usuário" })).toBeNull();
+});
+
+it.each(["owner", "admin"])("omite o convite para %s sem identity:write", (role) => {
+  const ctx = context(["identity.group:read", "identity.user:read"], 0, [role]);
+  render(<AccessAdmin ctx={ctx} activeTab="usuarios" />);
   expect(screen.queryByRole("button", { name: "Novo usuário" })).toBeNull();
 });
 

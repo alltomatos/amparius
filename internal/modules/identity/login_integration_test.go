@@ -97,6 +97,9 @@ func (f *loginFixture) onboard(t *testing.T, key string) identity.OnboardingResu
 		t.Fatal(err)
 	}
 	f.tenantIDs = append(f.tenantIDs, result.TenantID)
+	// Desde a migration 0051 (ADR 0056 / #146) o próprio create_onboarding
+	// cria os grupos-semente e vincula o owner ao grupo owner — nenhuma
+	// semente manual é necessária aqui.
 	return result
 }
 
@@ -138,6 +141,15 @@ func (f *loginFixture) cleanup(t *testing.T) {
 		"DELETE FROM identity.refresh_token WHERE tenant_id = ANY($1::uuid[])",
 		"DELETE FROM identity.user_company WHERE tenant_id = ANY($1::uuid[])",
 		"DELETE FROM identity.onboarding_request WHERE tenant_id = ANY($1::uuid[])",
+		// user_group/group_permission/access_group referenciam app_user/tenant
+		// (migration 0048, ADR 0056) e precisam sair antes de app_user/role.
+		// group_mutation_idempotency (migration 0055, rework #146) não tem FK
+		// para access_group, mas é tenant-scoped e some junto, sem afetar
+		// auditoria (login_audit, acima) nem outros tenants.
+		"DELETE FROM identity.group_mutation_idempotency WHERE tenant_id = ANY($1::uuid[])",
+		"DELETE FROM identity.user_group WHERE tenant_id = ANY($1::uuid[])",
+		"DELETE FROM identity.group_permission WHERE tenant_id = ANY($1::uuid[])",
+		"DELETE FROM identity.access_group WHERE tenant_id = ANY($1::uuid[])",
 		"DELETE FROM identity.user_role WHERE tenant_id = ANY($1::uuid[])",
 		"DELETE FROM identity.app_user WHERE tenant_id = ANY($1::uuid[])",
 		"DELETE FROM identity.role WHERE tenant_id = ANY($1::uuid[])",

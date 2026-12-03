@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Amparius</title>
+  <link rel="stylesheet" href="./dist/__APP_CSS__" />
+</head>
+<body>
+  <div id="app"></div>
+
+  <!-- Configuração externa: o deploy escreve ./config.js com a base da API do
+       ambiente. Nada de script inline, compatível com script-src 'self'.
+       Para desenvolvimento local, web/staging/app/config.js aponta para
+       http://localhost:8080. -->
+  <script src="./config.js"></script>
+  <!-- Reaproveitados sem reescrita (ADR 0050 consequências). -->
+  <script src="./client-api.js"></script>
+  <script src="./auth-catalog.js"></script>
+  <script src="./auth-session.js"></script>
+  <script src="./company-switch.js"></script>
+  <script src="./bfcache-reload.js"></script>
+  <script type="module" src="./dist/__APP_JS__"></script>
+</body>
+</html>

@@ -55,13 +55,14 @@ type accountPayload struct {
 }
 
 type titlePayload struct {
-	Direction   *string         `json:"direction"`
-	PartyID     *string         `json:"party_id"`
-	AmountCents json.RawMessage `json:"amount_cents"`
-	DueDate     *string         `json:"due_date"`
-	Status      *string         `json:"status"`
-	Origin      *string         `json:"origin"`
-	Description *string         `json:"description"`
+	Direction    *string         `json:"direction"`
+	PartyID      *string         `json:"party_id"`
+	CostCenterID *string         `json:"cost_center_id"`
+	AmountCents  json.RawMessage `json:"amount_cents"`
+	DueDate      *string         `json:"due_date"`
+	Status       *string         `json:"status"`
+	Origin       *string         `json:"origin"`
+	Description  *string         `json:"description"`
 }
 
 type installmentPayload struct {
@@ -93,6 +94,7 @@ type cashMovementPayload struct {
 	AmountCents json.RawMessage `json:"amount_cents"`
 	Reason      *string         `json:"reason"`
 	OccurredAt  *string         `json:"occurred_at"`
+	UserID      *string         `json:"user_id"`
 }
 
 type ledgerEntryPayload struct {
@@ -587,6 +589,10 @@ func titleFromPayload(p titlePayload) (Title, error) {
 	if err != nil {
 		return Title{}, err
 	}
+	costCenterID, err := optionalFinanceUUID("cost_center_id", p.CostCenterID)
+	if err != nil {
+		return Title{}, err
+	}
 	amount, err := financeAmount(p.AmountCents, false)
 	if err != nil {
 		return Title{}, err
@@ -607,7 +613,7 @@ func titleFromPayload(p titlePayload) (Title, error) {
 	if err != nil {
 		return Title{}, err
 	}
-	return Title{PartyID: partyID, Direction: direction, AmountCents: amount, DueDate: dueDate, Status: status, Origin: origin, Description: optionalFinanceString(p.Description)}, nil
+	return Title{PartyID: partyID, CostCenterID: costCenterID, Direction: direction, AmountCents: amount, DueDate: dueDate, Status: status, Origin: origin, Description: optionalFinanceString(p.Description)}, nil
 }
 
 func installmentFromPayload(p installmentPayload) (Installment, error) {
@@ -700,7 +706,11 @@ func cashMovementFromPayload(p cashMovementPayload) (CashMovement, error) {
 	if err != nil {
 		return CashMovement{}, err
 	}
-	return CashMovement{SessionID: sessionID, Kind: kind, AmountCents: amount, Reason: reason, OccurredAt: occurredAt}, nil
+	actorUserID, err := optionalFinanceUUID("user_id", p.UserID)
+	if err != nil {
+		return CashMovement{}, err
+	}
+	return CashMovement{SessionID: sessionID, Kind: kind, AmountCents: amount, Reason: reason, OccurredAt: occurredAt, ActorUserID: actorUserID}, nil
 }
 
 func ledgerEntryFromPayload(p ledgerEntryPayload) (LedgerEntry, error) {
@@ -865,7 +875,17 @@ func accountResponse(item Account) map[string]any {
 	return map[string]any{"id": item.ID.String(), "code": item.Code, "name": item.Name, "type": item.Type, "status": item.Status, "parent_id": optionalID(item.ParentID)}
 }
 func titleResponse(item Title) map[string]any {
-	return map[string]any{"id": item.ID.String(), "direction": item.Direction, "party_id": optionalID(item.PartyID), "amount_cents": item.AmountCents, "due_date": item.DueDate.Format("2006-01-02"), "status": item.Status, "origin": item.Origin, "description": item.Description}
+	return map[string]any{"id": item.ID.String(), "direction": item.Direction, "party_id": optionalID(item.PartyID), "party_name": optionalFinanceStringValue(item.PartyName), "cost_center_id": optionalID(item.CostCenterID), "amount_cents": item.AmountCents, "due_date": item.DueDate.Format("2006-01-02"), "status": item.Status, "origin": item.Origin, "description": item.Description, "version": item.Version}
+}
+
+// optionalFinanceStringValue devolve nil para string vazia (parte ausente ou
+// não resolvida no tenant), em vez de "" no JSON — campo party_name é
+// aditivo e nullable (contrato retrocompatível).
+func optionalFinanceStringValue(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 func installmentResponse(item Installment) map[string]any {
 	return map[string]any{"id": item.ID.String(), "title_id": item.TitleID.String(), "number": item.Number, "amount_cents": item.AmountCents, "due_date": item.DueDate.Format("2006-01-02"), "status": item.Status}
@@ -878,7 +898,7 @@ func cashSessionResponse(item CashSession) map[string]any {
 	if item.OpenedAt != nil {
 		openedAt = item.OpenedAt.UTC().Format(time.RFC3339Nano)
 	}
-	response := map[string]any{"id": item.ID.String(), "user_id": optionalID(item.UserID), "opened_at": openedAt, "opening_amount_cents": item.OpeningAmountCents, "status": item.Status}
+	response := map[string]any{"id": item.ID.String(), "user_id": optionalID(item.UserID), "opened_by_name": optionalString(item.OpenedByName), "opened_at": openedAt, "opening_amount_cents": item.OpeningAmountCents, "status": item.Status}
 	if item.ClosedAt != nil {
 		response["closed_at"] = item.ClosedAt.UTC().Format(time.RFC3339Nano)
 	} else {

@@ -146,7 +146,7 @@ func (h productionHandler) getCashReconciliation(w http.ResponseWriter, r *http.
 }
 
 func (h productionHandler) recordCashMovement(w http.ResponseWriter, r *http.Request) {
-	key, _, ok := cashSessionWriteScope(w, r)
+	key, userID, ok := cashSessionWriteScope(w, r)
 	if !ok {
 		return
 	}
@@ -167,6 +167,7 @@ func (h productionHandler) recordCashMovement(w http.ResponseWriter, r *http.Req
 		writeFinanceProductionServiceError(w, r, ErrInvalidHTTPFinanceRequest)
 		return
 	}
+	item.ActorUserID = userID
 	created, err := h.service.RecordCashMovement(r.Context(), key, item)
 	if err != nil {
 		writeFinanceProductionServiceError(w, r, err)

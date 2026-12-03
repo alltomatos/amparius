@@ -19,13 +19,26 @@ Exige `finance:write`. Cria um título no tenant do principal.
 ```
 
 `direction`, `amount_cents`, `due_date`, `status` e `origin` são obrigatórios;
-`party_id` e `description` são opcionais. `origin` aceita `sale`, `purchase` ou
+`party_id`, `cost_center_id` e `description` são opcionais. `origin` aceita `sale`, `purchase` ou
 `manual`; `direction` aceita `receivable` ou `payable`.
 
 Resposta `201 Created` com o título (`id`, `direction`, `party_id`,
-`amount_cents`, `due_date`, `status`, `origin`, `description`).
+`cost_center_id`, `amount_cents`, `due_date`, `status`, `origin`,
+`description`, `version`). `cost_center_id` é `null` quando o título não tem
+centro de custo; o centro precisa pertencer à empresa do contexto
+([ADR 0054](../adr/0054-centro-custo-por-cnpj.md)). A listagem e o detalhe
+também devolvem `cost_center_id` e `version`.
 
 ## `GET /v1/finance/titles` e `GET /v1/finance/titles/{id}`
+
+Desde 01/12/2026 (P1 do parecer da Fatia 4 do client web), cada título da
+lista e do detalhe também traz `party_name`: o nome resolvido via o serviço
+público do módulo Party (`party.Repository.Names`, AGENTS.md §4) a partir de
+`party_id` **no mesmo tenant** — Financeiro não lê `party.party` diretamente.
+É `null` quando `party_id` é nulo ou quando a parte não existe (ou pertence a
+outro tenant — nunca ocorre com RLS ativa, mas o contrato não depende disso).
+Campo aditivo, nullable: clientes que já ignoram campos desconhecidos
+continuam funcionando sem mudança.
 
 Exigem `finance:read`. O middleware autentica e valida o vínculo do usuário
 à empresa do principal. O título pertence ao **tenant inteiro** e o schema
@@ -101,6 +114,57 @@ Resposta `201 Created` com o pagamento (`id`, `installment_id`,
 `bank_account_id`, `amount_cents`, `paid_at`, `method`, `reference`,
 `idempotency_key`, `cash_session_id`). O vínculo é `null` quando ausente.
 
+## `PATCH /v1/finance/titles/{id}/cost-center`
+
+Status: implementado, 02/12/2026 (issue #147 / FIN-01D, commit `b1941e5`;
+decisão de Ronaldo: opção B do [ADR 0054 §5](../adr/0054-centro-custo-por-cnpj.md)).
+
+Exige `finance:write` (nenhuma permissão nova) e o cabeçalho `Idempotency-Key`
+(1 a 200 caracteres). Reclassifica o centro de custo de um título **existente**;
+é a única alteração de título permitida nesta fatia.
+
+```json
+{"cost_center_id":"<uuid>","expected_version":1,"reason_code":"correcao_classificacao"}
+```
+
+| Campo | Regra |
+| --- | --- |
+| `cost_center_id` | UUID de centro da empresa do contexto. Ausente, `null` ou vazio remove o centro (título sem centro continua válido). |
+| `expected_version` | Obrigatório, inteiro positivo: a `version` lida do título (concorrência otimista). |
+| `reason_code` | Obrigatório, vocabulário controlado `^[a-z][a-z0-9_]{1,63}$`. Nunca texto livre nem PII. |
+
+Resposta `200 OK` com o título atualizado (`version` incrementada em 1).
+
+Comportamento:
+
+- **Concorrência otimista:** a gravação só ocorre se `version` do título for
+  igual a `expected_version`; caso contrário `409 VERSION_CONFLICT`. Em
+  disputa real entre duas requisições na mesma versão, exatamente uma vence.
+- **Replay idempotente:** repetir a mesma `Idempotency-Key` com o mesmo título e
+  o mesmo destino devolve o mesmo resultado, sem nova versão e sem nova linha
+  de auditoria. Mesma chave com outro título ou outro destino responde
+  `409 IDEMPOTENCY_CONFLICT`. A chave é única por tenant.
+- **Auditoria:** na mesma transação grava-se uma entrada append-only em
+  `audit.log` com `action = finance.title.cost_center_reclassified`,
+  `resource_type = finance.title`, `resource_id` do título e detalhe com
+  `before_cost_center_id`, `after_cost_center_id`, `reason_code` e
+  `expected_version`. Só identificadores e código controlado: sem PII.
+- **Grant restrito:** `amparius_app` recebe `UPDATE` somente nas colunas
+  `cost_center_id`, `cost_center_reclass_idempotency_key`, `updated_at` e
+  `version` de `finance.title` (migration `0054`). Nenhuma outra coluna do
+  título é gravável.
+- **Isolamento:** tenant vem do principal e a RLS vale na leitura e na
+  gravação; título de outro tenant responde `404 FINANCE_REFERENCE_NOT_FOUND`.
+  O gatilho de `0047` rejeita centro de outra empresa ou de outro tenant.
+
+Erros específicos: `400 VALIDATION_ERROR` (`Idempotency-Key`, `id`,
+`cost_center_id`, `expected_version` ou `reason_code` ausente/inválido),
+`404 FINANCE_REFERENCE_NOT_FOUND`, `409 VERSION_CONFLICT`,
+`409 IDEMPOTENCY_CONFLICT`.
+
+Limite: sem tela nem cliente web nesta fatia; a UI de reclassificação é
+trabalho posterior.
+
 ## Erros
 
 Envelope `{code, message, details, traceId}`.
@@ -114,7 +178,8 @@ Envelope `{code, message, details, traceId}`.
 | `FINANCE_REFERENCE_NOT_FOUND` | 404 | título, parcela ou referência inexistente/outro tenant |
 | `FINANCE_CONFLICT` | 409 | domínio rejeitado, sobrepagamento ou duplicidade |
 | `CASH_SESSION_ALREADY_CLOSED` | 409 | nova baixa vinculada a caixa fechado |
-| `IDEMPOTENCY_CONFLICT` | 409 | chave de baixa reutilizada com outro vínculo ou corpo incompatível com uma baixa vinculada |
+| `IDEMPOTENCY_CONFLICT` | 409 | chave de baixa reutilizada com outro vínculo ou corpo incompatível com uma baixa vinculada; chave de reclassificação reutilizada com outro título ou destino |
+| `VERSION_CONFLICT` | 409 | `expected_version` diferente da versão atual do título na reclassificação de centro de custo |
 | `FINANCE_UNAVAILABLE` | 503 | repositório indisponível |
 
 Nenhuma mensagem de erro inclui PII.

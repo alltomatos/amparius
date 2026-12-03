@@ -280,9 +280,18 @@ func (r *Repository) CreateInvite(ctx context.Context, email, name string, roleC
 	}
 	var userID uuid.UUID
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `
+		if err := tx.QueryRow(ctx, `
 			SELECT user_id FROM identity.create_invite($1, $2, $3, $4, $5)`,
-			tenantID, email, name, roleCodes, companyIDs).Scan(&userID)
+			tenantID, email, name, roleCodes, companyIDs).Scan(&userID); err != nil {
+			return err
+		}
+		// A autorização lê identity.user_group, não identity.user_role: sem
+		// este vínculo o convidado criaria senha e não conseguiria logar
+		// ("sem permissão de acesso"). Mesma transação do convite para não
+		// deixar usuário inutilizável em caso de falha (ADR 0056 §4,
+		// migration 0050).
+		_, err := tx.Exec(ctx, `SELECT identity.link_user_groups_from_roles($1, $2)`, tenantID, userID)
+		return err
 	})
 	if err != nil {
 		var pgErr *pgconn.PgError

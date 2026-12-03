@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/alltomatos/amparius/internal/platform/audit"
 	"github.com/alltomatos/amparius/internal/platform/db"
 	"github.com/alltomatos/amparius/internal/platform/observability"
 	"github.com/google/uuid"
@@ -23,18 +25,30 @@ var (
 	ErrTenantMismatch        = errors.New("tenant da entidade diverge do contexto")
 	ErrInvalidIdempotencyKey = errors.New("chave de idempotencia invalida")
 	ErrIdempotencyConflict   = errors.New("chave de idempotencia reutilizada com conteudo diferente")
+	ErrVersionConflict       = errors.New("versao do titulo divergente: recarregue e tente novamente")
+	ErrInvalidReasonCode     = errors.New("motivo de reclassificacao invalido")
 )
+
+// reasonCodePattern restringe o motivo da reclassificação a um código de
+// vocabulário controlado: a auditoria (AGENTS.md §9.4/§9.5) não pode carregar
+// texto livre que vire PII por acidente.
+var reasonCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
 
 type Account struct {
 	ID, TenantID, ParentID   uuid.UUID
 	Code, Name, Type, Status string
 }
 type Title struct {
-	ID, TenantID, PartyID                       uuid.UUID
+	ID, TenantID, PartyID, CostCenterID         uuid.UUID
 	Direction                                   string
 	AmountCents                                 int64
 	DueDate                                     time.Time
 	Status, Origin, Description, IdempotencyKey string
+	Version                                     int
+	// PartyName vem do serviço público do módulo Party (Repository.Names),
+	// nunca de JOIN direto em party.party (AGENTS.md §4). Vazio quando
+	// PartyID é nulo ou não resolve no tenant.
+	PartyName string
 }
 type Installment struct {
 	ID, TenantID, TitleID uuid.UUID
@@ -68,6 +82,10 @@ type CashSession struct {
 	ExpectedAmountCents, CountedAmountCents, DifferenceAmountCents *int64
 	ClosedBy                                                       uuid.UUID
 	CloseNote                                                      string
+	// OpenedByName is resolved via the Identity module's public service
+	// (AppUserNameResolver), never by querying identity.app_user directly
+	// (AGENTS.md §4); it stays empty when unresolved.
+	OpenedByName string
 }
 type CashMovement struct {
 	ID, TenantID, SessionID uuid.UUID
@@ -75,6 +93,10 @@ type CashMovement struct {
 	AmountCents             int64
 	Reason, IdempotencyKey  string
 	OccurredAt              time.Time
+	// ActorUserID is the authenticated requester, used only to enforce that
+	// movements are recorded by whoever opened the session; it is never
+	// persisted on finance.cash_movement.
+	ActorUserID uuid.UUID
 }
 type LedgerEntry struct {
 	ID, TenantID, AccountID, SourceID uuid.UUID
@@ -83,10 +105,26 @@ type LedgerEntry struct {
 	Source                            string
 }
 
+// AppUserNameResolver é o contrato que Financeiro usa para obter nome de
+// usuário pelo serviço público do módulo Identity, sem SELECT direto em
+// identity.app_user (AGENTS.md §4). Implementado por *identity.Repository.
+type AppUserNameResolver interface {
+	AppUserNames(ctx context.Context, tenantID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]string, error)
+}
+
+// PartyNameResolver é o contrato que Financeiro usa para obter o nome da
+// contraparte pelo serviço público do módulo Party, sem JOIN direto em
+// party.party (AGENTS.md §4). Implementado por *party.Repository.
+type PartyNameResolver interface {
+	Names(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error)
+}
+
 type Repository struct {
-	database *db.DB
-	logger   *slog.Logger
-	metrics  *observability.Metrics
+	database   *db.DB
+	logger     *slog.Logger
+	metrics    *observability.Metrics
+	userNames  AppUserNameResolver
+	partyNames PartyNameResolver
 }
 
 type RepositoryOption func(*Repository)
@@ -99,6 +137,22 @@ func WithCashSessionObservability(logger *slog.Logger, metrics *observability.Me
 	}
 }
 
+// WithAppUserNameResolver injeta o serviço público do módulo Identity usado
+// para preencher CashSession.OpenedByName. Sem essa opção, o nome fica vazio.
+func WithAppUserNameResolver(resolver AppUserNameResolver) RepositoryOption {
+	return func(repo *Repository) {
+		repo.userNames = resolver
+	}
+}
+
+// WithPartyNameResolver injeta o serviço público do módulo Party usado para
+// preencher Title.PartyName. Sem essa opção, PartyName fica vazio.
+func WithPartyNameResolver(resolver PartyNameResolver) RepositoryOption {
+	return func(repo *Repository) {
+		repo.partyNames = resolver
+	}
+}
+
 func NewRepository(database *db.DB, options ...RepositoryOption) (*Repository, error) {
 	if database == nil {
 		return nil, errors.New("banco nulo")
@@ -108,6 +162,33 @@ func NewRepository(database *db.DB, options ...RepositoryOption) (*Repository, e
 		option(repo)
 	}
 	return repo, nil
+}
+
+// resolvePartyNames preenche PartyName nos títulos via PartyNameResolver.
+// Sem resolver configurado ou sem party_id, os nomes ficam vazios.
+func (r *Repository) resolvePartyNames(ctx context.Context, items []Title) error {
+	if r.partyNames == nil {
+		return nil
+	}
+	ids := make([]uuid.UUID, 0, len(items))
+	seen := map[uuid.UUID]bool{}
+	for _, item := range items {
+		if item.PartyID != uuid.Nil && !seen[item.PartyID] {
+			seen[item.PartyID] = true
+			ids = append(ids, item.PartyID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	names, err := r.partyNames.Names(ctx, ids)
+	if err != nil {
+		return fmt.Errorf("resolver nomes de party: %w", err)
+	}
+	for i := range items {
+		items[i].PartyName = names[items[i].PartyID]
+	}
+	return nil
 }
 
 func tenantFor(ctx context.Context, entityTenant uuid.UUID) (uuid.UUID, error) {
@@ -286,7 +367,7 @@ func (r *Repository) CreateTitle(ctx context.Context, title Title) (Title, error
 	}
 	title.TenantID = tenantID
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `INSERT INTO finance.title (tenant_id,direction,party_id,amount,due_date,status,origin,description,idempotency_key) VALUES ($1,$2,$3,$4::numeric,$5,$6,$7,$8,$9) RETURNING id`, tenantID, title.Direction, optionalUUID(title.PartyID), amount, title.DueDate, title.Status, title.Origin, optionalString(title.Description), optionalString(title.IdempotencyKey)).Scan(&title.ID)
+		return tx.QueryRow(ctx, `INSERT INTO finance.title (tenant_id,direction,party_id,cost_center_id,amount,due_date,status,origin,description,idempotency_key) VALUES ($1,$2,$3,$4,$5::numeric,$6,$7,$8,$9,$10) RETURNING id,version`, tenantID, title.Direction, optionalUUID(title.PartyID), optionalUUID(title.CostCenterID), amount, title.DueDate, title.Status, title.Origin, optionalString(title.Description), optionalString(title.IdempotencyKey)).Scan(&title.ID, &title.Version)
 	})
 	if err != nil {
 		return Title{}, fmt.Errorf("criar título: %w", err)
@@ -313,14 +394,15 @@ func (r *Repository) CreateTitleIdempotent(ctx context.Context, key string, titl
 	title.TenantID, title.IdempotencyKey = tenantID, key
 	requested := title
 	var storedAmount, storedDescription string
+	const titleColumns = `id,tenant_id,COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),COALESCE(cost_center_id,'00000000-0000-0000-0000-000000000000'::uuid),direction,amount::text,due_date,status,origin,COALESCE(description,''),idempotency_key,version`
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		insert := `INSERT INTO finance.title
-			(tenant_id,direction,party_id,amount,due_date,status,origin,description,idempotency_key)
-			VALUES ($1,$2,$3,$4::numeric,$5,$6,$7,$8,$9)
+			(tenant_id,direction,party_id,cost_center_id,amount,due_date,status,origin,description,idempotency_key)
+			VALUES ($1,$2,$3,$4,$5::numeric,$6,$7,$8,$9,$10)
 			ON CONFLICT (tenant_id,idempotency_key) DO NOTHING
-			RETURNING id,tenant_id,COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),direction,amount::text,due_date,status,origin,COALESCE(description,''),idempotency_key`
-		err := tx.QueryRow(ctx, insert, tenantID, title.Direction, optionalUUID(title.PartyID), amount, title.DueDate, title.Status, title.Origin, optionalString(title.Description), key).
-			Scan(&title.ID, &title.TenantID, &title.PartyID, &title.Direction, &storedAmount, &title.DueDate, &title.Status, &title.Origin, &storedDescription, &title.IdempotencyKey)
+			RETURNING ` + titleColumns
+		err := tx.QueryRow(ctx, insert, tenantID, title.Direction, optionalUUID(title.PartyID), optionalUUID(title.CostCenterID), amount, title.DueDate, title.Status, title.Origin, optionalString(title.Description), key).
+			Scan(&title.ID, &title.TenantID, &title.PartyID, &title.CostCenterID, &title.Direction, &storedAmount, &title.DueDate, &title.Status, &title.Origin, &storedDescription, &title.IdempotencyKey, &title.Version)
 		if err == nil {
 			title.Description = storedDescription
 			return nil
@@ -328,8 +410,8 @@ func (r *Repository) CreateTitleIdempotent(ctx context.Context, key string, titl
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		return tx.QueryRow(ctx, `SELECT id,tenant_id,COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),direction,amount::text,due_date,status,origin,COALESCE(description,''),idempotency_key FROM finance.title WHERE tenant_id=$1 AND idempotency_key=$2`, tenantID, key).
-			Scan(&title.ID, &title.TenantID, &title.PartyID, &title.Direction, &storedAmount, &title.DueDate, &title.Status, &title.Origin, &storedDescription, &title.IdempotencyKey)
+		return tx.QueryRow(ctx, `SELECT `+titleColumns+` FROM finance.title WHERE tenant_id=$1 AND idempotency_key=$2`, tenantID, key).
+			Scan(&title.ID, &title.TenantID, &title.PartyID, &title.CostCenterID, &title.Direction, &storedAmount, &title.DueDate, &title.Status, &title.Origin, &storedDescription, &title.IdempotencyKey, &title.Version)
 	})
 	if err != nil {
 		return Title{}, fmt.Errorf("criar título idempotente: %w", err)
@@ -339,6 +421,7 @@ func (r *Repository) CreateTitleIdempotent(ctx context.Context, key string, titl
 		return Title{}, fmt.Errorf("converter título: %w", err)
 	}
 	if title.Direction != requested.Direction || title.PartyID != requested.PartyID ||
+		title.CostCenterID != requested.CostCenterID ||
 		title.DueDate.UTC().Format("2006-01-02") != requested.DueDate.UTC().Format("2006-01-02") || title.Status != requested.Status ||
 		title.Origin != requested.Origin || storedCents != requested.AmountCents ||
 		storedDescription != requested.Description {
@@ -357,7 +440,7 @@ func (r *Repository) GetTitleByID(ctx context.Context, id uuid.UUID) (Title, err
 	var result Title
 	var amount string
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT id,tenant_id,COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),direction,amount::text,due_date,status,origin,COALESCE(description,''),COALESCE(idempotency_key,'') FROM finance.title WHERE id=$1 AND tenant_id=$2`, id, tenantID).Scan(&result.ID, &result.TenantID, &result.PartyID, &result.Direction, &amount, &result.DueDate, &result.Status, &result.Origin, &result.Description, &result.IdempotencyKey)
+		return tx.QueryRow(ctx, `SELECT id,tenant_id,COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),COALESCE(cost_center_id,'00000000-0000-0000-0000-000000000000'::uuid),direction,amount::text,due_date,status,origin,COALESCE(description,''),COALESCE(idempotency_key,''),version FROM finance.title WHERE id=$1 AND tenant_id=$2`, id, tenantID).Scan(&result.ID, &result.TenantID, &result.PartyID, &result.CostCenterID, &result.Direction, &amount, &result.DueDate, &result.Status, &result.Origin, &result.Description, &result.IdempotencyKey, &result.Version)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Title{}, ErrNotFound
@@ -369,7 +452,123 @@ func (r *Repository) GetTitleByID(ctx context.Context, id uuid.UUID) (Title, err
 	if err != nil {
 		return Title{}, fmt.Errorf("converter título: %w", err)
 	}
+	items := []Title{result}
+	if err := r.resolvePartyNames(ctx, items); err != nil {
+		return Title{}, err
+	}
+	return items[0], nil
+}
+
+// financeAuditRetention é o prazo mínimo de guarda de documentos contábeis e
+// fiscais no Brasil (5 anos, art. 174 do CTN / Lei 5.172/1966); aplicado à
+// trilha de reclassificação de centro de custo por não haver política de
+// retenção de LGPD associada (o detalhe não contém dado pessoal).
+const financeAuditRetention = 5 * 365 * 24 * time.Hour
+
+// ReclassifyTitleCostCenter troca o centro de custo de um título já existente
+// (decisão de Ronaldo — opção B da issue #147: reclassificação permitida
+// somente com grant restrito e trilha auditada). O grant de `amparius_app`
+// cobre apenas cost_center_id, updated_at e version (migration 0054); a
+// concorrência é controlada por versão esperada e a chamada é idempotente por
+// chave: repetir a mesma chave com o mesmo destino devolve o mesmo resultado,
+// com conteúdo diferente devolve ErrIdempotencyConflict.
+func (r *Repository) ReclassifyTitleCostCenter(ctx context.Context, idempotencyKeyValue string, titleID, newCostCenterID uuid.UUID, expectedVersion int, reasonCode string) (Title, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return Title{}, err
+	}
+	if titleID == uuid.Nil {
+		return Title{}, ErrNotFound
+	}
+	key, err := idempotencyKey(idempotencyKeyValue)
+	if err != nil {
+		return Title{}, err
+	}
+	reasonCode = strings.TrimSpace(reasonCode)
+	if !reasonCodePattern.MatchString(reasonCode) {
+		return Title{}, ErrInvalidReasonCode
+	}
+	const titleColumns = `id,tenant_id,COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),COALESCE(cost_center_id,'00000000-0000-0000-0000-000000000000'::uuid),direction,amount::text,due_date,status,origin,COALESCE(description,''),COALESCE(idempotency_key,''),version`
+	var result Title
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := lockFinanceKey(ctx, tx, tenantID, "title-cost-center-reclassify", key); err != nil {
+			return err
+		}
+		existing, err := scanTitle(tx.QueryRow(ctx, `SELECT `+titleColumns+
+			` FROM finance.title WHERE tenant_id=$1 AND cost_center_reclass_idempotency_key=$2`, tenantID, key))
+		if err == nil {
+			if existing.ID != titleID || existing.CostCenterID != newCostCenterID {
+				return ErrIdempotencyConflict
+			}
+			result = existing
+			return nil
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		var before uuid.UUID
+		var currentVersion int
+		lookupErr := tx.QueryRow(ctx, `SELECT COALESCE(cost_center_id,'00000000-0000-0000-0000-000000000000'::uuid),version
+			FROM finance.title WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenantID, titleID).Scan(&before, &currentVersion)
+		if errors.Is(lookupErr, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if lookupErr != nil {
+			return lookupErr
+		}
+		if currentVersion != expectedVersion {
+			return ErrVersionConflict
+		}
+		updated, updateErr := scanTitle(tx.QueryRow(ctx, `UPDATE finance.title
+			SET cost_center_id=$1, cost_center_reclass_idempotency_key=$2, updated_at=statement_timestamp(), version=version+1
+			WHERE tenant_id=$3 AND id=$4 AND version=$5
+			RETURNING `+titleColumns, optionalUUID(newCostCenterID), key, tenantID, titleID, expectedVersion))
+		if updateErr != nil {
+			return updateErr
+		}
+		detail := fmt.Sprintf(`{"before_cost_center_id":%q,"after_cost_center_id":%q,"reason_code":%q,"expected_version":%d}`,
+			optionalIDString(before), optionalIDString(newCostCenterID), reasonCode, expectedVersion)
+		if _, auditErr := audit.AppendTx(ctx, tx, audit.Entry{
+			Action:         "finance.title.cost_center_reclassified",
+			ResourceType:   "finance.title",
+			ResourceID:     titleID,
+			Outcome:        audit.OutcomeSuccess,
+			Detail:         []byte(detail),
+			RetentionUntil: time.Now().UTC().Add(financeAuditRetention),
+		}); auditErr != nil {
+			return auditErr
+		}
+		result = updated
+		return nil
+	})
+	if err != nil {
+		return Title{}, err
+	}
 	return result, nil
+}
+
+func optionalIDString(id uuid.UUID) string {
+	if id == uuid.Nil {
+		return ""
+	}
+	return id.String()
+}
+
+func scanTitle(row pgx.Row) (Title, error) {
+	var item Title
+	var amount string
+	err := row.Scan(&item.ID, &item.TenantID, &item.PartyID, &item.CostCenterID, &item.Direction, &amount, &item.DueDate, &item.Status, &item.Origin, &item.Description, &item.IdempotencyKey, &item.Version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Title{}, ErrNotFound
+	}
+	if err != nil {
+		return Title{}, err
+	}
+	item.AmountCents, err = numericToCents(amount)
+	if err != nil {
+		return Title{}, err
+	}
+	return item, nil
 }
 
 func (r *Repository) ListTitles(ctx context.Context, limit int) ([]Title, error) {
@@ -400,7 +599,8 @@ func (r *Repository) listTitles(ctx context.Context, filter TitleListFilter, lim
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT id,tenant_id,COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),
-			       direction,amount::text,due_date,status,origin,COALESCE(description,''),COALESCE(idempotency_key,'')
+			       COALESCE(cost_center_id,'00000000-0000-0000-0000-000000000000'::uuid),
+			       direction,amount::text,due_date,status,origin,COALESCE(description,''),COALESCE(idempotency_key,''),version
 			FROM finance.title
 			WHERE tenant_id=$1
 			  AND ($2='' OR status=$2)
@@ -417,7 +617,7 @@ func (r *Repository) listTitles(ctx context.Context, filter TitleListFilter, lim
 		for rows.Next() {
 			var item Title
 			var amount string
-			if err := rows.Scan(&item.ID, &item.TenantID, &item.PartyID, &item.Direction, &amount, &item.DueDate, &item.Status, &item.Origin, &item.Description, &item.IdempotencyKey); err != nil {
+			if err := rows.Scan(&item.ID, &item.TenantID, &item.PartyID, &item.CostCenterID, &item.Direction, &amount, &item.DueDate, &item.Status, &item.Origin, &item.Description, &item.IdempotencyKey, &item.Version); err != nil {
 				return err
 			}
 			item.AmountCents, err = numericToCents(amount)
@@ -430,6 +630,9 @@ func (r *Repository) listTitles(ctx context.Context, filter TitleListFilter, lim
 	})
 	if err != nil {
 		return nil, fmt.Errorf("listar títulos: %w", err)
+	}
+	if err := r.resolvePartyNames(ctx, result); err != nil {
+		return nil, err
 	}
 	return result, nil
 }
@@ -751,6 +954,10 @@ func (r *Repository) GetCashSessionByID(ctx context.Context, id uuid.UUID) (Cash
 		var err error
 		item, err = scanCashSession(tx.QueryRow(ctx, `SELECT `+cashSessionColumns+
 			` FROM finance.cash_session WHERE id=$1 AND tenant_id=$2`, id, tenantID))
+		if err != nil {
+			return err
+		}
+		item.OpenedByName, err = r.appUserName(ctx, tenantID, item.UserID)
 		return err
 	})
 	if err != nil {
@@ -799,12 +1006,12 @@ func (r *Repository) recordCashMovement(ctx context.Context, key string, item Ca
 		var err error
 		result, err = cashMovementByKey(ctx, tx, tenantID, key)
 		if err == nil {
-			return checkCashMovementReplay(item, result, strictReplay)
+			return checkCashMovementReplay(ctx, tx, tenantID, item, result, strictReplay)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if err := requireOpenCashSession(ctx, tx, tenantID, item.SessionID); err != nil {
+		if err := requireOpenCashSessionOwnedBy(ctx, tx, tenantID, item.SessionID, item.ActorUserID); err != nil {
 			return err
 		}
 		result, err = scanCashMovement(tx.QueryRow(ctx, `INSERT INTO finance.cash_movement
@@ -815,7 +1022,7 @@ func (r *Repository) recordCashMovement(ctx context.Context, key string, item Ca
 		if errors.Is(err, pgx.ErrNoRows) {
 			result, err = cashMovementByKey(ctx, tx, tenantID, key)
 			if err == nil {
-				return checkCashMovementReplay(item, result, strictReplay)
+				return checkCashMovementReplay(ctx, tx, tenantID, item, result, strictReplay)
 			}
 		}
 		return err
@@ -826,13 +1033,36 @@ func (r *Repository) recordCashMovement(ctx context.Context, key string, item Ca
 	return result, nil
 }
 
-func checkCashMovementReplay(input, stored CashMovement, strict bool) error {
+// checkCashMovementReplay valida o replay de uma chave de idempotência já
+// usada. Em modo estrito, um ator diferente de quem abriu a sessão recebe
+// ErrCashSessionNotOpener (403), nunca o movimento já registrado por outra
+// pessoa; só então os demais campos são comparados para detectar conflito.
+func checkCashMovementReplay(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, input, stored CashMovement, strict bool) error {
+	if strict {
+		openedBy, err := sessionOwnerID(ctx, tx, tenantID, stored.SessionID)
+		if err != nil {
+			return err
+		}
+		if openedBy != input.ActorUserID {
+			return ErrCashSessionNotOpener
+		}
+	}
 	if strict && (input.SessionID != stored.SessionID || input.Kind != stored.Kind ||
 		input.AmountCents != stored.AmountCents || input.Reason != stored.Reason ||
 		(!input.OccurredAt.IsZero() && !input.OccurredAt.Truncate(time.Microsecond).Equal(stored.OccurredAt))) {
 		return ErrIdempotencyConflict
 	}
 	return nil
+}
+
+func sessionOwnerID(ctx context.Context, tx pgx.Tx, tenantID, sessionID uuid.UUID) (uuid.UUID, error) {
+	var openedBy uuid.UUID
+	err := tx.QueryRow(ctx, `SELECT COALESCE(user_id, '00000000-0000-0000-0000-000000000000'::uuid)
+		FROM finance.cash_session WHERE tenant_id=$1 AND id=$2`, tenantID, sessionID).Scan(&openedBy)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, ErrNotFound
+	}
+	return openedBy, err
 }
 
 const cashMovementColumns = `id,tenant_id,session_id,kind,(amount * 100)::bigint,reason,occurred_at,COALESCE(idempotency_key,'')`

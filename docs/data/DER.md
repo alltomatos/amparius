@@ -1,6 +1,6 @@
 # DER — Amparius
 
-Versão 0.9 · modelo lógico inicial + entidade legal, estabelecimento, onboarding, autenticação OIDC/MFA/RBAC (ADR 0024), vínculo usuário/CNPJ, nome social (ADR 0013), entitlement (ADR 0007), provedores/modelos/cota de IA (ADR 0008), contrato funerário, ordem de serviço e jornada atômica (ADR 0021). Diagramas em Mermaid; nomes em `snake_case`; toda tabela de negócio carrega `tenant_id`.
+Versão 0.9 · modelo lógico inicial + entidade legal, estabelecimento, onboarding, autenticação OIDC/MFA (ADR 0024), RBAC por grupos e permissão efetiva (ADR 0056), vínculo usuário/CNPJ, nome social (ADR 0013), entitlement (ADR 0007), provedores/modelos/cota de IA (ADR 0008), contrato funerário, ordem de serviço e jornada atômica (ADR 0021). Diagramas em Mermaid; nomes em `snake_case`; toda tabela de negócio carrega `tenant_id`.
 
 > **Decisão de nomes (ADR 0007 §7):** `COMPANY` é a **entidade legal operadora** (CNPJ raiz — a funerária, o cemitério, a floricultura). O subtipo de cadastro de PJ cliente/fornecedor, antes chamado `COMPANY`, passa a se chamar **`PARTY_COMPANY`**. Não existem duas entidades com o mesmo nome. `ESTABLISHMENT` substitui `BRANCH`.
 
@@ -14,6 +14,11 @@ erDiagram
   APP_USER }o--o{ ROLE : receives
   APP_USER }o--o{ COMPANY : scoped_to
   ROLE }o--o{ PERMISSION : grants
+  APP_USER ||--o{ USER_GROUP : has
+  ACCESS_GROUP ||--o{ USER_GROUP : granted_by
+  ACCESS_GROUP ||--o{ GROUP_PERMISSION : contains
+  COMPANY |o--o{ USER_GROUP : limits
+  COMPANY |o--o{ GROUP_PERMISSION : limits
   TENANT ||--o{ PARTY : owns
   PARTY ||--o| PERSON : is
   PARTY ||--o| PARTY_COMPANY : is
@@ -83,7 +88,8 @@ erDiagram
          text email
          text name
          text status
-         bool mfa_enabled }
+         bool mfa_enabled
+         integer permission_version }
   ROLE { uuid id PK
          uuid tenant_id FK
          text code
@@ -98,6 +104,28 @@ erDiagram
   PERMISSION { uuid id PK
                text resource
                text action }
+  ACCESS_GROUP { uuid id PK
+                 uuid tenant_id FK
+                 text code
+                 text name
+                 bool system_group
+                 integer version
+                 timestamptz created_at
+                 timestamptz updated_at }
+  GROUP_PERMISSION { uuid id PK
+                     uuid tenant_id FK
+                     uuid group_id FK
+                     text module_code
+                     text action
+                     uuid company_id FK
+                     text record_scope
+                     timestamptz created_at }
+  USER_GROUP { uuid tenant_id FK
+               uuid user_id FK
+               uuid group_id FK
+               uuid company_id FK
+               uuid assigned_by FK
+               timestamptz assigned_at }
   PARTY { uuid id PK
           uuid tenant_id FK
           text kind
@@ -343,20 +371,56 @@ suas leituras resolvem `display_name` na origem.
 `identity.user_company` é a associação tenant-scoped que limita os CNPJs de um
 `app_user` autenticado por OIDC. O subject OIDC é resolvido apenas para usuário
 ativo; MFA habilitado e o vínculo usuário/CNPJ são pré-requisitos para compor o
-contexto seguro. Os papéis continuam em `identity.user_role`/`identity.role` e
-são avaliados pela allowlist RBAC do contrato HTTP v1.
+contexto seguro. A autorização lê a permissão efetiva dos grupos
+(`identity.user_group` + `identity.group_permission`); `identity.user_role` e
+`identity.role` permanecem como semente dos grupos-semente e legado, até uma
+fatia de limpeza com decisão própria (ADR 0056).
+
+### RBAC por grupos e permissão efetiva (ADR 0056)
+
+`identity.access_group` é o grupo de acesso do tenant, com `code` único por
+tenant e `system_group` para os grupos-semente (`owner`, `admin`, `manager`,
+`operator`, `auditor`, `access_manager`). `identity.group_permission` guarda a
+matriz: `module_code` + `action`, opcionalmente limitada a uma `company_id`, com
+`record_scope` `all` ou `own`. `identity.user_group` liga usuário e grupo,
+opcionalmente restrito a uma empresa, e registra quem atribuiu e quando.
+
+A permissão efetiva de `(usuário, módulo, ação, empresa)` é a **união** dos
+grupos do usuário, aplicada à **interseção** entre o alcance do vínculo e o
+alcance da permissão: vínculo global com permissão da empresa A vale só em A;
+vínculo da empresa A com permissão global vale só em A; os dois globais valem
+em todo o tenant; empresas diferentes não concedem nada. Grupos só somam
+acesso — não existe negação explícita, e `record_scope = 'all'` vence `'own'`.
+Nesta versão `own` não é concedível pela API nem aceito pelo middleware: sem
+consulta de negócio que filtre por dono, uma flag sem efeito seria pior que a
+recusa (fail-closed).
+
+`identity.app_user.permission_version` é incrementado na mesma transação de
+qualquer mudança em `user_group` ou `group_permission`, por gatilho. O emissor
+próprio (ADR 0048) leva a claim `pver`; toda requisição autenticada compara
+`pver` com o valor persistido. Divergência revoga a família de refresh e
+responde `403 PERMISSION_VERSION_MISMATCH` — a revogação vale no próximo
+clique, sem espera de cache.
+
+Os grupos-semente são imutáveis pela API (`system_group = true`) e seus códigos
+são reservados. A administração de acesso obedece à regra de subconjunto: só
+concede, edita, atribui ou remove o que o próprio administrador possui, na
+mesma empresa. Funções `SECURITY DEFINER` que recebem tenant por parâmetro
+(`create_invite`, `link_user_groups_from_roles`) exigem que o tenant seja o
+`app.tenant_id` da sessão (migration 0053).
 
 `identity.app_user` é o armazenamento mínimo do usuário do tenant. O vínculo
-do proprietário é `identity.user_role` com `role.code = 'owner'`. A migration
+do proprietário é `identity.user_role` com `role.code = 'owner'` e, desde a
+migration 0052, o grupo-semente `owner` em `identity.user_group`. A migration
 `0009_identity_onboarding.sql` também cria `identity.onboarding_request`, cuja
 chave é global para garantir idempotência do bootstrap e cujo `tenant_id` é
 protegido por RLS.
 
 O caminho pré-autenticação chama `identity.create_onboarding` sem receber
 `tenant_id`; o banco gera o UUID e cria tenant, empresa, estabelecimento,
-usuário e papel na mesma transação. O usuário inicial fica `pending_auth` e
-aguarda o provisionamento OIDC/MFA e de `identity.user_company` descrito no
-ADR 0024.
+usuário, papel e vínculo de grupo na mesma transação. O usuário inicial fica
+`pending_auth` e aguarda o provisionamento OIDC/MFA e de `identity.user_company`
+descrito no ADR 0024.
 
 ### Parcelamento e integração do contrato (ADR 0017)
 
@@ -375,9 +439,10 @@ existe JOIN entre schemas.
 erDiagram
   TENANT ||--o{ ACCOUNT : owns
   ACCOUNT ||--o{ ACCOUNT : parent_of
-  TENANT ||--o{ COST_CENTER : owns
+  COMPANY ||--o{ COST_CENTER : owns
   TENANT ||--o{ BANK_ACCOUNT : holds
   TENANT ||--o{ TITLE : has
+  COST_CENTER ||--o{ TITLE : classifies
   TITLE ||--o{ INSTALLMENT : split_into
   INSTALLMENT ||--o{ PAYMENT : settled_by
   BANK_ACCOUNT ||--o{ PAYMENT : receives
@@ -401,10 +466,17 @@ erDiagram
           uuid tenant_id FK
           text direction
           uuid party_id FK
+          uuid cost_center_id FK nullable
           numeric amount
           date due_date
           text status
           text origin }
+  COST_CENTER { uuid id PK
+                uuid tenant_id FK
+                uuid company_id FK
+                text code
+                text name
+                text status }
   INSTALLMENT { uuid id PK
                 uuid title_id FK
                 int number
@@ -537,6 +609,28 @@ erDiagram
                      char request_hash
                      char response_hash }
 ```
+
+### Centro de custo por CNPJ (ADR 0054)
+
+`finance.cost_center` pertence a uma empresa: `company_id NOT NULL` com FK
+composta `(tenant_id, company_id)` para `identity.company`. O código é único por
+empresa (`UNIQUE (tenant_id, company_id, code)`), então dois CNPJs do mesmo
+tenant podem ter `atendimento`. A RLS exige tenant e empresa (`app.company_id`);
+sem empresa no contexto nenhum centro é visível. `finance.title.cost_center_id`
+é opcional e validado pelo trigger `finance.assert_cost_center_company` contra a
+empresa do contexto — título sem centro continua válido. Na migration `0047`
+cada centro existente foi para a empresa ativa mais antiga do tenant; sem
+empresa ativa a migration falha em vez de inventar CNPJ.
+
+Reclassificação auditada (migration `0054`, FIN-01D / issue #147, decisão de
+Ronaldo opção B): `cost_center_id` de um título existente só muda via `GRANT
+UPDATE` restrito a `(cost_center_id, cost_center_reclass_idempotency_key,
+updated_at, version)` — nenhuma outra coluna de `finance.title` é gravável
+por `amparius_app`. Cada reclassificação grava uma entrada append-only em
+`audit.log` (`action = finance.title.cost_center_reclassified`) com
+`cost_center_id` antes/depois e um motivo de vocabulário controlado;
+concorrência otimista por `version` e `Idempotency-Key` com índice único
+parcial impedem reaplicação silenciosa ou corrida entre duas requisições.
 
 ## 3. Setores: funerário, cemitério e floricultura
 

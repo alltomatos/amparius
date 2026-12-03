@@ -92,7 +92,12 @@ func TestUIPreferenceHTTPHandlers(t *testing.T) {
 			"DELETE FROM identity.ui_preference WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.user_company WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.onboarding_request WHERE tenant_id = ANY($1::uuid[])",
-			"DELETE FROM identity.user_role WHERE tenant_id = ANY($1::uuid[])",
+			// user_group/group_permission/access_group referenciam app_user e passaram
+		// a existir em todo onboarding (migration 0051, RBAC-01B): precisam sair antes.
+		"DELETE FROM identity.user_group WHERE tenant_id = ANY($1::uuid[])",
+		"DELETE FROM identity.group_permission WHERE tenant_id = ANY($1::uuid[])",
+		"DELETE FROM identity.access_group WHERE tenant_id = ANY($1::uuid[])",
+		"DELETE FROM identity.user_role WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.app_user WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.role WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.establishment WHERE tenant_id = ANY($1::uuid[])",
@@ -128,6 +133,22 @@ func TestUIPreferenceHTTPHandlers(t *testing.T) {
 	}
 	mux := newUIPreferenceMux(repository, authenticatedGate{principal: principal})
 
+	// Segundo usuário do MESMO tenant: o locale é autosserviço, então gravar
+	// como A não pode refletir em B nem por acidente de escopo.
+	secondUserID, err := repository.CreateInvite(
+		db.WithTenant(ctx, onboarded.TenantID),
+		"user-b-"+uuid.NewString()+"@amparius.invalid", "Usuário B",
+		[]string{"owner"}, []uuid.UUID{onboarded.CompanyID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	principalB := platformauth.Principal{
+		Subject: "subject-b", UserID: secondUserID,
+		TenantID: onboarded.TenantID, CompanyID: onboarded.CompanyID,
+		Roles: []string{"owner"}, MFAAuthenticated: true,
+	}
+	muxB := newUIPreferenceMux(repository, authenticatedGate{principal: principalB})
+
 	do := func(method, path, authorization string, body []byte) *httptest.ResponseRecorder {
 		var reader *bytes.Reader
 		if body != nil {
@@ -144,6 +165,24 @@ func TestUIPreferenceHTTPHandlers(t *testing.T) {
 		}
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
+		return rec
+	}
+	doB := func(method, path, authorization string, body []byte) *httptest.ResponseRecorder {
+		var reader *bytes.Reader
+		if body != nil {
+			reader = bytes.NewReader(body)
+		} else {
+			reader = bytes.NewReader(nil)
+		}
+		req := httptest.NewRequest(method, path, reader)
+		if authorization != "" {
+			req.Header.Set("Authorization", authorization)
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		muxB.ServeHTTP(rec, req)
 		return rec
 	}
 	code := func(rec *httptest.ResponseRecorder) string {
@@ -200,13 +239,14 @@ func TestUIPreferenceHTTPHandlers(t *testing.T) {
 	}
 	var got struct {
 		NavMode   string  `json:"navMode"`
+		Locale    string  `json:"locale"`
 		UpdatedAt *string `json:"updatedAt"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.NavMode != identity.NavModeTop || got.UpdatedAt != nil {
-		t.Fatalf("GET default: %+v, esperado navMode=top e updatedAt=null", got)
+	if got.NavMode != identity.NavModeTop || got.Locale != identity.LocalePtBR || got.UpdatedAt != nil {
+		t.Fatalf("GET default: %+v, esperado navMode=top, locale=pt-BR e updatedAt=null", got)
 	}
 
 	rec = do(http.MethodPut, "/v1/users/me/ui-preference", "Bearer valid", []byte(`{"navMode":"sidebar"}`))
@@ -222,5 +262,59 @@ func TestUIPreferenceHTTPHandlers(t *testing.T) {
 	}
 	if got.NavMode != identity.NavModeSidebar || got.UpdatedAt == nil {
 		t.Fatalf("GET após PUT: %+v, esperado navMode=sidebar com updatedAt", got)
+	}
+
+	// Locale do usuário autenticado (I18N-01B.1, ADR 0049 §2).
+	if rec := do(http.MethodPut, "/v1/users/me/ui-preference", "Bearer valid", []byte(`{"locale":"es-419"}`)); rec.Code != http.StatusOK {
+		t.Fatalf("PUT locale es-419: status %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = do(http.MethodGet, "/v1/users/me/ui-preference", "Bearer valid", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET após locale: status %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Locale != identity.LocaleEs419 || got.NavMode != identity.NavModeSidebar {
+		t.Fatalf("GET após PUT locale: %+v, esperado locale=es-419 e navMode=sidebar preservado", got)
+	}
+
+	// Atualização parcial de navMode não pode resetar o locale.
+	if rec := do(http.MethodPut, "/v1/users/me/ui-preference", "Bearer valid", []byte(`{"navMode":"top"}`)); rec.Code != http.StatusOK {
+		t.Fatalf("PUT navMode top: status %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = do(http.MethodGet, "/v1/users/me/ui-preference", "Bearer valid", nil)
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Locale != identity.LocaleEs419 || got.NavMode != identity.NavModeTop {
+		t.Fatalf("PUT só navMode mexeu no locale: %+v", got)
+	}
+
+	for _, body := range []string{`{"locale":"en-US"}`, `{}`} {
+		rec := do(http.MethodPut, "/v1/users/me/ui-preference", "Bearer valid", []byte(body))
+		if rec.Code != http.StatusBadRequest || code(rec) != "VALIDATION_ERROR" {
+			t.Fatalf("PUT %s: status %d code %q, esperado 400 VALIDATION_ERROR: %s", body, rec.Code, code(rec), rec.Body.String())
+		}
+	}
+
+	// Usuário A não altera o locale de B (mesmo tenant): B segue no padrão e,
+	// depois de escolher outro locale, A permanece com o dele.
+	rec = doB(http.MethodGet, "/v1/users/me/ui-preference", "Bearer valid", nil)
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusOK || got.Locale != identity.LocalePtBR {
+		t.Fatalf("GET usuário B: status %d locale %q, esperado 200 pt-BR: %s", rec.Code, got.Locale, rec.Body.String())
+	}
+	if rec := doB(http.MethodPut, "/v1/users/me/ui-preference", "Bearer valid", []byte(`{"locale":"pt-PT"}`)); rec.Code != http.StatusOK {
+		t.Fatalf("PUT usuário B: status %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = do(http.MethodGet, "/v1/users/me/ui-preference", "Bearer valid", nil)
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Locale != identity.LocaleEs419 {
+		t.Fatalf("locale de A mudou ao gravar B: %+v", got)
 	}
 }

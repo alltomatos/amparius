@@ -89,11 +89,15 @@ func (p *EnvKeyProvider) VerificationKeys(context.Context) (map[string]ed25519.P
 // emissor próprio de tenant. Roles é só informativo para o cliente (contrato
 // auth-login-http-v1): a autorização em cada requisição sempre revalida os
 // papéis a partir do banco via ResolveSubject, nunca confia neste claim.
+// PVer é a versão de permissão (identity.app_user.permission_version) vigente
+// no momento da emissão (ADR 0056 §3, RBAC-01B). O chamador (LoginService)
+// deve preencher com o valor lido do banco, nunca com uma constante.
 type TenantAccessClaims struct {
 	UserID    uuid.UUID
 	TenantID  uuid.UUID
 	CompanyID uuid.UUID
 	Roles     []string
+	PVer      int
 }
 
 type tenantTokenPayload struct {
@@ -105,6 +109,11 @@ type tenantTokenPayload struct {
 	IssuedAt  int64    `json:"iat"`
 	ExpiresAt int64    `json:"exp"`
 	JTI       string   `json:"jti"`
+	// Pver é opcional para compatibilidade com token emitido antes da
+	// RBAC-01B: ausente (zero value) é tratado como versão 1 na verificação
+	// (ADR 0056 §5), já que todo identity.app_user.permission_version novo
+	// começa em 1.
+	Pver int `json:"pver,omitempty"`
 }
 
 type jwtHeader struct {
@@ -152,6 +161,7 @@ func (iss *TenantIssuer) Issue(ctx context.Context, claims TenantAccessClaims) (
 		IssuedAt:  now.Unix(),
 		ExpiresAt: now.Add(iss.ttl).Unix(),
 		JTI:       uuid.NewString(),
+		Pver:      claims.PVer,
 	}
 	token, err := encodeEdDSA(kid, payload, key)
 	if err != nil {
@@ -189,11 +199,16 @@ func (iss *TenantIssuer) Verify(ctx context.Context, token string) (OIDCIdentity
 	if err != nil {
 		return OIDCIdentity{}, fmt.Errorf("%w: company_id malformado", ErrInvalidOIDCToken)
 	}
+	pver := payload.Pver
+	if pver <= 0 {
+		pver = 1
+	}
 	return OIDCIdentity{
-		Issuer:    payload.Issuer,
-		Subject:   payload.Subject,
-		TenantID:  tenantID,
-		CompanyID: companyID,
+		Issuer:            payload.Issuer,
+		Subject:           payload.Subject,
+		TenantID:          tenantID,
+		CompanyID:         companyID,
+		PermissionVersion: pver,
 	}, nil
 }
 

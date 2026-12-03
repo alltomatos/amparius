@@ -80,6 +80,14 @@ type SessionResult struct {
 	UserID                uuid.UUID
 	Roles                 []string
 	CompanyID             uuid.UUID
+	// Permissions são as permissões efetivas do usuário na empresa que acabou
+	// de ser gravada no token (CompanyID), no formato "module:action" dos
+	// identificadores de platformauth.Permission. Resolvidas sempre contra a
+	// empresa final da sessão — nunca a anterior — para que troca de empresa
+	// (login com companyId, refresh ou bootstrap/recovery) nunca vaze
+	// permissões da empresa de origem (critério de aceite da extensão RBAC do
+	// contrato auth-login-http-v1).
+	Permissions []string
 }
 
 // LoginService orquestra a autenticação de tenant: resolução de candidato,
@@ -257,6 +265,10 @@ func (s *LoginService) issueSession(ctxTenant context.Context, tenantID, userID,
 	if err != nil {
 		return SessionResult{}, err
 	}
+	permissions, err := s.effectivePermissionKeys(ctxTenant, tenantID, userID, companyID)
+	if err != nil {
+		return SessionResult{}, err
+	}
 	accessToken, accessTTL, err := s.issuer.Issue(ctxTenant, platformauth.TenantAccessClaims{
 		UserID: userID, TenantID: tenantID, CompanyID: companyID, Roles: roles, PVer: pver,
 	})
@@ -276,7 +288,34 @@ func (s *LoginService) issueSession(ctxTenant context.Context, tenantID, userID,
 		UserID:                userID,
 		Roles:                 roles,
 		CompanyID:             companyID,
+		Permissions:           permissions,
 	}, nil
+}
+
+// effectivePermissionKeys resolve ListEffectivePermissions para companyID e
+// devolve as chaves "module:action" já deduplicadas, preferindo o alcance
+// "all" quando o mesmo módulo+ação aparece com "own" em outro grupo. companyID
+// precisa ser a empresa final da sessão: nunca chamar com a empresa anterior
+// a uma troca.
+func (s *LoginService) effectivePermissionKeys(ctxTenant context.Context, tenantID, userID, companyID uuid.UUID) ([]string, error) {
+	grants, err := s.repo.ListEffectivePermissions(ctxTenant, tenantID, userID, companyID)
+	if err != nil {
+		return nil, err
+	}
+	scopeByKey := make(map[string]string, len(grants))
+	order := make([]string, 0, len(grants))
+	for _, grant := range grants {
+		key := grant.ModuleCode + ":" + grant.Action
+		if existing, ok := scopeByKey[key]; !ok {
+			scopeByKey[key] = grant.RecordScope
+			order = append(order, key)
+		} else if existing != platformauth.RecordScopeAll && grant.RecordScope == platformauth.RecordScopeAll {
+			scopeByKey[key] = platformauth.RecordScopeAll
+		}
+	}
+	permissions := make([]string, len(order))
+	copy(permissions, order)
+	return permissions, nil
 }
 
 // Refresh resolve o token cru, detecta reuso (revogando a família inteira) e
@@ -348,6 +387,13 @@ func (s *LoginService) Refresh(ctx context.Context, rawToken string, companyID *
 	if err != nil {
 		return SessionResult{}, err
 	}
+	// finalCompanyID, nunca record.CompanyID: a empresa pode ter trocado neste
+	// mesmo refresh, e as permissões expostas não podem ficar presas na
+	// empresa anterior.
+	permissions, err := s.effectivePermissionKeys(ctxTenant, record.TenantID, record.UserID, finalCompanyID)
+	if err != nil {
+		return SessionResult{}, err
+	}
 	accessToken, accessTTL, err := s.issuer.Issue(ctxTenant, platformauth.TenantAccessClaims{
 		UserID: record.UserID, TenantID: record.TenantID, CompanyID: finalCompanyID, Roles: subject.Roles, PVer: pver,
 	})
@@ -364,6 +410,7 @@ func (s *LoginService) Refresh(ctx context.Context, rawToken string, companyID *
 		UserID:                record.UserID,
 		Roles:                 subject.Roles,
 		CompanyID:             finalCompanyID,
+		Permissions:           permissions,
 	}
 	if idempotencyKey != "" {
 		s.idempotency.Put(idempotencyKey, tokenHash, result)

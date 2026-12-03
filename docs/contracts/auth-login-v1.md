@@ -54,6 +54,22 @@ empresa vinculada), resposta `200`:
 }
 ```
 
+`user.effectivePermissions` (extensão RBAC-01B):
+
+- array de strings no formato `module:action` (ex.: `"finance:read"`), sem
+  duplicatas; quando o mesmo `module:action` aparece com alcance `own` e `all`
+  em grupos diferentes, aparece uma única vez;
+- **nunca `null` nem omitido**: usuário sem nenhuma concessão recebe `[]`, e o
+  cliente deve tratar `[]` como "sem acesso" (fail-closed);
+- calculado para a **empresa ativa da sessão** (`user.companyId` e claim
+  `company_id`), resolvida depois de qualquer troca de empresa — nunca vaza
+  permissões da empresa anterior;
+- contém apenas identificadores de permissão: sem PII, sem alcance de registro
+  (`own`/`all`) e sem dados de grupo; a autorização real continua no servidor
+  a cada requisição;
+- é só informação para visibilidade de telas (ex.: Configurações >
+  Administração de acessos); não faz parte dos claims do access token.
+
 Com `companyId` ausente e senha correta, se o usuário tem **mais de uma**
 empresa vinculada, o servidor nunca revela essa ambiguidade antes de validar
 a senha (§16); validada a senha, resposta `200` com um discriminador
@@ -130,6 +146,9 @@ diferente, valida contra `identity.user_company` antes de emitir. Resposta
 `200` igual ao login (novo `accessToken` + novo `refreshToken` — rotação
 sempre acontece, mesmo sem troca de empresa).
 
+A resposta traz `user.effectivePermissions` com a mesma semântica do login,
+recalculado para a empresa **final** do refresh (a nova, se `companyId` mudou).
+
 Erros:
 
 | HTTP | code | Quando |
@@ -170,6 +189,10 @@ servidor só guarda o hash. Define `password_hash`, muda `status` de
 mesmo corpo de `/v1/auth/login` (login automático), exigindo `companyId`
 também aqui (o usuário recém-ativado escolhe a empresa, mesmo tendo só uma
 vinculada no onboarding inicial).
+
+O corpo devolvido inclui `user.effectivePermissions` (mesma semântica do
+login, para a `companyId` informada). O mesmo vale para
+`/v1/auth/recovery/complete`, que reutiliza o mesmo corpo de sessão.
 
 Erros: `410 TOKEN_EXPIRED`, `409 TOKEN_ALREADY_USED`,
 `400 VALIDATION_ERROR` (senha fora da política mínima).

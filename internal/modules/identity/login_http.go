@@ -277,6 +277,13 @@ func companySelectionResponse(companies []Company) map[string]any {
 }
 
 func sessionResponse(result SessionResult) map[string]any {
+	permissions := result.Permissions
+	if permissions == nil {
+		// nunca "omitido" para o cliente: lista vazia explícita em vez de
+		// null, para que o frontend trate ausência de concessão como "sem
+		// acesso" e não como "campo não implementado" (fail-closed na UI).
+		permissions = []string{}
+	}
 	return map[string]any{
 		"accessToken":           result.AccessToken,
 		"accessTokenExpiresIn":  result.AccessTokenExpiresIn,
@@ -287,6 +294,11 @@ func sessionResponse(result SessionResult) map[string]any {
 			"id":        result.UserID.String(),
 			"roles":     result.Roles,
 			"companyId": result.CompanyID.String(),
+			// effectivePermissions são as permissões efetivas da empresa
+			// ativa (CompanyID acima), no formato "module:action" — o
+			// frontend usa isto para decidir visibilidade de Configurações >
+			// Administração de acessos sem precisar chamar outro endpoint.
+			"effectivePermissions": permissions,
 		},
 	}
 }

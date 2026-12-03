@@ -27,6 +27,7 @@ export function parseRoute(hash) {
   const h2 = (hash || "#/").replace(/^#/, "");
   if (h2 === "/" || h2 === "") return { name: "home" };
   if (h2 === "/settings/navigation") return { name: "settings" };
+  if (h2 === "/settings/access") return { name: "settings", tab: "access" };
   const m = h2.match(/^\/m\/([^/]+)(?:\/([^/]+))?$/);
   if (m) return { name: "module", moduleId: m[1], tab: m[2] };
   return { name: "home" };
@@ -114,6 +115,7 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut }) {
     body = (
       <ModuleShell
         moduleId="configuracoes"
+        activeTab={route.tab}
         allowed
         ctx={ctx}
         navMode={navMode}

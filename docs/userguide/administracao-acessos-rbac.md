@@ -16,9 +16,8 @@ Selecione um departamento para ver os detalhes. Com permissão de escrita, use
 a matriz de um departamento, é preciso ter leitura e escrita de permissões. Revise
 todas as linhas antes de salvar, pois a gravação substitui a matriz inteira.
 
-Em **Cadastros → Menus**, consulte a hierarquia fixa do client web. A lista
-é somente para leitura. **Catálogo** é o módulo comercial, cuja visibilidade
-depende de licença e acesso próprios.
+O endereço antigo de Menus (/app/#/cadastros/menus) abre **Departamentos**.
+**Catálogo** é o módulo comercial, cuja visibilidade depende de licença e acesso próprios.
 
 Em **Cadastros → Usuários**, use **Novo usuário** para convidar alguém para
 a empresa ativa. Informe nome, e-mail e código do papel. Copie o código de

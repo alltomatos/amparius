@@ -24,11 +24,15 @@ import { AppShell } from "./AppShell.jsx";
 import { fetchNavPreference } from "./tenant/ui-preference.js";
 import { resetTenantSession } from "./tenant/switch-company.js";
 
+function isLegacyAccessRoute(hash) {
+  return hash === legacyAccessRoute || hash === "#/cadastros/menus";
+}
+
 export function parseRoute(hash) {
-  const h2 = (hash === legacyAccessRoute ? accessRoute : hash || "#/").replace(/^#/, "");
+  const h2 = (isLegacyAccessRoute(hash) ? accessRoute : hash || "#/").replace(/^#/, "");
   if (h2 === "/" || h2 === "") return { name: "home" };
   if (h2 === "/settings/navigation") return { name: "settings" };
-  const registry = h2.match(/^\/cadastros\/(menus|usuarios|grupos)$/);
+  const registry = h2.match(/^\/cadastros\/(usuarios|grupos)$/);
   if (registry) return { name: "module", moduleId: accessModuleId, tab: registry[1] };
   const m = h2.match(/^\/m\/([^/]+)(?:\/([^/]+))?$/);
   if (m) return { name: "module", moduleId: m[1], tab: m[2] };
@@ -46,7 +50,7 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut }) {
 
   useEffect(() => {
     function onHash() {
-      if (location.hash === legacyAccessRoute) history.replaceState(history.state, "", accessRoute);
+      if (isLegacyAccessRoute(location.hash)) history.replaceState(history.state, "", accessRoute);
       setRoute(parseRoute(location.hash));
     }
     onHash();

@@ -1,15 +1,13 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { QueryClientProvider, useQueries, useQuery, useQueryClient } from "@tanstack/preact-query";
 import { Icon } from "../../components/icon.jsx";
-import { MODULE_DEFS } from "../../modules.js";
-import { MODULE_ICONS } from "../../icons.js";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "../../components/ui/dialog.jsx";
 import { Button } from "../../components/ui/button.jsx";
 import { Input } from "../../components/ui/input.jsx";
 import { Card, CardContent } from "../../components/ui/card.jsx";
 import { getQueryClient } from "../../tenant/query.js";
 import { accessError, accessRequest, accessScope, invitePath } from "./access-api.js";
-import { accessModuleId, canAccess } from "./access-route.js";
+import { canAccess } from "./access-route.js";
 
 const groupsPath = "/groups";
 const part = encodeURIComponent;
@@ -124,7 +122,6 @@ function WriteForm({ model, path, method, payload, children, label, allowRemoval
 }
 
 const tabs = [
-  { id: "menus", label: "Menus", icon: "menus" },
   { id: "usuarios", label: "Usuários", icon: "user" },
   { id: "grupos", label: "Departamentos", icon: "users" },
 ];
@@ -145,7 +142,7 @@ function Modal({ label, title, icon, children }) {
 }
 
 function Admin({ model, tab }) {
-  const page = tabs.find((item) => item.id === tab) ?? tabs[2];
+  const page = tabs.find((item) => item.id === tab) ?? tabs[1];
   const heading = useRef(null);
   useEffect(() => heading.current?.focus(), []);
   return <section class="mx-auto grid w-full min-w-0 max-w-[1000px] gap-4">
@@ -157,30 +154,8 @@ function Admin({ model, tab }) {
       </Button>)}
     </nav>
     <h1 ref={heading} tabIndex={-1} class="text-xl font-semibold">{page.label}</h1>
-    {page.id === "menus" ? <MenuCatalog /> :
-      page.id === "usuarios" ? <UserDirectory model={model} /> : <Groups model={model} />}
+    {page.id === "usuarios" ? <UserDirectory model={model} /> : <Groups model={model} />}
   </section>;
-}
-
-function MenuCatalog() {
-  return <Card><CardContent className="grid gap-4">
-    <p class="text-sm text-muted-foreground">Catálogo fixo do client web, somente para consulta. A ordem e as rotas mostram a estrutura do aplicativo. Os menus disponíveis para cada usuário dependem das licenças e permissões.</p>
-    <ol class="divide-y">
-      {MODULE_DEFS.map((module, index) => <li key={module.id} class="grid gap-2 py-3">
-        <div class="flex flex-wrap items-center gap-2">
-          <span>{index + 1}.</span><Icon name={MODULE_ICONS[module.id]} />
-          <strong>{module.label}</strong>
-          <code class="text-sm">{module.route ?? "#/m/" + module.id}</code>
-        </div>
-        {module.id === accessModuleId && <ol class="grid gap-2 pl-6">
-          {tabs.map(({ id, label, icon }, order) => <li key={id} class="flex flex-wrap items-center gap-2">
-            <span>{order + 1}.</span><Icon name={icon} />{label}
-            <code class="text-sm">#/cadastros/{id}</code>
-          </li>)}
-        </ol>}
-      </li>)}
-    </ol>
-  </CardContent></Card>;
 }
 
 function matches(search, ...values) {

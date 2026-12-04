@@ -42,13 +42,6 @@ it("abre a criação de departamento pelo teclado e mantém o contrato de grupos
   await waitFor(() => expect(trigger).toHaveFocus());
 });
 
-it("exibe Departamentos na navegação e no catálogo de menus", () => {
-  render(<AccessAdmin ctx={context(["identity.group:read"])} activeTab="menus" />);
-  expect(screen.getByRole("link", { name: "Departamentos" })).toHaveAttribute("href", "#/cadastros/grupos");
-  expect(screen.getAllByText("Departamentos")).toHaveLength(2);
-  expect(screen.queryByText("Grupos")).toBeNull();
-});
-
 it("convida na empresa ativa pelo teclado e trata falha e sucesso", async () => {
   const ctx = context(["identity.group:read", "identity.user:read", "identity:write"]);
   const fetch = ctx.fetchImpl.getMockImplementation();
@@ -187,22 +180,24 @@ it("não expõe o código de alcance legado nem converte a matriz para todos os 
 });
 
 
-it("navega para Menus e resolve as três rotas de Cadastros", async () => {
+it("exibe somente Usuários e Departamentos na navegação de Cadastros", async () => {
   const ctx = context(["identity.group:read"]);
-  const page = render(<AccessAdmin ctx={ctx} activeTab="grupos" />);
-  const menus = screen.getByRole("link", { name: "Menus" });
-  expect(menus).toHaveAttribute("href", "#/cadastros/menus");
-  await userEvent.setup().click(menus);
-  expect(location.hash).toBe("#/cadastros/menus");
+  const page = render(<AccessAdmin ctx={ctx} />);
+  const links = screen.getAllByRole("link");
+  expect(links.map((link) => link.textContent)).toEqual(["Usuários", "Departamentos"]);
+  expect(links[1]).toHaveAttribute("href", "#/cadastros/grupos");
+  expect(links[1]).toHaveAttribute("aria-current", "page");
+  expect(screen.queryByRole("link", { name: "Menus" })).not.toBeInTheDocument();
+  await userEvent.setup().click(links[0]);
+  expect(location.hash).toBe("#/cadastros/usuarios");
   const route = parseRoute(location.hash);
-  expect(route).toEqual({ name: "module", moduleId: "access_control", tab: "menus" });
   page.rerender(<AccessAdmin ctx={ctx} activeTab={route.tab} />);
-  expect(screen.getByRole("heading", { name: "Menus" })).toBeVisible();
-  expect(screen.getByText(/somente para consulta/)).toBeVisible();
-  expect(screen.getAllByText("#/cadastros/grupos")).toHaveLength(2);
-  expect(screen.getByText("#/m/cadastros")).toBeVisible();
-  expect(parseRoute("#/cadastros/usuarios").tab).toBe("usuarios");
-  expect(parseRoute("#/cadastros/grupos").tab).toBe("grupos");
+  expect(screen.getByRole("heading", { name: "Usuários" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Usuários" })).toHaveAttribute("aria-current", "page");
+});
+
+it("encaminha o endereço antigo de Menus para Departamentos", () => {
+  expect(parseRoute("#/cadastros/menus")).toEqual(parseRoute("#/cadastros/grupos"));
 });
 
 it("bloqueia a rota de usuários sem leitura de grupos e não consulta a API", () => {

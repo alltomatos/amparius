@@ -365,6 +365,16 @@
       "deadline": "2027-01-31",
       "specRef": "CL-04",
       "note": "Hoje a operação offline é faixa/banner de conexão no painel do dia, sem tela própria."
+    },
+    {
+      "app": "desktop",
+      "screenId": "CL-06",
+      "helpId": "cliente-configuracao-inicial",
+      "kind": "screen",
+      "status": "planned",
+      "deadline": "2027-01-31",
+      "specRef": "CL-06",
+      "note": "SetupApp (app.rs): tela de pré-identidade 'Configuração necessária', quando tenant/dispositivo ainda não estão definidos. Sem página nesta fatia; entra como estado publicado quando a UI de ajuda do desktop existir."
     }
   ]
 }

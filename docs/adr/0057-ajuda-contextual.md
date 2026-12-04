@@ -416,6 +416,7 @@ ser imutável (§1).
 | `CL-05` | `cliente-sincronizacao` | CL-05 | screen | published | `Screen::Sync` |
 | `CL-05.review` | `cliente-revisao-conflito` | CL-05 | state | published | `Screen::Review`; revisão de conflito |
 | `CL-04` | `cliente-offline-contingencia` | CL-04 | screen | planned | hoje offline é banner/estado do painel, sem tela própria |
+| `CL-06` | `cliente-configuracao-inicial` | CL-06 | screen | planned, deadline 2027-01-31 | `SetupApp` (`app.rs`), módulo `platform` — tela pré-identidade ("Configuração necessária"), mesmo padrão de `cp.login`/`erp.login` (§4, linha 356/371): sem identidade de tenant/node ainda, mas é tela real e fica no escopo, não excluída |
 
 A página existente `cliente-sincronizacao-revisao` cobre hoje CL-05 e a
 revisão; em HELP-01A ela é dividida nas duas entradas acima, sem perder
@@ -456,6 +457,20 @@ tela implementada não tiver entrada, se entrada `published`/`partial` não
 tiver página, se `planned` estiver vencida, se houver página órfã ou se
 `screenId` colidir.
 
+#### 4.5 Dívida das 7 páginas legadas (`docs/userguide/`)
+
+Sete páginas de `docs/userguide/` antecedem o formato de ajuda contextual e
+não têm `screenId`/`helpId` nem as 8 seções: `authentication.md`,
+`auditoria-lgpd.md`, `fiscal-nfse.md`, `funeral-atendimento.md`,
+`ia-control-plane.md`, `operacao-staging.md`, `relay-offline.md`. Ficam fora
+do manifesto de `entries` e são declaradas em
+`docs/design/help-coverage.json.legacyDebt`, cada uma com
+`deadline: "2027-01-31"` (mesmo prazo das entradas `planned` do §4.1-4.3). O
+gate `HELP_PLANNED_EXPIRED` (§10) trata `legacyDebt` como as entradas
+`planned`: prazo vencido sem a página migrar vira falha de CI, não aviso. O
+destino de cada uma (virar `flow` com `related`, mover para
+`docs/operations/` ou aposentar) é decisão da fatia que fechar a dívida, não
+desta ADR.
 
 ### 5. O botão e o painel de ajuda (UI)
 
@@ -503,6 +518,16 @@ tiver página, se `planned` estiver vencida, se houver página órfã ou se
 - **Orçamento:** renderer do painel ≤ 6 KB gzip adicionais no ERP web; no
   control plane, ≤ 4 KB (script clássico, sem framework). Sem biblioteca de
   markdown no runtime (o build entrega blocos prontos).
+- **Orçamento de tempo (formalizado, não gated):** `docs/design/ajuda-contextual-ux.md`
+  define abertura do painel em até 300 ms (linha 34) e esqueleto de
+  carregamento em até 150 ms (linha 67, tabela de estados). Ambos ficam como
+  **critério de aceite visual do mockup `13-ajuda-estados.svg`**, verificados
+  manualmente/por QA exploratório na revisão da tela — não há teste
+  automatizado nem gate de CI medindo tempo de abertura ou de esqueleto nesta
+  fatia (não existe harness de performance de UI no repositório hoje). Se um
+  gate de performance for desejado depois, precisa de instrumentação própria
+  (ex.: `performance.mark` no cliente + teste Playwright/E2E), fora do escopo
+  de HELP-01A/HELP-01D.
 
 ### 6. Contrato HTTP
 
@@ -732,9 +757,17 @@ transformação automática de string, que quebraria ao renomear um dos dois.
 
 ### 9. Offline, relay e invalidação
 
-- O artefato `dist/help` é **leve** (índice + páginas de texto; orçamento:
-  índice ≤ 24 KB gzip, página ≤ 8 KB gzip, corpus inicial bem abaixo disso) e
-  vai junto do cliente/relay. O botão de ajuda **não depende de rede**.
+- O artefato `dist/help` é **leve** (índice + páginas de texto) e vai junto do
+  cliente/relay. O botão de ajuda **não depende de rede**. Há um único
+  `index.json`, reaproveitado tanto pela triagem da IA (§7.1) quanto pela
+  sincronização offline (abaixo); o gate `HELP_INDEX_BUDGET` (§10) aplica
+  **8 KB gzip** a esse arquivo, sempre — não existem dois índices nem dois
+  limites. O total do diretório `dist/help` (índice + todas as páginas) fica
+  informalmente em torno de 24 KB gzip com o corpus atual, mas isso **não é
+  gate**: nenhum código verifica o tamanho agregado do diretório, só o
+  `index.json` isolado. Se o corpus crescer, só o `index.json` falha
+  cedo (`HELP_INDEX_BUDGET`); o total do diretório pode crescer sem aviso de
+  CI.
 - **Cliente/relay:** o `build.rs` embute o catálogo no binário como fallback
   de fábrica. Se existir catálogo atualizado em `<data>/help/current`, ele
   vence o embutido; se o diretório estiver ilegível, volta ao embutido e
@@ -801,6 +834,7 @@ O comando executa:
 | PII | CPF/CNPJ/e-mail/telefone fora do exemplo permitido | `HELP_PII` |
 | Índice | duas gerações divergem, `index.json.indexVersion` ≠ `index-version.txt`, ou versão não subiu para o diff contra a base | `HELP_INDEX_STALE` |
 | Locale | página em locale publicado sem par `pt-BR`, ou locale incompleto listado em `locales` | `HELP_LOCALE_INCOMPLETE` |
+| Orçamento do índice | `index.json` gzipado excede 8 KB (8192 bytes) | `HELP_INDEX_BUDGET` |
 
 O parse dos registros é estático, sem executar a UI: `screens.js` do control
 plane é lido em sandbox Node com `window` vazio e **sem `document`**;

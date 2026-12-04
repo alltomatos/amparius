@@ -2,27 +2,25 @@
 
 ID da ajuda: `administracao-acessos-rbac`
 
-No cliente web, abra **Cadastros → Departamentos** (`/app/#/cadastros/grupos`).
-O endereço antigo (`/app/#/settings/access`) leva à mesma tela. O atalho em
-**Configurações** também abre **Departamentos**. Cadastros exige `identity.group:read`
-na empresa ativa. Se essa concessão estiver ausente ou não puder ser
-confirmada, o link direto informa que o módulo está indisponível e não consulta dados.
+No cliente web, abra **Cadastros** (`/app/#/cadastros`) no menu principal ou pelo
+atalho em **Configurações**. Escolha **Grupos** ou **Usuários**. Cadastros exige
+`identity.group:read` na empresa ativa. Sem essa concessão, o link direto informa
+que o módulo está indisponível.
 
-Em **Departamentos**, use **Novo departamento** para abrir o formulário e **Criar departamento** para salvar.
-Cada departamento corresponde a um grupo de acesso no RBAC.
+Em **Grupos**, selecione **Criar grupo**, preencha código e nome e clique em
+**Salvar grupo**. Com permissão de escrita, selecione **Editar grupo** para
+renomear um grupo personalizado. A edição da matriz exige leitura e escrita de
+permissões. Revise todas as linhas antes de salvar, pois a gravação substitui a
+matriz inteira. A API atual não oferece exclusão de grupos.
 
-Selecione um departamento para ver os detalhes. Com permissão de escrita, use
-**Novo departamento** ou renomeie um departamento personalizado. Para editar
-a matriz de um departamento, é preciso ter leitura e escrita de permissões. Revise
-todas as linhas antes de salvar, pois a gravação substitui a matriz inteira.
-
-Em **Cadastros → Menus**, consulte a hierarquia fixa do client web. A lista
-é somente para leitura. **Catálogo** é o módulo comercial, cuja visibilidade
-depende de licença e acesso próprios.
+Os endereços antigos `/app/#/settings/access` e `/app/#/cadastros/menus` abrem
+**Grupos** (`/app/#/cadastros/grupos`).
+**Catálogo** é o módulo comercial, cuja visibilidade depende de licença e acesso próprios.
 
 Em **Cadastros → Usuários**, use **Novo usuário** para convidar alguém para
 a empresa ativa. Informe nome, e-mail e código do papel. Copie o código de
-ativação antes de fechar e entregue-o ao convidado por um canal seguro.
+ativação antes de fechar e entregue-o ao convidado por um canal seguro. A API atual permite gerenciar vínculos,
+mas não oferece edição cadastral nem exclusão do usuário.
 
 Em **Cadastros → Usuários**, abra **Gerenciar vínculos** no usuário desejado.
 O filtro por departamento se aplica apenas à página atual, de até 12 usuários.
@@ -127,7 +125,7 @@ a lista).
 **Regras:** grupos-semente aparecem marcados e sem ação de renomear; a lista é
 sempre do tenant do token, nunca de um tenant informado na tela.
 
-## `admin-acessos-modal-novo-grupo` — Criar departamento
+## `admin-acessos-modal-novo-grupo` — Criar grupo
 
 **Propósito:** criar um grupo personalizado vazio; as permissões são definidas
 depois, na matriz.

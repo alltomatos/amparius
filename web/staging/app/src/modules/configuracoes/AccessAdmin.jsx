@@ -1,20 +1,18 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { QueryClientProvider, useQueries, useQuery, useQueryClient } from "@tanstack/preact-query";
 import { Icon } from "../../components/icon.jsx";
-import { MODULE_DEFS } from "../../modules.js";
-import { MODULE_ICONS } from "../../icons.js";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "../../components/ui/dialog.jsx";
 import { Button } from "../../components/ui/button.jsx";
 import { Input } from "../../components/ui/input.jsx";
 import { Card, CardContent } from "../../components/ui/card.jsx";
 import { getQueryClient } from "../../tenant/query.js";
 import { accessError, accessRequest, accessScope, invitePath } from "./access-api.js";
-import { accessModuleId, canAccess } from "./access-route.js";
+import { canAccess } from "./access-route.js";
 
 const groupsPath = "/groups";
 const part = encodeURIComponent;
 
-export default function AccessAdmin({ ctx, activeTab = "grupos" }) {
+export default function AccessAdmin({ ctx, activeTab }) {
   const user = ctx.session.currentUser?.();
   const scope = canAccess(user) && accessScope(ctx);
   if (!scope) return <p role="alert">403 — Acesso negado.</p>;
@@ -124,9 +122,8 @@ function WriteForm({ model, path, method, payload, children, label, allowRemoval
 }
 
 const tabs = [
-  { id: "menus", label: "Menus", icon: "menus" },
+  { id: "grupos", label: "Grupos", icon: "users" },
   { id: "usuarios", label: "Usuários", icon: "user" },
-  { id: "grupos", label: "Departamentos", icon: "users" },
 ];
 
 function Modal({ label, title, icon, children }) {
@@ -145,42 +142,19 @@ function Modal({ label, title, icon, children }) {
 }
 
 function Admin({ model, tab }) {
-  const page = tabs.find((item) => item.id === tab) ?? tabs[2];
+  const page = tabs.find((item) => item.id === tab);
   const heading = useRef(null);
   useEffect(() => heading.current?.focus(), []);
   return <section class="mx-auto grid w-full min-w-0 max-w-[1000px] gap-4">
-    <nav aria-label="Cadastros" class="flex flex-wrap gap-2">
-      {tabs.map(({ id, label, icon }) => <Button key={id} asChild variant={page.id === id ? "default" : "outline"}>
-        <a href={"#/cadastros/" + id} aria-current={page.id === id ? "page" : undefined}>
-          <Icon name={icon} />{label}
-        </a>
-      </Button>)}
-    </nav>
-    <h1 ref={heading} tabIndex={-1} class="text-xl font-semibold">{page.label}</h1>
-    {page.id === "menus" ? <MenuCatalog /> :
-      page.id === "usuarios" ? <UserDirectory model={model} /> : <Groups model={model} />}
+    {page && <a class="w-fit underline" href="#/cadastros">Cadastros</a>}
+    <h1 ref={heading} tabIndex={-1} class="text-xl font-semibold">{page?.label ?? "Cadastros"}</h1>
+    {page ? (page.id === "usuarios" ? <UserDirectory model={model} /> : <Groups model={model} />) :
+      <nav aria-label="Seções de Cadastros" class="flex flex-wrap gap-2">
+        {tabs.map(({ id, label, icon }) => <Button key={id} asChild variant="outline" className="min-h-11">
+          <a href={"#/cadastros/" + id}><Icon name={icon} />{label}</a>
+        </Button>)}
+      </nav>}
   </section>;
-}
-
-function MenuCatalog() {
-  return <Card><CardContent className="grid gap-4">
-    <p class="text-sm text-muted-foreground">Catálogo fixo do client web, somente para consulta. A ordem e as rotas mostram a estrutura do aplicativo. Os menus disponíveis para cada usuário dependem das licenças e permissões.</p>
-    <ol class="divide-y">
-      {MODULE_DEFS.map((module, index) => <li key={module.id} class="grid gap-2 py-3">
-        <div class="flex flex-wrap items-center gap-2">
-          <span>{index + 1}.</span><Icon name={MODULE_ICONS[module.id]} />
-          <strong>{module.label}</strong>
-          <code class="text-sm">{module.route ?? "#/m/" + module.id}</code>
-        </div>
-        {module.id === accessModuleId && <ol class="grid gap-2 pl-6">
-          {tabs.map(({ id, label, icon }, order) => <li key={id} class="flex flex-wrap items-center gap-2">
-            <span>{order + 1}.</span><Icon name={icon} />{label}
-            <code class="text-sm">#/cadastros/{id}</code>
-          </li>)}
-        </ol>}
-      </li>)}
-    </ol>
-  </CardContent></Card>;
 }
 
 function matches(search, ...values) {
@@ -192,13 +166,13 @@ function Groups({ model }) {
   const [search, setSearch] = useState("");
   return <Card><CardContent className="grid gap-4">
     <div class="flex flex-wrap items-end justify-between gap-3">
-      <label class="grid gap-1">Buscar departamentos
+      <label class="grid gap-1">Buscar grupos
         <Input type="search" value={search} onInput={(event) => setSearch(event.currentTarget.value)} />
       </label>
-      {model.can("group:write") && <Modal label="Novo departamento" title="Novo departamento" icon="plus">
+      {model.can("group:write") && <Modal label="Criar grupo" title="Criar grupo" icon="plus">
         <WriteForm model={model} path={groupsPath} method="POST"
           payload={(data) => ({ code: data.get("code").trim(), name: data.get("name").trim() })}
-          label="Criar departamento">
+          label="Salvar grupo">
           <label>Código<Input name="code" required /></label>
           <label>Nome<Input name="name" required /></label>
         </WriteForm>
@@ -206,15 +180,15 @@ function Groups({ model }) {
     </div>
     <ReadState query={groups}>{({ items }) => {
       const results = items.filter((group) => matches(search, group.name, group.code));
-      if (!results.length) return <p role="status">{items.length ? "Nenhum departamento corresponde à busca." : "Nenhum departamento cadastrado."}</p>;
+      if (!results.length) return <p role="status">{items.length ? "Nenhum grupo corresponde à busca." : "Nenhum grupo cadastrado."}</p>;
       return <ul class="divide-y">{results.map((group) => <li key={group.id}
         class="flex flex-wrap items-center justify-between gap-3 py-3">
         <div class="min-w-0 break-words">
           <strong>{group.name}</strong>
-          <p class="text-sm text-muted-foreground">{group.code}{group.systemGroup && " · Departamento de sistema"}</p>
+          <p class="text-sm text-muted-foreground">{group.code}{group.systemGroup && " · Grupo de sistema"}</p>
           <p class="text-sm text-muted-foreground">Usuários vinculados: total indisponível</p>
         </div>
-        <Modal label={"Detalhes de " + group.name} title={group.name}>
+        <Modal label={(model.can("group:write") && !group.systemGroup ? "Editar grupo " : "Detalhes de ") + group.name} title={group.name}>
           <GroupDetail model={model} groupId={group.id} />
         </Modal>
       </li>)}</ul>;
@@ -228,11 +202,11 @@ function GroupDetail({ model, groupId }) {
   return <Card><CardContent className="grid gap-4">
     <ReadState query={detail}>{(group) => <>
 
-      <p>Código: {group.code} · Versão: {group.version}{group.systemGroup && " · Departamento de sistema"}</p>
+      <p>Código: {group.code} · Versão: {group.version}{group.systemGroup && " · Grupo de sistema"}</p>
       {model.can("group:write") && !group.systemGroup &&
         <WriteForm model={model} path={path} method="PATCH" label="Salvar nome"
           payload={(data) => ({ name: data.get("name").trim(), version: group.version })}>
-          <label>Nome do departamento<Input key={group.version} name="name" defaultValue={group.name} required /></label>
+          <label>Nome do grupo<Input key={group.version} name="name" defaultValue={group.name} required /></label>
         </WriteForm>}
       {model.can("group_permission:read") && <Permissions model={model} path={path + "/permissions"} systemGroup={group.systemGroup} />}
     </>}</ReadState>
@@ -242,7 +216,7 @@ function GroupDetail({ model, groupId }) {
 function Permissions({ model, path, systemGroup }) {
   const query = useRead(model, path);
   return <section class="grid gap-2">
-    <h3 class="font-semibold">Permissões do departamento</h3>
+    <h3 class="font-semibold">Permissões do grupo</h3>
     <ReadState query={query}>{({ items, version }) => {
       const unsupportedScope = items.some((item) => item.recordScope !== "all");
       const unsupportedCompany = items.some((item) => item.companyId && item.companyId !== model.scope.companyId);

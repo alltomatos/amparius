@@ -23,7 +23,7 @@
   "shell.module.financeiro": "Finanzas",
   "shell.module.funerario": "Funerario",
   "shell.module.cadastros": "Catálogo",
-  "shell.module.access_control": "Registros",
+  "shell.module.access_control": "Cadastros",
   "shell.module.estoque": "Inventario",
   "shell.module.configuracoes": "Configuración",
   "settings.navigation.title": "Preferencia de navegación",

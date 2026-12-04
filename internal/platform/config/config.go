@@ -29,6 +29,7 @@ const (
 	defaultRedisAddr           = "localhost:6379"
 	defaultRabbitMQURL         = "amqp://amparius:amparius@localhost:5672/"
 	defaultObjectStorageRegion = "auto"
+	defaultHelpCatalogDir      = "dist/help"
 )
 
 // Config é a configuração imutável da aplicação.
@@ -76,6 +77,13 @@ type Config struct {
 	// peer TCP direto (correção #2 do parecer do Analista sobre AUTH-01B).
 	// Vazio (padrão) ignora o cabeçalho sempre.
 	AuthTrustedProxyCIDRs []string
+
+	// HelpCatalogDir é o diretório com o artefato de ajuda contextual
+	// gerado por scripts/help/build.mjs (index.json, pages/, manifest.sha256
+	// — ADR 0057 §3). Conteúdo global do produto, sem tenant_id e sem
+	// migration; ausente ou corrompido, as rotas /v1/help/* respondem 503
+	// HELP_UNAVAILABLE sem impedir o boot do processo.
+	HelpCatalogDir string
 }
 
 // Load lê a configuração do ambiente do processo.
@@ -137,6 +145,8 @@ func LoadFrom(lookup LookupFunc) (Config, error) {
 		AuthPreviousSigningKeySeed: text(lookup, "AUTH_PREVIOUS_SIGNING_KEY_SEED", ""),
 		AuthPreviousSigningKeyID:   text(lookup, "AUTH_PREVIOUS_SIGNING_KEY_ID", ""),
 		AuthTrustedProxyCIDRs:      list(lookup, "AUTH_TRUSTED_PROXY_CIDRS"),
+
+		HelpCatalogDir: text(lookup, "HELP_CATALOG_DIR", defaultHelpCatalogDir),
 	}
 
 	if err := cfg.validate(); err != nil {

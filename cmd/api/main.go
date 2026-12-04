@@ -18,6 +18,7 @@ import (
 	"github.com/alltomatos/amparius/internal/modules/entitlement"
 	"github.com/alltomatos/amparius/internal/modules/finance"
 	"github.com/alltomatos/amparius/internal/modules/funeral"
+	"github.com/alltomatos/amparius/internal/modules/help"
 	"github.com/alltomatos/amparius/internal/modules/identity"
 	"github.com/alltomatos/amparius/internal/modules/inventory"
 	"github.com/alltomatos/amparius/internal/modules/outbox"
@@ -391,6 +392,11 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 	// `if loginService != nil` acima — disponível sempre que a identidade
 	// tiver repositório, com o mesmo Authenticator das demais rotas (fail
 	// closed via auth.RequireAuthenticated quando ele ainda não existe).
+	// Ajuda contextual (ADR 0057, HELP-01B): conteúdo global do produto, sem
+	// tenant_id e sem tabela; carregado uma vez no boot a partir de
+	// cfg.HelpCatalogDir. Ausente/corrompido, o loader retém o erro e as
+	// rotas respondem 503 HELP_UNAVAILABLE sem impedir o boot (ADR 0057 §10).
+	selfServiceRoutes = append(selfServiceRoutes, help.SelfServiceRoutes(help.NewStaticLoader(cfg.HelpCatalogDir))...)
 	if identityRepository != nil {
 		selfServiceRoutes = append(selfServiceRoutes, identity.SelfServiceUIPreferenceRoutes(identityRepository)...)
 		// Administração de grupos/permissões/vínculos (ADR 0056 §2, RBAC-01B):

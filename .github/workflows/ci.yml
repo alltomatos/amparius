@@ -100,6 +100,16 @@ jobs:
             -count=1 -v | tee /tmp/visible-modules.log
           grep -q -- '--- PASS: TestVisibleModulesEndpointWithControlPlanePostgres' /tmp/visible-modules.log
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Os testes de contrato de internal/modules/help lêem dist/help
+      # (artefato gerado, não commitado) — sem este passo eles pulam em
+      # silêncio (ver repoDistHelp em http_test.go).
+      - name: Gerar dist/help (ADR 0057, HELP-01B)
+        run: node scripts/help/build.mjs --check
+
       - name: Testes
         run: go test ./... -count=1 -p 1 -timeout 20m
 

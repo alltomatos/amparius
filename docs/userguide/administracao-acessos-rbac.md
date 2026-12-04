@@ -308,10 +308,38 @@ ID da ajuda: `admin-acessos-erros`
 | Falha ao conferir a versão | `503 PERMISSION_VERSION_CHECK_FAILED` | Indisponibilidade; tentar de novo. |
 | Identidade indisponível | `503 IDENTITY_UNAVAILABLE` | Tentar de novo mais tarde. |
 
+## Ciclo de vida de usuário e arquivamento de grupo (RBAC-01C, #148)
+
+Disponível apenas pela API; exige `identity.user:write` (usuário) ou
+`identity.group:write` (grupo) e o cabeçalho `Idempotency-Key`. Detalhes e
+códigos de erro em [identity-rbac-admin-v1](../contracts/identity-rbac-admin-v1.md).
+
+| Ação | Rota | O que acontece |
+| --- | --- | --- |
+| Criar usuário | `POST /v1/identity/users` | Cria usuário pendente e devolve o token de convite uma única vez (e no replay idempotente). Aceita grupos já na criação, sob a regra de subconjunto. E-mail repetido → `409 EMAIL_TAKEN`. |
+| Editar nome/situação | `PATCH /v1/identity/users/{userId}` | Exige a `version` atual do usuário; divergência → `409 VERSION_CONFLICT`. |
+| Desativar / reativar | `POST .../deactivate` e `.../reactivate` | Desativar encerra todas as sessões do usuário na hora; usuário desativado não entra, mesmo com a senha certa (`403 ACCOUNT_DISABLED`). |
+| Reenviar convite | `POST .../resend-invite` | Só para usuário ainda pendente; o link anterior deixa de valer. |
+| Encerrar sessões | `POST .../revoke-sessions` | Revoga os refresh tokens sem desativar o usuário; o access token em uso vale até expirar. |
+| Arquivar grupo | `POST /v1/identity/groups/{groupId}/archive` | Grupo customizado deixa de aceitar nova matriz e novo vínculo (`409 GROUP_ARCHIVED`); o histórico permanece. Grupo-semente → `403 GROUP_PROTECTED`. |
+| Excluir grupo | `DELETE /v1/identity/groups/{groupId}` | Só grupo customizado sem permissão nem vínculo; em uso → `409 GROUP_IN_USE` (arquive em vez de excluir). |
+
+Para o assistente: confirme usuário e grupo exatos antes de desativar ou
+arquivar; recarregue o usuário/grupo para obter a `version` antes de cada
+alteração.
+
 ## O que esta fatia não faz
 
-- A edição e a desativação de usuários são tratadas na
-  [#148](https://github.com/alltomatos/amparius/issues/148).
+- **A tela ainda não expõe edição cadastral, desativação, reativação,
+  reenvio de convite, encerramento de sessões, arquivamento ou exclusão.**
+  Essas operações estão disponíveis somente pela API nesta fatia.
+- **Não desarquiva grupo.** O arquivamento (`POST .../archive`) existe; a volta
+  de um grupo arquivado não tem critério de aceite fechado e fica fora desta
+  fatia.
+- **O convite legado não ganhou a regra anti-escalada.** O
+  `POST /v1/auth/invite` continua existindo sem a regra de subconjunto; o fluxo
+  administrativo novo (`POST /v1/identity/users`) a aplica. Uniformizar os dois
+  é decisão pendente, não tomada.
 - **Não concede `record_scope = "own"`.** Não há, nesta versão, consulta de
   negócio que filtre por dono do registro; conceder `own` sem filtro daria a
   impressão de restrição sem efeito.

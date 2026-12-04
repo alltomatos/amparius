@@ -17,7 +17,7 @@ import { useEffect, useState } from "preact/hooks";
 import { authorizedFetch } from "./session.js";
 import { findModule, visibleModules } from "./modules.js";
 import messages from "./locales/shell.pt-BR.json";
-import { accessModuleId, accessRoute, legacyAccessRoute } from "./modules/configuracoes/access-route.js";
+import { accessModuleId, legacyAccessRoute } from "./modules/configuracoes/access-route.js";
 import { Home } from "./Home.jsx";
 import { ModuleShell } from "./ModuleShell.js";
 import { AppShell } from "./AppShell.jsx";
@@ -29,10 +29,10 @@ function isLegacyAccessRoute(hash) {
 }
 
 export function parseRoute(hash) {
-  const h2 = (isLegacyAccessRoute(hash) ? accessRoute : hash || "#/").replace(/^#/, "");
+  const h2 = (isLegacyAccessRoute(hash) ? "#/cadastros/grupos" : hash || "#/").replace(/^#/, "");
   if (h2 === "/" || h2 === "") return { name: "home" };
   if (h2 === "/settings/navigation") return { name: "settings" };
-  const registry = h2.match(/^\/cadastros\/(usuarios|grupos)$/);
+  const registry = h2.match(/^\/cadastros(?:\/(usuarios|grupos))?$/);
   if (registry) return { name: "module", moduleId: accessModuleId, tab: registry[1] };
   const m = h2.match(/^\/m\/([^/]+)(?:\/([^/]+))?$/);
   if (m) return { name: "module", moduleId: m[1], tab: m[2] };
@@ -50,7 +50,7 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut }) {
 
   useEffect(() => {
     function onHash() {
-      if (isLegacyAccessRoute(location.hash)) history.replaceState(history.state, "", accessRoute);
+      if (isLegacyAccessRoute(location.hash)) history.replaceState(history.state, "", "#/cadastros/grupos");
       setRoute(parseRoute(location.hash));
     }
     onHash();

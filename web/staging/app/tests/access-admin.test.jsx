@@ -22,17 +22,17 @@ function context(permissions, failure = 0, roles = []) {
   return { fetchImpl, apiBase: "", session: { currentUser: () => sessionUser, getAccessToken: () => token } };
 }
 
-it("abre a criação de departamento pelo teclado e mantém o contrato de grupos", async () => {
+it("abre a criação de grupo pelo teclado e mantém o contrato de grupos", async () => {
   const ctx = context(["identity.group:read", "identity.group:write"]);
   render(<AccessAdmin ctx={ctx} activeTab="grupos" />);
   const user = userEvent.setup();
-  const trigger = screen.getByRole("button", { name: "Novo departamento" });
+  const trigger = screen.getByRole("button", { name: "Criar grupo" });
   trigger.focus();
   await user.keyboard("{Enter}");
-  expect(await screen.findByRole("dialog", { name: "Novo departamento" })).toBeVisible();
+  expect(await screen.findByRole("dialog", { name: "Criar grupo" })).toBeVisible();
   await user.type(screen.getByLabelText("Código"), " compras ");
   await user.type(screen.getByLabelText("Nome"), " Compras ");
-  await user.click(screen.getByRole("button", { name: "Criar departamento" }));
+  await user.click(screen.getByRole("button", { name: "Salvar grupo" }));
   await waitFor(() => {
     const [url, request] = ctx.fetchImpl.mock.calls.find(([, init]) => init.method === "POST") ?? [];
     expect(url).toBe("/v1/identity/groups");
@@ -107,14 +107,14 @@ it("oculta o item sem concessão e bloqueia o deep link sem consultar dados", ()
 it("exibe o item para leitura e omite formulários e consultas sem concessão", async () => {
   const ctx = context(["identity.group:read"]);
   const page = render(<Configuracoes ctx={ctx} preferenceLoading />);
-  expect(screen.getByRole("link", { name: "Administração de acessos" })).toHaveAttribute("href", "#/cadastros/grupos");
+  expect(screen.getByRole("link", { name: "Administração de acessos" })).toHaveAttribute("href", "#/cadastros");
   page.rerender(<AccessAdmin ctx={ctx} activeTab="grupos" />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Detalhes de " + group.name }));
   await screen.findByRole("heading", { name: group.name });
-  expect(screen.queryByRole("button", { name: "Novo departamento" })).toBeNull();
-  expect(screen.queryByLabelText("Nome do departamento")).toBeNull();
-  expect(screen.queryByRole("heading", { name: "Permissões do departamento" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Criar grupo" })).toBeNull();
+  expect(screen.queryByLabelText("Nome do grupo")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Permissões do grupo" })).toBeNull();
   expect(screen.queryByRole("heading", { name: "Vínculos de usuários" })).toBeNull();
   expect(ctx.fetchImpl.mock.calls.filter(([url]) => url.startsWith("/v1/identity")).map(([url]) => url))
     .toEqual(["/v1/identity/groups", "/v1/identity/groups/group"]);
@@ -132,7 +132,7 @@ it("envia a versão e chave de idempotência e bloqueia novo envio após 409", a
   const ctx = context(["identity.group:read", "identity.group:write"], 409);
   render(<AccessAdmin ctx={ctx} activeTab="grupos" />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Detalhes de " + group.name }));
+  await user.click(await screen.findByRole("button", { name: "Editar grupo " + group.name }));
   await user.click(await screen.findByRole("button", { name: "Salvar nome" }));
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("409"));
   const [, request] = ctx.fetchImpl.mock.calls.find(([, init]) => init.method === "PATCH");
@@ -180,23 +180,22 @@ it("não expõe o código de alcance legado nem converte a matriz para todos os 
 });
 
 
-it("exibe somente Usuários e Departamentos na navegação de Cadastros", async () => {
-  const ctx = context(["identity.group:read"]);
-  const page = render(<AccessAdmin ctx={ctx} />);
-  const links = screen.getAllByRole("link");
-  expect(links.map((link) => link.textContent)).toEqual(["Usuários", "Departamentos"]);
-  expect(links[1]).toHaveAttribute("href", "#/cadastros/grupos");
-  expect(links[1]).toHaveAttribute("aria-current", "page");
-  expect(screen.queryByRole("link", { name: "Menus" })).not.toBeInTheDocument();
-  await userEvent.setup().click(links[0]);
-  expect(location.hash).toBe("#/cadastros/usuarios");
-  const route = parseRoute(location.hash);
-  page.rerender(<AccessAdmin ctx={ctx} activeTab={route.tab} />);
-  expect(screen.getByRole("heading", { name: "Usuários" })).toBeVisible();
-  expect(screen.getByRole("link", { name: "Usuários" })).toHaveAttribute("aria-current", "page");
+it.each([["Grupos", "grupos"], ["Usuários", "usuarios"]])("abre %s pelo hub sem consultar dados antes da navegação", async (label, tab) => {
+  const ctx = context(["identity.group:read", "identity.user:read"]);
+  const page = render(<AccessAdmin ctx={ctx} activeTab={parseRoute("#/cadastros").tab} />);
+  expect(screen.getByRole("heading", { name: "Cadastros" })).toHaveFocus();
+  expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(["Grupos", "Usuários"]);
+  expect(ctx.fetchImpl).not.toHaveBeenCalled();
+  const link = screen.getByRole("link", { name: label });
+  link.focus();
+  await userEvent.setup().keyboard("{Enter}");
+  expect(location.hash).toBe("#/cadastros/" + tab);
+  page.rerender(<AccessAdmin ctx={ctx} activeTab={parseRoute(location.hash).tab} />);
+  expect(screen.getByRole("heading", { name: label })).toHaveFocus();
+  expect(screen.getByRole("link", { name: "Cadastros" })).toHaveAttribute("href", "#/cadastros");
 });
 
-it("encaminha o endereço antigo de Menus para Departamentos", () => {
+it("encaminha o endereço antigo de Menus para Grupos", () => {
   expect(parseRoute("#/cadastros/menus")).toEqual(parseRoute("#/cadastros/grupos"));
 });
 
@@ -240,8 +239,8 @@ it.each([[false, false], [false, true], [true, false], [true, true]])(
     expect(screen.queryAllByRole("button", { name: "Cadastros" })).toHaveLength(groupRead ? 2 : 0);
     if (groupRead) {
       await userEvent.setup().click(screen.getAllByRole("button", { name: "Cadastros" })[0]);
-      expect(await screen.findByRole("heading", { name: "Departamentos" })).toBeVisible();
-      expect(location.hash).toBe("#/cadastros/grupos");
+      expect(await screen.findByRole("heading", { name: "Cadastros" })).toBeVisible();
+      expect(location.hash).toBe("#/cadastros");
     }
   },
 );
@@ -251,7 +250,7 @@ it.each([false, true])("substitui o alias pelo endereço canônico (autorizado=%
   const ctx = shellContext(true, groupRead);
   render(<AuthenticatedApp ctx={ctx} />);
   if (groupRead) {
-    expect(await screen.findByRole("heading", { name: "Departamentos" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Grupos" })).toBeVisible();
     expect(await screen.findByRole("button", { name: "Detalhes de " + group.name })).toBeVisible();
   } else {
     expect(await screen.findByRole("alert")).toHaveTextContent(/não está disponível/);

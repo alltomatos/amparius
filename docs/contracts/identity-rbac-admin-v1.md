@@ -1,9 +1,11 @@
 # Contrato identity-rbac-admin-v1
 
-Status: vigente desde 02/12/2026 (RBAC-01B / #146, ADR 0056) ·
-Implementação: `internal/modules/identity/rbac_admin.go` e
-`rbac_admin_http.go` · Rotas montadas em `cmd/api` via
-`identity.RBACAdminRoutes` · Guia do usuário:
+Status: vigente desde 02/12/2026 (RBAC-01B / #146); revisão de 04/12/2026
+(RBAC-01C / #148, ADR 0056 §6) acrescenta ciclo de vida administrativo de
+usuário e arquivamento de grupo · Implementação:
+`internal/modules/identity/rbac_admin.go`, `rbac_admin_http.go`,
+`user_admin.go` e `user_admin_http.go` · Rotas montadas em `cmd/api` via
+`identity.RBACAdminRoutes` e `identity.UserAdminRoutes` · Guia do usuário:
 [administracao-acessos-rbac](../userguide/administracao-acessos-rbac.md).
 
 Administração de grupos de acesso, matriz de permissões e vínculos
@@ -69,10 +71,21 @@ atribui **e remove** aquilo que ele próprio possui:
 | `GET /v1/identity/users/{userId}/groups` | `identity.user_group:read` |
 | `PUT /v1/identity/users/{userId}/groups/{groupId}` | `identity.user_group:write` |
 | `DELETE /v1/identity/users/{userId}/groups/{groupId}` | `identity.user_group:write` |
+| `POST /v1/identity/groups/{groupId}/archive` | `identity.group:write` |
+| `DELETE /v1/identity/groups/{groupId}` | `identity.group:write` |
+| `POST /v1/identity/users` | `identity.user:write` |
+| `PATCH /v1/identity/users/{userId}` | `identity.user:write` |
+| `POST /v1/identity/users/{userId}/deactivate` | `identity.user:write` |
+| `POST /v1/identity/users/{userId}/reactivate` | `identity.user:write` |
+| `POST /v1/identity/users/{userId}/resend-invite` | `identity.user:write` |
+| `POST /v1/identity/users/{userId}/revoke-sessions` | `identity.user:write` |
 
 Quem recebe essas permissões (migrations 0049 e 0051/0052): grupo
 `access_manager` (as oito, **sem nenhuma `finance.*`**), `owner` e `admin`
 (as oito), `auditor` (somente as quatro de leitura).
+`identity.user:write` acompanha `identity.user:read` na mesma semente: quem já
+administra vínculo (`owner`, `admin`, `access_manager`) também administra o
+ciclo de vida do usuário.
 
 ## Idempotency-Key
 
@@ -101,9 +114,14 @@ Grupo (`accessGroupResponse`):
 {
   "id": "uuid", "code": "recepcao", "name": "Recepção",
   "systemGroup": false, "version": 3,
-  "createdAt": "2026-12-02T12:00:00Z", "updatedAt": "2026-12-02T12:10:00Z"
+  "createdAt": "2026-12-02T12:00:00Z", "updatedAt": "2026-12-02T12:10:00Z",
+  "archivedAt": null
 }
 ```
+
+`archivedAt` é `null` para grupo ativo e a data/hora do arquivamento para
+grupo arquivado (RBAC-01C, #148); campo novo e opcional por valor — clientes
+antigos que ignoram campo desconhecido não quebram.
 
 Permissão:
 
@@ -123,8 +141,15 @@ Usuário (`GET /v1/identity/users`, sem hash de senha nem token):
 
 ```json
 { "id": "uuid", "email": "a@b", "name": "A", "status": "active",
-  "permissionVersion": 7, "groups": [ /* vínculos */ ] }
+  "version": 2, "permissionVersion": 7, "groups": [ /* vínculos */ ] }
 ```
+
+`version` (concorrência otimista do PATCH administrativo) passou a vir em
+toda resposta de usuário desde RBAC-01C/#148 — antes só existia no
+armazenamento; sem o campo o cliente não tinha como montar o próximo PATCH.
+`POST /v1/identity/users` e `.../resend-invite` devolvem o mesmo formato mais
+`bootstrapToken` (token de bootstrap em claro, só nesta chamada e no replay
+idempotente dela — nunca em `GET`).
 
 ## Controle de versão (concorrência otimista)
 
@@ -165,15 +190,68 @@ VALIDATION_ERROR` ao receber `own`; o valor `"all"` é o único aceito. Quando o
 filtro por dono existir em um módulo de negócio (query + RLS), uma fatia
 própria habilita `own` com teste de isolamento.
 
-## Ciclo de vida de usuário
+## Ciclo de vida de usuário (RBAC-01C, #148)
 
-Criação de usuário **não** é feita por esta API. O fluxo oficial continua
-`POST /v1/auth/invite` (papéis + empresas → token de bootstrap) seguido de
-`POST /v1/auth/bootstrap/complete` (senha definida pelo próprio usuário, nunca
-em claro na API). Desde a migration 0051 o convite já cria o vínculo de grupo
-do papel convidado. Criar/desativar usuário diretamente por `/v1/identity/users`
-fica como follow-up explícito ([#148](https://github.com/alltomatos/amparius/issues/148),
-com desenho próprio de convite, status e auditoria).
+Desde 04/12/2026 existe um segundo fluxo de criação, **distinto** do legado
+`POST /v1/auth/invite` (que continua existindo e sem a regra de subconjunto —
+decisão pendente de aplicar ou não anti-escalada ao endpoint legado, não
+tomada nesta fatia):
+
+- `POST /v1/identity/users` cria usuário `pending_auth` e emite o token de
+  bootstrap (mesmo mecanismo de `create_invite`), aceitando uma lista opcional
+  de `groups: [{ groupId, companyId? }]` já na criação. Cada grupo passa pela
+  regra de subconjunto do ADR 0056 §2: o administrador só atribui o que ele
+  próprio cobre, na empresa do vínculo; grupo arquivado é recusado
+  (`409 GROUP_ARCHIVED`). Idempotente pela mesma via de `POST /v1/identity/groups`
+  (`identity.group_mutation_idempotency`): replay devolve o mesmo usuário e o
+  **mesmo** `bootstrapToken` já emitido; corpo diferente sob a mesma chave →
+  `409 IDEMPOTENCY_CONFLICT`; e-mail já cadastrado sob outra chave →
+  `409 EMAIL_TAKEN`.
+- `PATCH /v1/identity/users/{userId}` altera `name` e/ou `status`
+  (`active`/`disabled`; nunca `pending_auth`, que só é alcançado pelo convite).
+  Exige `version` vigente (concorrência otimista, `identity.app_user.version`,
+  migration 0056); divergência → `409 VERSION_CONFLICT`.
+- `POST /v1/identity/users/{userId}/deactivate` e `.../reactivate` são atalhos
+  do mesmo PATCH para `disabled`/`active`, também exigindo `version`.
+  Desativar **revoga imediatamente todas as sessões** do usuário
+  (`RevokeAllRefreshTokens`, razão `user_disabled`) na mesma chamada — não
+  espera o próximo clique com `pver` divergente.
+- `POST /v1/identity/users/{userId}/resend-invite` só vale para usuário ainda
+  `pending_auth` (`409 INVITE_NOT_PENDING` caso contrário); invalida qualquer
+  token de bootstrap anterior não consumido antes de emitir o novo
+  (`identity.invalidate_credential_tokens`, migration 0056) — nunca mais de um
+  link de convite válido ao mesmo tempo.
+- `POST /v1/identity/users/{userId}/revoke-sessions` revoga todas as famílias
+  de refresh sem alterar `status`/`version`: ação independente de desativar,
+  para o caso de suspeita de token comprometido mantendo o usuário ativo. O
+  access token de curta duração em uso permanece válido até expirar — só o
+  refresh é invalidado.
+- Todas as mutações desta seção exigem `Idempotency-Key` como as demais.
+
+### Correção de segurança preservada: usuário `disabled` não autentica
+
+`POST /v1/auth/login` recusa um usuário `status = disabled` mesmo com a senha
+correta, respondendo `403 ACCOUNT_DISABLED` e auditando o resultado
+`'disabled'` em `identity.login_audit` — sem distinguir, na resposta, de
+outras causas de recusa (nenhuma enumeração de contas desativadas por tentativa
+de login).
+
+## Arquivamento e exclusão de grupo (RBAC-01C, #148)
+
+- `POST /v1/identity/groups/{groupId}/archive` marca `archived_at` em um grupo
+  **customizado** (grupo-semente → `403 GROUP_PROTECTED`). Exige `version`
+  vigente; divergência → `409 VERSION_CONFLICT`. Idempotente: arquivar um
+  grupo já arquivado com a mesma versão devolve o estado atual sem erro.
+  Grupo arquivado para de aceitar `PUT .../permissions` e novo vínculo
+  (`409 GROUP_ARCHIVED` em ambos), mas o histórico de vínculo já gravado
+  continua legível (`GET /v1/identity/users/{userId}/groups`) para auditoria.
+  **Desarquivamento não existe nesta fatia** — fora de critério de aceite.
+- `DELETE /v1/identity/groups/{groupId}` exclui definitivamente um grupo
+  customizado **sem** nenhuma permissão nem vínculo de usuário
+  (`409 GROUP_IN_USE` caso contrário, sugerindo arquivar em vez de excluir);
+  grupo-semente → `403 GROUP_PROTECTED`. Exige `version` no corpo. Idempotente:
+  grupo já inexistente no tenant devolve `204` (nada a fazer), coerente com
+  `DELETE` REST.
 
 ## Erros
 
@@ -192,14 +270,22 @@ com desenho próprio de convite, status e auditoria).
 | 404 | `USER_NOT_FOUND` | usuário inexistente no tenant |
 | 409 | `IDEMPOTENCY_CONFLICT` | `Idempotency-Key` reutilizada com corpo diferente (mensagem: "Idempotency-Key reutilizada com corpo diferente") |
 | 409 | `GROUP_CODE_TAKEN` | `code` de grupo já em uso, sob outra chave (mensagem: "código de grupo já está em uso") |
-| 409 | `VERSION_CONFLICT` | versão do grupo vencida |
+| 409 | `VERSION_CONFLICT` | versão do grupo ou do usuário vencida |
+| 409 | `GROUP_IN_USE` | `DELETE` de grupo com permissão ou vínculo ainda ativo; arquive em vez de excluir |
+| 409 | `GROUP_ARCHIVED` | nova matriz ou novo vínculo em grupo arquivado |
+| 409 | `EMAIL_TAKEN` | `POST /v1/identity/users` com e-mail já cadastrado no tenant, sob outra chave |
+| 409 | `INVITE_NOT_PENDING` | `resend-invite` para usuário que não está `pending_auth` |
+| 403 | `ACCOUNT_DISABLED` | `POST /v1/auth/login` com usuário `status = disabled`, mesmo com senha correta |
 | 503 | `PERMISSION_VERSION_CHECK_FAILED` | falha ao conferir a versão de permissão (fail-closed) |
 | 503 | `PERMISSION_RESOLUTION_FAILED` | falha de leitura da permissão efetiva (fail-closed) |
 | 503 | `IDENTITY_UNAVAILABLE` | falha de banco/identidade |
 
 ## Fora de escopo
 
-Criação de usuário continua no onboarding/convite (`POST /v1/auth/invite`
-seguido de `POST /v1/auth/bootstrap/complete`); desde a migration 0051 o
-convite já cria o vínculo de grupo do papel convidado. OIDC/MFA externo e
-NFS-e real seguem adiados (ADR 0056 §5).
+- Desarquivamento de grupo: sem critério de aceite fechado nesta fatia.
+- Aplicar a regra de subconjunto (anti-escalada) ao endpoint legado
+  `POST /v1/auth/invite`: decisão pendente de Ronaldo — o invite legado segue
+  sem essa checagem até decisão explícita.
+- Frontend (telas de administração de usuário/grupo): não alterado nesta
+  fatia.
+- OIDC/MFA externo e NFS-e real seguem adiados (ADR 0056 §5).

@@ -221,3 +221,51 @@ as decisões originais:
 
 O critério (6) da verificação passa a incluir "gestor de acessos administra
 grupos e vínculos sem conseguir escalar privilégio".
+
+## Emenda §6 — RBAC-01C, ciclo de vida administrativo (04/12/2026, #148)
+
+Fecha o follow-up da emenda anterior, item 5. Migration 0056 adiciona
+`version` em `identity.app_user` (concorrência otimista do PATCH
+administrativo, distinta de `permission_version`) e `archived_at` em
+`identity.access_group`, mais duas funções `SECURITY DEFINER` com a mesma
+guarda de tenant da migration 0053 (`update_user_admin`,
+`invalidate_credential_tokens`) e o resultado `'disabled'` em
+`login_audit_result_check`.
+
+1. **Criação administrativa de usuário** (`POST /v1/identity/users`) é um
+   segundo fluxo, **distinto** do legado `/v1/auth/invite`: aceita grupos já
+   na criação, sob a mesma regra de subconjunto do §2. Idempotente pela
+   tabela compartilhada `identity.group_mutation_idempotency` (migration
+   0055). O legado continua existindo sem a regra de subconjunto; decisão
+   sobre uniformizar os dois fica pendente de Ronaldo — **não tomada aqui**.
+2. **Edição, desativação e reativação** (`PATCH`, `.../deactivate`,
+   `.../reactivate`) usam a mesma concorrência otimista do grupo (`version`),
+   agora em `app_user`. Desativar revoga toda sessão na mesma chamada
+   (`RevokeAllRefreshTokens`), sem esperar o próximo clique com `pver`
+   divergente.
+3. **Reenvio de convite** (`.../resend-invite`) invalida qualquer token de
+   bootstrap anterior antes de emitir o novo — nunca mais de um link válido.
+4. **Revogação de sessão isolada** (`.../revoke-sessions`) existe como ação
+   independente de desativar: revoga refresh sem tocar `status`/`version`.
+5. **Arquivamento de grupo** (`.../archive`) é a via correta para um grupo
+   customizado em uso deixar de aceitar novo vínculo ou nova matriz,
+   preservando histórico para auditoria; `DELETE` exige grupo sem nenhum uso.
+   Grupo-semente permanece protegido em ambas as rotas (§2, item 1).
+   **Desarquivamento está fora desta fatia** — sem critério de aceite fechado.
+6. **Correção de segurança preservada.** Usuário `status = disabled` não
+   autentica mesmo com senha correta (`403 ACCOUNT_DISABLED`), auditado como
+   `'disabled'`; esta checagem já existia antes dos handlers HTTP desta
+   emenda e não foi alterada por ela.
+7. **Achado da revisão:** a resposta de usuário (`accessUserResponse`) não
+   incluía `version`, inviabilizando o cliente montar o próximo `PATCH` sem
+   outra consulta. Corrigido nesta emenda — `version` agora acompanha
+   `permissionVersion` em toda resposta de usuário.
+
+Evidência: suíte `internal/modules/identity/rbac01c_user_lifecycle_test.go`
+contra PostgreSQL real (papel `amparius_app` `NOSUPERUSER`/`NOBYPASSRLS`),
+cobrindo criação com idempotência e replay, `EMAIL_TAKEN`, `VERSION_CONFLICT`,
+arquivamento com histórico preservado, bloqueio de vínculo em grupo
+arquivado, `GROUP_IN_USE` na exclusão, grupo/usuário de sistema protegidos,
+reenvio de convite, desativar/reativar/revogar sessão e login de usuário
+`disabled`. Suíte completa de `internal/modules/identity` (RBAC-01A/B/C)
+seguiu verde após a mudança.

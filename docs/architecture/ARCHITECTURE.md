@@ -257,7 +257,9 @@ documento (intenção) → cálculo (motor) → XML (gerador) → validação (X
 - A administração de acesso obedece à regra de subconjunto (ninguém concede
   acima do próprio acesso, na mesma empresa), grupos-semente são imutáveis e
   funções `SECURITY DEFINER` com tenant por parâmetro exigem o `app.tenant_id`
-  da sessão (ADR 0056, migrations 0049–0053).
+  da sessão (ADR 0056, migrations 0049–0053). O ciclo de vida administrativo de
+  usuário (desativar encerra as sessões) e o arquivamento de grupo vêm da
+  migration 0056 (RBAC-01C, #148); desarquivamento fica fora.
 - Rotas de produção usam `http.AuthenticatedRoute`; sem adaptador ou escopo
   válido a decisão é fail-closed. As rotas `/_dev/*` continuam opt-in e não
   são autenticação de produção (ADR 0024).

@@ -89,7 +89,8 @@ erDiagram
          text name
          text status
          bool mfa_enabled
-         integer permission_version }
+         integer permission_version
+         integer version }
   ROLE { uuid id PK
          uuid tenant_id FK
          text code
@@ -110,6 +111,7 @@ erDiagram
                  text name
                  bool system_group
                  integer version
+                 timestamptz archived_at
                  timestamptz created_at
                  timestamptz updated_at }
   GROUP_PERMISSION { uuid id PK
@@ -408,6 +410,12 @@ concede, edita, atribui ou remove o que o próprio administrador possui, na
 mesma empresa. Funções `SECURITY DEFINER` que recebem tenant por parâmetro
 (`create_invite`, `link_user_groups_from_roles`) exigem que o tenant seja o
 `app.tenant_id` da sessão (migration 0053).
+
+A migration 0056 (RBAC-01C, #148) adiciona `identity.app_user.version`
+(concorrência otimista do PATCH administrativo, distinta de
+`permission_version`) e `identity.access_group.archived_at` (arquivamento
+lógico; nulo = grupo ativo), além do resultado `'disabled'` em
+`login_audit_result_check`.
 
 `identity.app_user` é o armazenamento mínimo do usuário do tenant. O vínculo
 do proprietário é `identity.user_role` com `role.code = 'owner'` e, desde a

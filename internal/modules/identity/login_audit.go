@@ -30,6 +30,9 @@ const (
 	// cobre indistintamente "sem grupo" e "grupo sem permissão" — nenhum
 	// token é emitido e a resposta HTTP é idêntica nos dois casos.
 	LoginAuditNoPermission LoginAuditResult = "no_permission"
+	// LoginAuditDisabled é gravado quando a senha confere mas o usuário foi
+	// desativado administrativamente (RBAC-01C, migration 0056).
+	LoginAuditDisabled LoginAuditResult = "disabled"
 )
 
 // WriteLoginAudit grava uma linha de auditoria sem PII. ctx precisa carregar

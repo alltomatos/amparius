@@ -299,6 +299,8 @@ func writeAuthServiceError(w http.ResponseWriter, r *http.Request, err error) {
 		writeAuthProductionError(w, r, http.StatusForbidden, "ACCOUNT_LOCKED", "conta bloqueada temporariamente")
 	case errors.Is(err, ErrAccountPendingAuth):
 		writeAuthProductionError(w, r, http.StatusForbidden, "ACCOUNT_PENDING_AUTH", "conta pendente de ativação")
+	case errors.Is(err, ErrAccountDisabled):
+		writeAuthProductionError(w, r, http.StatusForbidden, "ACCOUNT_DISABLED", "conta desativada")
 	case errors.Is(err, ErrCompanyNotAllowed):
 		writeAuthProductionError(w, r, http.StatusForbidden, "COMPANY_NOT_ALLOWED", "empresa não vinculada ao usuário")
 	case errors.Is(err, ErrNoPermission):

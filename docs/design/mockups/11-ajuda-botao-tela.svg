@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-label="Mockup Amparius · botão de ajuda em tela e painel lateral aberto"><defs>
+<linearGradient id="lg" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#3898EC"/><stop offset="100%" stop-color="#0073CF"/></linearGradient>
+</defs>
+<rect x="0" y="0" width="1440" height="900" fill="#f3f6fa"/>
+<rect x="0" y="0" width="200" height="900" fill="#00274C"/>
+<text x="24" y="40" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="17" fill="#ffffff" font-weight="700" letter-spacing="-0.4">amparius</text>
+<text x="24" y="56" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#9fc3e6" font-weight="500" letter-spacing="0.4">erp web</text>
+<rect x="12" y="96" width="176" height="36" fill="#ffffff" opacity="0.08" rx="8"/>
+<rect x="12" y="96" width="3" height="36" fill="#3898EC" rx="2"/>
+<text x="30" y="118" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ffffff" font-weight="600">Financeiro</text>
+<text x="30" y="156" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#b9cbe0" font-weight="500">Funerário</text>
+<text x="30" y="192" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#b9cbe0" font-weight="500">Catálogo</text>
+<text x="30" y="228" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#b9cbe0" font-weight="500">Administração</text>
+
+<rect x="200" y="0" width="840" height="64" fill="#ffffff"/>
+<line x1="200" y1="64" x2="1040" y2="64" stroke="#dbe4ee" stroke-width="1"/>
+<text x="224" y="32" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="19" fill="#0d1b2a" font-weight="700" letter-spacing="-0.3">Contas a receber</text>
+<text x="224" y="50" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#8a99a8">ERP web · Financeiro · Parcelas</text>
+
+<!-- Botão de ajuda da tela -->
+<circle cx="984" cy="32" r="16" fill="#ffffff" stroke="#0073CF" stroke-width="1.6"/>
+<text x="984" y="37" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="15" fill="#0073CF" font-weight="700" text-anchor="middle">?</text>
+<rect x="912" y="4" width="200" height="56" fill="#0d1b2a" rx="8" opacity="0.92"/>
+<text x="1012" y="22" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#ffffff" text-anchor="middle">aria-label="Abrir ajuda desta tela"</text>
+<text x="1012" y="38" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#ffffff" text-anchor="middle">atalho: F1 · alvo 44×44 px</text>
+<text x="1012" y="52" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#9fc3e6" text-anchor="middle">help.open_button (catálogo i18n)</text>
+
+<rect x="224" y="88" width="792" height="56" fill="#ffffff" rx="10" stroke="#dbe4ee" stroke-width="1"/>
+<text x="240" y="110" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#8a99a8" font-weight="700" letter-spacing="0.7">Filtros</text>
+<rect x="240" y="116" width="150" height="24" fill="#ffffff" rx="6" stroke="#dbe4ee" stroke-width="1"/>
+<text x="250" y="132" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#0d1b2a">Status: todos ▾</text>
+
+<rect x="224" y="168" width="792" height="420" fill="#ffffff" rx="12" stroke="#dbe4ee" stroke-width="1"/>
+<text x="240" y="196" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="14" fill="#0d1b2a" font-weight="700">12 títulos em aberto</text>
+<line x1="240" y1="220" x2="1000" y2="220" stroke="#dbe4ee" stroke-width="1"/>
+<text x="240" y="250" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a">Parcela 3/6 · Funerária Exemplo · vence 10/12</text>
+<line x1="240" y1="268" x2="1000" y2="268" stroke="#dbe4ee" stroke-width="1"/>
+<text x="240" y="298" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a">Parcela 1/1 · Funerária Exemplo · vence 15/12</text>
+
+<!-- Painel lateral de ajuda, 400px, >=960px -->
+<rect x="1040" y="0" width="400" height="900" fill="#ffffff"/>
+<line x1="1040" y1="0" x2="1040" y2="900" stroke="#dbe4ee" stroke-width="1.4"/>
+<rect x="1040" y="0" width="400" height="64" fill="#f8fbff"/>
+<line x1="1040" y1="64" x2="1440" y2="64" stroke="#dbe4ee" stroke-width="1"/>
+<text x="1064" y="30" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="15" fill="#0d1b2a" font-weight="700">Contas a receber (Parcelas)</text>
+<text x="1064" y="48" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#8a99a8">erp-financeiro-parcelas · v3 · atualizado 04/12/2026</text>
+<circle cx="1404" cy="32" r="14" fill="#f3f6fa"/>
+<path d="M 1398 26 L 1410 38 M 1410 26 L 1398 38" stroke="#56697c" stroke-width="1.6" stroke-linecap="round"/>
+<text x="1372" y="20" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#8a99a8" text-anchor="end">Esc fecha</text>
+
+<text x="1064" y="96" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#8a99a8" font-weight="700" letter-spacing="0.6">PROPÓSITO</text>
+<text x="1064" y="116" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a">Acompanhar parcelas a receber, seus</text>
+<text x="1064" y="133" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a">status e vencimentos.</text>
+
+<text x="1064" y="168" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#8a99a8" font-weight="700" letter-spacing="0.6">QUANDO USAR</text>
+<text x="1064" y="188" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a">Conferir recebíveis do período e</text>
+<text x="1064" y="205" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a">identificar atrasos.</text>
+
+<text x="1064" y="240" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#8a99a8" font-weight="700" letter-spacing="0.6">ESTADOS</text>
+<text x="1064" y="260" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a">carregando, vazio, erro, atrasado,</text>
+<text x="1064" y="277" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a">pago.</text>
+
+<text x="1064" y="312" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#8a99a8" font-weight="700" letter-spacing="0.6">TELAS RELACIONADAS</text>
+<rect x="1064" y="322" width="150" height="24" fill="#eef3f9" rx="12" stroke="#dbe4ee" stroke-width="1"/>
+<text x="1139" y="338" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#00274C" font-weight="600" text-anchor="middle">Caixa e sessões</text>
+
+<line x1="1064" y1="820" x2="1416" y2="820" stroke="#dbe4ee" stroke-width="1"/>
+<text x="1064" y="844" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#8a99a8">Conteúdo de ajuda · versão 3</text>
+<text x="1064" y="862" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#8a99a8">Foco preso no painel enquanto aberto · formulário preservado ao fechar</text>
+</svg>

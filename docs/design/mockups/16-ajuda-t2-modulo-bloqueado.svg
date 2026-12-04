@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-label="Mockup Amparius · T2 operação sem licença, toast com link Como obter acesso"><rect x="0" y="0" width="1440" height="900" fill="#f3f6fa"/>
+
+<!-- Tela de fundo com módulo aberto por deep link -->
+<rect x="0" y="0" width="200" height="900" fill="#00274C"/>
+<text x="24" y="40" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="17" fill="#ffffff" font-weight="700">amparius</text>
+<text x="24" y="56" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#9fc3e6">erp web</text>
+
+<rect x="200" y="0" width="1240" height="64" fill="#ffffff"/>
+<line x1="200" y1="64" x2="1440" y2="64" stroke="#dbe4ee" stroke-width="1"/>
+<text x="224" y="32" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="19" fill="#0d1b2a" font-weight="700">Estoque</text>
+<text x="224" y="50" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#8a99a8">ERP web · Estoque (deep link)</text>
+
+<!-- Painel de estado shell.module.forbidden -->
+<rect x="420" y="160" width="600" height="300" fill="#ffffff" rx="14" stroke="#dbe4ee" stroke-width="1"/>
+<circle cx="720" cy="230" r="28" fill="#fff6e6"/>
+<path d="M 708 230 l 8 8 16 -16" fill="none" stroke="#8a5a00" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" opacity="0"/>
+<text x="720" y="240" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="24" fill="#8a5a00" text-anchor="middle" font-weight="700">🔒</text>
+<text x="720" y="296" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="15" fill="#0d1b2a" font-weight="700" text-anchor="middle">Módulo bloqueado por licença</text>
+<text x="720" y="320" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#56697c" text-anchor="middle">Estoque não está liberado para Funerária Exemplo.</text>
+<text x="720" y="360" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#0073CF" font-weight="600" text-anchor="middle">Como obter acesso →</text>
+<text x="720" y="420" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#8a99a8" text-anchor="middle">shell.module.forbidden · sem navegar para outra tela</text>
+
+<!-- Toast T2 (segundo caso: operação sem licença dentro de um fluxo) -->
+<rect x="984" y="700" width="420" height="96" fill="#0d1b2a" rx="12" opacity="0.95"/>
+<text x="1008" y="730" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="12" fill="#ffffff" font-weight="700">Módulo bloqueado por licença</text>
+<text x="1008" y="750" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#cdd8e3">Esta ação precisa do módulo Estoque.</text>
+<text x="1008" y="778" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#7cc0f8" font-weight="600">Como obter acesso →</text>
+
+<!-- Painel de ajuda sobreposto, abrindo entitlement-modulo-bloqueado, sem perder o estado -->
+<rect x="1040" y="0" width="400" height="900" fill="#ffffff"/>
+<line x1="1040" y1="0" x2="1040" y2="900" stroke="#dbe4ee" stroke-width="1.4"/>
+<rect x="1040" y="0" width="400" height="64" fill="#f8fbff"/>
+<line x1="1040" y1="64" x2="1440" y2="64" stroke="#dbe4ee" stroke-width="1"/>
+<text x="1064" y="30" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="15" fill="#0d1b2a" font-weight="700">Como obter acesso</text>
+<text x="1064" y="48" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#8a99a8">entitlement-modulo-bloqueado · v1 · estado</text>
+
+<text x="1064" y="96" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#8a99a8" font-weight="700" letter-spacing="0.6">PROPÓSITO</text>
+<text x="1064" y="116" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a">Explicar por que um módulo está</text>
+<text x="1064" y="133" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a">bloqueado e como solicitar acesso.</text>
+
+<text x="1064" y="168" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#8a99a8" font-weight="700" letter-spacing="0.6">AÇÕES</text>
+<text x="1064" y="188" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a">"Solicitar módulo" abre contato com</text>
+<text x="1064" y="205" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a">o time comercial; não ativa licença.</text>
+
+<rect x="1064" y="760" width="352" height="56" fill="#eef3f9" rx="10" stroke="#dbe4ee" stroke-width="1"/>
+<text x="1080" y="782" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#00274C" font-weight="600">Abre sobre o toast/painel, sem navegar</text>
+<text x="1080" y="799" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#56697c">para outra tela nem descartar o trabalho.</text>
+
+<text x="1064" y="844" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#8a99a8">Conteúdo de ajuda · versão 1</text>
+</svg>

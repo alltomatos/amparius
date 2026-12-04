@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="740" viewBox="0 0 360 740" role="img" aria-label="Mockup Amparius · painel de ajuda em tela cheia a 360 px, locale ausente com fallback pt-BR"><rect x="0" y="0" width="360" height="740" fill="#ffffff"/>
+<rect x="0" y="0" width="360" height="56" fill="#00274C"/>
+<path d="M 16 28 l 10 -10 M 16 28 l 10 10" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+<text x="36" y="24" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ffffff" font-weight="700">Vínculos do usuário</text>
+<text x="36" y="40" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#9fc3e6">erp-acessos-usuario-vinculos · v1</text>
+
+<rect x="14" y="72" width="332" height="28" fill="#fff6e6" rx="6" stroke="#f0d8a0" stroke-width="1"/>
+<text x="26" y="90" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#8a5a00">es-419 indisponível · mostrando pt-BR</text>
+
+<text x="20" y="128" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#8a99a8" font-weight="700" letter-spacing="0.6">PROPÓSITO</text>
+<text x="20" y="148" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="12" fill="#0d1b2a">Gerenciar os grupos aos quais o</text>
+<text x="20" y="165" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="12" fill="#0d1b2a">usuário está vinculado.</text>
+
+<text x="20" y="200" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#8a99a8" font-weight="700" letter-spacing="0.6">QUANDO USAR</text>
+<text x="20" y="220" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="12" fill="#0d1b2a">Ao mudar o papel de alguém no</text>
+<text x="20" y="237" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="12" fill="#0d1b2a">time.</text>
+
+<text x="20" y="272" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#8a99a8" font-weight="700" letter-spacing="0.6">CAMPOS</text>
+<rect x="20" y="282" width="320" height="1" fill="#dbe4ee"/>
+<text x="20" y="302" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a" font-weight="600">Grupo</text>
+<text x="20" y="318" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#56697c">obrigatório · selecionado de lista</text>
+
+<text x="20" y="352" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#8a99a8" font-weight="700" letter-spacing="0.6">AÇÕES</text>
+<text x="20" y="372" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a">"Remover vínculo" exige confirmação</text>
+
+<text x="20" y="406" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#8a99a8" font-weight="700" letter-spacing="0.6">TELAS RELACIONADAS</text>
+<rect x="20" y="416" width="150" height="26" fill="#eef3f9" rx="13" stroke="#dbe4ee" stroke-width="1"/>
+<text x="95" y="433" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#00274C" font-weight="600" text-anchor="middle">Diretório de usuários</text>
+
+<line x1="0" y1="680" x2="360" y2="680" stroke="#dbe4ee" stroke-width="1"/>
+<text x="20" y="702" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#8a99a8">Conteúdo de ajuda · versão 1</text>
+<text x="20" y="720" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#8a99a8">Tela cheia abaixo de 960 px · foco preso · Esc fecha</text>
+</svg>

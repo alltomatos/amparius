@@ -29,8 +29,19 @@ O gerador usa a logomarca oficial (azul `#00274C` / `#0073CF`) e produz `index.h
 | `08-painel-saas-ia-provedores.svg` | Provedores de IA | Admin SaaS | catálogo global, `kind`, status, chave mascarada do cofre, modelos com preço por 1M (estimativa), fallback reordenável, banner de assistente desligado e estado offline |
 | `09-painel-saas-ia-modelos-cota.svg` | Modelos e cota de tokens | Admin SaaS | allowlist por escopo (tenant × CNPJ) com `fallback_order` e liga/desliga, cota em R$ (teto global + sub-cota), política `overage`/`hard_stop` e alertas de 80% e 100% |
 | `10-painel-saas-ia-consumo.svg` | Consumo de tokens | Admin SaaS | gráfico de custo em R$ por dia/mês, crédito restante, projeção de estouro, trilha `AI_RUN`/`AI_TOOL_CALL` com custo como número principal e tokens como referência |
+| `11-ajuda-botao-tela.svg` | Botão de ajuda em tela | ERP web | botão `?` no cabeçalho, atalho F1, `aria-label`, painel lateral de 400 px com as seções e versão |
+| `12-ajuda-botao-modal.svg` | Botão de ajuda em modal | ERP web | botão no cabeçalho do modal (não no rodapé), painel sobreposto sem descartar o formulário em edição |
+| `13-ajuda-estados.svg` | Estados do painel de ajuda | ERP web | carregando, `HELP_NOT_FOUND`, offline com catálogo embutido, stale (nunca bloqueia) |
+| `14-ajuda-tela-cheia-360.svg` | Painel de ajuda em tela cheia | ERP web (360 px) | locale ausente com aviso e fallback pt-BR |
+| `15-ajuda-ia-citacao.svg` | Citação de ajuda pelo assistente | ERP web | link "Ver página de ajuda" citando `help_id`+versão; estado de IA desligada offline |
+| `16-ajuda-t2-modulo-bloqueado.svg` | T2 · módulo bloqueado | ERP web | painel de estado e toast com link "Como obter acesso" → `entitlement-modulo-bloqueado`, sem navegar para outra tela |
+| `17-ajuda-desktop-rust.svg` | Ajuda no cliente desktop | Desktop (egui) | ação "Ajuda" no topo da janela e no diálogo de confirmação, atalho F1, painel próprio |
 
-As telas 05–10 (painel do admin SaaS) ficam em `docs/design/mockups/`; 01–04 e a galeria, em `mockups/`.
+As telas 05–10 (painel do admin SaaS) e 11–17 (ajuda contextual, ADR 0057 HELP-01) ficam em `docs/design/mockups/`; 01–04 e a galeria, em `mockups/`.
+
+### Telas 11–17 · Ajuda contextual (ADR 0057, HELP-01, fatia 3 — só design)
+
+UX detalhado, critérios de aceite e o que não foi validado: `docs/design/ajuda-contextual-ux.md`.
 
 ### Telas 08–10 · IA no control plane (ADR 0008)
 

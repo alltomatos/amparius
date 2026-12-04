@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-label="Mockup Amparius · assistente de IA citando página de ajuda com help_id e versão, e aviso de IA offline"><rect x="0" y="0" width="1440" height="900" fill="#f3f6fa"/>
+<rect x="0" y="0" width="900" height="900" fill="#ffffff"/>
+<line x1="900" y1="0" x2="900" y2="900" stroke="#dbe4ee" stroke-width="1"/>
+
+<text x="48" y="48" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="18" fill="#0d1b2a" font-weight="700">Caixa e sessões</text>
+<text x="48" y="68" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#8a99a8">ERP web · Financeiro</text>
+
+<!-- Rail do assistente, online -->
+<rect x="940" y="16" width="460" height="420" fill="#ffffff" rx="12" stroke="#dbe4ee" stroke-width="1"/>
+<text x="964" y="48" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="14" fill="#0d1b2a" font-weight="700">Assistente</text>
+<rect x="1348" y="28" width="38" height="18" fill="#e6f4ec" rx="9" stroke="#e6f4ec" stroke-width="1"/>
+<text x="1367" y="40.6" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#0f7a4d" font-weight="600" text-anchor="middle">online</text>
+
+<circle cx="972" cy="92" r="8" fill="#e8f1fa"/>
+<text x="972" y="96" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#0073CF" font-weight="700" text-anchor="middle">V</text>
+<text x="988" y="90" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#0d1b2a">Como eu fecho a sessão de caixa</text>
+<text x="988" y="107" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#0d1b2a">com diferença?</text>
+
+<rect x="988" y="130" width="392" height="128" fill="#f8fbff" rx="10" stroke="#dbe4ee" stroke-width="1"/>
+<text x="1004" y="152" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a">Informe a diferença e o motivo; o</text>
+<text x="1004" y="169" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a">sistema não calcula valor fiscal, só o</text>
+<text x="1004" y="186" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a">saldo em caixa. Confirmar fecha a</text>
+<text x="1004" y="203" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a">sessão de forma definitiva.</text>
+<rect x="1004" y="216" width="200" height="24" fill="#eef3f9" rx="12" stroke="#dbe4ee" stroke-width="1"/>
+<text x="1104" y="232" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#00274C" font-weight="600" text-anchor="middle">📄 Ver página de ajuda</text>
+<text x="1004" y="256" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#8a99a8">Fonte: erp-financeiro-caixa-fechar · v2</text>
+
+<text x="964" y="300" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#8a99a8">O link abre o mesmo painel lateral, citando o</text>
+<text x="964" y="316" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#8a99a8">help_id e a versão usados na resposta (ADR 0057 §7.2.2).</text>
+
+<!-- Rail do assistente, offline -->
+<rect x="940" y="460" width="460" height="300" fill="#ffffff" rx="12" stroke="#dbe4ee" stroke-width="1"/>
+<text x="964" y="492" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="14" fill="#0d1b2a" font-weight="700">Assistente</text>
+<rect x="1322" y="472" width="64" height="18" fill="#fbeaea" rx="9" stroke="#fbeaea" stroke-width="1"/>
+<text x="1354" y="484.6" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#b23b3b" font-weight="600" text-anchor="middle">offline</text>
+
+<rect x="964" y="530" width="392" height="80" fill="#f3f6fa" rx="10" stroke="#dbe4ee" stroke-width="1"/>
+<text x="980" y="554" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#56697c">IA desligada sem internet (sem LLM,</text>
+<text x="980" y="571" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#56697c">sem consumo de cota).</text>
+<text x="980" y="594" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#0073CF" font-weight="600">Abrir ajuda desta tela (local) →</text>
+
+<text x="964" y="660" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#8a99a8">O botão de ajuda continua funcionando: só o</text>
+<text x="964" y="676" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#8a99a8">assistente de IA é desligado offline (RF-114).</text>
+</svg>

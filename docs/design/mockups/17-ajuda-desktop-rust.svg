@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800" role="img" aria-label="Mockup Amparius · cliente desktop, ação Ajuda no topo da janela e no diálogo de confirmação, atalho F1"><rect x="0" y="0" width="1280" height="800" fill="#f3f6fa"/>
+
+<!-- Janela do cliente desktop (egui) -->
+<rect x="24" y="24" width="1232" height="752" fill="#ffffff" rx="10" stroke="#dbe4ee" stroke-width="1"/>
+<rect x="24" y="24" width="1232" height="44" fill="#00274C" rx="10"/>
+<text x="48" y="51" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="13" fill="#ffffff" font-weight="700">Amparius · Atendimento · Funerária Exemplo</text>
+
+<!-- Barra de acoes com "Ajuda" -->
+<rect x="24" y="68" width="1232" height="36" fill="#f8fbff"/>
+<line x1="24" y1="104" x2="1256" y2="104" stroke="#dbe4ee" stroke-width="1"/>
+<text x="48" y="90" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#56697c">Arquivo</text>
+<text x="112" y="90" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#56697c">Fila</text>
+<rect x="1152" y="72" width="88" height="28" fill="#eef3f9" rx="6" stroke="#dbe4ee" stroke-width="1"/>
+<circle cx="1170" cy="86" r="9" fill="#ffffff" stroke="#0073CF" stroke-width="1.2"/>
+<text x="1170" y="90" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#0073CF" font-weight="700" text-anchor="middle">?</text>
+<text x="1184" y="90" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#0d1b2a" font-weight="600">Ajuda (F1)</text>
+
+<text x="48" y="140" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="16" fill="#0d1b2a" font-weight="700">Ordens de serviço</text>
+<text x="48" y="160" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#8a99a8">CL-03 · referência de contrato ativo</text>
+
+<rect x="48" y="188" width="700" height="260" fill="#f8fbff" rx="8" stroke="#dbe4ee" stroke-width="1"/>
+<text x="68" y="214" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a">Contrato 000412 · velório + traslado</text>
+<text x="68" y="234" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#56697c">Fila local persistida · 2 itens pendentes de sincronização</text>
+
+<!-- Diálogo de confirmação com ação Ajuda -->
+<rect x="792" y="188" width="440" height="200" fill="#ffffff" rx="10" stroke="#dbe4ee" stroke-width="1.4"/>
+<rect x="792" y="188" width="440" height="40" fill="#f3f6fa" rx="10"/>
+<text x="812" y="213" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="12" fill="#0d1b2a" font-weight="700">Confirmar revisão de conflito</text>
+<circle cx="1192" cy="208" r="12" fill="#eef3f9" stroke="#0073CF" stroke-width="1.2"/>
+<text x="1192" y="212" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#0073CF" font-weight="700" text-anchor="middle">?</text>
+<text x="812" y="258" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a">Duas edições concorrentes foram</text>
+<text x="812" y="276" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a">detectadas. Escolha qual versão</text>
+<text x="812" y="294" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a">manter.</text>
+<rect x="812" y="330" width="90" height="32" fill="#ffffff" rx="6" stroke="#dbe4ee" stroke-width="1"/>
+<text x="857" y="350" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#56697c" text-anchor="middle">Cancelar</text>
+<rect x="912" y="330" width="110" height="32" fill="#0073CF" rx="6"/>
+<text x="967" y="350" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#ffffff" font-weight="600" text-anchor="middle">Manter local</text>
+
+<rect x="48" y="480" width="1184" height="80" fill="#eef3f9" rx="8" stroke="#dbe4ee" stroke-width="1"/>
+<text x="68" y="505" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#00274C" font-weight="600">A ajuda roda sem rede: abre o painel local com o conteúdo embutido no binário (ADR 0057 §9).</text>
+<text x="68" y="524" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#56697c">F1 abre a ajuda da janela/tela atual; o botão do diálogo abre a ajuda da própria revisão de conflito</text>
+<text x="68" y="541" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#56697c">(cliente-revisao-conflito), não a da tela de fundo.</text>
+
+<text x="48" y="610" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#8a99a8" font-weight="700" letter-spacing="0.6">PAINEL DE AJUDA (JANELA PRÓPRIA)</text>
+<rect x="48" y="620" width="1184" height="140" fill="#ffffff" rx="8" stroke="#dbe4ee" stroke-width="1"/>
+<text x="68" y="646" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" fill="#0d1b2a" font-weight="700">Revisão de conflito</text>
+<text x="68" y="664" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#8a99a8">cliente-revisao-conflito · v1 · sem rota, local ao desktop</text>
+<text x="68" y="692" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#0d1b2a">Fechar devolve o foco ao diálogo de confirmação, sem perder a seleção em andamento.</text>
+</svg>

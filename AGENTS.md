@@ -11,7 +11,7 @@ O repositório está em **implementação do MVP**, com componentes em homologa�
 ```
 cmd/api/            binário HTTP do SaaS
 cmd/worker/         consumidores de fila e jobs
-internal/modules/   contextos (catalog, controlplane, entitlement, finance, fiscal, funeral, identity, outbox, party)
+internal/modules/   contextos (catalog, controlplane, entitlement, finance, fiscal, funeral, identity, inventory, outbox, party)
 internal/platform/  banco, fila, cache, auth, observabilidade, erros
 migrations/         SQL versionado, forward-only
 relay/              workspace Rust do relay de borda

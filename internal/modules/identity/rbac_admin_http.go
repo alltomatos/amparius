@@ -42,6 +42,8 @@ func RBACAdminRoutes(repository *Repository) []httpserver.AuthenticatedRoute {
 		{Pattern: "POST /v1/identity/groups", Permission: platformauth.PermissionIdentityGroupWrite, Handler: h.available(h.createGroup)},
 		{Pattern: "GET /v1/identity/groups/{groupId}", Permission: platformauth.PermissionIdentityGroupRead, Handler: h.available(h.getGroup)},
 		{Pattern: "PATCH /v1/identity/groups/{groupId}", Permission: platformauth.PermissionIdentityGroupWrite, Handler: h.available(h.patchGroup)},
+		{Pattern: "POST /v1/identity/groups/{groupId}/archive", Permission: platformauth.PermissionIdentityGroupWrite, Handler: h.available(h.archiveGroup)},
+		{Pattern: "DELETE /v1/identity/groups/{groupId}", Permission: platformauth.PermissionIdentityGroupWrite, Handler: h.available(h.deleteGroup)},
 		{Pattern: "GET /v1/identity/groups/{groupId}/permissions", Permission: platformauth.PermissionIdentityGroupPermissionRead, Handler: h.available(h.listPermissions)},
 		{Pattern: "PUT /v1/identity/groups/{groupId}/permissions", Permission: platformauth.PermissionIdentityGroupPermissionWrite, Handler: h.available(h.putPermissions)},
 		{Pattern: "GET /v1/identity/users", Permission: platformauth.PermissionIdentityUserRead, Handler: h.available(h.listUsers)},
@@ -83,6 +85,20 @@ func writeRBACAdminError(w http.ResponseWriter, r *http.Request, err error) {
 		writeAuthProductionError(w, r, http.StatusConflict, "GROUP_CODE_TAKEN", "código de grupo já está em uso")
 	case errors.Is(err, ErrAccessUserNotFound):
 		writeAuthProductionError(w, r, http.StatusNotFound, "USER_NOT_FOUND", "usuário não encontrado")
+	case errors.Is(err, ErrAccessGroupInUse):
+		writeAuthProductionError(w, r, http.StatusConflict, "GROUP_IN_USE", "grupo possui permissões ou vínculos; arquive em vez de excluir")
+	case errors.Is(err, ErrAccessGroupArchived):
+		writeAuthProductionError(w, r, http.StatusConflict, "GROUP_ARCHIVED", "grupo arquivado não aceita nova matriz ou vínculo")
+	case errors.Is(err, ErrAccessUserInvalid):
+		writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+	case errors.Is(err, ErrAccessUserEmailTaken):
+		writeAuthProductionError(w, r, http.StatusConflict, "EMAIL_TAKEN", "e-mail já cadastrado no tenant")
+	case errors.Is(err, ErrAccessUserStatusInvalid):
+		writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "status inválido para administração direta")
+	case errors.Is(err, ErrAccessUserVersionConflict):
+		writeAuthProductionError(w, r, http.StatusConflict, "VERSION_CONFLICT", "usuário alterado por outra sessão")
+	case errors.Is(err, ErrInviteNotPending):
+		writeAuthProductionError(w, r, http.StatusConflict, "INVITE_NOT_PENDING", "usuário não está com convite pendente")
 	default:
 		writeAuthProductionError(w, r, http.StatusServiceUnavailable, "IDENTITY_UNAVAILABLE", "identidade indisponível")
 	}
@@ -144,6 +160,10 @@ func rbacUserID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 }
 
 func accessGroupResponse(group AccessGroup) map[string]any {
+	archivedAt := any(nil)
+	if group.ArchivedAt != nil {
+		archivedAt = group.ArchivedAt.UTC().Format(time.RFC3339Nano)
+	}
 	return map[string]any{
 		"id":          group.ID.String(),
 		"code":        group.Code,
@@ -152,6 +172,7 @@ func accessGroupResponse(group AccessGroup) map[string]any {
 		"version":     group.Version,
 		"createdAt":   group.CreatedAt.UTC().Format(time.RFC3339Nano),
 		"updatedAt":   group.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		"archivedAt":  archivedAt,
 	}
 }
 
@@ -192,6 +213,7 @@ func accessUserResponse(user AccessUser) map[string]any {
 		"email":             user.Email,
 		"name":              user.Name,
 		"status":            user.Status,
+		"version":           user.Version,
 		"permissionVersion": user.PermissionVersion,
 		"groups":            groups,
 	}
@@ -550,6 +572,51 @@ func (h rbacAdminHandler) ensureCanAdministerGroup(w http.ResponseWriter, r *htt
 		return err
 	}
 	return nil
+}
+
+type groupVersionRequest struct {
+	Version int `json:"version"`
+}
+
+func (h rbacAdminHandler) archiveGroup(w http.ResponseWriter, r *http.Request) {
+	if !requireIdempotencyKey(w, r) {
+		return
+	}
+	groupID, ok := rbacGroupID(w, r)
+	if !ok {
+		return
+	}
+	request, err := decodeAuthBody[groupVersionRequest](w, r)
+	if err != nil {
+		writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "corpo inválido")
+		return
+	}
+	group, err := h.repository.ArchiveAccessGroup(r.Context(), groupID, request.Version)
+	if err != nil {
+		writeRBACAdminError(w, r, err)
+		return
+	}
+	writeAuthJSON(w, http.StatusOK, accessGroupResponse(group))
+}
+
+func (h rbacAdminHandler) deleteGroup(w http.ResponseWriter, r *http.Request) {
+	if !requireIdempotencyKey(w, r) {
+		return
+	}
+	groupID, ok := rbacGroupID(w, r)
+	if !ok {
+		return
+	}
+	request, err := decodeAuthBody[groupVersionRequest](w, r)
+	if err != nil {
+		writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "corpo inválido")
+		return
+	}
+	if err := h.repository.DeleteAccessGroup(r.Context(), groupID, request.Version); err != nil {
+		writeRBACAdminError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h rbacAdminHandler) writeUserGroups(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {

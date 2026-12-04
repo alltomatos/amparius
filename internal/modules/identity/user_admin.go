@@ -435,3 +435,53 @@ func (r *Repository) DeactivateUser(ctx context.Context, userID uuid.UUID, expec
 func (r *Repository) ReactivateUser(ctx context.Context, userID uuid.UUID, expectedVersion int) (AccessUser, error) {
 	return r.PatchAccessUser(ctx, userID, nil, "active", expectedVersion)
 }
+
+// GetAccessUser carrega um usuário do tenant do contexto para resposta HTTP
+// (ex.: após reenvio de convite ou revogação de sessão, que não devolvem o
+// usuário completo por si só).
+func (r *Repository) GetAccessUser(ctx context.Context, userID uuid.UUID) (AccessUser, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return AccessUser{}, err
+	}
+	var user AccessUser
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT id, email, name, status, permission_version, version
+			  FROM identity.app_user
+			 WHERE tenant_id = $1 AND id = $2`, tenantID, userID).
+			Scan(&user.ID, &user.Email, &user.Name, &user.Status, &user.PermissionVersion, &user.Version)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AccessUser{}, ErrAccessUserNotFound
+	}
+	if err != nil {
+		return AccessUser{}, fmt.Errorf("carregar usuário: %w", err)
+	}
+	links, err := r.ListUserGroups(ctx, userID)
+	if err != nil {
+		return AccessUser{}, err
+	}
+	user.Groups = links
+	return user, nil
+}
+
+// RevokeUserSessions revoga todas as famílias de refresh de um usuário sem
+// alterar status/version (critério de aceite #148: revogar sessão é ação
+// independente de desativar, ex.: suspeita de token comprometido mantendo o
+// usuário ativo). O access token de curta duração em uso continua válido até
+// expirar; apenas o refresh é invalidado, então a sessão não é cortada no
+// mesmo instante — limitação conhecida, não um bug desta rota.
+func (r *Repository) RevokeUserSessions(ctx context.Context, userID uuid.UUID) (AccessUser, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return AccessUser{}, err
+	}
+	if err := r.ensureUserExists(ctx, tenantID, userID); err != nil {
+		return AccessUser{}, err
+	}
+	if err := r.RevokeAllRefreshTokens(ctx, userID, "sessions_revoked"); err != nil {
+		return AccessUser{}, fmt.Errorf("revogar sessões: %w", err)
+	}
+	return r.GetAccessUser(ctx, userID)
+}

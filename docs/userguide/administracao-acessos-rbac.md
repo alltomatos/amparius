@@ -2,9 +2,39 @@
 
 ID da ajuda: `administracao-acessos-rbac`
 
-Status: apenas API (issue #146 / RBAC-01B, ADR 0056). Ainda não existe tela no
-cliente web nem no control plane; este guia descreve o comportamento que a tela
-futura e o assistente de IA devem seguir. Contrato:
+No cliente web, abra **Cadastros** (`/app/#/cadastros`) no menu principal ou pelo
+atalho em **Configurações**. Escolha **Grupos** ou **Usuários**. Cadastros exige
+`identity.group:read` na empresa ativa. Sem essa concessão, o link direto informa
+que o módulo está indisponível.
+
+Em **Grupos**, selecione **Criar grupo**, preencha código e nome e clique em
+**Salvar grupo**. Com permissão de escrita, selecione **Editar grupo** para
+renomear um grupo personalizado. A edição da matriz exige leitura e escrita de
+permissões. Revise todas as linhas antes de salvar, pois a gravação substitui a
+matriz inteira. A API atual não oferece exclusão de grupos.
+
+Os endereços antigos `/app/#/settings/access` e `/app/#/cadastros/menus` abrem
+**Grupos** (`/app/#/cadastros/grupos`).
+**Catálogo** é o módulo comercial, cuja visibilidade depende de licença e acesso próprios.
+
+Em **Cadastros → Usuários**, use **Novo usuário** para convidar alguém para
+a empresa ativa. Informe nome, e-mail e código do papel. Copie o código de
+ativação antes de fechar e entregue-o ao convidado por um canal seguro. A API atual permite gerenciar vínculos,
+mas não oferece edição cadastral nem exclusão do usuário.
+
+Em **Cadastros → Usuários**, abra **Gerenciar vínculos** no usuário desejado.
+O filtro por departamento se aplica apenas à página atual, de até 12 usuários.
+Salvar ou remover um vínculo exige
+leitura e escrita de vínculos. Confira o alcance antes de salvar. **Empresa
+ativa** restringe o vínculo à empresa em uso. **Todo o tenant** abrange todas
+as empresas do tenant, sujeito às permissões do grupo.
+
+Se a sessão estiver inválida ou expirada (401), entre novamente. Em caso de
+acesso negado (403), confira a empresa ativa e suas permissões. Se houver um
+conflito ao salvar (409), clique em **Atualizar dados** e revise o estado atual
+antes de reenviar. Se o código de grupo já estiver em uso, escolha outro.
+
+Contrato:
 [identity-rbac-admin-v1](../contracts/identity-rbac-admin-v1.md).
 
 ## O modelo em uma frase
@@ -78,7 +108,7 @@ Ninguém concede, edita, atribui ou remove acima do que já possui:
 Um `owner` pode vincular outro `owner` porque não se excede. Só concessões de
 alcance `all` contam para administrar; `own` não é concedível nesta versão.
 
-## `admin-acessos-lista-grupos` — Grupos de acesso
+## `admin-acessos-lista-grupos` — Departamentos de acesso
 
 **Propósito:** listar os grupos do tenant e servir de ponto de entrada para a
 matriz de permissões.
@@ -139,8 +169,9 @@ ID da ajuda: `admin-acessos-matriz-permissoes`
 **Propósito:** ver e substituir o conjunto de permissões de um grupo.
 
 **Campos por linha:** módulo, ação, empresa (todas ou uma empresa do tenant) e
-alcance de registro. O alcance aceito nesta versão é somente `all`; `own`
-aparece desabilitado com a explicação "filtro por dono ainda não disponível".
+alcance de registro. O editor exibe **Todos os registros** e salva apenas
+`all`. O filtro por dono (`own`) está indisponível. A API rejeita tentativas
+de concedê-lo com `400 VALIDATION_ERROR`.
 
 **Ações:** adicionar linha, remover linha, salvar a matriz inteira, recarregar.
 
@@ -277,14 +308,38 @@ ID da ajuda: `admin-acessos-erros`
 | Falha ao conferir a versão | `503 PERMISSION_VERSION_CHECK_FAILED` | Indisponibilidade; tentar de novo. |
 | Identidade indisponível | `503 IDENTITY_UNAVAILABLE` | Tentar de novo mais tarde. |
 
+## Ciclo de vida de usuário e arquivamento de grupo (RBAC-01C, #148)
+
+Disponível apenas pela API; exige `identity.user:write` (usuário) ou
+`identity.group:write` (grupo) e o cabeçalho `Idempotency-Key`. Detalhes e
+códigos de erro em [identity-rbac-admin-v1](../contracts/identity-rbac-admin-v1.md).
+
+| Ação | Rota | O que acontece |
+| --- | --- | --- |
+| Criar usuário | `POST /v1/identity/users` | Cria usuário pendente e devolve o token de convite uma única vez (e no replay idempotente). Aceita grupos já na criação, sob a regra de subconjunto. E-mail repetido → `409 EMAIL_TAKEN`. |
+| Editar nome/situação | `PATCH /v1/identity/users/{userId}` | Exige a `version` atual do usuário; divergência → `409 VERSION_CONFLICT`. |
+| Desativar / reativar | `POST .../deactivate` e `.../reactivate` | Desativar encerra todas as sessões do usuário na hora; usuário desativado não entra, mesmo com a senha certa (`403 ACCOUNT_DISABLED`). |
+| Reenviar convite | `POST .../resend-invite` | Só para usuário ainda pendente; o link anterior deixa de valer. |
+| Encerrar sessões | `POST .../revoke-sessions` | Revoga os refresh tokens sem desativar o usuário; o access token em uso vale até expirar. |
+| Arquivar grupo | `POST /v1/identity/groups/{groupId}/archive` | Grupo customizado deixa de aceitar nova matriz e novo vínculo (`409 GROUP_ARCHIVED`); o histórico permanece. Grupo-semente → `403 GROUP_PROTECTED`. |
+| Excluir grupo | `DELETE /v1/identity/groups/{groupId}` | Só grupo customizado sem permissão nem vínculo; em uso → `409 GROUP_IN_USE` (arquive em vez de excluir). |
+
+Para o assistente: confirme usuário e grupo exatos antes de desativar ou
+arquivar; recarregue o usuário/grupo para obter a `version` antes de cada
+alteração.
+
 ## O que esta fatia não faz
 
-- **Não tem tela.** Tudo acima está disponível somente pela API; o cliente web
-  e o control plane ainda não têm a jornada de administração de acessos.
-- **Não cria nem desativa usuário.** O cadastro continua no convite
-  (`POST /v1/auth/invite`) seguido do cadastro do próprio usuário
-  (`POST /v1/auth/bootstrap/complete`). CRUD administrativo de usuário é o
-  follow-up [#148](https://github.com/alltomatos/amparius/issues/148).
+- **A tela ainda não expõe edição cadastral, desativação, reativação,
+  reenvio de convite, encerramento de sessões, arquivamento ou exclusão.**
+  Essas operações estão disponíveis somente pela API nesta fatia.
+- **Não desarquiva grupo.** O arquivamento (`POST .../archive`) existe; a volta
+  de um grupo arquivado não tem critério de aceite fechado e fica fora desta
+  fatia.
+- **O convite legado não ganhou a regra anti-escalada.** O
+  `POST /v1/auth/invite` continua existindo sem a regra de subconjunto; o fluxo
+  administrativo novo (`POST /v1/identity/users`) a aplica. Uniformizar os dois
+  é decisão pendente, não tomada.
 - **Não concede `record_scope = "own"`.** Não há, nesta versão, consulta de
   negócio que filtre por dono do registro; conceder `own` sem filtro daria a
   impressão de restrição sem efeito.

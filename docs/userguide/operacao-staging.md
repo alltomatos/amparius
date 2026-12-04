@@ -153,6 +153,24 @@ desenvolvimento com banco, abra o túnel a partir de uma estação autorizada:
 ssh -N -L 127.0.0.1:18080:127.0.0.1:18080 omniroute
 ```
 
+### Administração de acessos no client web
+
+Em **Cadastros → Departamentos**, selecione um departamento para
+consultar seu detalhe. O item aparece conforme a permissão
+`identity.group:read` da empresa ativa. A escrita de grupos habilita a
+criação de grupos e a edição do nome de grupos personalizados.
+
+A consulta e a edição das permissões e dos vínculos de usuários têm
+concessões próprias. Em **Cadastros → Usuários**, selecione **Gerenciar
+vínculos** no usuário desejado. Ao salvar, confira a empresa selecionada.
+O alcance **Todo o tenant** abrange todas as empresas do tenant.
+
+Se a sessão expirar (401), entre novamente. Se a operação for negada (403),
+verifique a empresa ativa e as permissões. Em caso de conflito (409), use
+**Atualizar dados** e confira a versão vigente antes de reaplicar a edição.
+
+[Guia de administração de acessos](administracao-acessos-rbac.md).
+
 <a id="cadastro-pj-web-privado"></a>
 
 ### Cadastro operacional de pessoa jurídica no cliente web privado

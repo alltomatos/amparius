@@ -57,7 +57,7 @@ function labels(modules) {
   return modules.map((m) => m.label);
 }
 
-test("payload real do contrato mostra Financeiro, Funerário e Cadastros licenciados", () => {
+test("payload real do contrato mostra Financeiro, Funerário e Catálogo licenciados", () => {
   // Prova que o campo `module` (não `id`) é o que identifica o módulo. Em
   // produção o frontend NÃO lê este payload: recebe a resposta já filtrada de
   // visible-modules (teste abaixo), que aplica licença E permissão no servidor.
@@ -79,7 +79,7 @@ test("payload real do contrato: id da licença (UUID) não é usado como id de m
 
 test("resposta real de visible-modules para manager não mostra Estoque nem Vendas", () => {
   const visible = visibleModules(CONTRACT_VISIBLE_MODULES_MANAGER.modules);
-  assert.deepEqual(labels(visible).sort(), ["Cadastros", "Configurações", "Financeiro", "Funerário"].sort());
+  assert.deepEqual(labels(visible).sort(), ["Catálogo", "Configurações", "Financeiro", "Funerário"].sort());
   assert.ok(!visible.some((m) => m.id === "estoque"));
   assert.ok(!visible.some((m) => m.id === "vendas"));
 });
@@ -110,7 +110,7 @@ test("entitlementCodes é a fonte única do mapa código→módulo (sem lista pa
   const declared = new Set();
   for (const m of MODULE_DEFS) {
     assert.equal(typeof m.load, "function");
-    if (m.alwaysVisible) {
+    if (m.alwaysVisible || m.id === "access_control") {
       assert.equal(m.entitlementCodes, undefined, `${m.id} não deveria ter código`);
       continue;
     }

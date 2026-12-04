@@ -1,6 +1,6 @@
 # ADR 0009 — Outbox transacional e dispatch cross-tenant
 
-Status: proposto · 23/11/2026 · referencia os ADRs 0002, 0003 e 0005
+Status: aceito · implementado em parte (OUT-01A e OUT-01B: dispatcher, worker e entrega atômica em internal/modules/outbox) · 23/11/2026 · referencia os ADRs 0002, 0003 e 0005
 
 ## Contexto
 

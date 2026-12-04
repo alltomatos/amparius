@@ -40,6 +40,13 @@ var (
 	ErrGroupProtected = errors.New("grupo de sistema não pode ser alterado pela API")
 	// ErrReservedGroupCode: código reservado a grupos-semente.
 	ErrReservedGroupCode = errors.New("código de grupo reservado a grupo de sistema")
+	// ErrAccessGroupArchived: grupo arquivado não aceita nova matriz nem novo
+	// vínculo (RBAC-01C, #148). Desarquivar fica fora desta fatia.
+	ErrAccessGroupArchived = errors.New("grupo de acesso arquivado")
+	// ErrAccessGroupInUse: exclusão definitiva só vale para grupo customizado
+	// sem permissão e sem vínculo; caso contrário a operação correta é
+	// arquivar, preservando o histórico de atribuição.
+	ErrAccessGroupInUse = errors.New("grupo de acesso possui permissões ou vínculos")
 	// ErrGroupIdempotencyConflict: a mesma Idempotency-Key foi reutilizada com
 	// um corpo diferente (rework #146, smoke staging-41f8301).
 	ErrGroupIdempotencyConflict = errors.New("chave de idempotência reutilizada com outro pedido")
@@ -84,6 +91,15 @@ type AccessGroup struct {
 	Version     int
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+	// ArchivedAt marca grupo customizado arquivado (RBAC-01C, #148): o grupo
+	// deixa de poder ser atribuído ou ter a matriz alterada, mas permanece
+	// legível para auditoria. Grupo-semente nunca é arquivável.
+	ArchivedAt *time.Time
+}
+
+// Archived informa se o grupo está arquivado.
+func (g AccessGroup) Archived() bool {
+	return g.ArchivedAt != nil
 }
 
 // GroupPermission é uma linha da matriz de um grupo. CompanyID nulo vale para
@@ -124,6 +140,9 @@ type AccessUser struct {
 	// PermissionVersion permite ao cliente saber que a sessão do usuário
 	// mudou; não é segredo (ADR 0056 §3).
 	PermissionVersion int
+	// Version é a concorrência otimista do PATCH administrativo
+	// (name/status), distinta de PermissionVersion (migration 0056).
+	Version int
 }
 
 func validateAccessGroupCode(code string) (string, error) {
@@ -179,7 +198,7 @@ func (r *Repository) ListAccessGroups(ctx context.Context) ([]AccessGroup, error
 	var groups []AccessGroup
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT id, code, name, system_group, version, created_at, updated_at
+			SELECT id, code, name, system_group, version, created_at, updated_at, archived_at
 			  FROM identity.access_group
 			 WHERE tenant_id = $1
 			 ORDER BY code`, tenantID)
@@ -190,7 +209,7 @@ func (r *Repository) ListAccessGroups(ctx context.Context) ([]AccessGroup, error
 		for rows.Next() {
 			var group AccessGroup
 			if err := rows.Scan(&group.ID, &group.Code, &group.Name, &group.SystemGroup,
-				&group.Version, &group.CreatedAt, &group.UpdatedAt); err != nil {
+				&group.Version, &group.CreatedAt, &group.UpdatedAt, &group.ArchivedAt); err != nil {
 				return err
 			}
 			groups = append(groups, group)
@@ -212,11 +231,11 @@ func (r *Repository) GetAccessGroup(ctx context.Context, groupID uuid.UUID) (Acc
 	var group AccessGroup
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
-			SELECT id, code, name, system_group, version, created_at, updated_at
+			SELECT id, code, name, system_group, version, created_at, updated_at, archived_at
 			  FROM identity.access_group
 			 WHERE tenant_id = $1 AND id = $2`, tenantID, groupID).
 			Scan(&group.ID, &group.Code, &group.Name, &group.SystemGroup,
-				&group.Version, &group.CreatedAt, &group.UpdatedAt)
+				&group.Version, &group.CreatedAt, &group.UpdatedAt, &group.ArchivedAt)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AccessGroup{}, ErrAccessGroupNotFound
@@ -254,10 +273,10 @@ func (r *Repository) CreateAccessGroup(ctx context.Context, code, name string) (
 			INSERT INTO identity.access_group (tenant_id, code, name, system_group)
 			VALUES ($1, $2, $3, false)
 			ON CONFLICT (tenant_id, code) DO NOTHING
-			RETURNING id, code, name, system_group, version, created_at, updated_at`,
+			RETURNING id, code, name, system_group, version, created_at, updated_at, archived_at`,
 			tenantID, code, name).
 			Scan(&group.ID, &group.Code, &group.Name, &group.SystemGroup,
-				&group.Version, &group.CreatedAt, &group.UpdatedAt)
+				&group.Version, &group.CreatedAt, &group.UpdatedAt, &group.ArchivedAt)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Já existia (replay idempotente): devolve o vigente sob RLS.
@@ -329,10 +348,10 @@ func (r *Repository) CreateAccessGroupIdempotent(ctx context.Context, idempotenc
 			INSERT INTO identity.access_group (tenant_id, code, name, system_group)
 			VALUES ($1, $2, $3, false)
 			ON CONFLICT (tenant_id, code) DO NOTHING
-			RETURNING id, code, name, system_group, version, created_at, updated_at`,
+			RETURNING id, code, name, system_group, version, created_at, updated_at, archived_at`,
 			tenantID, code, name).
 			Scan(&group.ID, &group.Code, &group.Name, &group.SystemGroup,
-				&group.Version, &group.CreatedAt, &group.UpdatedAt); err != nil {
+				&group.Version, &group.CreatedAt, &group.UpdatedAt, &group.ArchivedAt); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				// Código já pertence a outro grupo criado sob outra chave:
 				// colisão real, não replay desta Idempotency-Key.
@@ -373,15 +392,28 @@ func groupMutationRequestHash(operation, code, name string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// mutationRequestHash é a versão genérica de groupMutationRequestHash:
+// qualquer payload serializável em JSON vira o fingerprint comparado contra
+// identity.group_mutation_idempotency (tabela compartilhada por toda
+// mutação administrativa de RBAC, não só grupo — ver migration 0055/0056).
+func mutationRequestHash(operation string, payload any) string {
+	encoded, _ := json.Marshal(struct {
+		Operation string `json:"operation"`
+		Payload   any    `json:"payload"`
+	}{operation, payload})
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:])
+}
+
 func (r *Repository) getAccessGroupByCode(ctx context.Context, tenantID uuid.UUID, code string) (AccessGroup, error) {
 	var group AccessGroup
 	err := r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
-			SELECT id, code, name, system_group, version, created_at, updated_at
+			SELECT id, code, name, system_group, version, created_at, updated_at, archived_at
 			  FROM identity.access_group
 			 WHERE tenant_id = $1 AND code = $2`, tenantID, code).
 			Scan(&group.ID, &group.Code, &group.Name, &group.SystemGroup,
-				&group.Version, &group.CreatedAt, &group.UpdatedAt)
+				&group.Version, &group.CreatedAt, &group.UpdatedAt, &group.ArchivedAt)
 	})
 	if err != nil {
 		return AccessGroup{}, fmt.Errorf("consultar grupo de acesso por código: %w", err)
@@ -410,10 +442,10 @@ func (r *Repository) RenameAccessGroup(ctx context.Context, groupID uuid.UUID, n
 			UPDATE identity.access_group
 			   SET name = $3, version = version + 1, updated_at = now()
 			 WHERE tenant_id = $1 AND id = $2 AND version = $4 AND system_group = false
-			 RETURNING id, code, name, system_group, version, created_at, updated_at`,
+			 RETURNING id, code, name, system_group, version, created_at, updated_at, archived_at`,
 			tenantID, groupID, name, expectedVersion).
 			Scan(&group.ID, &group.Code, &group.Name, &group.SystemGroup,
-				&group.Version, &group.CreatedAt, &group.UpdatedAt)
+				&group.Version, &group.CreatedAt, &group.UpdatedAt, &group.ArchivedAt)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Distingue "não existe", "grupo-semente" e "versão vencida" sem vazar
@@ -431,6 +463,104 @@ func (r *Repository) RenameAccessGroup(ctx context.Context, groupID uuid.UUID, n
 		return AccessGroup{}, fmt.Errorf("renomear grupo de acesso: %w", err)
 	}
 	return group, nil
+}
+
+// ArchiveAccessGroup arquiva um grupo customizado (RBAC-01C, #148): o grupo
+// para de aceitar novo vínculo ou nova matriz, mas o histórico de atribuição
+// já gravado permanece legível para auditoria. Idempotente: arquivar um grupo
+// já arquivado com a mesma versão devolve o estado atual sem erro. Grupo de
+// sistema nunca é arquivável (ErrGroupProtected) — só a migration de semente
+// o define.
+func (r *Repository) ArchiveAccessGroup(ctx context.Context, groupID uuid.UUID, expectedVersion int) (AccessGroup, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return AccessGroup{}, err
+	}
+	if expectedVersion < 1 {
+		return AccessGroup{}, fmt.Errorf("%w: version obrigatória", ErrInvalidAccessGroup)
+	}
+	existing, err := r.GetAccessGroup(ctx, groupID)
+	if err != nil {
+		return AccessGroup{}, err
+	}
+	if existing.SystemGroup {
+		return AccessGroup{}, fmt.Errorf("%w: %s", ErrGroupProtected, existing.Code)
+	}
+	if existing.Archived() {
+		if existing.Version != expectedVersion {
+			return AccessGroup{}, ErrAccessGroupConflict
+		}
+		return existing, nil
+	}
+	var group AccessGroup
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			UPDATE identity.access_group
+			   SET archived_at = now(), version = version + 1, updated_at = now()
+			 WHERE tenant_id = $1 AND id = $2 AND version = $3 AND system_group = false
+			 RETURNING id, code, name, system_group, version, created_at, updated_at, archived_at`,
+			tenantID, groupID, expectedVersion).
+			Scan(&group.ID, &group.Code, &group.Name, &group.SystemGroup,
+				&group.Version, &group.CreatedAt, &group.UpdatedAt, &group.ArchivedAt)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AccessGroup{}, ErrAccessGroupConflict
+	}
+	if err != nil {
+		return AccessGroup{}, fmt.Errorf("arquivar grupo de acesso: %w", err)
+	}
+	return group, nil
+}
+
+// DeleteAccessGroup exclui definitivamente um grupo customizado, exigindo que
+// ele não tenha permissão nem vínculo de usuário (ErrAccessGroupInUse caso
+// contrário): a exclusão nunca derruba acesso de alguém em silêncio, e a via
+// correta para um grupo em uso é arquivar. Idempotente: grupo já inexistente
+// sob o tenant devolve sucesso (nada a fazer), coerente com DELETE REST.
+func (r *Repository) DeleteAccessGroup(ctx context.Context, groupID uuid.UUID, expectedVersion int) error {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return err
+	}
+	existing, err := r.GetAccessGroup(ctx, groupID)
+	if errors.Is(err, ErrAccessGroupNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if existing.SystemGroup {
+		return fmt.Errorf("%w: %s", ErrGroupProtected, existing.Code)
+	}
+	if expectedVersion < 1 || existing.Version != expectedVersion {
+		return ErrAccessGroupConflict
+	}
+	return r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var permissionCount, linkCount int
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*) FROM identity.group_permission
+			 WHERE tenant_id = $1 AND group_id = $2`, tenantID, groupID).Scan(&permissionCount); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*) FROM identity.user_group
+			 WHERE tenant_id = $1 AND group_id = $2`, tenantID, groupID).Scan(&linkCount); err != nil {
+			return err
+		}
+		if permissionCount > 0 || linkCount > 0 {
+			return ErrAccessGroupInUse
+		}
+		tag, err := tx.Exec(ctx, `
+			DELETE FROM identity.access_group
+			 WHERE tenant_id = $1 AND id = $2 AND version = $3`, tenantID, groupID, expectedVersion)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrAccessGroupConflict
+		}
+		return nil
+	})
 }
 
 // ListGroupPermissions devolve a matriz de um grupo, ordenada.
@@ -507,9 +637,10 @@ func (r *Repository) ReplaceGroupPermissions(ctx context.Context, groupID uuid.U
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var currentVersion int
 		var systemGroup bool
+		var archivedAt *time.Time
 		if err := tx.QueryRow(ctx, `
-			SELECT version, system_group FROM identity.access_group
-			 WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, tenantID, groupID).Scan(&currentVersion, &systemGroup); err != nil {
+			SELECT version, system_group, archived_at FROM identity.access_group
+			 WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, tenantID, groupID).Scan(&currentVersion, &systemGroup, &archivedAt); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrAccessGroupNotFound
 			}
@@ -517,6 +648,9 @@ func (r *Repository) ReplaceGroupPermissions(ctx context.Context, groupID uuid.U
 		}
 		if systemGroup {
 			return ErrGroupProtected
+		}
+		if archivedAt != nil {
+			return ErrAccessGroupArchived
 		}
 		if currentVersion != expectedVersion {
 			return ErrAccessGroupConflict
@@ -540,13 +674,13 @@ func (r *Repository) ReplaceGroupPermissions(ctx context.Context, groupID uuid.U
 			UPDATE identity.access_group
 			   SET version = version + 1, updated_at = now()
 			 WHERE tenant_id = $1 AND id = $2
-			 RETURNING id, code, name, system_group, version, created_at, updated_at`,
+			 RETURNING id, code, name, system_group, version, created_at, updated_at, archived_at`,
 			tenantID, groupID).
 			Scan(&group.ID, &group.Code, &group.Name, &group.SystemGroup,
-				&group.Version, &group.CreatedAt, &group.UpdatedAt)
+				&group.Version, &group.CreatedAt, &group.UpdatedAt, &group.ArchivedAt)
 	})
 	if err != nil {
-		if errors.Is(err, ErrAccessGroupNotFound) || errors.Is(err, ErrAccessGroupConflict) || errors.Is(err, ErrGroupProtected) {
+		if errors.Is(err, ErrAccessGroupNotFound) || errors.Is(err, ErrAccessGroupConflict) || errors.Is(err, ErrGroupProtected) || errors.Is(err, ErrAccessGroupArchived) {
 			return AccessGroup{}, err
 		}
 		var pgErr interface{ SQLState() string }
@@ -668,8 +802,12 @@ func (r *Repository) AssignUserGroup(ctx context.Context, userID, groupID uuid.U
 	if err := r.ensureUserExists(ctx, tenantID, userID); err != nil {
 		return err
 	}
-	if _, err := r.GetAccessGroup(ctx, groupID); err != nil {
+	group, err := r.GetAccessGroup(ctx, groupID)
+	if err != nil {
 		return err
+	}
+	if group.Archived() {
+		return ErrAccessGroupArchived
 	}
 	var company *uuid.UUID
 	if companyID != nil && *companyID != uuid.Nil {

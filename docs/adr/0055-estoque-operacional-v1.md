@@ -224,7 +224,7 @@ CREATE TABLE inventory.stock_movement (
 
 -- Correção de revisão: uma FK simples (tenant_id, cost_center_id) não aplica
 -- RLS e aceitaria centro de outra empresa. A FK composta exige esta unicidade;
--- a constraint entra na migration 0047, sem editar a 0046.
+-- a constraint entra na migration 0048 (esta migration de estoque), sem editar a 0047.
 ALTER TABLE finance.cost_center
     ADD CONSTRAINT cost_center_tenant_company_id_uq UNIQUE (tenant_id, company_id, id);
 ```

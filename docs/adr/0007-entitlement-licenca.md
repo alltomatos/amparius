@@ -1,6 +1,6 @@
 # ADR 0007 — Entitlement de módulos por licença
 
-Status: proposto · 21/11/2026 · referencia os ADRs 0002, 0003, 0005 e 0006
+Status: aceito · implementado em parte (ENT-01B e ENT-01C, 24/11/2026; ver seções "Implementação") · 21/11/2026 · referencia os ADRs 0002, 0003, 0005 e 0006
 
 ## Contexto
 

@@ -8,7 +8,7 @@ import { Button } from "../../components/ui/button.jsx";
 import { Input } from "../../components/ui/input.jsx";
 import { Card, CardContent } from "../../components/ui/card.jsx";
 import { getQueryClient } from "../../tenant/query.js";
-import { accessError, accessRequest, accessScope } from "./access-api.js";
+import { accessError, accessRequest, accessScope, invitePath } from "./access-api.js";
 import { accessModuleId, canAccess } from "./access-route.js";
 
 const groupsPath = "/groups";
@@ -27,10 +27,14 @@ export default function AccessAdmin({ ctx, activeTab = "grupos" }) {
   );
 }
 
+function canInvite(user) {
+  return canAccess(user, "identity:write");
+}
+
 function requestInScope(model, path, permission, options) {
   const current = accessScope(model.ctx);
   const user = model.ctx.session.currentUser?.();
-  if (!current || !canAccess(user) || !canAccess(user, "identity." + permission) ||
+  if (!current || !canAccess(user) || !(path === invitePath ? canInvite(user) : canAccess(user, "identity." + permission)) ||
       Object.keys(model.scope).some((key) => model.scope[key] !== current[key])) {
     throw Object.assign(new Error("Escopo ou concessão alterados"), { status: 403 });
   }
@@ -63,7 +67,7 @@ function ReadState({ query, children }) {
   return children(query.data);
 }
 
-function WriteForm({ model, path, method, payload, children, label, allowRemoval = false }) {
+function WriteForm({ model, path, method, payload, children, label, allowRemoval = false, onSaved }) {
   const client = useQueryClient();
   const active = useRef(null);
   const retry = useRef(null);
@@ -83,7 +87,7 @@ function WriteForm({ model, path, method, payload, children, label, allowRemoval
     active.current = controller;
     setState({ pending: true });
     try {
-      await requestInScope(model, path, permissionFor(path, "write"), {
+      const result = await requestInScope(model, path, permissionFor(path, "write"), {
         method: requestMethod,
         idempotencyKey: retry.current.idempotencyKey,
         body,
@@ -91,6 +95,7 @@ function WriteForm({ model, path, method, payload, children, label, allowRemoval
       });
       if (controller.signal.aborted) return;
       retry.current = null;
+      onSaved?.(result);
       setState({ saved: true });
       await client.invalidateQueries({ queryKey: model.key });
     } catch (error) {
@@ -121,12 +126,17 @@ function WriteForm({ model, path, method, payload, children, label, allowRemoval
 const tabs = [
   { id: "menus", label: "Menus", icon: "menus" },
   { id: "usuarios", label: "Usuários", icon: "user" },
-  { id: "grupos", label: "Grupos", icon: "users" },
+  { id: "grupos", label: "Departamentos", icon: "users" },
 ];
 
-function Modal({ label, title, children }) {
+function Modal({ label, title, icon, children }) {
   return <Dialog>
-    <DialogTrigger asChild><Button variant="outline" className="h-auto min-h-9 max-w-full whitespace-normal break-words text-left">{label}</Button></DialogTrigger>
+    <DialogTrigger asChild>
+      <Button type="button" variant={icon ? "default" : "outline"}
+        className={icon ? "min-h-11 active:bg-primary/80" : "h-auto min-h-9 max-w-full whitespace-normal break-words text-left"}>
+        {icon && <Icon name={icon} />}{label}
+      </Button>
+    </DialogTrigger>
     <DialogContent aria-describedby={undefined} className="max-h-[85dvh] overflow-y-auto">
       <DialogTitle className="break-words pr-6">{title}</DialogTitle>
       {children}
@@ -182,13 +192,13 @@ function Groups({ model }) {
   const [search, setSearch] = useState("");
   return <Card><CardContent className="grid gap-4">
     <div class="flex flex-wrap items-end justify-between gap-3">
-      <label class="grid gap-1">Buscar grupos
+      <label class="grid gap-1">Buscar departamentos
         <Input type="search" value={search} onInput={(event) => setSearch(event.currentTarget.value)} />
       </label>
-      {model.can("group:write") && <Modal label="Novo grupo" title="Novo grupo">
+      {model.can("group:write") && <Modal label="Novo departamento" title="Novo departamento" icon="plus">
         <WriteForm model={model} path={groupsPath} method="POST"
           payload={(data) => ({ code: data.get("code").trim(), name: data.get("name").trim() })}
-          label="Criar grupo">
+          label="Criar departamento">
           <label>Código<Input name="code" required /></label>
           <label>Nome<Input name="name" required /></label>
         </WriteForm>
@@ -196,12 +206,12 @@ function Groups({ model }) {
     </div>
     <ReadState query={groups}>{({ items }) => {
       const results = items.filter((group) => matches(search, group.name, group.code));
-      if (!results.length) return <p role="status">{items.length ? "Nenhum grupo corresponde à busca." : "Nenhum grupo cadastrado."}</p>;
+      if (!results.length) return <p role="status">{items.length ? "Nenhum departamento corresponde à busca." : "Nenhum departamento cadastrado."}</p>;
       return <ul class="divide-y">{results.map((group) => <li key={group.id}
         class="flex flex-wrap items-center justify-between gap-3 py-3">
         <div class="min-w-0 break-words">
           <strong>{group.name}</strong>
-          <p class="text-sm text-muted-foreground">{group.code}{group.systemGroup && " · Grupo de sistema"}</p>
+          <p class="text-sm text-muted-foreground">{group.code}{group.systemGroup && " · Departamento de sistema"}</p>
           <p class="text-sm text-muted-foreground">Usuários vinculados: total indisponível</p>
         </div>
         <Modal label={"Detalhes de " + group.name} title={group.name}>
@@ -218,11 +228,11 @@ function GroupDetail({ model, groupId }) {
   return <Card><CardContent className="grid gap-4">
     <ReadState query={detail}>{(group) => <>
 
-      <p>Código: {group.code} · Versão: {group.version}{group.systemGroup && " · Grupo de sistema"}</p>
+      <p>Código: {group.code} · Versão: {group.version}{group.systemGroup && " · Departamento de sistema"}</p>
       {model.can("group:write") && !group.systemGroup &&
         <WriteForm model={model} path={path} method="PATCH" label="Salvar nome"
           payload={(data) => ({ name: data.get("name").trim(), version: group.version })}>
-          <label>Nome do grupo<Input key={group.version} name="name" defaultValue={group.name} required /></label>
+          <label>Nome do departamento<Input key={group.version} name="name" defaultValue={group.name} required /></label>
         </WriteForm>}
       {model.can("group_permission:read") && <Permissions model={model} path={path + "/permissions"} systemGroup={group.systemGroup} />}
     </>}</ReadState>
@@ -232,7 +242,7 @@ function GroupDetail({ model, groupId }) {
 function Permissions({ model, path, systemGroup }) {
   const query = useRead(model, path);
   return <section class="grid gap-2">
-    <h3 class="font-semibold">Permissões do grupo</h3>
+    <h3 class="font-semibold">Permissões do departamento</h3>
     <ReadState query={query}>{({ items, version }) => {
       const unsupportedScope = items.some((item) => item.recordScope !== "all");
       const unsupportedCompany = items.some((item) => item.companyId && item.companyId !== model.scope.companyId);
@@ -291,10 +301,42 @@ function UserDirectory({ model }) {
   const canReadLinks = model.can("user_group:read");
   const users = useRead(model, "/users?limit=200", canList);
   const groups = useRead(model, groupsPath, canList && canReadLinks);
-  if (!canList) return <p role="status">A listagem de usuários exige permissão de leitura de usuários.</p>;
   return <Card><CardContent className="grid gap-4">
-    <ReadState query={users}>{({ items }) => <UserList model={model} users={items} groups={groups} />}</ReadState>
+    {canInvite(model.ctx.session.currentUser?.()) && <div class="flex justify-end">
+      <Modal label="Novo usuário" title="Convidar usuário" icon="user-plus">
+        <InviteUser model={model} />
+      </Modal>
+    </div>}
+    {canList
+      ? <ReadState query={users}>{({ items }) => <UserList model={model} users={items} groups={groups} />}</ReadState>
+      : <p role="status">A listagem de usuários exige permissão de leitura de usuários.</p>}
   </CardContent></Card>;
+}
+
+function InviteUser({ model }) {
+  const [invitation, setInvitation] = useState(null);
+  const code = useRef(null);
+  useEffect(() => code.current?.focus(), [invitation]);
+  if (invitation) return <div class="grid gap-2">
+    <p role="status">Convite criado. Copie o código antes de fechar e entregue-o ao convidado por um canal seguro.</p>
+    <label>Código de ativação
+      <Input ref={code} readOnly value={invitation.bootstrapToken} />
+    </label>
+  </div>;
+  return <>
+    <p class="text-sm text-muted-foreground">Crie um convite para a empresa ativa. A entrega do código de ativação é manual.</p>
+    <WriteForm model={model} path={invitePath} method="POST" label="Gerar convite"
+      onSaved={setInvitation} payload={(data) => ({
+        name: data.get("name").trim(),
+        email: data.get("email").trim(),
+        roleCodes: [data.get("role").trim()],
+        companyIds: [model.scope.companyId],
+      })}>
+      <label>Nome<Input name="name" required /></label>
+      <label>E-mail<Input name="email" type="email" required /></label>
+      <label>Código do papel<Input name="role" required pattern={".*\\S.*"} /></label>
+    </WriteForm>
+  </>;
 }
 
 const pageSize = 12;
@@ -333,7 +375,7 @@ function UserList({ model, users, groups }) {
           {statuses.map((value) => <option key={value} value={value}>{statusLabel(value)}</option>)}
         </select>
       </label>
-      {canReadLinks && <ReadState query={groups}>{({ items }) => <label class="grid gap-1">Grupo nesta página
+      {canReadLinks && <ReadState query={groups}>{({ items }) => <label class="grid gap-1">Departamento nesta página
         <select aria-describedby="group-filter-scope" class="h-9 rounded-md border bg-background px-2" value={groupId}
           onChange={(event) => setGroupId(event.currentTarget.value)}>
           <option value="">Todos</option>
@@ -342,7 +384,7 @@ function UserList({ model, users, groups }) {
       </label>}</ReadState>}
     </div>
     {canReadLinks && <p id="group-filter-scope" class="text-sm text-muted-foreground">
-      O filtro por grupo verifica apenas os usuários desta página, até 12 por vez.
+      O filtro por departamento verifica apenas os usuários desta página, até 12 por vez.
     </p>}
     {filterByGroup && links.some((query) => query.isPending) &&
       <p role="status">Verificando vínculos nesta página…</p>}
@@ -351,7 +393,7 @@ function UserList({ model, users, groups }) {
     {users.length === 200 && <p role="status">A busca abrange os 200 usuários retornados pela API.</p>}
     {!results.length && <p role="status">{users.length ? "Nenhum usuário corresponde aos filtros." : "Nenhum usuário cadastrado."}</p>}
     {filterByGroup && links.every((query) => query.isSuccess && !matchesGroup(query)) &&
-      pageUsers.length > 0 && <p role="status">Nenhum usuário deste grupo nesta página.</p>}
+      pageUsers.length > 0 && <p role="status">Nenhum usuário deste departamento nesta página.</p>}
     <ul class="divide-y">{pageUsers.map((user, index) => {
       const query = links[index];
       if (filterByGroup && !matchesGroup(query)) return null;
@@ -364,7 +406,7 @@ function UserList({ model, users, groups }) {
           <strong>{name}</strong><p class="text-sm text-muted-foreground">{user.email}</p>
           {query && <ReadState query={query}>{({ items }) => items.length ? <ul class="mt-1 flex flex-wrap gap-1">
             {items.map((item) => <li key={item.groupId} class="rounded-full border px-2 text-xs">{item.groupName}</li>)}
-          </ul> : <p class="text-xs text-muted-foreground">Sem grupos</p>}</ReadState>}
+          </ul> : <p class="text-xs text-muted-foreground">Sem departamentos</p>}</ReadState>}
         </div>
         <span class="rounded-full border px-2 py-1 text-xs">{statusLabel(user.status)}</span>
         {canReadLinks && <Modal label={"Gerenciar vínculos de " + name} title={name}>
@@ -393,9 +435,9 @@ function UserLinks({ model, groups, userId }) {
         {item.groupName} · {companyLabel(model, item.companyId)}
       </li>)}</ul> : <p>Nenhum vínculo cadastrado.</p>}
       {model.can("user_group:write") && <>
-        <label>Grupo do vínculo
+        <label>Departamento do vínculo
           <select value={groupId} onChange={(event) => selectGroup(event.currentTarget.value)}>
-            <option value="">Selecione um grupo</option>
+            <option value="">Selecione um departamento</option>
             {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
           </select>
         </label>

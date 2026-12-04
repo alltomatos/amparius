@@ -155,7 +155,7 @@ ssh -N -L 127.0.0.1:18080:127.0.0.1:18080 omniroute
 
 ### Administração de acessos no client web
 
-Em **Cadastros → Grupos**, selecione um grupo para
+Em **Cadastros → Departamentos**, selecione um departamento para
 consultar seu detalhe. O item aparece conforme a permissão
 `identity.group:read` da empresa ativa. A escrita de grupos habilita a
 criação de grupos e a edição do nome de grupos personalizados.

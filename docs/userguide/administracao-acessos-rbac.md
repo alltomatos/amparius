@@ -2,23 +2,30 @@
 
 ID da ajuda: `administracao-acessos-rbac`
 
-No cliente web, abra **Cadastros → Grupos** (`/app/#/cadastros/grupos`).
+No cliente web, abra **Cadastros → Departamentos** (`/app/#/cadastros/grupos`).
 O endereço antigo (`/app/#/settings/access`) leva à mesma tela. O atalho em
-**Configurações** também abre **Grupos**. Cadastros exige `identity.group:read`
+**Configurações** também abre **Departamentos**. Cadastros exige `identity.group:read`
 na empresa ativa. Se essa concessão estiver ausente ou não puder ser
 confirmada, o link direto informa que o módulo está indisponível e não consulta dados.
 
-Selecione um grupo para ver os detalhes. Com escrita de grupos, é possível
-criar grupos e renomear grupos personalizados. Para editar a matriz de um
-grupo personalizado, é preciso ter leitura e escrita de permissões. Revise
+Em **Departamentos**, use **Novo departamento** para abrir o formulário e **Criar departamento** para salvar.
+Cada departamento corresponde a um grupo de acesso no RBAC.
+
+Selecione um departamento para ver os detalhes. Com permissão de escrita, use
+**Novo departamento** ou renomeie um departamento personalizado. Para editar
+a matriz de um departamento, é preciso ter leitura e escrita de permissões. Revise
 todas as linhas antes de salvar, pois a gravação substitui a matriz inteira.
 
 Em **Cadastros → Menus**, consulte a hierarquia fixa do client web. A lista
 é somente para leitura. **Catálogo** é o módulo comercial, cuja visibilidade
 depende de licença e acesso próprios.
 
+Em **Cadastros → Usuários**, use **Novo usuário** para convidar alguém para
+a empresa ativa. Informe nome, e-mail e código do papel. Copie o código de
+ativação antes de fechar e entregue-o ao convidado por um canal seguro.
+
 Em **Cadastros → Usuários**, abra **Gerenciar vínculos** no usuário desejado.
-O filtro por grupo se aplica apenas à página atual, de até 12 usuários.
+O filtro por departamento se aplica apenas à página atual, de até 12 usuários.
 Salvar ou remover um vínculo exige
 leitura e escrita de vínculos. Confira o alcance antes de salvar. **Empresa
 ativa** restringe o vínculo à empresa em uso. **Todo o tenant** abrange todas
@@ -103,7 +110,7 @@ Ninguém concede, edita, atribui ou remove acima do que já possui:
 Um `owner` pode vincular outro `owner` porque não se excede. Só concessões de
 alcance `all` contam para administrar; `own` não é concedível nesta versão.
 
-## `admin-acessos-lista-grupos` — Grupos de acesso
+## `admin-acessos-lista-grupos` — Departamentos de acesso
 
 **Propósito:** listar os grupos do tenant e servir de ponto de entrada para a
 matriz de permissões.
@@ -120,7 +127,7 @@ a lista).
 **Regras:** grupos-semente aparecem marcados e sem ação de renomear; a lista é
 sempre do tenant do token, nunca de um tenant informado na tela.
 
-## `admin-acessos-modal-novo-grupo` — Criar grupo
+## `admin-acessos-modal-novo-grupo` — Criar departamento
 
 **Propósito:** criar um grupo personalizado vazio; as permissões são definidas
 depois, na matriz.
@@ -305,10 +312,8 @@ ID da ajuda: `admin-acessos-erros`
 
 ## O que esta fatia não faz
 
-- **Não cria nem desativa usuário.** O cadastro continua no convite
-  (`POST /v1/auth/invite`) seguido do cadastro do próprio usuário
-  (`POST /v1/auth/bootstrap/complete`). CRUD administrativo de usuário é o
-  follow-up [#148](https://github.com/alltomatos/amparius/issues/148).
+- A edição e a desativação de usuários são tratadas na
+  [#148](https://github.com/alltomatos/amparius/issues/148).
 - **Não concede `record_scope = "own"`.** Não há, nesta versão, consulta de
   negócio que filtre por dono do registro; conceder `own` sem filtro daria a
   impressão de restrição sem efeito.

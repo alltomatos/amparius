@@ -8,6 +8,7 @@
    ficou reduzido ao que as telas de módulo (CW-03/Financeiro) e o login ainda
    consomem; toda classe `.cw-*` morta foi removida (tests/css-classes). */
 @import "tailwindcss";
+@import "../../../control-plane/help.css";
 @import "tw-animate-css";
 
 @custom-variant dark (&:is(.dark *));

@@ -8,6 +8,54 @@
   const state = { companies: [], companyCursor: null, companyHistory: [], selectedCompany: null, entitlements: [], entitlementCursor: null, entitlementHistory: [], selectedEntitlement: null, audit: [], auditCursor: null, auditHistory: [], detail: null, actionState: "" };
   const $ = (id) => document.getElementById(id);
 
+  const helpSections = {
+    "cp.context": "context-title",
+    "cp.companies": "companies-title",
+    "cp.entitlements": "entitlements-title",
+    "cp.entitlement-detail": "entitlement-detail-title",
+    "cp.audit": "audit-title",
+  };
+  const helpMessages = { "help.open_button": "Abrir ajuda desta tela" };
+  const helpTriggers = [];
+  let helpDialog;
+  let helpLoader;
+  let helpOpening = false;
+  for (const { screenId, helpId } of window.AMPARIUS_CP_SCREENS || []) {
+    const heading = $(helpSections[screenId]);
+    if (!heading) continue;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "context-help-trigger";
+    button.textContent = "?";
+    button.setAttribute("aria-label", helpMessages["help.open_button"]);
+    button.setAttribute("aria-haspopup", "dialog");
+    heading.after(button);
+    helpTriggers.push(button);
+    button.addEventListener("click", async () => {
+      if (helpOpening || helpDialog?.open) return;
+      helpOpening = true;
+      try {
+        const { createHelpLoader, openHelp } = await import("./help.mjs");
+        helpLoader ||= createHelpLoader({
+          request: (path, init) => fetch(apiBase + path, {
+            ...init, headers: { ...init.headers, ...(config.accessToken && { Authorization: `Bearer ${config.accessToken}` }) },
+          }),
+        });
+        helpDialog = openHelp({ id: helpId, trigger: button, load: helpLoader, locale: document.documentElement.lang || "pt-BR" });
+      } finally {
+        helpOpening = false;
+      }
+    });
+  }
+  document.addEventListener("keydown", event => {
+    if (event.key !== "F1" || helpDialog?.open) return;
+    const section = event.target.closest?.("section");
+    const button = helpTriggers.find(trigger => section?.contains(trigger)) || helpTriggers[0];
+    if (!button) return;
+    event.preventDefault();
+    button.click();
+  });
+
   function setConnection(message, kind) {
     const node = $("connection");
     if (!node) return;

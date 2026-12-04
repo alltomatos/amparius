@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { QueryClientProvider, useQueries, useQuery, useQueryClient } from "@tanstack/preact-query";
 import { Icon } from "../../components/icon.jsx";
+import { HelpButton } from "../../help.js";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "../../components/ui/dialog.jsx";
 import { Button } from "../../components/ui/button.jsx";
 import { Input } from "../../components/ui/input.jsx";
@@ -126,7 +127,7 @@ const tabs = [
   { id: "usuarios", label: "Usuários", icon: "user" },
 ];
 
-function Modal({ label, title, icon, children }) {
+function Modal({ label, title, icon, screen, children }) {
   return <Dialog>
     <DialogTrigger asChild>
       <Button type="button" variant={icon ? "default" : "outline"}
@@ -134,8 +135,18 @@ function Modal({ label, title, icon, children }) {
         {icon && <Icon name={icon} />}{label}
       </Button>
     </DialogTrigger>
-    <DialogContent aria-describedby={undefined} className="max-h-[85dvh] overflow-y-auto">
-      <DialogTitle className="break-words pr-6">{title}</DialogTitle>
+    <DialogContent aria-describedby={undefined} className="max-h-[85dvh] overflow-y-auto"
+      onOpenAutoFocus={event => {
+        const field = event.target.querySelector("input:not([disabled]):not([type=hidden])");
+        if (field) {
+          event.preventDefault();
+          field.focus();
+        }
+      }}>
+      <div class="flex items-center gap-3 pr-8">
+        <DialogTitle className="break-words">{title}</DialogTitle>
+        <HelpButton screen={screen} />
+      </div>
       {children}
     </DialogContent>
   </Dialog>;
@@ -169,7 +180,7 @@ function Groups({ model }) {
       <label class="grid gap-1">Buscar grupos
         <Input type="search" value={search} onInput={(event) => setSearch(event.currentTarget.value)} />
       </label>
-      {model.can("group:write") && <Modal label="Criar grupo" title="Criar grupo" icon="plus">
+      {model.can("group:write") && <Modal screen="erp.access.group.create" label="Criar grupo" title="Criar grupo" icon="plus">
         <WriteForm model={model} path={groupsPath} method="POST"
           payload={(data) => ({ code: data.get("code").trim(), name: data.get("name").trim() })}
           label="Salvar grupo">
@@ -188,7 +199,7 @@ function Groups({ model }) {
           <p class="text-sm text-muted-foreground">{group.code}{group.systemGroup && " · Grupo de sistema"}</p>
           <p class="text-sm text-muted-foreground">Usuários vinculados: total indisponível</p>
         </div>
-        <Modal label={(model.can("group:write") && !group.systemGroup ? "Editar grupo " : "Detalhes de ") + group.name} title={group.name}>
+        <Modal screen="erp.access.group.edit" label={(model.can("group:write") && !group.systemGroup ? "Editar grupo " : "Detalhes de ") + group.name} title={group.name}>
           <GroupDetail model={model} groupId={group.id} />
         </Modal>
       </li>)}</ul>;
@@ -277,7 +288,7 @@ function UserDirectory({ model }) {
   const groups = useRead(model, groupsPath, canList && canReadLinks);
   return <Card><CardContent className="grid gap-4">
     {canInvite(model.ctx.session.currentUser?.()) && <div class="flex justify-end">
-      <Modal label="Novo usuário" title="Convidar usuário" icon="user-plus">
+      <Modal screen="erp.access.user.invite" label="Novo usuário" title="Convidar usuário" icon="user-plus">
         <InviteUser model={model} />
       </Modal>
     </div>}
@@ -383,7 +394,7 @@ function UserList({ model, users, groups }) {
           </ul> : <p class="text-xs text-muted-foreground">Sem departamentos</p>}</ReadState>}
         </div>
         <span class="rounded-full border px-2 py-1 text-xs">{statusLabel(user.status)}</span>
-        {canReadLinks && <Modal label={"Gerenciar vínculos de " + name} title={name}>
+        {canReadLinks && <Modal screen="erp.access.user.links" label={"Gerenciar vínculos de " + name} title={name}>
           <ReadState query={groups}>{({ items }) => <UserLinks model={model} groups={items} userId={user.id} />}</ReadState>
         </Modal>}
       </li>;

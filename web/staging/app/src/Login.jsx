@@ -235,7 +235,10 @@ export function Login({ ctx, catalog, onAuthenticated }) {
       <section class="flex items-center justify-center px-4 py-10 lg:px-10">
         <Card className="w-full max-w-[400px] shadow-xl">
           <CardHeader>
-            <h1 class="text-xl font-semibold leading-none tracking-tight">{title}</h1>
+            <div class="flex items-center justify-between gap-2">
+              <h1 class="text-xl font-semibold leading-none tracking-tight">{title}</h1>
+              <button type="button" class="context-help-trigger" data-help="erp.login" aria-label={t("help.open_button")}>?</button>
+            </div>
             <p class="text-sm text-muted-foreground">{description}</p>
           </CardHeader>
 

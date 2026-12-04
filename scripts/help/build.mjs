@@ -235,7 +235,7 @@ export function generate({ manifest, files, registries, indexVersion, today }) {
   return outputs;
 }
 
-function readInputs() {
+export function readInputs() {
   const read = path => readFileSync(resolve(root, path), 'utf8');
   const files = new Map(readdirSync(resolve(root, guide), { recursive: true, withFileTypes: true })
     .filter(file => file.isFile() && file.name.endsWith('.md'))

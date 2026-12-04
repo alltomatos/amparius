@@ -4,6 +4,7 @@
 // `allowed` vem do App depois de consultar visible-modules: deep link
 // #/m/<id> de um módulo sem licença/papel NÃO pode baixar o chunk nem montar
 // o componente (N3). A guarda é feita antes do import().
+import { HelpButton } from "./help.js";
 import { useMessages } from "./i18n.js";
 import messages from "./locales/shell.pt-BR.json";
 import { h } from "preact";
@@ -18,10 +19,7 @@ export function ModuleShell({ moduleId, allowed, activeTab, onTabChange, ctx, na
   useEffect(() => {
     setMod(null);
     setError(null);
-    if (!allowed) {
-      setError("module-not-allowed");
-      return;
-    }
+    if (!allowed) return;
     const def = findModule(moduleId);
     if (!def) {
       setError("module-not-found");
@@ -41,11 +39,12 @@ export function ModuleShell({ moduleId, allowed, activeTab, onTabChange, ctx, na
     };
   }, [moduleId, allowed]);
 
-  if (error === "module-not-allowed") {
+  if (!allowed) {
     return h(
       "div",
       { class: "cw-state-panel cw-state-panel--error", role: "alert" },
       h("p", null, t("shell.module.forbidden")),
+      h(HelpButton, { screen: "erp.entitlement.blocked" }),
     );
   }
   if (error) {

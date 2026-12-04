@@ -94,4 +94,12 @@ function useBootstrap() {
   return ref;
 }
 
+function help(event) {
+  const trigger = event.target.closest?.("[data-help]");
+  if (!trigger && event.type === "click" || event.type === "keydown" && event.key !== "F1") return;
+  if (event.key) event.preventDefault();
+  import("./help-panel.js").then(module => module.activateHelp(event, trigger)).catch(() => {});
+}
+for (const type of ["click", "keydown", "hashchange"]) window.addEventListener(type, help);
 render(h(App), document.getElementById("app"));
+if (/\/(help|ajuda)\//.test(location.href)) help({ target: document });

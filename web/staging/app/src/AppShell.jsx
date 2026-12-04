@@ -54,6 +54,7 @@ export function AppShell({
   onCompanyChanged,
   onLogout,
   modulesLoading,
+  help,
   children,
 }) {
   const t = useMessages(messages);
@@ -96,7 +97,7 @@ export function AppShell({
           <BrandMark onGoHome={onGoHome} />
           {switcherNode}
           <div className={cn("min-h-0 flex-1 overflow-y-auto", barClass)}>{bar}</div>
-          <div class="border-t border-border pt-4">{logoutButton}</div>
+          <div class="flex items-center gap-2 border-t border-border pt-4">{help}{logoutButton}</div>
         </aside>
 
         <div class="flex min-w-0 flex-1 flex-col">
@@ -104,6 +105,7 @@ export function AppShell({
             <div class="flex items-center justify-between gap-2">
               <BrandMark onGoHome={onGoHome} />
               <div class="flex items-center gap-2">
+                {help}
                 {switcherNode}
                 {logoutButton}
               </div>
@@ -127,6 +129,7 @@ export function AppShell({
             {bar}
           </div>
           <div class="ml-auto flex shrink-0 items-center gap-2">
+            {help}
             {switcherNode}
             {logoutButton}
           </div>

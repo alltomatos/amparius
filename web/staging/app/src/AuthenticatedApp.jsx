@@ -17,6 +17,7 @@ import { useEffect, useState } from "preact/hooks";
 import { authorizedFetch } from "./session.js";
 import { findModule, visibleModules } from "./modules.js";
 import messages from "./locales/shell.pt-BR.json";
+import { HelpButton } from "./help.js";
 import { accessModuleId, legacyAccessRoute } from "./modules/configuracoes/access-route.js";
 import { Home } from "./Home.jsx";
 import { ModuleShell } from "./ModuleShell.js";
@@ -155,6 +156,7 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut }) {
     body = (
       <Home
         status={modules.status}
+        help={(!route.moduleId || visibleIds.has(route.moduleId)) && <HelpButton screen="current" />}
         modules={visible}
         onSelect={selectModule}
         onRetry={() => loadVisibleModules(ctx, setModules)}

@@ -1,3 +1,4 @@
+import { HelpButton } from "../../help.js";
 // Diálogos de escrita do caixa (Financeiro, fatia 5): abrir sessão, registrar
 // movimento e fechar com confirmação de diferença.
 //
@@ -94,7 +95,7 @@ export function OpenCashDialog({ open, onOpenChange, api, onOpened, onViewOpenSe
       >
         <form class="grid gap-4" onSubmit={submit} noValidate>
           <DialogHeader>
-            <DialogTitle>{t("finance.dialog.open_title")}</DialogTitle>
+            <div class="flex items-center gap-3 pr-8"><DialogTitle>{t("finance.dialog.open_title")}</DialogTitle><HelpButton screen="erp.finance.cash.open" /></div>
             <DialogDescription>
               {t("finance.dialog.open_hint")}
             </DialogDescription>
@@ -209,7 +210,7 @@ export function MovementDialog({ open, onOpenChange, api, sessionId, onCreated, 
       >
         <form class="grid gap-4" onSubmit={submit} noValidate>
           <DialogHeader>
-            <DialogTitle>{t("finance.dialog.movement")}</DialogTitle>
+            <div class="flex items-center gap-3 pr-8"><DialogTitle>{t("finance.dialog.movement")}</DialogTitle><HelpButton screen="erp.finance.cash.movement" /></div>
             <DialogDescription>
               {t("finance.dialog.movement_hint")}
             </DialogDescription>
@@ -372,7 +373,7 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
       >
         <form class="grid gap-4" onSubmit={submit} noValidate>
           <DialogHeader>
-            <DialogTitle>{t("finance.dialog.close")}</DialogTitle>
+            <div class="flex items-center gap-3 pr-8"><DialogTitle>{t("finance.dialog.close")}</DialogTitle><HelpButton screen="erp.finance.cash.close" /></div>
             <DialogDescription>
               {t("finance.dialog.close_hint")}
             </DialogDescription>

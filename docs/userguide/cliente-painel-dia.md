@@ -1,104 +1,98 @@
-# Painel do dia e sincronização do cliente (CL-01/CL-05)
+---
+help_id: cliente-painel-dia
+title: Painel do dia do cliente
+locale: pt-BR
+version: 1
+app: desktop
+module: platform
+screen_id: CL-01
+kind: screen
+status: published
+updated_at: 2026-12-04
+keywords: [painel do dia, fila offline, sincronização, conexão, estação]
+related: [cliente-sincronizacao, cliente-atendimento-funeral, cliente-revisao-conflito]
+---
 
-Guia da tela inicial da estação Amparius. Ela mostra o estado da fila offline da
-estação e permite sincronizar com o relay local. A ação **Sincronização e
-revisão** abre a tela CL-05 com backlog, resultado do transporte e tarefas de
-revisão somente leitura.
+## Propósito
 
-## Antes de abrir
+É a tela inicial da estação Amparius. Mostra o estado da fila offline e da
+conexão, permite sincronizar com o relay local e abre o atendimento funeral e a
+tela de sincronização e revisão.
 
-A estação precisa de duas informações:
+## Quando usar
 
-- **tenant** — a loja/empresa dona da operação;
-- **dispositivo** — o nome desta estação (por exemplo `estacao-1`).
+Ao abrir a estação e ao longo do turno, para conferir pendências, conflitos e a
+última sincronização. A fila funciona online, offline e em contingência; o
+estado escolhido é gravado na fila.
 
-Sem elas a janela abre em **Configuração necessária** e explica o que falta. A
-tela não cria fila nem inventa identidade.
+Pré-requisitos: a estação precisa de **tenant** e **dispositivo** definidos. Para
+sincronizar, também de endereço do relay, identificador do operador e
+credencial da sessão. A credencial fica apenas em memória.
 
-No PowerShell, a partir da pasta do repositório:
+## Campos
 
-```powershell
-$env:AMPARIUS_TENANT = "loja-1"
-$env:AMPARIUS_NODE = "estacao-1"
-cargo run --manifest-path client/Cargo.toml
-```
+| Campo | Obrigatório | Formato | Exemplo fictício |
+|---|---|---|---|
+| Conexão | sim, para declarar o estado | Online, Offline ou Contingência | Offline |
+| Fila desta estação | não (exibição) | contadores | Pendentes: 2 |
+| Operações | não (exibição) | sequência, tipo, situação, referência opaca, horário local, idade, tentativas, código técnico | #7 · jornada · pendente |
+| Sincronização | não (exibição) | rótulo, detalhe e resultado | Pronto para sincronizar |
+| Última sincronização | não (exibição) | data e hora local | 04/12/2026 15:10 |
 
-Para sincronizar com o relay local, configure também:
-
-```powershell
-$env:AMPARIUS_RELAY_URL = "http://127.0.0.1:8787"
-$env:AMPARIUS_SUBJECT = "operador-1"
-$env:AMPARIUS_TOKEN = "<credencial da sessão>"
-```
-
-A credencial fica apenas em memória, nunca aparece na tela e nunca é gravada.
-
-## O que a tela mostra
-
-1. **Faixa de conexão** — Online, Offline ou Contingência. A fila local funciona
-   nos três; o estado escolhido é gravado na fila. Contingência **não** autoriza
-   emissão fiscal.
-2. **Fila desta estação** — contadores de pendentes, novas tentativas, conflitos,
-   falhas, sincronizadas e revisões abertas.
-3. **Sincronização** — mostra se há o que enviar, se está enviando e o resultado
-   (sincronizadas, duplicadas, conflitos, rejeitadas, pendentes). Se o relay ou a
-   credencial não estiverem configurados, o botão fica desabilitado e o motivo
-   aparece — nada é simulado.
-4. **Operações** — cada operação com número de sequência, tipo, status, horário
-   local, idade, tentativas e código técnico do último erro. Conflito e falha
-   aparecem primeiro.
-5. **Revisão necessária** — itens que exigem decisão manual. O valor local é
-   preservado; a tela não sobrescreve nada.
-6. **Rodapé** — botão Atualizar e horário da última sincronização.
-
-## Tela de sincronização e revisão (CL-05)
-
-A tela mostra o backlog por sequência e tipo, com status, tentativas e código
-técnico sanitizado. O resultado da última execução separa sincronizadas,
-duplicadas, falhas, conflitos e retentativas. Nenhum payload, tenant,
-dispositivo, token ou PII aparece na tela.
-
-- **Tentar novamente** reapresenta somente operações ainda pendentes. A mesma
-  operação idempotente é enviada; uma nova sequência nunca é criada.
-- **Abrir revisão** exibe a tarefa e seu código em modo somente leitura.
-  Não existe resolução automática nem `last-write-wins`.
-- Conflito financeiro ou fiscal permanece bloqueado e exige revisão autorizada;
-  rejeição fiscal não é reenviada pela tela.
+A tela não mostra tenant, dispositivo, token, payload, XML nem PII. Nome,
+documento e contato nunca entram na fila local.
 
 ## Ações
 
-- **Escolher conexão** (Online/Offline/Contingência): registra o estado real da
-  estação. Use Offline quando não houver internet e Contingência apenas quando a
-  loja declarar contingência operacional.
-- **Sincronizar agora**: envia as operações pendentes em ordem de sequência. Se
-  uma falhar por queda de rede, a execução para e a operação continua pendente
-  para a próxima tentativa.
-- **Atualizar**: relê a fila do disco. Fica bloqueado enquanto uma sincronização
-  está em andamento.
-- **Conflito ou falha**: abra a tela de sincronização e conflitos para revisar.
-  Não existe botão de "resolver" no cliente.
+- **Escolher conexão** — registra Online, Offline ou Contingência. Contingência
+  **não** autoriza emissão fiscal.
+- **Sincronizar agora** — envia as operações pendentes em ordem de sequência. Se
+  uma falhar por queda de rede, a execução para e a operação continua pendente.
+- **Tentar novamente** — aparece quando a sincronização falhou ou foi
+  interrompida; reapresenta somente operações ainda pendentes, com a mesma
+  identidade e chave. Não reabre conflito nem falha de negócio.
+- **Atualizar / Recarregar estado** — relê a fila do disco; bloqueado enquanto uma
+  sincronização está em andamento.
+- **Atendimento funeral** — abre CL-02/CL-03.
+- **Sincronização e revisão** — abre CL-05.
+- **Abrir revisão** — abre o detalhe somente leitura da revisão escolhida.
 
-## Quando algo dá errado
+## Estados
 
-- **Não foi possível abrir a fila local**: o bloco mostra o código
-  (`corrupt_store`, `unsupported_store_version`, `tenant_mismatch`,
-  `node_mismatch`, `io_error`, entre outros), a causa e a próxima ação. Preserve
-  o arquivo da fila e acione o suporte; nada é reconstruído automaticamente.
-- **Sincronização falhou**: a fila não foi alterada. O código aparece no bloco
-  de sincronização; tente novamente depois de corrigir a causa.
-- **Sem relay/credencial**: configure as variáveis e reabra a estação.
+- `loading`: "Carregando o estado da estação.".
+- `ready`: contadores, operações e sincronização.
+- `empty`: "Nenhuma operação na fila desta estação."
+- `online`: "Conectado. A fila sincroniza com o relay quando não há pendências
+  travadas."
+- `offline`: "Sem conexão. A fila continua local, com sequência preservada;
+  nada é perdido."
+- `contingência`: "Contingência declarada: a operação local continua, mas
+  contingência não autoriza emissão fiscal."
+- `sincronizando`: "Sincronizando…" e ação desabilitada.
+- `sincronização concluída`: contagens de sincronizadas, duplicadas, conflitos,
+  rejeitadas e pendentes, com o motivo da interrupção, se houver.
+- `erro fatal`: "Não foi possível abrir a fila local" com código, causa e
+  próxima ação; a sincronização fica bloqueada.
 
-## Acessibilidade
+## Erros
 
-A tela funciona por teclado, com foco visível e alvos de pelo menos 44 px; todo
-estado tem texto e símbolo, não só cor. O título da janela resume o estado
-atual. Limite conhecido desta versão: não há anúncio automático equivalente a
-`aria-live` para leitores de tela; a superfície web da loja cobrirá esse ponto.
+| Código | Quando aparece | O que a tela diz |
+|---|---|---|
+| `empty_tenant` / `empty_node` | configuração da estação incompleta | informe o tenant ou o dispositivo |
+| `corrupt_store` | a fila falhou na verificação | preserve o arquivo e acione o suporte; nada foi reconstruído |
+| `unsupported_store_version` | fila de versão mais nova | atualize o cliente; a fila não é reinterpretada |
+| `tenant_mismatch` / `node_mismatch` | fila de outra loja ou estação | abra com a identidade correta |
+| `io_error` | arquivo inacessível | verifique permissão e espaço em disco |
+| falha de sincronização | relay ou credencial indisponível | a fila não foi alterada; tente depois de corrigir a causa |
 
-## Referências
+## Permissões
 
-- Contrato da tela: [client-day-panel-v1.md](../contracts/client-day-panel-v1.md)
-- Contrato de sincronização e revisão: [client-sync-review-v1.md](../contracts/client-sync-review-v1.md)
-- Guia da tela CL-05: [cliente-sincronizacao-revisao.md](cliente-sincronizacao-revisao.md)
-- Fila e reconciliação: [client-offline-state-v1.md](../contracts/client-offline-state-v1.md)
-- Decisão de interface: [ADR 0036](../adr/0036-cliente-ui-nativa-egui-painel-dia.md)
+Não se aplica permissão de módulo. O acesso é da estação configurada; a
+sincronização exige credencial válida do operador. O cliente não exibe nem
+altera o contexto de tenant — o relay valida tenant e aplica RLS.
+
+## Telas relacionadas
+
+- [cliente-atendimento-funeral](cliente-atendimento-funeral.md)
+- [cliente-sincronizacao](cliente-sincronizacao.md)
+- [cliente-revisao-conflito](cliente-revisao-conflito.md)

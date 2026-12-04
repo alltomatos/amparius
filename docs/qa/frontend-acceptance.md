@@ -150,4 +150,5 @@ O PR deve anexar comandos reproduzíveis e saída para testes de contrato, acess
 
 Contrato e decisão da CL-05: `docs/contracts/client-sync-review-v1.md` e
 `docs/adr/0037-cliente-sync-review.md`. Guia operacional:
-`docs/userguide/cliente-sincronizacao-revisao.md`.
+`docs/userguide/cliente-sincronizacao.md` e
+`docs/userguide/cliente-revisao-conflito.md`.

@@ -1,83 +1,97 @@
-# Caixa, sessões e conciliação
+---
+help_id: caixa-sessoes-e-conciliacao
+title: Caixa, sessões e conferência
+locale: pt-BR
+version: 1
+app: erp-web
+module: finance
+screen_id: erp.finance.cash
+kind: screen
+status: published
+updated_at: 2026-12-04
+keywords: [caixa, sessão, abertura, fechamento, diferença, sangria, suprimento]
+related: [erp-financeiro, erp-financeiro-caixa-abrir, erp-financeiro-caixa-movimento, erp-financeiro-caixa-fechar]
+---
 
-ID da ajuda: `caixa-sessoes-e-conciliacao`
+## Propósito
 
-Use este guia para operar e conferir o caixa no Amparius online. As
-consultas exigem `finance:read` e os registros exigem `finance:write`.
+É a aba Caixa/sessões do Financeiro: lista as sessões de caixa da empresa,
+permite filtrar por situação, abrir uma sessão, registrar entradas e saídas,
+conferir o valor esperado e fechar o caixa com o valor contado.
 
-## Quem pode operar uma sessão
+## Quando usar
 
-Na versão do FIN-02A em revisão, somente quem abriu a sessão pode
-registrar suprimento ou sangria e fechar o caixa. Se outro usuário do
-mesmo grupo econômico tentar operar a sessão, o servidor recusa a ação
-com a mensagem “apenas quem abriu a sessão de caixa pode operá-la”
-(`403 CASH_SESSION_NOT_OPENER`). Peça a quem abriu a sessão que realize
-a operação. Consultas continuam disponíveis conforme a permissão de
-leitura. Papéis específicos de caixa, tolerância e substituição por gerente
-seguem pendentes de decisão na Q3.
+No início e no fim do turno do operador de caixa, e sempre que for preciso
+lançar uma sangria, um suprimento ou conferir a gaveta. O caixa padrão é por
+usuário: cada operador abre e fecha a própria sessão.
 
-A versão está na branch `feat/fin-caixa-opener-only`. A publicação em
-homologação segue pendente. Na aba **Financeiro → Caixa/sessões**, ainda
-falta exibir o nome de quem abriu a sessão na lista e no detalhe,
-tratar a recusa com a mensagem específica e validar esse fluxo no
-navegador. A mensagem acima é a resposta do servidor.
+Pré-requisitos: licença `finance`, `finance:read` para consultar e
+`finance:write` para abrir, movimentar e fechar. A sessão só pode ser operada
+por quem a abriu.
 
-## Abrir o caixa e lançar movimentos
+## Campos
 
-1. Informe o valor em dinheiro disponível no início do turno. O valor pode
-   ser zero. Cada usuário pode ter uma sessão aberta por grupo econômico
-   (tenant). Se já houver uma, consulte essa sessão. Uma nova abertura
-   retorna `409 CASH_SESSION_ALREADY_OPEN`.
-2. Registre cada suprimento como entrada e cada sangria como saída. Informe
-   a sessão aberta, o tipo, o valor positivo e o motivo (`reason`). Use
-   descrições operacionais como “Suprimento de troco” ou “Sangria”.
-3. Ao dar baixa em uma parcela do título, informe a parcela, o valor
-   positivo e o meio de pagamento. Para que a baixa apareça na conciliação,
-   vincule-a a uma sessão aberta do mesmo grupo econômico (`cash_session_id`).
-   O vínculo é opcional. Baixas vinculadas em dinheiro entram no valor
-   esperado. Pix, transferência, cartão e boleto aparecem no detalhamento
-   por meio de pagamento.
+| Campo | Obrigatório | Formato | Exemplo fictício |
+|---|---|---|---|
+| Filtro de situação | não | Todas, Abertas ou Fechadas | Abertas |
+| Lista de sessões | não (exibição) | aberta em, fechada em, operador, abertura, esperado, contado, diferença, situação | — |
+| Detalhe | não (exibição) | abertura, entradas, saídas, baixas em dinheiro, esperado, contado, diferença, observação | — |
+| Movimentos | não (exibição) | tipo, valor, motivo, quando | Entrada · R$ 100,00 · troco |
 
-## Fechar e conferir a diferença
+Valores são exibidos em reais, com centavos; a diferença mostra sinal e a
+palavra "sobrou" ou "faltou", não apenas cor.
 
-Conte o dinheiro físico e informe o total contado, que pode ser zero.
-A nota de fechamento (`note`) é opcional. Nos campos livres `reason` e
-`note`, registre apenas o contexto da operação. Nunca digite dados pessoais
-como nomes, CPF, telefone ou e-mail.
+## Ações
 
-- **Esperado** = valor de abertura + entradas − saídas + baixas vinculadas em dinheiro.
-- **Diferença** = valor contado − valor esperado. Um valor negativo indica
-  falta, um positivo indica sobra e zero indica que a contagem bateu.
+- **Abrir caixa** — abre o modal de abertura. Desabilitado sem
+  `finance:write`, com a explicação ao lado.
+- **Filtrar** — Todas, Abertas ou Fechadas; trocar o filtro limpa a seleção.
+- **Detalhe** — abre a sessão escolhida abaixo da lista, sem sair da aba.
+- **Ocultar detalhe** — fecha o painel de detalhe e mantém a lista onde estava.
+- **Registrar movimento** — abre o modal de entrada/saída, só para sessão
+  aberta e para quem a abriu.
+- **Fechar caixa** — abre o modal de fechamento, com a mesma restrição.
+- **Anterior / Próxima** — paginação por cursor, dez sessões por página.
 
-Exemplo fictício. Abertura de R$ 100,00, entrada de R$ 20,00, saída de
-R$ 5,00 e baixa em dinheiro de R$ 30,00 resultam em R$ 145,00 esperados.
-Uma baixa de R$ 40,00 em Pix aparece no detalhamento. Se a contagem der
-R$ 144,70, o fechamento registra uma falta de R$ 0,30. A diferença fica
-gravada para conferência. Os lançamentos são preservados e o sistema não
-gera um ajuste financeiro automático.
+A lista é somente leitura; não há edição nem exclusão de sessão.
 
-Consulte as sessões abertas ou fechadas. No detalhe e na conciliação,
-confira os totais de entradas, saídas e baixas por meio de pagamento.
-Enquanto a sessão estiver aberta, o valor esperado é calculado na consulta.
-Depois do fechamento, confira também o valor contado e a diferença gravada.
+## Estados
 
-## Sessão fechada e repetição segura
+- `loading`: esqueleto de quatro linhas ou "Carregando…".
+- `success`: sessão aberta aparece no detalhe com a etiqueta "Aberta"; sessão
+  fechada mostra contado e diferença persistidos.
+- `empty`: "Nenhuma sessão de caixa para os filtros escolhidos."
+- `sem permissão de escrita`: o botão Abrir caixa fica desabilitado e a tela
+  explica que abrir, movimentar e fechar exigem `finance:write`.
+- `sessão de outro operador`: os botões de movimento e fechamento ficam
+  desabilitados com o motivo "Somente quem abriu a sessão…".
+- `erro`: a lista ou o detalhe mostram a mensagem e um botão de nova tentativa.
 
-Se a sessão já estiver fechada, uma nova tentativa de fechar, movimentar
-ou vincular uma baixa retorna `409 CASH_SESSION_ALREADY_CLOSED`. Consulte
-a conciliação da sessão para conferir o fechamento.
+O valor esperado é calculado pelo servidor (abertura + entradas − saídas +
+baixas em dinheiro). A tela mostra; nunca corrige o esperado por conta própria.
 
-Se faltar confirmação de uma abertura, movimento, baixa ou fechamento,
-repita a mesma operação com os mesmos dados e a mesma chave de idempotência
-(`Idempotency-Key`). Se a operação já tiver sido gravada, o Amparius devolve
-o registro existente, mesmo após o fechamento da sessão. Reutilizar a chave
-da mesma operação com dados diferentes retorna `409 IDEMPOTENCY_CONFLICT`.
+## Erros
 
-## Escopo da primeira parte do FIN-02A (#99)
+| Código | Quando aparece | O que a tela diz |
+|---|---|---|
+| `CASH_SESSION_ALREADY_OPEN` | já existe caixa aberto do usuário | feche o caixa atual antes de abrir outro |
+| `CASH_SESSION_ALREADY_CLOSED` | sessão já fechada | atualize a lista para ver o fechamento |
+| `CASH_SESSION_NOT_OPENER` | outra pessoa abriu a sessão | só quem abriu pode movimentar ou fechar |
+| `PERMISSION_DENIED` | falta `finance:write` | perfil sem permissão para alterar o caixa |
+| `FINANCE_REFERENCE_NOT_FOUND` | sessão não existe mais nesta empresa | atualize a lista |
+| `UNAVAILABLE` / `FINANCE_UNAVAILABLE` | financeiro indisponível | tentar novamente |
+| `IDEMPOTENCY_CONFLICT` | mesma chave com conteúdo diferente | recarregar e tentar de novo |
 
-Esta entrega cobre a operação online pelo contrato do SaaS. OFX/CNAB,
-papéis específicos de caixa, política de tolerância para diferenças,
-operação offline e a tela Loja 04 pertencem a outras fatias.
+## Permissões
 
-[Contrato de caixa](../contracts/finance-cash-sessions-v1.md) ·
-[Contrato de títulos e pagamentos](../contracts/finance-titles-payments-v1.md)
+`finance:read` para ver a aba; `finance:write` para abrir, movimentar e fechar.
+Nesta versão, `owner`, `admin` e `manager` têm escrita; outros perfis operam
+somente leitura. O servidor continua sendo a autoridade: se ele responder 403, a
+tela mostra o erro real.
+
+## Telas relacionadas
+
+- [erp-financeiro](erp-financeiro.md)
+- [erp-financeiro-caixa-abrir](erp-financeiro-caixa-abrir.md)
+- [erp-financeiro-caixa-movimento](erp-financeiro-caixa-movimento.md)
+- [erp-financeiro-caixa-fechar](erp-financeiro-caixa-fechar.md)

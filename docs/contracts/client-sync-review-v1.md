@@ -66,4 +66,4 @@ Testes headless com `egui_kittest` cobrem backlog, contagens de duplicadas,
 retentativa após interrupção, abertura de revisão e ausência de payload/PII.
 
 Decisão: `docs/adr/0037-cliente-sync-review.md`. Uso operacional:
-`docs/userguide/cliente-sincronizacao-revisao.md`.
+`docs/userguide/cliente-sincronizacao.md` e `docs/userguide/cliente-revisao-conflito.md`.

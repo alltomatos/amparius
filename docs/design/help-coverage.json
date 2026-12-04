@@ -4,6 +4,15 @@
   "updatedAt": "2026-12-04",
   "deadlineDefault": "2027-01-31",
   "apps": ["control-plane", "erp-web", "desktop"],
+  "legacyDebt": [
+    {"file":"auditoria-lgpd.md","deadline":"2027-01-31"},
+    {"file":"authentication.md","deadline":"2027-01-31"},
+    {"file":"fiscal-nfse.md","deadline":"2027-01-31"},
+    {"file":"funeral-atendimento.md","deadline":"2027-01-31"},
+    {"file":"ia-control-plane.md","deadline":"2027-01-31"},
+    {"file":"operacao-staging.md","deadline":"2027-01-31"},
+    {"file":"relay-offline.md","deadline":"2027-01-31"}
+  ],
   "entries": [
     {
       "app": "control-plane",

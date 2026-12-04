@@ -2,7 +2,7 @@
 help_id: reclassificacao-centro-custo-titulo
 title: Reclassificar o centro de custo de um título
 locale: pt-BR
-version: 1
+version: 2
 app: erp-web
 module: finance
 screen_id: null
@@ -70,8 +70,8 @@ Não use texto livre no motivo nem inclua dado pessoal.
 | Centro de outra empresa ou título de outro tenant | `404` ou erro de validação | Escolha um centro da empresa atual. |
 | Campo ausente ou motivo fora do padrão | `400 VALIDATION_ERROR` | Corrija o campo. |
 
-Contrato: [finance-titles-payments-v1](../contracts/finance-titles-payments-v1.md).
-Decisão: [ADR 0054 §5](../adr/0054-centro-custo-por-cnpj.md).
+Contrato: `finance-titles-payments-v1`.
+Decisão: `ADR 0054 §5`.
 
 ## Permissões
 

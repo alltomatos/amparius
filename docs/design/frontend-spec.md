@@ -273,10 +273,8 @@ A UI nunca traduz um erro de licença em “sem internet”. São causas distint
   (código + nome); matriz de permissões por módulo/ação/empresa; lista de
   usuários com vínculos e versão de permissão.
 - **Ajuda contextual:** `administracao-acessos-rbac`,
-  `admin-acessos-lista-grupos`, `admin-acessos-modal-novo-grupo`,
-  `admin-acessos-modal-renomear-grupo`, `admin-acessos-matriz-permissoes`,
-  `admin-acessos-lista-usuarios`, `admin-acessos-modal-vincular-grupo`,
-  `admin-acessos-modal-remover-vinculo`.
+  `erp-acessos-grupo-criar`, `erp-acessos-grupo-editar`, `erp-acessos-usuarios`,
+  `erp-acessos-usuario-convidar`, `erp-acessos-usuario-vinculos`.
 - **Regras:** grupos-semente não são editáveis; a matriz substitui o conjunto
   inteiro com `version` e `Idempotency-Key`; `own` aparece desabilitado;
   ninguém concede acima do próprio acesso (`PERMISSION_ESCALATION`).

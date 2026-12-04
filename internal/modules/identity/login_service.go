@@ -31,6 +31,11 @@ var (
 	ErrInvalidCredentials   = errors.New("credenciais inválidas")
 	ErrAccountLocked        = errors.New("conta bloqueada temporariamente")
 	ErrAccountPendingAuth   = errors.New("conta pendente de ativação")
+	// ErrAccountDisabled é devolvido quando a senha confere mas o usuário foi
+	// desativado administrativamente (RBAC-01C, migration 0056): a sessão já
+	// foi revogada no momento da desativação, mas sem este bloqueio aqui um
+	// usuário desativado que ainda soubesse a senha continuaria logando.
+	ErrAccountDisabled = errors.New("conta desativada")
 	ErrCompanyNotAllowed    = errors.New("empresa não vinculada ao usuário")
 	ErrRefreshInvalid       = errors.New("refresh token inválido")
 	ErrRefreshReuseDetected = errors.New("reuso de refresh token detectado")
@@ -207,6 +212,10 @@ func (s *LoginService) afterPasswordMatch(ctxTenant context.Context, matched Log
 	if matched.Locked() {
 		_ = s.repo.WriteLoginAudit(ctxTenant, matched.UserID, LoginAuditLocked)
 		return SessionResult{}, ErrAccountLocked
+	}
+	if matched.Status == "disabled" {
+		_ = s.repo.WriteLoginAudit(ctxTenant, matched.UserID, LoginAuditDisabled)
+		return SessionResult{}, ErrAccountDisabled
 	}
 
 	subject, err := s.repo.ResolveSubject(ctxTenant, matched.TenantID, matched.UserID.String())

@@ -64,11 +64,14 @@ type Options struct {
 	Readiness          *readiness.Checker
 }
 
-// AuthenticatedRoute associa uma rota a uma permissão RBAC.
+// AuthenticatedRoute associa uma rota a uma permissão RBAC. PermissionFunc,
+// quando presente, resolve a permissão depois da autenticação (ex.: decisão de
+// aprovação por `kind`, ADR 0058 §8) e tem precedência sobre Permission.
 type AuthenticatedRoute struct {
-	Pattern    string
-	Permission auth.Permission
-	Handler    http.Handler
+	Pattern        string
+	Permission     auth.Permission
+	PermissionFunc auth.PermissionResolver
+	Handler        http.Handler
 }
 
 // PlatformRoute associa uma rota `/admin/v1/*` a uma permissão de plataforma.
@@ -128,6 +131,10 @@ func (s *Server) routes(options Options) {
 	s.mux.HandleFunc("/v1/auth/", s.handleAuthUnavailable)
 	for _, route := range options.AuthenticatedRoutes {
 		if route.Pattern == "" || route.Handler == nil {
+			continue
+		}
+		if route.PermissionFunc != nil {
+			s.mux.Handle(route.Pattern, auth.RequireResolved(options.Authenticator, route.PermissionFunc, s.logger)(route.Handler))
 			continue
 		}
 		s.mux.Handle(route.Pattern, auth.Require(options.Authenticator, route.Permission, s.logger)(route.Handler))

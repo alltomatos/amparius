@@ -57,7 +57,10 @@ type Approval struct {
 	ID, TenantID, CompanyID, SubjectID, RequestedBy uuid.UUID
 	Kind, SubjectType, ReasonCode, IdempotencyKey   string
 	AmountCents                                     int64
-	RequestedAt                                     time.Time
+	// Expected/Counted/Difference são o snapshot com sinal do fechamento de
+	// caixa ou de lote (ADR 0058 §3); nulos em payment_release.
+	ExpectedAmountCents, CountedAmountCents, DifferenceAmountCents *int64
+	RequestedAt                                                    time.Time
 }
 
 // ApprovalDecision é a decisão (única, append-only) sobre um Approval.
@@ -67,12 +70,15 @@ type ApprovalDecision struct {
 	DecidedAt                           time.Time
 }
 
-const approvalColumns = `id,tenant_id,company_id,kind,subject_type,subject_id,(amount*100)::bigint,reason_code,requested_by,requested_at,idempotency_key`
+const approvalColumns = `id,tenant_id,company_id,kind,subject_type,subject_id,(amount*100)::bigint,
+	(expected_amount*100)::bigint,(counted_amount*100)::bigint,(difference_amount*100)::bigint,
+	reason_code,requested_by,requested_at,idempotency_key`
 
 func scanApproval(row pgx.Row) (Approval, error) {
 	var item Approval
 	err := row.Scan(&item.ID, &item.TenantID, &item.CompanyID, &item.Kind, &item.SubjectType, &item.SubjectID,
-		&item.AmountCents, &item.ReasonCode, &item.RequestedBy, &item.RequestedAt, &item.IdempotencyKey)
+		&item.AmountCents, &item.ExpectedAmountCents, &item.CountedAmountCents, &item.DifferenceAmountCents,
+		&item.ReasonCode, &item.RequestedBy, &item.RequestedAt, &item.IdempotencyKey)
 	return item, err
 }
 
@@ -169,6 +175,27 @@ func approvalByKey(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, key strin
 	return scanApproval(tx.QueryRow(ctx, `SELECT `+approvalColumns+` FROM finance.approval WHERE tenant_id=$1 AND idempotency_key=$2`, tenantID, key))
 }
 
+// ApprovalKind devolve o `kind` do pedido para a rota de decisão resolver a
+// permissão exigida (`finance:approve_payment`/`approve_cash`/
+// `approve_cash_batch`) antes de chamar o handler (ADR 0058 §8).
+func (r *Repository) ApprovalKind(ctx context.Context, id uuid.UUID) (string, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return "", err
+	}
+	var kind string
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT kind FROM finance.approval WHERE tenant_id=$1 AND id=$2`, tenantID, id).Scan(&kind)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	return kind, nil
+}
+
 func centsToNumericMust(cents int64) string {
 	v, err := centsToNumeric(cents)
 	if err != nil {
@@ -235,6 +262,16 @@ func (r *Repository) DecideApproval(ctx context.Context, approvalID, decidedBy u
 		}
 		item.Note = note
 
+		// Lote de caixa: a decisão aplica a transição no mesmo commit
+		// (ADR 0058 §6.2) — aprovação fecha o lote; rejeição volta a draft e
+		// libera as sessões (AC-34). O lote é lido sob o tenant/empresa do
+		// decisor pela RLS.
+		if approval.Kind == "cash_batch" {
+			if err := applyCashBatchDecision(ctx, tx, tenantID, approval.SubjectID, decision); err != nil {
+				return err
+			}
+		}
+
 		if _, auditErr := audit.AppendTx(ctx, tx, audit.Entry{
 			Action:         "finance.payment.approval_decided",
 			ResourceType:   "finance.approval",
@@ -299,7 +336,9 @@ func (r *Repository) ListApprovals(ctx context.Context, status string) ([]Approv
 	result := []ApprovalWithDecision{}
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT a.id,a.tenant_id,a.company_id,a.kind,a.subject_type,a.subject_id,(a.amount*100)::bigint,a.reason_code,a.requested_by,a.requested_at,a.idempotency_key,
+			SELECT a.id,a.tenant_id,a.company_id,a.kind,a.subject_type,a.subject_id,(a.amount*100)::bigint,
+				(a.expected_amount*100)::bigint,(a.counted_amount*100)::bigint,(a.difference_amount*100)::bigint,
+				a.reason_code,a.requested_by,a.requested_at,a.idempotency_key,
 				d.id, d.decision, d.decided_by, d.decided_at, COALESCE(d.note,'')
 			FROM finance.approval a
 			LEFT JOIN finance.approval_decision d ON d.tenant_id = a.tenant_id AND d.approval_id = a.id
@@ -316,7 +355,8 @@ func (r *Repository) ListApprovals(ctx context.Context, status string) ([]Approv
 			var decidedBy *uuid.UUID
 			var decidedAt *time.Time
 			if err := rows.Scan(&item.ID, &item.TenantID, &item.CompanyID, &item.Kind, &item.SubjectType, &item.SubjectID,
-				&item.AmountCents, &item.ReasonCode, &item.RequestedBy, &item.RequestedAt, &item.IdempotencyKey,
+				&item.AmountCents, &item.ExpectedAmountCents, &item.CountedAmountCents, &item.DifferenceAmountCents,
+				&item.ReasonCode, &item.RequestedBy, &item.RequestedAt, &item.IdempotencyKey,
 				&decisionID, &decision, &decidedBy, &decidedAt, &note); err != nil {
 				return err
 			}

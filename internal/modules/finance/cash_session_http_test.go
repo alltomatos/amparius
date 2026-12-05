@@ -90,8 +90,8 @@ type cashErrorService struct {
 func (s cashErrorService) OpenCashSession(context.Context, string, finance.CashSession) (finance.CashSession, error) {
 	return finance.CashSession{}, s.openErr
 }
-func (s cashErrorService) CloseCashSession(context.Context, uuid.UUID, string, finance.CashClosure) (finance.CashSession, error) {
-	return finance.CashSession{}, s.closeErr
+func (s cashErrorService) CloseCashSession(context.Context, uuid.UUID, string, finance.CashClosure) (finance.CashSession, finance.Approval, error) {
+	return finance.CashSession{}, finance.Approval{}, s.closeErr
 }
 func (s cashErrorService) RecordCashMovement(context.Context, string, finance.CashMovement) (finance.CashMovement, error) {
 	return finance.CashMovement{}, s.moveErr
@@ -107,7 +107,7 @@ func TestCashSessionHTTPValidation(t *testing.T) {
 		"Bearer reader": cashTestPrincipal(owner.TenantID, uuid.New(), "reader"),
 	})
 	id := uuid.NewString()
-	open := `{"opening_amount_cents":1000}`
+	open := fmt.Sprintf(`{"opening_amount_cents":1000,"point_id":%q}`, uuid.NewString())
 	closeBody := `{"counted_amount_cents":900}`
 	move := fmt.Sprintf(`{"session_id":%q,"kind":"out","amount_cents":100,"reason":"teste"}`, id)
 	for _, tc := range []struct {
@@ -173,6 +173,35 @@ func TestCashSessionHTTPPostgres(t *testing.T) {
 		}
 		t.Cleanup(func() { cleanupCashTestTenant(t, admin, tenant) })
 	}
+	// CAIXA-02: sessão nova exige ponto de caixa de um CNPJ; os fixtures usam
+	// uma empresa por tenant e um ponto 'caixa'.
+	var companyA, companyB uuid.UUID
+	if err := admin.QueryRow(ctx, `INSERT INTO identity.company (tenant_id, document, name, kind, status)
+		VALUES ($1,$2,'Caixa A','funeral','active') RETURNING id`,
+		tenantA, "cnpj-caixa-a-"+tenantA.String()).Scan(&companyA); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.QueryRow(ctx, `INSERT INTO identity.company (tenant_id, document, name, kind, status)
+		VALUES ($1,$2,'Caixa B','funeral','active') RETURNING id`,
+		tenantB, "cnpj-caixa-b-"+tenantB.String()).Scan(&companyB); err != nil {
+		t.Fatal(err)
+	}
+	var pointA, pointB uuid.UUID
+	if err := admin.QueryRow(ctx, `INSERT INTO finance.cash_point (tenant_id, company_id, code, name, status)
+		VALUES ($1,$2,'caixa','Caixa principal','active') RETURNING id`, tenantA, companyA).Scan(&pointA); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.QueryRow(ctx, `INSERT INTO finance.cash_point (tenant_id, company_id, code, name, status)
+		VALUES ($1,$2,'caixa','Caixa principal','active') RETURNING id`, tenantB, companyB).Scan(&pointB); err != nil {
+		t.Fatal(err)
+	}
+	// Tolerância de sessão alta o suficiente para preservar o fluxo histórico
+	// desta suíte (diferenças de -30/-700 fecham direto); o caminho acima da
+	// tolerância é coberto em TestCashBatch_CAIXA02.
+	if _, err := admin.Exec(ctx, `INSERT INTO finance.cash_tolerance (tenant_id, scope, amount, valid_from)
+		VALUES ($1,'session',1000.00,'2020-01-01')`, tenantA); err != nil {
+		t.Fatal(err)
+	}
 	_, err = admin.Exec(ctx, `INSERT INTO identity.app_user (id,tenant_id,email,name,status)
 		VALUES ($1,$2,'abridora@fin02a.teste','Abridora do Caixa','active')`, user, tenantA)
 	if err != nil {
@@ -183,10 +212,11 @@ func TestCashSessionHTTPPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	principalA := cashTestPrincipal(tenantA, user, "a")
+	principalA := auth.Principal{Subject: "a", TenantID: tenantA, UserID: user, CompanyID: companyA, MFAAuthenticated: true}
 	handler := cashTestHandler(repo, cashTestGate{
-		"Bearer a": principalA, "Bearer b": cashTestPrincipal(tenantB, user, "b"),
-		"Bearer c": cashTestPrincipal(tenantA, otherUser, "c"),
+		"Bearer a": principalA,
+		"Bearer b": {Subject: "b", TenantID: tenantB, UserID: user, CompanyID: companyB, MFAAuthenticated: true},
+		"Bearer c": {Subject: "c", TenantID: tenantA, UserID: otherUser, CompanyID: companyA, MFAAuthenticated: true},
 	})
 	request := func(method, path, token, key, body string, status int, code string) map[string]json.RawMessage {
 		t.Helper()
@@ -220,7 +250,8 @@ func TestCashSessionHTTPPostgres(t *testing.T) {
 	ctxA, ctxB := db.WithTenant(ctx, tenantA), db.WithTenant(ctx, tenantB)
 	installment := createCashTestInstallment(t, repo, ctxA, 200000)
 	installmentB := createCashTestInstallment(t, repo, ctxB, 200000)
-	open := `{"opening_amount_cents":10000}`
+	open := fmt.Sprintf(`{"opening_amount_cents":10000,"point_id":%q}`, pointA)
+	openB := fmt.Sprintf(`{"opening_amount_cents":10000,"point_id":%q}`, pointB)
 	first := request("POST", cashSessions, "a", "open", open, 201, "")
 	id, err := uuid.Parse(strings.Trim(string(first["id"]), `"`))
 	if err != nil {
@@ -229,9 +260,9 @@ func TestCashSessionHTTPPostgres(t *testing.T) {
 	path := cashSessions + "/" + id.String()
 	assertFields(first, map[string]string{"user_id": fmt.Sprintf("%q", user), "status": `"open"`, "opened_by_name": `"Abridora do Caixa"`})
 	assertFields(request("POST", cashSessions, "a", "open", open, 201, ""), map[string]string{"id": string(first["id"])})
-	request("POST", cashSessions, "a", "open", `{"opening_amount_cents":1}`, 409, "IDEMPOTENCY_CONFLICT")
+	request("POST", cashSessions, "a", "open", fmt.Sprintf(`{"opening_amount_cents":1,"point_id":%q}`, pointA), 409, "IDEMPOTENCY_CONFLICT")
 	request("POST", cashSessions, "a", "open-2", open, 409, "CASH_SESSION_ALREADY_OPEN")
-	other := request("POST", cashSessions, "b", "open", open, 201, "")
+	other := request("POST", cashSessions, "b", "open", openB, 201, "")
 	assertFields(request("GET", cashSessions+"?status=open", "b", "", "", 200, ""), map[string]string{
 		"items": "[" + compactCashSession(t, other) + "]",
 	})
@@ -421,13 +452,17 @@ func cleanupCashTestTenant(t *testing.T, admin *pgxpool.Pool, tenant uuid.UUID) 
 	defer func() { _ = tx.Rollback(ctx) }()
 	for _, statement := range []string{
 		`SET LOCAL session_replication_role = replica`,
+		`DELETE FROM finance.cash_session_count WHERE tenant_id=$1`,
 		`DELETE FROM finance.payment WHERE tenant_id=$1`,
 		`DELETE FROM finance.cash_movement WHERE tenant_id=$1`,
 		`DELETE FROM finance.cash_session WHERE tenant_id=$1`,
+		`DELETE FROM finance.cash_point WHERE tenant_id=$1`,
+		`DELETE FROM finance.cash_tolerance WHERE tenant_id=$1`,
 		`DELETE FROM finance.installment WHERE tenant_id=$1`,
 		`DELETE FROM finance.title WHERE tenant_id=$1`,
 		`DELETE FROM outbox.event WHERE tenant_id=$1`,
 		`DELETE FROM identity.app_user WHERE tenant_id=$1`,
+		`DELETE FROM identity.company WHERE tenant_id=$1`,
 		`DELETE FROM identity.tenant WHERE id=$1`,
 	} {
 		args := []any(nil)

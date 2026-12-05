@@ -18,20 +18,42 @@ type ApprovalOperationalService interface {
 	RequestPaymentApproval(ctx context.Context, idempotencyKey string, installmentID, companyID, requestedBy uuid.UUID, amountCents int64) (Approval, error)
 	DecideApproval(ctx context.Context, approvalID, decidedBy uuid.UUID, decision, note string) (Approval, ApprovalDecision, error)
 	ListApprovals(ctx context.Context, status string) ([]ApprovalWithDecision, error)
+	ApprovalKind(ctx context.Context, id uuid.UUID) (string, error)
 }
 
 type approvalHandler struct{ service ApprovalOperationalService }
 
 // ApprovalAuthenticatedRoutes monta as rotas de aprovação (ADR 0058 §8):
-// criar/repetir pedido (finance:write), decidir (finance:approve_payment —
-// as outras permissões de aprovação entram quando cash_close/cash_batch
-// forem implementados) e listar a fila (finance:read).
+// criar/repetir pedido (finance:write), decidir (permissão resolvida pelo
+// `kind` do pedido — L4) e listar a fila (finance:read).
 func ApprovalAuthenticatedRoutes(service ApprovalOperationalService) []httpserver.AuthenticatedRoute {
 	h := approvalHandler{service: service}
 	return []httpserver.AuthenticatedRoute{
 		{Pattern: "POST /v1/finance/approvals", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.requestApproval)},
-		{Pattern: "POST /v1/finance/approvals/{id}/decision", Permission: auth.PermissionFinanceApprovePayment, Handler: h.available(h.decideApproval)},
+		{Pattern: "POST /v1/finance/approvals/{id}/decision", PermissionFunc: h.decisionPermission, Handler: h.available(h.decideApproval)},
 		{Pattern: "GET /v1/finance/approvals", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listApprovals)},
+	}
+}
+
+// decisionPermission resolve a permissão exigida pela decisão conforme o
+// `kind` do pedido (ADR 0058 §8/L4). Pedido inexistente volta como
+// approve_payment para o handler responder 404 sem vazar existência.
+func (h approvalHandler) decisionPermission(r *http.Request, ctx context.Context, _ auth.Principal) (auth.Permission, error) {
+	id, err := uuid.Parse(strings.TrimSpace(r.PathValue("id")))
+	if err != nil || id == uuid.Nil {
+		return auth.PermissionFinanceApprovePayment, nil
+	}
+	kind, err := h.service.ApprovalKind(ctx, id)
+	if err != nil {
+		return auth.PermissionFinanceApprovePayment, nil
+	}
+	switch kind {
+	case "cash_close":
+		return auth.PermissionFinanceApproveCash, nil
+	case "cash_batch":
+		return auth.PermissionFinanceApproveCashBatch, nil
+	default:
+		return auth.PermissionFinanceApprovePayment, nil
 	}
 }
 
@@ -157,6 +179,15 @@ func approvalResponse(item Approval, decision *ApprovalDecision) map[string]any 
 		status = decision.Decision
 		response["decided_by"] = decision.DecidedBy
 		response["decided_at"] = decision.DecidedAt.UTC().Format(time.RFC3339Nano)
+	}
+	if item.ExpectedAmountCents != nil {
+		response["expected_amount_cents"] = *item.ExpectedAmountCents
+	}
+	if item.CountedAmountCents != nil {
+		response["counted_amount_cents"] = *item.CountedAmountCents
+	}
+	if item.DifferenceAmountCents != nil {
+		response["difference_amount_cents"] = *item.DifferenceAmountCents
 	}
 	response["status"] = status
 	return response

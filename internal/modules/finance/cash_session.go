@@ -34,6 +34,13 @@ type CashClosure struct {
 	CountedCents int64
 	UserID       uuid.UUID
 	Note         string
+	// Counts é a contagem por forma de pagamento (v2 do contrato). 'cash' é
+	// obrigatório e igual a CountedCents; os demais métodos alimentam o lote
+	// de conferência (ADR 0058 §6.1). Vazio equivale a somente dinheiro.
+	Counts map[string]int64
+	// ApprovalID fecha a sessão com aprovação concedida quando a diferença
+	// excede a tolerância vigente (ADR 0058 §6.1).
+	ApprovalID uuid.UUID
 }
 
 type CashReconciliation struct {
@@ -48,13 +55,15 @@ const cashSessionColumns = `id, tenant_id, COALESCE(user_id, '00000000-0000-0000
 	opened_at, closed_at, (opening_amount * 100)::bigint, status,
 	(expected_amount * 100)::bigint, (counted_amount * 100)::bigint,
 	(difference_amount * 100)::bigint, COALESCE(closed_by, '00000000-0000-0000-0000-000000000000'::uuid),
-	COALESCE(close_note, '')`
+	COALESCE(close_note, ''), point_id, requires_approval,
+	COALESCE(approval_id, '00000000-0000-0000-0000-000000000000'::uuid)`
 
 func scanCashSession(row pgx.Row) (CashSession, error) {
 	var item CashSession
 	err := row.Scan(&item.ID, &item.TenantID, &item.UserID, &item.OpenedAt, &item.ClosedAt,
 		&item.OpeningAmountCents, &item.Status, &item.ExpectedAmountCents, &item.CountedAmountCents,
-		&item.DifferenceAmountCents, &item.ClosedBy, &item.CloseNote)
+		&item.DifferenceAmountCents, &item.ClosedBy, &item.CloseNote,
+		&item.PointID, &item.RequiresApproval, &item.ApprovalID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = ErrNotFound
 	}
@@ -76,6 +85,9 @@ func (r *Repository) OpenCashSession(ctx context.Context, key string, item CashS
 	if item.UserID == uuid.Nil {
 		return CashSession{}, ErrInvalidHTTPFinanceRequest
 	}
+	if item.PointID == uuid.Nil {
+		return CashSession{}, ErrInvalidHTTPFinanceRequest
+	}
 	if err := validateAmount(item.OpeningAmountCents, false); err != nil {
 		return CashSession{}, err
 	}
@@ -95,7 +107,8 @@ func (r *Repository) OpenCashSession(ctx context.Context, key string, item CashS
 		result, err = scanCashSession(tx.QueryRow(ctx, `SELECT `+cashSessionColumns+
 			` FROM finance.cash_session WHERE tenant_id=$1 AND idempotency_key=$2`, tenantID, key))
 		if err == nil {
-			if result.UserID != item.UserID || result.OpeningAmountCents != item.OpeningAmountCents {
+			if result.UserID != item.UserID || result.OpeningAmountCents != item.OpeningAmountCents ||
+				result.PointID != item.PointID {
 				return ErrIdempotencyConflict
 			}
 			result.OpenedByName, err = r.appUserName(ctx, tenantID, result.UserID)
@@ -104,9 +117,51 @@ func (r *Repository) OpenCashSession(ctx context.Context, key string, item CashS
 		if !errors.Is(err, ErrNotFound) {
 			return err
 		}
+		if _, err := requireActiveCashPoint(ctx, tx, tenantID, item.PointID); err != nil {
+			return err
+		}
+
+		// Uma sessão aberta por usuário (ADR 0047, preservado): trocar de
+		// ponto encerra a anterior no ponto antigo antes de abrir a nova
+		// (ADR 0058 §6.2). O encerramento automático usa o esperado como
+		// contado (diferença zero) e fica identificado na nota.
+		var openID, openPoint uuid.UUID
+		openErr := tx.QueryRow(ctx, `SELECT id, point_id FROM finance.cash_session
+			WHERE tenant_id=$1 AND user_id=$2 AND status='open' FOR UPDATE`, tenantID, item.UserID).
+			Scan(&openID, &openPoint)
+		if openErr != nil && !errors.Is(openErr, pgx.ErrNoRows) {
+			return openErr
+		}
+		if openErr == nil {
+			if openPoint == item.PointID {
+				return ErrCashSessionAlreadyOpen
+			}
+			closed, closeErr := scanCashSession(tx.QueryRow(ctx, cashTotalsSQL+`
+				UPDATE finance.cash_session SET
+					status='closed', closed_at=statement_timestamp(), closed_by=$3,
+					expected_amount=opening_amount + movements.total_in - movements.total_out + payments.cash,
+					counted_amount=opening_amount + movements.total_in - movements.total_out + payments.cash,
+					difference_amount=0,
+					close_idempotency_key=$4,
+					close_note='Sessão encerrada automaticamente na troca de ponto',
+					updated_at=statement_timestamp(), version=version+1
+				FROM movements, payments WHERE tenant_id=$1 AND id=$2 RETURNING `+cashSessionColumns,
+				tenantID, openID, item.UserID, "point-switch:"+openID.String()))
+			if closeErr != nil {
+				return closeErr
+			}
+			if closed.CountedAmountCents != nil {
+				if err := recordCashSessionCounts(ctx, tx, tenantID, closed.ID, item.UserID,
+					map[string]int64{"cash": *closed.CountedAmountCents}); err != nil {
+					return err
+				}
+			}
+		}
+
 		result, err = scanCashSession(tx.QueryRow(ctx, `
-			INSERT INTO finance.cash_session (tenant_id,user_id,opening_amount,status,idempotency_key)
-			VALUES ($1,$2,$3::numeric,'open',$4) RETURNING `+cashSessionColumns, tenantID, item.UserID, amount, key))
+			INSERT INTO finance.cash_session (tenant_id,user_id,opening_amount,status,idempotency_key,point_id)
+			VALUES ($1,$2,$3::numeric,'open',$4,$5) RETURNING `+cashSessionColumns,
+			tenantID, item.UserID, amount, key, item.PointID))
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "cash_session_tenant_open_user_uq" {
 			return ErrCashSessionAlreadyOpen
@@ -226,53 +281,61 @@ func (r *Repository) appUserName(ctx context.Context, tenantID, userID uuid.UUID
 
 const cashDifferenceCounter = "amparius_finance_cash_session_close_difference_total"
 
-func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key string, closure CashClosure) (CashSession, error) {
+var ErrCashToleranceExceeded = errors.New("diferen�a de caixa acima da toler�ncia vigente")
+
+func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key string, closure CashClosure) (CashSession, Approval, error) {
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {
-		return CashSession{}, err
+		return CashSession{}, Approval{}, err
 	}
 	if closure.UserID == uuid.Nil {
-		return CashSession{}, ErrInvalidHTTPFinanceRequest
+		return CashSession{}, Approval{}, ErrInvalidHTTPFinanceRequest
 	}
 	if err := validateAmount(closure.CountedCents, false); err != nil {
-		return CashSession{}, err
+		return CashSession{}, Approval{}, err
+	}
+	counts, err := normalizeCashCounts(closure.Counts, closure.CountedCents)
+	if err != nil {
+		return CashSession{}, Approval{}, err
 	}
 	key, err = idempotencyKey(key)
 	if err != nil {
-		return CashSession{}, err
-	}
-	counted, err := centsToNumeric(closure.CountedCents)
-	if err != nil {
-		return CashSession{}, err
+		return CashSession{}, Approval{}, err
 	}
 	var result CashSession
-	var closedNow bool
+	var approval Approval
+	var closedNow, needsApproval bool
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := lockFinanceKey(ctx, tx, tenantID, "cash-close", key); err != nil {
 			return err
 		}
-		result, err = scanCashSession(tx.QueryRow(ctx, `SELECT `+cashSessionColumns+
+		existing, lookupErr := scanCashSession(tx.QueryRow(ctx, `SELECT `+cashSessionColumns+
 			` FROM finance.cash_session WHERE tenant_id=$1 AND close_idempotency_key=$2`, tenantID, key))
-		if err == nil {
-			if result.ID != id || result.ClosedBy != closure.UserID ||
-				result.CountedAmountCents == nil || *result.CountedAmountCents != closure.CountedCents || result.CloseNote != closure.Note {
+		if lookupErr == nil {
+			if existing.ID != id || existing.ClosedBy != closure.UserID ||
+				existing.CountedAmountCents == nil || *existing.CountedAmountCents != closure.CountedCents ||
+				existing.CloseNote != closure.Note ||
+				(closure.ApprovalID != uuid.Nil && existing.ApprovalID != closure.ApprovalID) {
 				return ErrIdempotencyConflict
 			}
-			result.OpenedByName, err = r.appUserName(ctx, tenantID, result.UserID)
-			return err
+			result = existing
+			result.OpenedByName, lookupErr = r.appUserName(ctx, tenantID, result.UserID)
+			return lookupErr
 		}
-		if !errors.Is(err, ErrNotFound) {
-			return err
+		if !errors.Is(lookupErr, ErrNotFound) {
+			return lookupErr
 		}
+
 		var status string
-		var openedBy uuid.UUID
-		err := tx.QueryRow(ctx, `SELECT status, COALESCE(user_id, '00000000-0000-0000-0000-000000000000'::uuid)
-			FROM finance.cash_session WHERE tenant_id=$1 AND id=$2 FOR NO KEY UPDATE`, tenantID, id).Scan(&status, &openedBy)
-		if errors.Is(err, pgx.ErrNoRows) {
+		var openedBy, pointID uuid.UUID
+		lockErr := tx.QueryRow(ctx, `SELECT status, COALESCE(user_id, '00000000-0000-0000-0000-000000000000'::uuid), point_id
+			FROM finance.cash_session WHERE tenant_id=$1 AND id=$2 FOR NO KEY UPDATE`, tenantID, id).
+			Scan(&status, &openedBy, &pointID)
+		if errors.Is(lockErr, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
-		if err != nil {
-			return err
+		if lockErr != nil {
+			return lockErr
 		}
 		if status != "open" {
 			return ErrCashSessionAlreadyClosed
@@ -280,23 +343,104 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 		if openedBy != closure.UserID {
 			return ErrCashSessionNotOpener
 		}
-		result, err = scanCashSession(tx.QueryRow(ctx, cashTotalsSQL+`
-			UPDATE finance.cash_session SET
-				status='closed', closed_at=statement_timestamp(), closed_by=$4,
-				expected_amount=opening_amount + movements.total_in - movements.total_out + payments.cash,
-				counted_amount=$3::numeric,
-				difference_amount=$3::numeric - (opening_amount + movements.total_in - movements.total_out + payments.cash),
-				close_idempotency_key=$5, close_note=$6, updated_at=statement_timestamp(), version=version+1
-			FROM movements, payments WHERE tenant_id=$1 AND id=$2 RETURNING `+cashSessionColumns,
-			tenantID, id, counted, closure.UserID, key, optionalString(closure.Note)))
-		closedNow = err == nil
+
+		expectedCents, err := cashSessionExpectedCents(ctx, tx, tenantID, id)
 		if err != nil {
 			return err
 		}
+		differenceCents := closure.CountedCents - expectedCents
+
+		if closure.ApprovalID == uuid.Nil {
+			toleranceCents, err := resolveCashToleranceCents(ctx, tx, tenantID, "session", time.Now().UTC())
+			if err != nil {
+				return err
+			}
+			if absInt64(differenceCents) > toleranceCents {
+				var pointCompany uuid.UUID
+				if scanErr := tx.QueryRow(ctx, `SELECT COALESCE(company_id, '00000000-0000-0000-0000-000000000000'::uuid)
+					FROM finance.cash_point WHERE tenant_id=$1 AND id=$2`, tenantID, pointID).Scan(&pointCompany); scanErr != nil {
+					return scanErr
+				}
+				if pointCompany == uuid.Nil {
+					return ErrCashPointCompanyRequired
+				}
+				approval, err = requestCashCloseApproval(ctx, tx, tenantID, pointCompany, id, closure.UserID, key,
+					expectedCents, closure.CountedCents, differenceCents)
+				if err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, `UPDATE finance.cash_session
+					SET requires_approval=true, approval_id=$3, version=version+1, updated_at=statement_timestamp()
+					WHERE tenant_id=$1 AND id=$2`, tenantID, id, approval.ID); err != nil {
+					return err
+				}
+				if err := recordCashSessionCounts(ctx, tx, tenantID, id, closure.UserID, counts); err != nil {
+					return err
+				}
+				// O pedido e o estado requires_approval precisam ser
+				// commitados; o 409 é devolvido depois do commit, senão o
+				// rollback desfaria a aprovação.
+				needsApproval = true
+				return nil
+			}
+			result, err = closeCashSessionRow(ctx, tx, tenantID, id, closure, key, uuid.Nil, false)
+			if err != nil {
+				return err
+			}
+		} else {
+			approval, err = scanApproval(tx.QueryRow(ctx, `SELECT `+approvalColumns+` FROM finance.approval
+				WHERE tenant_id=$1 AND id=$2`, tenantID, closure.ApprovalID))
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrApprovalNotGranted
+			}
+			if err != nil {
+				return err
+			}
+			if approval.Kind != "cash_close" || approval.SubjectID != id {
+				return ErrApprovalNotGranted
+			}
+			decision, err := approvalDecisionByApprovalID(ctx, tx, tenantID, approval.ID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrApprovalNotGranted
+			}
+			if err != nil {
+				return err
+			}
+			if decision.Decision != "approved" {
+				return ErrApprovalNotGranted
+			}
+			if approval.ExpectedAmountCents == nil || approval.CountedAmountCents == nil || approval.DifferenceAmountCents == nil ||
+				*approval.ExpectedAmountCents != expectedCents || *approval.CountedAmountCents != closure.CountedCents ||
+				*approval.DifferenceAmountCents != differenceCents {
+				return ErrApprovalNotGranted
+			}
+			var used bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM finance.cash_session
+				WHERE tenant_id=$1 AND approval_id=$2 AND id<>$3)`, tenantID, approval.ID, id).Scan(&used); err != nil {
+				return err
+			}
+			if used {
+				return ErrApprovalAlreadyUsed
+			}
+			result, err = closeCashSessionRow(ctx, tx, tenantID, id, closure, key, approval.ID, true)
+			if err != nil {
+				return err
+			}
+		}
+		if err := recordCashSessionCounts(ctx, tx, tenantID, id, closure.UserID, counts); err != nil {
+			return err
+		}
+		closedNow = true
 		result.OpenedByName, err = r.appUserName(ctx, tenantID, result.UserID)
 		return err
 	})
-	if err == nil && closedNow && result.DifferenceAmountCents != nil && *result.DifferenceAmountCents != 0 {
+	if err != nil {
+		return CashSession{}, Approval{}, err
+	}
+	if needsApproval {
+		return result, approval, ErrCashToleranceExceeded
+	}
+	if closedNow && result.DifferenceAmountCents != nil && *result.DifferenceAmountCents != 0 {
 		r.metrics.AddCounter(cashDifferenceCounter, nil, 1)
 		if r.logger != nil {
 			r.logger.LogAttrs(ctx, slog.LevelWarn, "finance_cash_session_close_difference",
@@ -309,7 +453,115 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 			)
 		}
 	}
-	return result, err
+	return result, Approval{}, nil
+}
+
+func closeCashSessionRow(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, closure CashClosure, key string, approvalID uuid.UUID, requiresApproval bool) (CashSession, error) {
+	counted, err := centsToNumeric(closure.CountedCents)
+	if err != nil {
+		return CashSession{}, err
+	}
+	return scanCashSession(tx.QueryRow(ctx, cashTotalsSQL+`
+		UPDATE finance.cash_session SET
+			status='closed', closed_at=statement_timestamp(), closed_by=$4,
+			expected_amount=opening_amount + movements.total_in - movements.total_out + payments.cash,
+			counted_amount=$3::numeric,
+			difference_amount=$3::numeric - (opening_amount + movements.total_in - movements.total_out + payments.cash),
+			close_idempotency_key=$5, close_note=$6, requires_approval=$7, approval_id=$8,
+			updated_at=statement_timestamp(), version=version+1
+		FROM movements, payments WHERE tenant_id=$1 AND id=$2 RETURNING `+cashSessionColumns,
+		tenantID, id, counted, closure.UserID, key, optionalString(closure.Note), requiresApproval, optionalUUID(approvalID)))
+}
+
+func cashSessionExpectedCents(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID) (int64, error) {
+	var cents int64
+	err := tx.QueryRow(ctx, cashTotalsSQL+`
+		SELECT (opening_amount + movements.total_in - movements.total_out + payments.cash) * 100
+		FROM finance.cash_session CROSS JOIN movements CROSS JOIN payments
+		WHERE tenant_id=$1 AND id=$2`, tenantID, id).Scan(&cents)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	return cents, err
+}
+
+func requestCashCloseApproval(ctx context.Context, tx pgx.Tx, tenantID, companyID, sessionID, requestedBy uuid.UUID, key string,
+	expectedCents, countedCents, differenceCents int64) (Approval, error) {
+	existing, err := approvalByKey(ctx, tx, tenantID, key)
+	if err == nil {
+		if existing.Kind != "cash_close" || existing.SubjectID != sessionID ||
+			existing.ExpectedAmountCents == nil || existing.CountedAmountCents == nil || existing.DifferenceAmountCents == nil ||
+			*existing.ExpectedAmountCents != expectedCents || *existing.CountedAmountCents != countedCents ||
+			*existing.DifferenceAmountCents != differenceCents {
+			return Approval{}, ErrIdempotencyConflict
+		}
+		return existing, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return Approval{}, err
+	}
+	return scanApproval(tx.QueryRow(ctx, `
+		INSERT INTO finance.approval (tenant_id,company_id,kind,subject_type,subject_id,amount,
+			expected_amount,counted_amount,difference_amount,reason_code,requested_by,idempotency_key)
+		VALUES ($1,$2,'cash_close','cash_session',$3,$4::numeric,$5::numeric,$6::numeric,$7::numeric,
+			'cash_difference',$8,$9)
+		RETURNING `+approvalColumns,
+		tenantID, companyID, sessionID, centsToNumericMust(absInt64(differenceCents)),
+		centsToNumericMust(expectedCents), centsToNumericMust(countedCents), centsToNumericMust(differenceCents),
+		requestedBy, key))
+}
+
+var paymentMethods = map[string]bool{"cash": true, "pix": true, "bank_transfer": true, "card": true, "boleto": true}
+
+func normalizeCashCounts(counts map[string]int64, countedCents int64) (map[string]int64, error) {
+	normalized := map[string]int64{"cash": countedCents}
+	for method, cents := range counts {
+		if !paymentMethods[method] {
+			return nil, ErrInvalidHTTPFinanceRequest
+		}
+		if err := validateAmount(cents, false); err != nil {
+			return nil, err
+		}
+		if method == "cash" && cents != countedCents {
+			return nil, ErrInvalidAmount
+		}
+		normalized[method] = cents
+	}
+	return normalized, nil
+}
+
+// recordCashSessionCounts grava a contagem versionada por forma de pagamento:
+// a linha ativa anterior � superseded e a nova entra com version+1, sem nunca
+// alterar nem apagar a contagem antiga (ADR 0058 �6.1, AC-31).
+func recordCashSessionCounts(ctx context.Context, tx pgx.Tx, tenantID, sessionID, userID uuid.UUID, counts map[string]int64) error {
+	for method, cents := range counts {
+		if _, err := tx.Exec(ctx, `UPDATE finance.cash_session_count
+			SET superseded_at=statement_timestamp(), superseded_by=$4
+			WHERE tenant_id=$1 AND session_id=$2 AND method=$3 AND superseded_at IS NULL`,
+			tenantID, sessionID, method, userID); err != nil {
+			return err
+		}
+		amount, err := centsToNumeric(cents)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO finance.cash_session_count
+			(tenant_id,session_id,method,counted_amount,version)
+			VALUES ($1,$2,$3,$4::numeric,
+				COALESCE((SELECT max(version) FROM finance.cash_session_count
+					WHERE tenant_id=$1 AND session_id=$2 AND method=$3),0)+1)`,
+			tenantID, sessionID, method, amount); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func absInt64(value int64) int64 {
+	if value < 0 {
+		return -value
+	}
+	return value
 }
 
 const cashTotalsSQL = `WITH movements AS (
@@ -339,8 +591,9 @@ func (r *Repository) GetCashReconciliation(ctx context.Context, id uuid.UUID) (C
 		item := &result.Session
 		if err := row.Scan(&item.ID, &item.TenantID, &item.UserID, &item.OpenedAt, &item.ClosedAt,
 			&item.OpeningAmountCents, &item.Status, &item.ExpectedAmountCents, &item.CountedAmountCents,
-			&item.DifferenceAmountCents, &item.ClosedBy, &item.CloseNote, &result.ExpectedCents,
-			&result.MovementInCents, &result.MovementOutCents, &result.PaymentByMethod); err != nil {
+			&item.DifferenceAmountCents, &item.ClosedBy, &item.CloseNote,
+			&item.PointID, &item.RequiresApproval, &item.ApprovalID,
+			&result.ExpectedCents, &result.MovementInCents, &result.MovementOutCents, &result.PaymentByMethod); err != nil {
 			return err
 		}
 		var nameErr error

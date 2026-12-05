@@ -9,7 +9,11 @@ tmp
 .env
 .env.*
 !.env.example
-docs
+docs/*
+!docs/userguide
+!docs/userguide/**
+!docs/design
+!docs/design/help-coverage.json
 mockups
 tools
 assets

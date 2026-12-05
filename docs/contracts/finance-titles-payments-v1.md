@@ -194,3 +194,25 @@ que permanece fora do edge público.
 A integração financeira da Loja 04 deve exibir a abrangência de grupo
 econômico enquanto o modelo for tenant-wide. Veja o [recorte e a verificação
 da #79](../design/mvp-store-dashboard-read-evidence.md).
+
+## Configuração do teto de aprovação (FIN-03F)
+
+- `POST /v1/finance/payment-thresholds` recebe `amount_cents` positivo,
+  `valid_from` obrigatório e `valid_to` opcional. As datas usam
+  `YYYY-MM-DD` e os limites são inclusivos. `company_id` omitido ou nulo
+  configura o teto do tenant e exige uma concessão global. A criação
+  retorna 201 com `id`, `company_id`, `amount_cents`, `valid_from`,
+  `valid_to` e `version`.
+- `PATCH /v1/finance/payment-thresholds/{id}` recebe `valid_to` e
+  `expected_version` e retorna 200 com a nova versão. A data deve ser
+  igual ou posterior ao início e pode apenas manter ou reduzir um
+  período já delimitado.
+- As duas rotas exigem `finance:configure_approval_threshold`. Uma
+  concessão restrita à empresa vale para o teto da empresa ativa.
+  Edições com versão desatualizada retornam 409 `VERSION_CONFLICT`.
+  Vigências sobrepostas no mesmo escopo retornam 409
+  `PAYMENT_THRESHOLD_OVERLAP`. Um ID fora do escopo retorna 404
+  para quem passou pela verificação de permissão da rota.
+- Na baixa a pagar, o teto vigente da empresa tem precedência sobre o
+  do tenant. Valores iguais ou abaixo do teto passam direto. Sem teto
+  vigente ou acima do teto, a baixa exige aprovação de outro usuário.

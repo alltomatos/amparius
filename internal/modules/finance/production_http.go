@@ -49,16 +49,24 @@ type FinanceOperationalService interface {
 	CloseCashBatch(ctx context.Context, id uuid.UUID, expectedVersion int, userID uuid.UUID) (CashBatch, Approval, error)
 	CancelCashBatch(ctx context.Context, id uuid.UUID, expectedVersion int) (CashBatch, error)
 	ImportCashBatch(ctx context.Context, id, destinationID, userID uuid.UUID) (CashBatch, error)
+	CreatePaymentThreshold(ctx context.Context, companyID uuid.UUID, amountCents int64, validFrom time.Time, validTo *time.Time) (PaymentThreshold, error)
+	EndPaymentThreshold(ctx context.Context, id uuid.UUID, validTo time.Time, expectedVersion int) (PaymentThreshold, error)
 }
 
-type productionHandler struct{ service FinanceOperationalService }
+type productionHandler struct {
+	service         FinanceOperationalService
+	thresholdGrants auth.EffectivePermissionLister
+}
 
 // AuthenticatedRoutes monta as rotas financeiras com o escopo de tenant do
 // middleware e as permissões finance:read/write. Repetir uma chave de
 // idempotência com o mesmo corpo devolve o mesmo registro; com corpo diferente
 // devolve 409 IDEMPOTENCY_CONFLICT.
-func AuthenticatedRoutes(service FinanceOperationalService) []httpserver.AuthenticatedRoute {
+func AuthenticatedRoutes(service FinanceOperationalService, grants ...auth.EffectivePermissionLister) []httpserver.AuthenticatedRoute {
 	h := productionHandler{service: service}
+	if len(grants) > 0 {
+		h.thresholdGrants = grants[0]
+	}
 	return []httpserver.AuthenticatedRoute{
 		{Pattern: "POST /v1/finance/titles", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.createTitle)},
 		{Pattern: "GET /v1/finance/titles", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listTitles)},
@@ -86,6 +94,8 @@ func AuthenticatedRoutes(service FinanceOperationalService) []httpserver.Authent
 		{Pattern: "POST /v1/finance/cash-batches/{id}/close", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.closeCashBatch)},
 		{Pattern: "POST /v1/finance/cash-batches/{id}/cancel", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.cancelCashBatch)},
 		{Pattern: "POST /v1/finance/cash-batches/{id}/import", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.importCashBatch)},
+		{Pattern: "POST /v1/finance/payment-thresholds", Permission: auth.PermissionFinanceConfigureApprovalThreshold, Handler: h.available(h.createPaymentThreshold)},
+		{Pattern: "PATCH /v1/finance/payment-thresholds/{id}", Permission: auth.PermissionFinanceConfigureApprovalThreshold, Handler: h.available(h.endPaymentThreshold)},
 	}
 }
 
@@ -410,6 +420,8 @@ func writeFinanceProductionServiceError(w http.ResponseWriter, r *http.Request, 
 		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "dados financeiros inválidos")
 	case errors.Is(err, ErrVersionConflict):
 		writeFinanceProductionError(w, r, http.StatusConflict, "VERSION_CONFLICT", "versão do título divergente: recarregue e tente novamente")
+	case errors.Is(err, ErrPaymentThresholdOverlap):
+		writeFinanceProductionError(w, r, http.StatusConflict, "PAYMENT_THRESHOLD_OVERLAP", "já existe teto vigente nesse período para esta empresa")
 	default:
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) {

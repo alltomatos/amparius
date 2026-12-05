@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/alltomatos/amparius/internal/platform/auth"
 	httpserver "github.com/alltomatos/amparius/internal/platform/http"
@@ -24,6 +25,8 @@ type FinanceOperationalService interface {
 	ReclassifyTitleCostCenter(ctx context.Context, idempotencyKey string, titleID, newCostCenterID uuid.UUID, expectedVersion int, reasonCode string) (Title, error)
 	ListInstallmentBalances(context.Context, uuid.UUID, int) ([]InstallmentBalance, error)
 	CreatePaymentIdempotent(context.Context, string, Payment) (Payment, error)
+	GetInstallmentDirection(ctx context.Context, installmentID uuid.UUID) (string, error)
+	SettlePayableInstallment(ctx context.Context, idempotencyKey string, installmentID, companyID, requestedBy uuid.UUID, paymentAmountCents int64, paidAt time.Time, method, reference string, bankAccountID, cashSessionID, approvalID uuid.UUID) (Payment, Settlement, Approval, error)
 	OpenCashSession(context.Context, string, CashSession) (CashSession, error)
 	ListCashSessionPage(context.Context, CashSessionFilter) ([]CashSession, *CashSessionPosition, error)
 	GetCashSessionByID(context.Context, uuid.UUID) (CashSession, error)
@@ -213,6 +216,7 @@ func (h productionHandler) createPayment(w http.ResponseWriter, r *http.Request)
 	payload, err := decodeFinanceBody[struct {
 		paymentPayload
 		CashSessionID *string `json:"cash_session_id"`
+		ApprovalID    *string `json:"approval_id"`
 	}](w, r)
 	if err != nil {
 		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "pagamento inválido")
@@ -228,6 +232,48 @@ func (h productionHandler) createPayment(w http.ResponseWriter, r *http.Request)
 		writeFinanceProductionServiceError(w, r, ErrInvalidHTTPFinanceRequest)
 		return
 	}
+	approvalID, err := optionalFinanceUUID("approval_id", payload.ApprovalID)
+	if err != nil || (payload.ApprovalID != nil && approvalID == uuid.Nil) {
+		writeFinanceProductionServiceError(w, r, ErrInvalidHTTPFinanceRequest)
+		return
+	}
+
+	direction, err := h.service.GetInstallmentDirection(r.Context(), item.InstallmentID)
+	if err != nil {
+		writeFinanceProductionServiceError(w, r, err)
+		return
+	}
+
+	if direction == "payable" {
+		principal, err := auth.PrincipalFromContext(r.Context())
+		if err != nil || principal.UserID == uuid.Nil {
+			writeFinanceProductionError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "principal ausente")
+			return
+		}
+		payment, _, approval, err := h.service.SettlePayableInstallment(r.Context(), key, item.InstallmentID, principal.CompanyID, principal.UserID,
+			item.AmountCents, item.PaidAt, item.Method, item.Reference, item.BankAccountID, item.CashSessionID, approvalID)
+		if err != nil {
+			if errors.Is(err, ErrApprovalRequired) {
+				response := approvalResponse(approval, nil)
+				writeFinanceProductionJSON(w, http.StatusConflict, map[string]any{
+					"code":        "APPROVAL_REQUIRED",
+					"message":     "baixa acima do teto exige aprovação",
+					"approval_id": approval.ID,
+					"details":     response,
+					"traceId":     observability.TraceIDFromContext(r.Context()),
+				})
+				return
+			}
+			writeApprovalServiceError(w, r, err)
+			return
+		}
+		response := paymentResponse(payment)
+		response["cash_session_id"] = optionalID(payment.CashSessionID)
+		response["approval_id"] = optionalID(payment.ApprovalID)
+		writeFinanceProductionJSON(w, http.StatusCreated, response)
+		return
+	}
+
 	created, err := h.service.CreatePaymentIdempotent(r.Context(), key, item)
 	if err != nil {
 		writeFinanceProductionServiceError(w, r, err)

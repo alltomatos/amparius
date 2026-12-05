@@ -195,18 +195,19 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 		catalogHandler = catalog.NewDevelopmentHTTPHandler(catalogRepository)
 		authenticatedRoutes = append(authenticatedRoutes, catalog.AuthenticatedRoutes(catalogRepository)...)
 
-		financeRepository, err := finance.NewRepository(database, finance.WithCashSessionObservability(logger, metrics), finance.WithAppUserNameResolver(repository), finance.WithPartyNameResolver(partyRepository))
+		outboxRepository, err := outbox.NewRepository(database)
+		if err != nil {
+			closeAll()
+			return nil, func() {}, fmt.Errorf("criar repositório de outbox: %w", err)
+		}
+		financeRepository, err := finance.NewRepository(database, finance.WithCashSessionObservability(logger, metrics), finance.WithAppUserNameResolver(repository), finance.WithPartyNameResolver(partyRepository), finance.WithOutboxEvents(outboxRepository))
 		if err != nil {
 			closeAll()
 			return nil, func() {}, fmt.Errorf("criar repositório financeiro: %w", err)
 		}
 		financeHandler = finance.NewDevelopmentHTTPHandler(financeRepository)
 		authenticatedRoutes = append(authenticatedRoutes, finance.AuthenticatedRoutes(financeRepository)...)
-		outboxRepository, err := outbox.NewRepository(database)
-		if err != nil {
-			closeAll()
-			return nil, func() {}, fmt.Errorf("criar repositório de outbox: %w", err)
-		}
+		authenticatedRoutes = append(authenticatedRoutes, finance.ApprovalAuthenticatedRoutes(financeRepository)...)
 		funeralRepository, err := funeral.NewRepository(database, outboxRepository)
 		if err != nil {
 			closeAll()
@@ -324,18 +325,19 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 		}
 		authenticatedRoutes = append(authenticatedRoutes, catalog.AuthenticatedRoutes(catalogRepository)...)
 
-		financeRepository, err := finance.NewRepository(database, finance.WithCashSessionObservability(logger, metrics), finance.WithAppUserNameResolver(repository), finance.WithPartyNameResolver(partyRepository))
-		if err != nil {
-			closeAll()
-			return nil, func() {}, fmt.Errorf("criar repositório financeiro: %w", err)
-		}
-		authenticatedRoutes = append(authenticatedRoutes, finance.AuthenticatedRoutes(financeRepository)...)
-
 		outboxRepository, err := outbox.NewRepository(database)
 		if err != nil {
 			closeAll()
 			return nil, func() {}, fmt.Errorf("criar repositório de outbox: %w", err)
 		}
+		financeRepository, err := finance.NewRepository(database, finance.WithCashSessionObservability(logger, metrics), finance.WithAppUserNameResolver(repository), finance.WithPartyNameResolver(partyRepository), finance.WithOutboxEvents(outboxRepository))
+		if err != nil {
+			closeAll()
+			return nil, func() {}, fmt.Errorf("criar repositório financeiro: %w", err)
+		}
+		authenticatedRoutes = append(authenticatedRoutes, finance.AuthenticatedRoutes(financeRepository)...)
+		authenticatedRoutes = append(authenticatedRoutes, finance.ApprovalAuthenticatedRoutes(financeRepository)...)
+
 		funeralRepository, err := funeral.NewRepository(database, outboxRepository)
 		if err != nil {
 			closeAll()

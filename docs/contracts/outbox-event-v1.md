@@ -188,6 +188,45 @@ cobrança.
 
 Chave: `finance.title.requested:<contract_id>`.
 
+### `finance.cash_session.closed` — v1 (CAIXA-02)
+
+Agregado: `finance.cash_session`. Publicado na mesma transação do fechamento da
+sessão de caixa (inclusive fechamento aprovado e encerramento automático na
+troca de ponto). `requires_approval` é `true` quando o fechamento veio do relay
+com aprovação pendente ou quando fechou com `approval_id`; a nota livre nunca
+entra no evento.
+
+```json
+{
+  "session_id": "0190f3c8-6d3b-7c1a-9b8e-2f4d5a6b7c8d",
+  "point_id": "0190f3c8-6d3b-7c1a-9b8e-2f4d5a6b7c8d",
+  "expected_cents": 14500,
+  "counted_cents": 14470,
+  "difference_cents": -30,
+  "requires_approval": false
+}
+```
+
+Chave: `finance.cash_session.closed:<session_id>`.
+
+### `finance.cash_batch.imported` — v1 (CAIXA-02)
+
+Agregado: `finance.cash_batch`. Publicado na importação do lote de conferência,
+na mesma transação; o lote não cria receita, apenas o movimento de dinheiro na
+sessão de destino quando `cash_cents > 0`.
+
+```json
+{
+  "batch_id": "0190f3c8-6d3b-7c1a-9b8e-2f4d5a6b7c8d",
+  "company_id": "0190f3c8-6d3b-7c1a-9b8e-2f4d5a6b7c8d",
+  "sessions": ["0190f3c8-6d3b-7c1a-9b8e-2f4d5a6b7c8d"],
+  "cash_cents": 12000,
+  "imported_at": "2026-12-05T14:00:00Z"
+}
+```
+
+Chave: `finance.cash_batch.imported:<batch_id>`.
+
 ### `fiscal.document.requested` — v1
 
 Agregado: `funeral.contract`. O evento solicita a criação do documento fiscal,

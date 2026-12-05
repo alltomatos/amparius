@@ -6,11 +6,11 @@ autenticado e a empresa do principal (nunca `company_id` do corpo). Leitura usa
 permissão do `kind` (L4): `finance:approve_payment`, `finance:approve_cash` ou
 `finance:approve_cash_batch`.
 
-> **Mudança v1 → v2 (ADR 0058 §6, CAIXA-02).** Abertura de sessão passa a
-> exigir `point_id`; o fechamento aceita contagem por forma de pagamento,
-> `approval_id` e pode responder `409 CASH_TOLERANCE_EXCEEDED`; entram os
-> endpoints de ponto de caixa e de lote de conferência. Os campos antigos
-> continuam válidos: um corpo v1 de abertura sem ponto é recusado com
+> **Versão.** Este é o contrato v2 do caixa (ADR 0058 §6/§8). Ele substitui
+> `finance-cash-sessions-v1.md`: a abertura de sessão passa a exigir `point_id`;
+> o fechamento aceita contagem por forma de pagamento, `approval_id` e pode
+> responder `409 CASH_TOLERANCE_EXCEEDED`; entram os endpoints de ponto de caixa
+> e de lote de conferência. Um corpo v1 de abertura sem ponto é recusado com
 > `400 VALIDATION_ERROR`.
 
 ## Sessões de caixa
@@ -39,8 +39,10 @@ A sessão expõe `id`, `user_id`, `opened_by_name`, `status`, `opened_at`,
 `point_id`, `requires_approval` e `approval_id`. `opened_by_name` vem do
 serviço público do módulo Identity. Os campos do fechamento são nulos enquanto
 a sessão está aberta. No detalhe e na conciliação o esperado de sessão aberta é
-calculado na leitura; essas respostas incluem `movement_in_cents`,
-`movement_out_cents` e `payments_by_method_cents`.
+calculado na leitura (o operador que abriu vê o próprio caixa); essas respostas
+incluem `movement_in_cents`, `movement_out_cents` e
+`payments_by_method_cents`. A conferência cega do ADR §8 é aplicada ao lote,
+por forma de pagamento (abaixo).
 
 `counts` é opcional e registra a contagem por forma de pagamento (v2). `cash`
 é obrigatório e igual a `counted_amount_cents`; as demais formas alimentam a
@@ -67,6 +69,12 @@ decisão, com segregação (quem fechou não aprova). Aprovado, o cliente repete
 close com `approval_id` e chave nova e recebe 200; se a contagem mudar em
 relação ao snapshot, o close responde `409 APPROVAL_NOT_GRANTED`.
 
+O relay pode sincronizar a sessão já `closed` com `requires_approval=true` e
+`approval_id` nulo (ADR §6.1). Esse estado é aceito, o evento
+`finance.cash_session.closed` v1 é publicado e a sessão fica **fora do lote**
+até o pedido `cash_close` da própria sessão ser decidido como `approved` e
+vinculado em `approval_id`.
+
 ## Pontos de caixa
 
 | Método e caminho | Corpo | Resposta |
@@ -75,9 +83,10 @@ relação ao snapshot, o close responde `409 APPROVAL_NOT_GRANTED`.
 | `GET /v1/finance/cash-points` | — | 200 com `items` (inclui o `legacy` do tenant) |
 | `PATCH /v1/finance/cash-points/{id}` | `{"status":"inactive","expected_version":1}` | 200 e ponto |
 
-`code` é único por empresa (`UNIQUE (tenant_id, company_id, code)`), imutável
-após o cadastro, minúsculo (`^[a-z0-9][a-z0-9-]{0,63}$`). Nome e status são
-editáveis com `expected_version`; status aceita `active`/`inactive`.
+`code` e `name` são imutáveis após o cadastro: o `PATCH` só altera `status`
+(`active`/`inactive`) com `expected_version`, e um `name` no corpo é ignorado.
+`code` é único por empresa (`UNIQUE (tenant_id, company_id, code)`), minúsculo
+(`^[a-z0-9][a-z0-9-]{0,63}$`).
 
 ## Lote de conferência (tesouraria)
 
@@ -88,45 +97,59 @@ título, pagamento nem documento fiscal. Estados:
 
 | Método e caminho | Corpo | Resposta |
 | --- | --- | --- |
-| `POST /v1/finance/cash-batches` | `{"session_ids":["<uuid>"],"destination_session_id":"<uuid>"?}` | 201 e lote `draft` |
+| `POST /v1/finance/cash-batches` | `{"session_ids":["<uuid>"],"destination_session_id":"<uuid>"?}` | 201 e lote `draft`; exige `Idempotency-Key` |
 | `GET /v1/finance/cash-batches` | `status`, `limit` | 200 com `items` |
-| `GET /v1/finance/cash-batches/{id}` | — | 200 com itens e formas (contagem cega) |
+| `GET /v1/finance/cash-batches/{id}` | — | 200 com itens e formas (contagem cega por método) |
 | `POST /v1/finance/cash-batches/{id}/sessions` | `{"session_id":"<uuid>","expected_version":1}` | 200 e lote recalculado |
 | `POST /v1/finance/cash-batches/{id}/sessions/{sessionId}/release` | `{"expected_version":1}` | 200 e item liberado |
 | `POST /v1/finance/cash-batches/{id}/count` | `{"expected_version":1,"methods":[{"method":"cash","counted_amount_cents":15000,"justification":"..."}],"items":[{"session_id":"<uuid>","justification":"..."}]}` | 200 e lote |
 | `POST /v1/finance/cash-batches/{id}/close` | `{"expected_version":1}` | 200 fechado; 409 `CASH_TOLERANCE_EXCEEDED` com `approval_id` quando a diferença excede a tolerância `batch` |
 | `POST /v1/finance/cash-batches/{id}/cancel` | `{"expected_version":1}` | 200 cancelado, itens liberados |
-| `POST /v1/finance/cash-batches/{id}/import` | `{"destination_session_id":"<uuid>"?}` | 200 importado (idempotente) |
+| `POST /v1/finance/cash-batches/{id}/import` | `{"destination_session_id":"<uuid>"?}` | 200 importado (idempotente pelo id/status do lote) |
 
 Regras:
 
 - O lote aceita somente sessão **fechada**, do mesmo tenant e da empresa do
   ponto; a mesma sessão só pode estar em um lote ativo (`released_at IS NULL`).
-  Violação → `409 CASH_BATCH_SESSION_INELIGIBLE`; empresa/tenant validados por
-  gatilho e FK composta, não só na aplicação.
-- Contagem cega: antes de existir contagem lançada, a resposta de lote **omite**
-  `expected_amount_cents`, `counted_amount_cents` e `difference_amount_cents`,
-  devolve `counting=true` e, por forma, `status:"counting"`. O esperado de
+  Sessão com aprovação de fechamento pendente (origem relay) fica fora do lote
+  até o `cash_close` ser aprovado. Violação → `409 CASH_BATCH_SESSION_INELIGIBLE`;
+  empresa/tenant validados por gatilho e FK composta, não só na aplicação.
+- O conjunto de formas do lote é a união do esperado e do contado das sessões
+  ativas: uma forma contada na sessão sem baixa entra com
+  `expected_amount_cents = 0`, para a tesouraria poder contar e o valor não
+  desaparecer dos totais (invariante 10 do ADR 0058).
+- Contagem cega **por método**: enquanto não houver contagem registrada para
+  aquela forma, a resposta omite `expected_amount_cents`, `counted_amount_cents`
+  e `difference_amount_cents` dela e devolve `status:"counting"`. Os totais do
+  cabeçalho (e dos itens) só são devolvidos quando **todas** as formas ativas
+  estiverem contadas; até lá a resposta traz `counting=true`. O esperado de
   dinheiro é o da sessão; o das demais formas é a soma das baixas por método.
   Totais e diferenças são sempre calculados no servidor, em centavos inteiros.
 - Diferença por item exige `justification` do item; quando a contagem da
   tesouraria por forma não é explicada pela soma das contagens das sessões,
   exige também `justification` da forma. Sem isso, o fechamento →
   `409 CASH_BATCH_INVALID_STATE`.
+- Fechamento exige `cabeçalho = soma dos itens ativos = soma dos métodos` em
+  `expected`, `counted` e `difference`; qualquer divergência →
+  `409 CASH_BATCH_INVALID_STATE` (AC-33).
 - Tolerância do lote usa `finance.cash_tolerance` com `scope='batch'` (mesma
   tabela, cadastro separado). Sem linha vigente, limite 0 e qualquer diferença
   exige aprovação. Acima do limite, o lote vai a `pending_approval` com
   `expected/counted/difference` com sinal em `finance.approval` (`kind=cash_batch`);
-  a decisão exige `finance:approve_cash_batch` e segregação. Aprovação fecha;
-  rejeição volta a `draft`, limpa `approval_id`/`requires_approval`, marca
-  `released_at` nos itens e preserva o histórico.
+  a decisão exige `finance:approve_cash_batch` e segregação. Aprovação fecha
+  (gravando `closed_by` com quem decidiu); rejeição volta a `draft`, limpa
+  `approval_id`/`requires_approval`, marca `released_at` nos itens, anula os
+  totais de cabeçalho/métodos e preserva o histórico.
 - Importação: destino precisa estar aberto, ser do mesmo tenant/empresa e não
   ser uma das sessões conferidas, senão `409 CASH_BATCH_INVALID_STATE`. Cria no
   máximo **um** `cash_movement` `in` com o total de dinheiro conferido
   (`method='cash'`); dinheiro zero não cria movimento. Repetir devolve o mesmo
   resultado. Lote importado é imutável.
-- Evento `finance.cash_batch.imported` v1 na outbox, na mesma transação, com
-  `batch_id`, `company_id`, `sessions`, `cash_cents` e `imported_at`; sem PII.
+- Eventos v1 na outbox, na mesma transação, sem PII:
+  `finance.cash_batch.imported` (`batch_id`, `company_id`, `sessions`,
+  `cash_cents`, `imported_at`) e `finance.cash_session.closed`
+  (`session_id`, `point_id`, `expected_cents`, `counted_cents`,
+  `difference_cents`, `requires_approval`).
 
 ## Conciliação
 
@@ -143,12 +166,17 @@ divergência de custódia, com log estruturado e o contador
 
 ## Idempotência e erros
 
-Toda escrita exige `Idempotency-Key` (1 a 200 caracteres), exceto onde o
-contrato usa `expected_version` (contagem, fechar, cancelar, incluir/remover
-sessão do lote). A chave é única por tenant e tipo de operação; repetir com o
-mesmo corpo devolve o mesmo registro, corpo diferente →
-`409 IDEMPOTENCY_CONFLICT`. A criação do lote compara o conjunto de sessões e o
-destino; a importação é idempotente pela chave interna do lote e pelo status.
+- `POST /v1/finance/cash-sessions`, `POST /v1/finance/cash-movements`,
+  `POST /v1/finance/payments` e `POST /v1/finance/cash-batches` exigem
+  `Idempotency-Key` (1 a 200 caracteres), única por tenant e tipo de operação;
+  repetir com o mesmo corpo devolve o mesmo registro, corpo diferente →
+  `409 IDEMPOTENCY_CONFLICT`. A criação do lote compara o conjunto de sessões e
+  o destino.
+- Contagem, fechamento, cancelamento e inclusão/remoção de sessão usam
+  `expected_version`; não exigem `Idempotency-Key`. O fechamento repetido com a
+  versão antiga responde `409 VERSION_CONFLICT`.
+- A importação é idempotente pelo id e status do lote (não exige chave de
+  cliente): repetir devolve o mesmo lote importado e o mesmo movimento.
 
 Erros usam o envelope `{code, message, details, traceId}`.
 
@@ -163,19 +191,34 @@ Erros usam o envelope `{code, message, details, traceId}`.
 | 409 | `CASH_SESSION_ALREADY_CLOSED` | Operação em sessão fechada |
 | 409 | `CASH_TOLERANCE_EXCEEDED` | Diferença de sessão/lote acima da tolerância; corpo traz `approval_id` |
 | 409 | `CASH_BATCH_INVALID_STATE` | Transição inválida, lote importado, totais/justificativa divergentes, destino inválido |
-| 409 | `CASH_BATCH_SESSION_INELIGIBLE` | Sessão aberta, de outra empresa/tenant ou já em lote ativo |
-| 409 | `CASH_SESSION_IN_BATCH` | Correção de contagem com a sessão em lote ativo |
+| 409 | `CASH_BATCH_SESSION_INELIGIBLE` | Sessão aberta, de outra empresa/tenant, já em lote ativo ou com aprovação de fechamento pendente |
 | 409 | `CASH_POINT_INACTIVE` / `CASH_POINT_CODE_CONFLICT` | Ponto inativo/inválido ou código já usado na empresa |
 | 409 | `APPROVAL_NOT_GRANTED` / `APPROVAL_ALREADY_USED` / `APPROVAL_ALREADY_DECIDED` / `IDEMPOTENCY_CONFLICT` | Aprovação ou chave reutilizada com conteúdo diferente |
 | 503 | `FINANCE_UNAVAILABLE` | Repositório/outbox indisponível |
+| 503 | `PERMISSION_RESOLUTION_FAILED` | Falha ao resolver a permissão do `kind` da aprovação (falha fechada) |
 
 ## Implantação
 
-Aplique a migração `0062` antes do código. Ela cria os pontos `legacy` por
-tenant/CNPJ e faz o backfill de `cash_session.point_id` pela empresa do
-usuário quando há exatamente uma; sessões históricas sem empresa ficam no
-ponto `legacy` do tenant. Sessões fechadas legadas recebem uma contagem `cash`
-com o `counted_amount` histórico.
+Aplique as migrações `0062` e `0063` antes do código. A `0062` cria os pontos
+`legacy` por tenant/CNPJ e faz o backfill de `cash_session.point_id` pela
+empresa do usuário quando há exatamente uma; sessões históricas sem empresa
+ficam no ponto `legacy` do tenant. Sessões fechadas legadas recebem uma contagem
+`cash` com o `counted_amount` histórico. A `0063` remove o CHECK de
+`requires_approval`/`approval_id` da **sessão** (o estado offline do relay é
+válido; o CHECK equivalente de `cash_batch` permanece) e impede que sessão com
+aprovação de fechamento pendente entre no lote.
+
+## Pendências conhecidas
+
+- AC-31 (CAIXA-01 parcial): a correção versionada de contagem e o 409
+  `CASH_SESSION_IN_BATCH` dependem do endpoint de correção, que não existe
+  nesta fatia; o símbolo foi removido do contrato até o endpoint existir.
+- AC-23 na sessão: o detalhe da sessão aberta devolve o esperado calculado na
+  leitura; a ocultação na sessão (além do lote) está registrada como decisão
+  pendente no PR #168.
+- AC-24 no lote: `pending_approval` é imutável; mudar a diferença exige
+  rejeitar/cancelar e novo pedido. A emenda do ADR §6.2 para refletir isso está
+  no PR #157, dependente de decisão.
 
 OFX/CNAB, papéis específicos de caixa, restrição de operador por ponto e
 ledger ficam em fatias próprias.

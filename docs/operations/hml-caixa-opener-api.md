@@ -59,4 +59,4 @@ ainda pula a verificação de quem abriu a sessão. Se a rota dev passar
 a autenticar o ator, aplicar a verificação do caminho estrito.
 
 [Runbook do client web](hml-app-publicacao.md) ·
-[Contrato de sessões de caixa](../contracts/finance-cash-sessions-v1.md)
+[Contrato de sessões de caixa](../contracts/finance-cash-sessions-v2.md)

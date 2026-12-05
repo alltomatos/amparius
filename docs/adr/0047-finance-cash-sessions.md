@@ -19,6 +19,6 @@ e o fechamento registram chaves distintas na sessão. O fechamento guarda
 também a nota informada para auditoria e comparação em replays. O papel da
 aplicação recebe UPDATE apenas sobre as colunas usadas no fechamento.
 
-O contrato online está em [finance-cash-sessions-v1.md](../contracts/finance-cash-sessions-v1.md).
+O contrato online está em [finance-cash-sessions-v2.md](../contracts/finance-cash-sessions-v2.md).
 OFX/CNAB, papéis específicos, política de tolerância, operação offline e
 interface da Loja 04 pertencem a outras fatias.

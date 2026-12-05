@@ -50,7 +50,7 @@ Verificadas linha a linha contra código/contrato:
 
 | Página | Evidência conferida |
 |---|---|
-| `erp-financeiro-caixa-fechar` | Códigos `CASH_SESSION_NOT_OPENER`, `FINANCE_REFERENCE_NOT_FOUND`, `CASH_SESSION_ALREADY_CLOSED` confirmados em `docs/contracts/finance-cash-sessions-v1.md:105-108` e `internal/modules/finance/production_http.go` |
+| `erp-financeiro-caixa-fechar` | Códigos `CASH_SESSION_NOT_OPENER`, `FINANCE_REFERENCE_NOT_FOUND`, `CASH_SESSION_ALREADY_CLOSED` confirmados em `docs/contracts/finance-cash-sessions-v2.md:198-201` (o v1 permanece como registro histórico da #99) e `internal/modules/finance/production_http.go` |
 | `erp-financeiro-caixa-movimento` | mesmo contrato de caixa |
 | `erp-acessos-usuario-convidar` | endpoint legado `POST /v1/auth/invite` confirmado em `web/staging/app/src/modules/configuracoes/access-api.js:3,22`; menção ao fluxo novo sem tela (`POST /v1/identity/users`) é nota de lacuna, não afirmação de UI inexistente |
 | `erp-acessos-grupo-editar` | matriz de permissões descrita como conteúdo do modal (não tela separada), conforme `AccessAdmin.jsx` |

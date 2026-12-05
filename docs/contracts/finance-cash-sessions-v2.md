@@ -1,6 +1,7 @@
 # Contrato HTTP v2 de caixa: sessões, pontos e lote de conferência
 
-A fatia FIN-02A da #99 opera no SaaS online. Todas as operações usam o tenant
+A fatia CAIXA-02 (#162, ADR 0058 §6/§8) opera no SaaS online sobre a base de
+sessões da FIN-02A (#99). Todas as operações usam o tenant
 autenticado e a empresa do principal (nunca `company_id` do corpo). Leitura usa
 `finance:read`; escrita usa `finance:write`; a decisão de aprovação usa a
 permissão do `kind` (L4): `finance:approve_payment`, `finance:approve_cash` ou
@@ -73,7 +74,13 @@ O relay pode sincronizar a sessão já `closed` com `requires_approval=true` e
 `approval_id` nulo (ADR §6.1). Esse estado é aceito, o evento
 `finance.cash_session.closed` v1 é publicado e a sessão fica **fora do lote**
 até o pedido `cash_close` da própria sessão ser decidido como `approved` e
-vinculado em `approval_id`.
+vinculado em `approval_id`. O pedido é criado pelo financeiro em
+`POST /v1/finance/approvals` informando `cash_session_id` (com
+`Idempotency-Key`, `finance:write`): `expected/counted/difference` e a empresa
+saem do estado persistido da sessão/ponto, nunca do corpo, e a decisão usa
+`finance:approve_cash`. A sessão só precisa estar `closed` com
+`requires_approval=true` e sem `approval_id`; qualquer outro estado responde
+`409 CASH_SESSION_APPROVAL_NOT_PENDING`.
 
 ## Pontos de caixa
 
@@ -84,8 +91,10 @@ vinculado em `approval_id`.
 | `PATCH /v1/finance/cash-points/{id}` | `{"status":"inactive","expected_version":1}` | 200 e ponto |
 
 `code` e `name` são imutáveis após o cadastro: o `PATCH` só altera `status`
-(`active`/`inactive`) com `expected_version`, e um `name` no corpo é ignorado.
-`code` é único por empresa (`UNIQUE (tenant_id, company_id, code)`), minúsculo
+(`active`/`inactive`) com `expected_version`; campos fora de `status` e
+`expected_version` — como `name` ou `code` — são desconhecidos para o corpo do
+`PATCH` e retornam `400 VALIDATION_ERROR`. `code` é único por empresa
+(`UNIQUE (tenant_id, company_id, code)`), minúsculo
 (`^[a-z0-9][a-z0-9-]{0,63}$`).
 
 ## Lote de conferência (tesouraria)
@@ -167,7 +176,8 @@ divergência de custódia, com log estruturado e o contador
 ## Idempotência e erros
 
 - `POST /v1/finance/cash-sessions`, `POST /v1/finance/cash-movements`,
-  `POST /v1/finance/payments` e `POST /v1/finance/cash-batches` exigem
+  `POST /v1/finance/payments`, `POST /v1/finance/approvals` e
+  `POST /v1/finance/cash-batches` exigem
   `Idempotency-Key` (1 a 200 caracteres), única por tenant e tipo de operação;
   repetir com o mesmo corpo devolve o mesmo registro, corpo diferente →
   `409 IDEMPOTENCY_CONFLICT`. A criação do lote compara o conjunto de sessões e
@@ -189,6 +199,7 @@ Erros usam o envelope `{code, message, details, traceId}`.
 | 404 | `FINANCE_REFERENCE_NOT_FOUND` | Referência inexistente no tenant |
 | 409 | `CASH_SESSION_ALREADY_OPEN` | Nova abertura no mesmo ponto para quem já tem sessão aberta |
 | 409 | `CASH_SESSION_ALREADY_CLOSED` | Operação em sessão fechada |
+| 409 | `CASH_SESSION_APPROVAL_NOT_PENDING` | Pedido `cash_close` para sessão que não está `closed` com `requires_approval=true` e sem `approval_id` |
 | 409 | `CASH_TOLERANCE_EXCEEDED` | Diferença de sessão/lote acima da tolerância; corpo traz `approval_id` |
 | 409 | `CASH_BATCH_INVALID_STATE` | Transição inválida, lote importado, totais/justificativa divergentes, destino inválido |
 | 409 | `CASH_BATCH_SESSION_INELIGIBLE` | Sessão aberta, de outra empresa/tenant, já em lote ativo ou com aprovação de fechamento pendente |

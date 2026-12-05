@@ -16,7 +16,7 @@ ficou local, sem stage, commit ou push.
 | `internal/modules/finance/repository.go` | Busca idempotente antes de validar estado, locks de sessão e gravação de vínculos |
 | `internal/modules/finance/cash_session_http_test.go` | Testes HTTP, PostgreSQL, RLS, concorrência e latência |
 | `docs/adr/0047-finance-cash-sessions.md` | Decisão sobre armazenamento, locks e permissões |
-| `docs/contracts/finance-cash-sessions-v1.md` | Contrato, exemplos, erros e percentis |
+| `docs/contracts/finance-cash-sessions-v2.md` | Contrato vigente (v2), exemplos, erros e percentis; o v1 fica registrado como histórico da #99 |
 | `docs/contracts/finance-titles-payments-v1.md` | `cash_session_id` e erros da baixa vinculada |
 | `docs/ENGINEERING.md` | Comando de verificação e documentação da fatia. BOM UTF-8 preservado |
 

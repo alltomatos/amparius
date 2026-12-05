@@ -85,13 +85,17 @@ Proibido:
 
 ## Estado operacional em 05/12/2026
 
-A regra vale, mas a criação de cenários **pela API** está temporariamente
-bloqueada na borda pública de hml: no smoke de escrita do head `37aa5a7`, login
-(200) e logout (204) funcionaram, mas `POST` de partes, títulos, pagamentos,
-pontos de caixa e lotes respondeu **404** por roteamento do Caddyfile. Nenhum
-registro de negócio foi criado nesse smoke.
+O bloqueio de escrita do smoke `37aa5a7` **deixou de valer para as rotas de
+financeiro cobertas pelo deploy `455811c`** (#177), publicado em 05/12/2026.
+Nesse deploy, a borda foi republicada e o smoke autenticado voltou a criar
+dados pela API: teto de aprovação e títulos responderam 201, listagens 200 e
+baixa 201/409 conforme o teto. Detalhes e identificadores em
+[hml-455811c-deploy.md](hml-455811c-deploy.md).
 
-Enquanto o roteamento não for corrigido, a criação de dados simulados depende
-do CI/CD e das rotas já publicadas; a permissão da regra não muda. Este estado
-deve ser atualizado aqui quando o CI/CD informar a correção.
+O cenário criado nesse smoke é `DEMO-455811c` e **pode permanecer em hml**,
+conforme a regra acima.
+
+Ainda **sem evidência nova** nesta publicação: `POST /v1/parties`, pontos de
+caixa e lotes de conferência, que haviam respondido 404 no smoke anterior. Para
+esses, a criação continua dependendo do CI/CD até novo smoke confirmar a borda.
 

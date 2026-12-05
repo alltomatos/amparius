@@ -269,6 +269,7 @@ func (h productionHandler) createPayment(w http.ResponseWriter, r *http.Request)
 		}
 		response := paymentResponse(payment)
 		response["cash_session_id"] = optionalID(payment.CashSessionID)
+		response["approval_id"] = optionalID(payment.ApprovalID)
 		writeFinanceProductionJSON(w, http.StatusCreated, response)
 		return
 	}

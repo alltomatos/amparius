@@ -175,18 +175,21 @@ cobrança.
 ```json
 {
   "contract_id": "0190f3c8-6d3b-7c1a-9b8e-2f4d5a6b7c8d",
-  "service_order_id": "0190f3c8-6d3b-7c1a-9b8e-2f4d5a6b7c8d",
   "company_id": "0190f3c8-6d3b-7c1a-9b8e-2f4d5a6b7c8d",
   "customer_party_id": "0190f3c8-6d3b-7c1a-9b8e-2f4d5a6b7c8d",
   "total_amount_cents": 10000,
   "installments": [
     {"number": 1, "amount_cents": 3334, "due_date": "2026-12-15"},
-    {"number": 2, "amount_cents": 3333, "due_date": "2027-01-15"}
+    {"number": 2, "amount_cents": 3333, "due_date": "2027-01-15"},
+    {"number": 3, "amount_cents": 3333, "due_date": "2027-02-15"}
   ]
 }
 ```
 
-Chave: `finance.title.requested:<contract_id>`.
+Chave: `finance.title.requested:<contract_id>`. O produtor real envia
+`contract_id`, `company_id`, `customer_party_id`, `total_amount_cents` e
+`installments`; não envia `service_order_id`. A soma das parcelas é sempre
+igual a `total_amount_cents` (aqui, 3334 + 3333 + 3333 = 10000).
 
 ### `fiscal.document.requested` — v1
 

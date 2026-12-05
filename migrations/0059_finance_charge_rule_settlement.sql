@@ -15,7 +15,38 @@
 ALTER TABLE finance.payment
     ADD COLUMN principal_amount numeric(18,2);
 
-UPDATE finance.payment SET principal_amount = amount;
+-- O backfill precisa de UPDATE em finance.payment, tabela append-only desde
+-- a 0003 (trigger payment_append_only, BEFORE UPDATE OR DELETE). A suspensao
+-- do trigger vale SOMENTE para esta transacao de migration e para esta unica
+-- instrucao de backfill: nada aqui reabre a tabela para a aplicacao, e o
+-- trigger volta habilitado logo abaixo. Se o UPDATE falhar, a transacao da
+-- migration desfaz o DISABLE junto, entao a tabela nunca fica sem protecao.
+--
+-- DISABLE TRIGGER exige ownership da tabela. Como todas as migrations criam
+-- as tabelas com o proprio papel que executa o goose (nao ha OWNER TO nem
+-- SET ROLE no repositorio), o papel de migracao e o dono. O guard abaixo
+-- troca o erro generico de permissao por um erro explicito caso o deploy
+-- use outro papel.
+-- +goose StatementBegin
+DO $$
+DECLARE
+    payment_owner name;
+BEGIN
+    SELECT pg_get_userbyid(relowner) INTO payment_owner
+      FROM pg_class WHERE oid = 'finance.payment'::regclass;
+    IF NOT pg_has_role(current_user, payment_owner, 'USAGE') THEN
+        RAISE EXCEPTION 'migration 0059 precisa rodar como dono de finance.payment (dono=%, atual=%) para o backfill de principal_amount',
+            payment_owner, current_user
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+END $$;
+-- +goose StatementEnd
+
+ALTER TABLE finance.payment DISABLE TRIGGER payment_append_only;
+
+UPDATE finance.payment SET principal_amount = amount WHERE principal_amount IS NULL;
+
+ALTER TABLE finance.payment ENABLE TRIGGER payment_append_only;
 
 ALTER TABLE finance.payment
     ALTER COLUMN principal_amount SET NOT NULL,

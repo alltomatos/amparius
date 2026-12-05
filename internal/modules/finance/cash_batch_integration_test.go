@@ -483,6 +483,28 @@ func TestCashBatch_CAIXA02(t *testing.T) {
 		t.Fatalf("destino fechado deveria falhar, veio %v", err)
 	}
 
+	// AC-26: cancelar é aceito a partir de draft ou closed (nunca de
+	// imported) e libera as sessões.
+	cancelSession := openClosed(uuid.New(), "s-cancel", pointA1.ID, 900, 0, 900)
+	cancelBatch, err := repository.CreateCashBatch(ctxA, "batch-cancel-draft", finance.CashBatchRequest{
+		SessionIDs: []uuid.UUID{cancelSession.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelledBatch, err := repository.CancelCashBatch(ctxA, cancelBatch.ID, cancelBatch.Version)
+	if err != nil {
+		t.Fatalf("cancelar rascunho: %v", err)
+	}
+	if cancelledBatch.Status != "cancelled" || cancelledBatch.ExpectedCents != nil || cancelledBatch.DifferenceCents != nil {
+		t.Fatalf("cancelamento deveria limpar os totais: %+v", cancelledBatch)
+	}
+	if len(cancelledBatch.Items) != 1 || cancelledBatch.Items[0].ReleasedAt == nil {
+		t.Fatal("cancelamento deveria liberar o item sem apagá-lo")
+	}
+	if _, err := repository.CancelCashBatch(ctxA, invalidBatch.ID, 3); err != nil {
+		t.Fatalf("cancelar lote fechado: %v", err)
+	}
+
 	// AC-17 (fechamento de sessão acima da tolerância): 409 com snapshot,
 	// aprovação por outro usuário e revalidação do número aprovado.
 	toleranceUser := uuid.New()

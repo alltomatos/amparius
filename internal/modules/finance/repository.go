@@ -54,6 +54,9 @@ type Title struct {
 	// nunca de JOIN direto em party.party (AGENTS.md §4). Vazio quando
 	// PartyID é nulo ou não resolve no tenant.
 	PartyName string
+	// Installments é entrada transitória de CreateTitle: as parcelas a
+	// inserir na mesma transação do título. Nunca é preenchido na leitura.
+	Installments []Installment
 }
 type Installment struct {
 	ID, TenantID, TitleID uuid.UUID
@@ -399,8 +402,12 @@ func (r *Repository) CreateTitle(ctx context.Context, title Title) (Title, error
 		return Title{}, err
 	}
 	title.TenantID = tenantID
+	installments := title.Installments
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `INSERT INTO finance.title (tenant_id,direction,party_id,cost_center_id,company_id,amount,due_date,status,origin,description,idempotency_key) VALUES ($1,$2,$3,$4,$5,$6::numeric,$7,$8,$9,$10,$11) RETURNING id,version`, tenantID, title.Direction, optionalUUID(title.PartyID), optionalUUID(title.CostCenterID), optionalUUID(title.CompanyID), amount, title.DueDate, title.Status, title.Origin, optionalString(title.Description), optionalString(title.IdempotencyKey)).Scan(&title.ID, &title.Version)
+		if err := tx.QueryRow(ctx, `INSERT INTO finance.title (tenant_id,direction,party_id,cost_center_id,company_id,amount,due_date,status,origin,description,idempotency_key) VALUES ($1,$2,$3,$4,$5,$6::numeric,$7,$8,$9,$10,$11) RETURNING id,version`, tenantID, title.Direction, optionalUUID(title.PartyID), optionalUUID(title.CostCenterID), optionalUUID(title.CompanyID), amount, title.DueDate, title.Status, title.Origin, optionalString(title.Description), optionalString(title.IdempotencyKey)).Scan(&title.ID, &title.Version); err != nil {
+			return err
+		}
+		return insertTitleInstallments(ctx, tx, tenantID, title.ID, installments)
 	})
 	if err != nil {
 		return Title{}, fmt.Errorf("criar título: %w", err)
@@ -668,6 +675,22 @@ func (r *Repository) listTitles(ctx context.Context, filter TitleListFilter, lim
 		return nil, err
 	}
 	return result, nil
+}
+
+// insertTitleInstallments grava as parcelas de um título recém-criado na
+// mesma transação (ADR 0058, "Fontes e criação"): sem ele o título nasce
+// sem parcela, deixando a baixa inalcançável.
+func insertTitleInstallments(ctx context.Context, tx pgx.Tx, tenantID, titleID uuid.UUID, installments []Installment) error {
+	for _, installment := range installments {
+		amount, err := centsToNumeric(installment.AmountCents)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO finance.installment (tenant_id,title_id,number,amount,due_date,status) VALUES ($1,$2,$3,$4::numeric,$5,$6)`, tenantID, titleID, installment.Number, amount, installment.DueDate, installment.Status); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r *Repository) CreateInstallment(ctx context.Context, item Installment) (Installment, error) {

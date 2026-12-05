@@ -21,6 +21,7 @@ const (
 	developmentFinancePrefix = "/_dev/finance"
 	developmentTenantHeader  = "X-Amparius-Development-Tenant-ID"
 	maxFinanceBodyBytes      = 16 << 10
+	installmentStatusOpen    = "open"
 )
 
 var ErrInvalidHTTPFinanceRequest = errors.New("requisição financeira inválida")
@@ -55,14 +56,24 @@ type accountPayload struct {
 }
 
 type titlePayload struct {
-	Direction    *string         `json:"direction"`
-	PartyID      *string         `json:"party_id"`
-	CostCenterID *string         `json:"cost_center_id"`
-	AmountCents  json.RawMessage `json:"amount_cents"`
-	DueDate      *string         `json:"due_date"`
-	Status       *string         `json:"status"`
-	Origin       *string         `json:"origin"`
-	Description  *string         `json:"description"`
+	Direction    *string                   `json:"direction"`
+	PartyID      *string                   `json:"party_id"`
+	CostCenterID *string                   `json:"cost_center_id"`
+	AmountCents  json.RawMessage           `json:"amount_cents"`
+	DueDate      *string                   `json:"due_date"`
+	Status       *string                   `json:"status"`
+	Origin       *string                   `json:"origin"`
+	Description  *string                   `json:"description"`
+	Installments []titleInstallmentPayload `json:"installments"`
+}
+
+// titleInstallmentPayload é o item opcional de parcela informado na criação
+// manual do título (ADR 0058, "Fontes e criação"): sem ele, o título nasce
+// com uma parcela à vista; com ele, a soma precisa bater com amount_cents.
+type titleInstallmentPayload struct {
+	Number      *int            `json:"number"`
+	AmountCents json.RawMessage `json:"amount_cents"`
+	DueDate     *string         `json:"due_date"`
 }
 
 type installmentPayload struct {
@@ -613,7 +624,46 @@ func titleFromPayload(p titlePayload) (Title, error) {
 	if err != nil {
 		return Title{}, err
 	}
-	return Title{PartyID: partyID, CostCenterID: costCenterID, Direction: direction, AmountCents: amount, DueDate: dueDate, Status: status, Origin: origin, Description: optionalFinanceString(p.Description)}, nil
+	installments, err := installmentsFromTitlePayload(p.Installments, amount, dueDate)
+	if err != nil {
+		return Title{}, err
+	}
+	return Title{PartyID: partyID, CostCenterID: costCenterID, Direction: direction, AmountCents: amount, DueDate: dueDate, Status: status, Origin: origin, Description: optionalFinanceString(p.Description), Installments: installments}, nil
+}
+
+// installmentsFromTitlePayload aplica a regra "sem parcela = uma parcela à
+// vista" e valida que a soma informada bate com o valor do título (ADR 0058,
+// "Fontes e criação", linha ~358).
+func installmentsFromTitlePayload(raw []titleInstallmentPayload, titleAmountCents int64, titleDueDate time.Time) ([]Installment, error) {
+	if len(raw) == 0 {
+		return []Installment{{Number: 1, AmountCents: titleAmountCents, DueDate: titleDueDate, Status: installmentStatusOpen}}, nil
+	}
+	seenNumbers := make(map[int]bool, len(raw))
+	result := make([]Installment, 0, len(raw))
+	var sum int64
+	for i, item := range raw {
+		if item.Number == nil || *item.Number <= 0 {
+			return nil, fmt.Errorf("%w: installments[%d].number deve ser positivo", ErrInvalidHTTPFinanceRequest, i)
+		}
+		if seenNumbers[*item.Number] {
+			return nil, fmt.Errorf("%w: installments[%d].number duplicado", ErrInvalidHTTPFinanceRequest, i)
+		}
+		seenNumbers[*item.Number] = true
+		amount, err := financeAmount(item.AmountCents, true)
+		if err != nil {
+			return nil, err
+		}
+		dueDate, err := financeDate("installments.due_date", item.DueDate, true)
+		if err != nil {
+			return nil, err
+		}
+		sum += amount
+		result = append(result, Installment{Number: *item.Number, AmountCents: amount, DueDate: dueDate, Status: installmentStatusOpen})
+	}
+	if sum != titleAmountCents {
+		return nil, fmt.Errorf("%w: soma das installments (%d) difere de amount_cents do título (%d)", ErrInvalidHTTPFinanceRequest, sum, titleAmountCents)
+	}
+	return result, nil
 }
 
 func installmentFromPayload(p installmentPayload) (Installment, error) {

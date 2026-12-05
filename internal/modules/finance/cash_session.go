@@ -530,7 +530,7 @@ func requestCashCloseApproval(ctx context.Context, tx pgx.Tx, tenantID, companyI
 	expectedCents, countedCents, differenceCents int64) (Approval, error) {
 	existing, err := approvalByKey(ctx, tx, tenantID, key)
 	if err == nil {
-		if existing.Kind != "cash_close" || existing.SubjectID != sessionID ||
+		if existing.Kind != "cash_close" || existing.SubjectID != sessionID || existing.CompanyID != companyID ||
 			existing.ExpectedAmountCents == nil || existing.CountedAmountCents == nil || existing.DifferenceAmountCents == nil ||
 			*existing.ExpectedAmountCents != expectedCents || *existing.CountedAmountCents != countedCents ||
 			*existing.DifferenceAmountCents != differenceCents {

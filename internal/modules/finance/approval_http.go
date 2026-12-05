@@ -16,6 +16,7 @@ import (
 // pagar (ADR 0058 §3/§8, FIN-03C).
 type ApprovalOperationalService interface {
 	RequestPaymentApproval(ctx context.Context, idempotencyKey string, installmentID, companyID, requestedBy uuid.UUID, amountCents int64) (Approval, error)
+	RequestCashCloseApproval(ctx context.Context, idempotencyKey string, sessionID, requestedBy uuid.UUID) (Approval, error)
 	DecideApproval(ctx context.Context, approvalID, decidedBy uuid.UUID, decision, note string) (Approval, ApprovalDecision, error)
 	ListApprovals(ctx context.Context, status string) ([]ApprovalWithDecision, error)
 	ApprovalKind(ctx context.Context, id uuid.UUID) (string, error)
@@ -76,6 +77,7 @@ func (h approvalHandler) available(next http.HandlerFunc) http.Handler {
 
 type approvalRequestPayload struct {
 	InstallmentID *string `json:"installment_id"`
+	CashSessionID *string `json:"cash_session_id"`
 	CompanyID     *string `json:"company_id"`
 	AmountCents   *int64  `json:"amount_cents"`
 }
@@ -97,8 +99,33 @@ func (h approvalHandler) requestApproval(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	installmentID, err := optionalFinanceUUID("installment_id", payload.InstallmentID)
-	if err != nil || installmentID == uuid.Nil {
-		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "installment_id é obrigatório")
+	if err != nil {
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "installment_id inválido")
+		return
+	}
+	sessionID, err := optionalFinanceUUID("cash_session_id", payload.CashSessionID)
+	if err != nil {
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "cash_session_id inválido")
+		return
+	}
+	if (installmentID == uuid.Nil) == (sessionID == uuid.Nil) {
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "informe installment_id ou cash_session_id (exatamente um)")
+		return
+	}
+	if sessionID != uuid.Nil {
+		// Sessão sincronizada pelo relay: expected/counted/difference e a
+		// empresa vêm do estado persistido da sessão/ponto, nunca do corpo
+		// (ADR 0058 §6.1, B3 da CAIXA-02).
+		if payload.CompanyID != nil || payload.AmountCents != nil {
+			writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "company_id e amount_cents não se aplicam a cash_session_id")
+			return
+		}
+		approval, err := h.service.RequestCashCloseApproval(r.Context(), key, sessionID, principal.UserID)
+		if err != nil {
+			writeApprovalServiceError(w, r, err)
+			return
+		}
+		writeFinanceProductionJSON(w, http.StatusCreated, approvalResponse(approval, nil))
 		return
 	}
 	companyID := principal.CompanyID
@@ -203,6 +230,8 @@ func writeApprovalServiceError(w http.ResponseWriter, r *http.Request, err error
 	switch {
 	case errors.Is(err, ErrApprovalNotGranted):
 		writeFinanceProductionError(w, r, http.StatusConflict, "APPROVAL_NOT_GRANTED", "aprovação não concedida para esta baixa")
+	case errors.Is(err, ErrCashSessionApprovalNotPending):
+		writeFinanceProductionError(w, r, http.StatusConflict, "CASH_SESSION_APPROVAL_NOT_PENDING", "sessão de caixa não está pendente de aprovação")
 	case errors.Is(err, ErrApprovalAlreadyUsed):
 		writeFinanceProductionError(w, r, http.StatusConflict, "APPROVAL_ALREADY_USED", "aprovação já utilizada em outra baixa")
 	case errors.Is(err, ErrApprovalAlreadyDecided):

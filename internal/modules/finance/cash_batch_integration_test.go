@@ -14,6 +14,7 @@ import (
 	"github.com/alltomatos/amparius/internal/modules/outbox"
 	"github.com/alltomatos/amparius/internal/platform/db"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -580,42 +581,51 @@ func TestCashBatch_CAIXA02(t *testing.T) {
 
 	// B3 (ADR §6.1/§10): o relay sincroniza a sessão closed + requires_approval
 	// sem approval_id. O estado precisa ser aceito, mas a sessão fica fora do
-	// lote até o pedido cash_close ser aprovado e vinculado.
+	// lote até o pedido cash_close ser aprovado e vinculado pelo caminho de
+	// servidor (RequestCashCloseApproval -> DecideApproval), não por SQL cru.
 	offlineUser := uuid.New()
 	offlineSession, err := repository.OpenCashSession(ctxA, "s-offline", finance.CashSession{
 		UserID: offlineUser, OpeningAmountCents: 2000, PointID: pointA1.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := adminPool.Exec(ctx, `UPDATE finance.cash_session SET
-		status='closed', closed_at=statement_timestamp(), closed_by=$3,
-		expected_amount=2000, counted_amount=1800, difference_amount=-200,
-		requires_approval=true, approval_id=NULL
-		WHERE tenant_id=$1 AND id=$2`, tenantA, offlineSession.ID, offlineUser); err != nil {
+	// Sincronização simulada pela conexão da aplicação (amparius_app sob RLS).
+	if err := database.WithTenantTx(ctxA, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE finance.cash_session SET
+			status='closed', closed_at=statement_timestamp(), closed_by=$3,
+			expected_amount=2000, counted_amount=1800, difference_amount=-200,
+			requires_approval=true, approval_id=NULL
+			WHERE tenant_id=$1 AND id=$2`, tenantA, offlineSession.ID, offlineUser)
+		return err
+	}); err != nil {
 		t.Fatalf("estado offline closed+requires_approval sem approval_id deveria ser aceito (B3): %v", err)
 	}
 	if _, err := repository.CreateCashBatch(ctxA, "batch-offline", finance.CashBatchRequest{
 		SessionIDs: []uuid.UUID{offlineSession.ID}}); !errors.Is(err, finance.ErrCashBatchSessionIneligible) {
 		t.Fatalf("sessão com aprovação de fechamento pendente deveria ficar fora do lote, veio %v", err)
 	}
-	var offlineApproval, offlineRequester, offlineDecider uuid.UUID
-	offlineRequester, offlineDecider = uuid.New(), uuid.New()
-	if err := adminPool.QueryRow(ctx, `INSERT INTO finance.approval
-		(tenant_id,company_id,kind,subject_type,subject_id,amount,expected_amount,counted_amount,
-		 difference_amount,reason_code,requested_by,idempotency_key)
-		VALUES ($1,$2,'cash_close','cash_session',$3,200.00,2000.00,1800.00,-200.00,
-		 'cash_difference',$4,$5) RETURNING id`,
-		tenantA, companyA, offlineSession.ID, offlineRequester, "offline-close-"+offlineSession.ID.String()).Scan(&offlineApproval); err != nil {
+	offlineRequester, offlineDecider := uuid.New(), uuid.New()
+	offlineApproval, err := repository.RequestCashCloseApproval(ctxA,
+		"offline-close-"+offlineSession.ID.String(), offlineSession.ID, offlineRequester)
+	if err != nil {
 		t.Fatalf("criar pedido cash_close após o sync: %v", err)
 	}
-	if _, err := adminPool.Exec(ctx, `INSERT INTO finance.approval_decision
-		(tenant_id,approval_id,decision,decided_by) VALUES ($1,$2,'approved',$3)`,
-		tenantA, offlineApproval, offlineDecider); err != nil {
+	if offlineApproval.Kind != "cash_close" || offlineApproval.SubjectID != offlineSession.ID ||
+		offlineApproval.CompanyID != companyA ||
+		offlineApproval.ExpectedAmountCents == nil || *offlineApproval.ExpectedAmountCents != 200000 ||
+		offlineApproval.CountedAmountCents == nil || *offlineApproval.CountedAmountCents != 180000 ||
+		offlineApproval.DifferenceAmountCents == nil || *offlineApproval.DifferenceAmountCents != -20000 {
+		t.Fatalf("pedido cash_close divergente do estado persistido: %+v", offlineApproval)
+	}
+	if _, _, err := repository.DecideApproval(ctxA, offlineApproval.ID, offlineDecider, "approved", ""); err != nil {
 		t.Fatalf("aprovar pedido cash_close após o sync: %v", err)
 	}
-	if _, err := adminPool.Exec(ctx, `UPDATE finance.cash_session SET approval_id=$3
-		WHERE tenant_id=$1 AND id=$2`, tenantA, offlineSession.ID, offlineApproval); err != nil {
-		t.Fatalf("vincular aprovação à sessão offline: %v", err)
+	linked, err := repository.GetCashSessionByID(ctxA, offlineSession.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if linked.ApprovalID != offlineApproval.ID {
+		t.Fatalf("decisão aprovada deveria vincular approval_id à sessão: %+v", linked)
 	}
 	if _, err := repository.CreateCashBatch(ctxA, "batch-offline-approved", finance.CashBatchRequest{
 		SessionIDs: []uuid.UUID{offlineSession.ID}}); err != nil {

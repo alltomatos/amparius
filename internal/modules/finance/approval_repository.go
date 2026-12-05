@@ -362,6 +362,24 @@ func (r *Repository) SettlePayableInstallment(ctx context.Context, idempotencyKe
 		paidAt = time.Now()
 	}
 
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var direction string
+		row := tx.QueryRow(ctx, `SELECT t.direction FROM finance.installment i JOIN finance.title t ON t.tenant_id=i.tenant_id AND t.id=i.title_id WHERE i.tenant_id=$1 AND i.id=$2`, tenantID, installmentID)
+		if scanErr := row.Scan(&direction); scanErr != nil {
+			if errors.Is(scanErr, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return scanErr
+		}
+		if direction != "payable" {
+			return ErrInvalidApprovalDecision
+		}
+		return nil
+	})
+	if err != nil {
+		return Payment{}, Settlement{}, Approval{}, err
+	}
+
 	if approvalID == uuid.Nil {
 		var thresholdCents *int64
 		err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {

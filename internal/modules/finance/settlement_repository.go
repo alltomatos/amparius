@@ -1,0 +1,504 @@
+package finance
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/alltomatos/amparius/internal/platform/audit"
+	"github.com/alltomatos/amparius/internal/platform/db"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+var (
+	// ErrChargeRuleOverlap é devolvido quando a vigência da regra colide com
+	// outra do mesmo escopo (EXCLUDE do banco, ADR 0058 §1.2).
+	ErrChargeRuleOverlap = errors.New("vigência de regra de encargo colide com outra regra do mesmo escopo")
+	// ErrInvalidRate cobre taxa fora do intervalo aceito pelo domínio.
+	ErrInvalidRate = errors.New("taxa inválida")
+)
+
+// microsToNumeric converte partes-por-milhão (escala de ChargeRule.*Micros)
+// para o literal numeric(18,6) do banco, sem passar por float.
+func microsToNumeric(micros int64) (string, error) {
+	if micros < 0 {
+		return "", ErrInvalidRate
+	}
+	whole := micros / rateScale
+	frac := micros % rateScale
+	return fmt.Sprintf("%d.%06d", whole, frac), nil
+}
+
+func numericToMicros(value string) (int64, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0, ErrInvalidRate
+	}
+	parts := strings.SplitN(value, ".", 2)
+	whole, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil {
+		return 0, ErrInvalidRate
+	}
+	frac := "000000"
+	if len(parts) == 2 {
+		frac = parts[1]
+		if len(frac) > 6 {
+			return 0, ErrInvalidRate
+		}
+		frac += strings.Repeat("0", 6-len(frac))
+	}
+	fraction, err := strconv.ParseInt(frac, 10, 64)
+	if err != nil {
+		return 0, ErrInvalidRate
+	}
+	if whole > math.MaxInt64/rateScale {
+		return 0, ErrInvalidRate
+	}
+	return whole*rateScale + fraction, nil
+}
+
+// CreateChargeRule grava uma regra de encargo datada (ADR 0058 §1.2). A
+// exclusão de vigência sobreposta é garantida pelo banco (EXCLUDE USING
+// gist, migration 0059); aqui só se traduz o erro de constraint.
+func (r *Repository) CreateChargeRule(ctx context.Context, rule ChargeRule) (ChargeRule, error) {
+	tenantID, err := tenantFor(ctx, rule.TenantID)
+	if err != nil {
+		return ChargeRule{}, err
+	}
+	if rule.Direction != "receivable" && rule.Direction != "payable" {
+		return ChargeRule{}, ErrInvalidReasonCode
+	}
+	daily, err := microsToNumeric(rule.DailyInterestRateMicros)
+	if err != nil {
+		return ChargeRule{}, err
+	}
+	penalty, err := microsToNumeric(rule.PenaltyRateMicros)
+	if err != nil {
+		return ChargeRule{}, err
+	}
+	discount, err := microsToNumeric(rule.DiscountRateMicros)
+	if err != nil {
+		return ChargeRule{}, err
+	}
+	if rule.GraceDays < 0 {
+		return ChargeRule{}, ErrInvalidRate
+	}
+	rule.TenantID = tenantID
+	var result ChargeRule
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			INSERT INTO finance.charge_rule
+				(tenant_id,company_id,direction,daily_interest_rate,grace_days,penalty_rate,discount_rate,valid_from,valid_to)
+			VALUES ($1,$2,$3,$4::numeric,$5,$6::numeric,$7::numeric,$8,$9)
+			RETURNING `+chargeRuleColumns, tenantID, optionalUUID(rule.CompanyID), rule.Direction, daily,
+			rule.GraceDays, penalty, discount, rule.ValidFrom, optionalDate(rule.ValidTo)).
+			Scan(chargeRuleScanTargets(&result)...)
+	})
+	if err != nil {
+		if strings.Contains(err.Error(), "charge_rule_no_overlap") {
+			return ChargeRule{}, ErrChargeRuleOverlap
+		}
+		return ChargeRule{}, fmt.Errorf("criar regra de encargo: %w", err)
+	}
+	return result, nil
+}
+
+const chargeRuleColumns = `id,tenant_id,COALESCE(company_id,'00000000-0000-0000-0000-000000000000'::uuid),direction,
+	daily_interest_rate::text,penalty_rate::text,discount_rate::text,grace_days,valid_from,valid_to,version`
+
+func chargeRuleScanTargets(item *ChargeRule) []any {
+	return []any{&item.ID, &item.TenantID, &item.CompanyID, &item.Direction,
+		&scanHolder{&item.DailyInterestRateMicros}, &scanHolder{&item.PenaltyRateMicros}, &scanHolder{&item.DiscountRateMicros},
+		&item.GraceDays, &item.ValidFrom, &item.ValidTo, &item.Version}
+}
+
+// scanHolder converte a coluna numeric(18,6) (texto) para micros direto no
+// Scan, sem round-trip manual em cada chamador.
+type scanHolder struct {
+	target *int64
+}
+
+func (h *scanHolder) Scan(src any) error {
+	var text string
+	switch v := src.(type) {
+	case string:
+		text = v
+	case []byte:
+		text = string(v)
+	case nil:
+		*h.target = 0
+		return nil
+	default:
+		return fmt.Errorf("tipo inesperado para taxa: %T", src)
+	}
+	micros, err := numericToMicros(text)
+	if err != nil {
+		return err
+	}
+	*h.target = micros
+	return nil
+}
+
+func optionalDate(t *time.Time) any {
+	if t == nil {
+		return nil
+	}
+	return *t
+}
+
+// resolveChargeRule busca a regra vigente na data do pagamento, pelo tenant,
+// direção e, com precedência, pelo CNPJ (ADR 0058 §2.2): regra do CNPJ vence
+// a do tenant; dentro do mesmo escopo, vence a de valid_from mais recente.
+// Sem regra vigente, devolve (nil, nil): encargos zero, rule_id null.
+func resolveChargeRule(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, direction string, companyID uuid.UUID, onDate time.Time) (*ChargeRule, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT `+chargeRuleColumns+`
+		FROM finance.charge_rule
+		WHERE tenant_id=$1 AND direction=$2 AND valid_from <= $3 AND (valid_to IS NULL OR valid_to >= $3)
+		  AND (company_id = $4 OR company_id IS NULL)
+		ORDER BY (company_id IS NOT NULL) DESC, valid_from DESC
+		LIMIT 1`, tenantID, direction, onDate, optionalUUID(companyID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return nil, rows.Err()
+	}
+	var item ChargeRule
+	if err := rows.Scan(chargeRuleScanTargets(&item)...); err != nil {
+		return nil, err
+	}
+	return &item, rows.Err()
+}
+
+// Settlement é a composição append-only de uma baixa (ADR 0058 §1.2/§2.4).
+type Settlement struct {
+	ID, TenantID, PaymentID, InstallmentID                        uuid.UUID
+	RuleID                                                        uuid.UUID
+	RuleVersion                                                   int
+	PaymentAmountCents, PrincipalBeforeCents, PrincipalAfterCents int64
+	PenaltyTotalCents, InterestTotalCents, DiscountTotalCents     int64
+	PenaltyPaidCents, InterestPaidCents, PrincipalPaidCents       int64
+	PrincipalWrittenOffCents, ChargesPaidCents, TotalDueCents     int64
+	DaysLate, GraceDays                                           int
+	InterestFrom                                                  *time.Time
+	PaidAt, ComputedAt                                            time.Time
+}
+
+const settlementColumns = `id,tenant_id,payment_id,installment_id,
+	COALESCE(rule_id,'00000000-0000-0000-0000-000000000000'::uuid),COALESCE(rule_version,0),
+	(payment_amount*100)::bigint,(principal_before*100)::bigint,(principal_after*100)::bigint,
+	(penalty_total*100)::bigint,(interest_total*100)::bigint,(discount_total*100)::bigint,
+	(penalty_paid*100)::bigint,(interest_paid*100)::bigint,(principal_paid*100)::bigint,
+	(principal_written_off*100)::bigint,(charges_paid*100)::bigint,(total_due*100)::bigint,
+	days_late,grace_days,interest_from,paid_at,computed_at`
+
+func scanSettlement(row pgx.Row) (Settlement, error) {
+	var item Settlement
+	err := row.Scan(&item.ID, &item.TenantID, &item.PaymentID, &item.InstallmentID,
+		&item.RuleID, &item.RuleVersion,
+		&item.PaymentAmountCents, &item.PrincipalBeforeCents, &item.PrincipalAfterCents,
+		&item.PenaltyTotalCents, &item.InterestTotalCents, &item.DiscountTotalCents,
+		&item.PenaltyPaidCents, &item.InterestPaidCents, &item.PrincipalPaidCents,
+		&item.PrincipalWrittenOffCents, &item.ChargesPaidCents, &item.TotalDueCents,
+		&item.DaysLate, &item.GraceDays, &item.InterestFrom, &item.PaidAt, &item.ComputedAt)
+	return item, err
+}
+
+// SettleInstallment executa a baixa determinística de uma parcela (ADR 0058
+// §2): resolve a regra vigente pela data do pagamento, calcula multa, juros
+// e desconto, grava payment+settlement na mesma transação e deriva o status
+// da parcela e do título a partir do saldo de principal. Idempotente por
+// Idempotency-Key: repetir a mesma chave com o mesmo corpo devolve o mesmo
+// payment_id sem duplicar (AC-06); corpo diferente é ErrIdempotencyConflict.
+func (r *Repository) SettleInstallment(ctx context.Context, idempotencyKeyValue string, installmentID uuid.UUID, paymentAmountCents int64, paidAt time.Time, method, reference string, bankAccountID, cashSessionID uuid.UUID) (Payment, Settlement, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return Payment{}, Settlement{}, err
+	}
+	if installmentID == uuid.Nil {
+		return Payment{}, Settlement{}, ErrNotFound
+	}
+	if err := validateAmount(paymentAmountCents, true); err != nil {
+		return Payment{}, Settlement{}, err
+	}
+	key, err := idempotencyKey(idempotencyKeyValue)
+	if err != nil {
+		return Payment{}, Settlement{}, err
+	}
+	if paidAt.IsZero() {
+		paidAt = time.Now()
+	}
+
+	var resultPayment Payment
+	var resultSettlement Settlement
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := lockFinanceKey(ctx, tx, tenantID, "settlement", key); err != nil {
+			return err
+		}
+		existing, err := paymentByKey(ctx, tx, tenantID, key)
+		if err == nil {
+			resultPayment = existing
+			settlementRow, settlementErr := scanSettlement(tx.QueryRow(ctx,
+				`SELECT `+settlementColumns+` FROM finance.settlement WHERE tenant_id=$1 AND payment_id=$2`, tenantID, existing.ID))
+			if settlementErr != nil {
+				return settlementErr
+			}
+			resultSettlement = settlementRow
+			if existing.InstallmentID != installmentID || existing.AmountCents != paymentAmountCents {
+				return ErrIdempotencyConflict
+			}
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+
+		if cashSessionID != uuid.Nil {
+			if err := requireOpenCashSession(ctx, tx, tenantID, cashSessionID); err != nil {
+				return err
+			}
+		}
+
+		var installmentAmountText, titleID, companyIDText string
+		var direction string
+		var installmentVersion int
+		row := tx.QueryRow(ctx, `
+			SELECT i.amount::text, i.title_id::text, t.direction, i.version,
+			       COALESCE(t.company_id,'00000000-0000-0000-0000-000000000000'::uuid)::text
+			FROM finance.installment i JOIN finance.title t ON t.tenant_id=i.tenant_id AND t.id=i.title_id
+			WHERE i.tenant_id=$1 AND i.id=$2 FOR UPDATE`, tenantID, installmentID)
+		if scanErr := row.Scan(&installmentAmountText, &titleID, &direction, &installmentVersion, &companyIDText); scanErr != nil {
+			if errors.Is(scanErr, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return scanErr
+		}
+		installmentAmount, convErr := numericToCents(installmentAmountText)
+		if convErr != nil {
+			return convErr
+		}
+		titleUUID, convErr := uuid.Parse(titleID)
+		if convErr != nil {
+			return convErr
+		}
+		companyID, convErr := uuid.Parse(companyIDText)
+		if convErr != nil {
+			return convErr
+		}
+
+		var paidPrincipalText string
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(principal_amount),0)::text FROM finance.payment WHERE tenant_id=$1 AND installment_id=$2`,
+			tenantID, installmentID).Scan(&paidPrincipalText); err != nil {
+			return err
+		}
+		paidPrincipal, convErr := numericToCents(paidPrincipalText)
+		if convErr != nil {
+			return convErr
+		}
+		principalBefore := installmentAmount - paidPrincipal
+		if principalBefore <= 0 {
+			return ErrNoPrincipalBalance
+		}
+
+		var dueDate time.Time
+		if err := tx.QueryRow(ctx, `SELECT due_date FROM finance.installment WHERE tenant_id=$1 AND id=$2`, tenantID, installmentID).Scan(&dueDate); err != nil {
+			return err
+		}
+
+		// Último settlement da parcela: penalty_total/penalty_paid já
+		// acumulados e interest_from da última baixa (ADR §2.3).
+		var priorPenaltyTotal, priorPenaltyPaid int64
+		var priorInterestFrom *time.Time
+		priorRow := tx.QueryRow(ctx, `SELECT `+settlementColumns+` FROM finance.settlement
+			WHERE tenant_id=$1 AND installment_id=$2 ORDER BY paid_at DESC, id DESC LIMIT 1`, tenantID, installmentID)
+		priorSettlement, priorErr := scanSettlement(priorRow)
+		if priorErr == nil {
+			priorPenaltyTotal = priorSettlement.PenaltyTotalCents
+			priorPenaltyPaid = priorSettlement.PenaltyPaidCents
+			priorInterestFrom = &priorSettlement.PaidAt
+		} else if !errors.Is(priorErr, pgx.ErrNoRows) {
+			return priorErr
+		}
+
+		rule, ruleErr := resolveChargeRule(ctx, tx, tenantID, direction, companyID, paidAt)
+		if ruleErr != nil {
+			return ruleErr
+		}
+
+		computed, computeErr := ComputeSettlement(SettlementInput{
+			PrincipalBefore:        principalBefore,
+			DueDate:                dueDate,
+			PaymentDate:            paidAt,
+			PaymentAmountCents:     paymentAmountCents,
+			Rule:                   rule,
+			PriorPenaltyTotalCents: priorPenaltyTotal,
+			PriorPenaltyPaidCents:  priorPenaltyPaid,
+			PriorInterestFrom:      priorInterestFrom,
+		})
+		if computeErr != nil {
+			return computeErr
+		}
+
+		amountNumeric, convErr := centsToNumeric(paymentAmountCents)
+		if convErr != nil {
+			return convErr
+		}
+		principalPaidNumeric, convErr := centsToNumeric(computed.PrincipalPaid)
+		if convErr != nil {
+			return convErr
+		}
+		if bankAccountID != uuid.Nil {
+			// Método eletrônico: a conta bancária precisa ser do mesmo tenant
+			// (AC-03); a FK composta de finance.payment já garante isso, mas o
+			// SELECT explícito devolve 404 em vez de erro genérico de FK.
+			var exists bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM finance.bank_account WHERE tenant_id=$1 AND id=$2)`,
+				tenantID, bankAccountID).Scan(&exists); err != nil {
+				return err
+			}
+			if !exists {
+				return ErrNotFound
+			}
+		}
+
+		payment, err := scanPayment(tx.QueryRow(ctx, `
+			INSERT INTO finance.payment (tenant_id,installment_id,bank_account_id,amount,principal_amount,paid_at,method,reference,idempotency_key,session_id)
+			VALUES ($1,$2,$3,$4::numeric,$5::numeric,$6,$7,$8,$9,$10)
+			RETURNING `+paymentColumns, tenantID, installmentID, optionalUUID(bankAccountID), amountNumeric,
+			principalPaidNumeric, paidAt, method, optionalString(reference), key, optionalUUID(cashSessionID)))
+		if err != nil {
+			return fmt.Errorf("gravar pagamento da baixa: %w", err)
+		}
+
+		penaltyTotalNumeric, _ := centsToNumeric(computed.PenaltyTotal)
+		interestTotalNumeric, _ := centsToNumeric(computed.InterestTotal)
+		discountTotalNumeric, _ := centsToNumeric(computed.DiscountTotal)
+		penaltyPaidNumeric, _ := centsToNumeric(computed.PenaltyPaid)
+		interestPaidNumeric, _ := centsToNumeric(computed.InterestPaid)
+		writtenOffNumeric, _ := centsToNumeric(computed.PrincipalWrittenOff)
+		chargesPaidNumeric, _ := centsToNumeric(computed.ChargesPaid)
+		totalDueNumeric, _ := centsToNumeric(computed.TotalDue)
+		principalBeforeNumeric, _ := centsToNumeric(principalBefore)
+		principalAfterNumeric, _ := centsToNumeric(computed.PrincipalAfter)
+
+		settlementRow, err := scanSettlement(tx.QueryRow(ctx, `
+			INSERT INTO finance.settlement
+				(tenant_id,payment_id,installment_id,payment_amount,principal_before,principal_after,
+				 penalty_total,interest_total,discount_total,penalty_paid,interest_paid,principal_paid,
+				 principal_written_off,charges_paid,total_due,rule_id,rule_version,days_late,grace_days,interest_from,paid_at)
+			VALUES ($1,$2,$3,$4::numeric,$5::numeric,$6::numeric,$7::numeric,$8::numeric,$9::numeric,$10::numeric,$11::numeric,
+				 $12::numeric,$13::numeric,$14::numeric,$15::numeric,$16,$17,$18,$19,$20,$21)
+			RETURNING `+settlementColumns, tenantID, payment.ID, installmentID, amountNumeric, principalBeforeNumeric,
+			principalAfterNumeric, penaltyTotalNumeric, interestTotalNumeric, discountTotalNumeric, penaltyPaidNumeric,
+			interestPaidNumeric, principalPaidNumeric, writtenOffNumeric, chargesPaidNumeric, totalDueNumeric,
+			optionalUUID(derefUUID(computed.RuleID)), derefInt(computed.RuleVersion), computed.DaysLate, computed.GraceDays,
+			optionalTime(computed.InterestFrom), paidAt))
+		if err != nil {
+			return fmt.Errorf("gravar settlement: %w", err)
+		}
+
+		newStatus := "open"
+		if computed.PrincipalAfter == 0 {
+			newStatus = "paid"
+		} else if computed.PrincipalAfter < installmentAmount {
+			newStatus = "partially_paid"
+		}
+		if _, err := tx.Exec(ctx, `UPDATE finance.installment SET status=$1, version=version+1, updated_at=statement_timestamp()
+			WHERE tenant_id=$2 AND id=$3`, newStatus, tenantID, installmentID); err != nil {
+			return err
+		}
+
+		var titleStatus string
+		if err := tx.QueryRow(ctx, `
+			SELECT CASE
+				WHEN count(*) = count(*) FILTER (WHERE i.status = 'paid') THEN 'paid'
+				WHEN count(*) FILTER (WHERE i.status IN ('paid','partially_paid')) > 0 THEN 'partially_paid'
+				ELSE 'open'
+			END
+			FROM finance.installment i WHERE i.tenant_id=$1 AND i.title_id=$2`, tenantID, titleUUID).Scan(&titleStatus); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE finance.title SET status=$1, version=version+1, updated_at=statement_timestamp()
+			WHERE tenant_id=$2 AND id=$3 AND status <> $1`, titleStatus, tenantID, titleUUID); err != nil {
+			return err
+		}
+
+		detail := fmt.Sprintf(`{"installment_id":%q,"payment_id":%q,"amount_cents":%d,"principal_paid_cents":%d,"charges_paid_cents":%d,"status":%q}`,
+			installmentID, payment.ID, paymentAmountCents, computed.PrincipalPaid, computed.ChargesPaid, newStatus)
+		if _, auditErr := audit.AppendTx(ctx, tx, audit.Entry{
+			Action:         "finance.installment.settled",
+			ResourceType:   "finance.installment",
+			ResourceID:     installmentID,
+			Outcome:        audit.OutcomeSuccess,
+			Detail:         []byte(detail),
+			RetentionUntil: time.Now().UTC().Add(financeAuditRetention),
+		}); auditErr != nil {
+			return auditErr
+		}
+
+		resultPayment = payment
+		resultSettlement = settlementRow
+		return nil
+	})
+	if err != nil {
+		return Payment{}, Settlement{}, err
+	}
+	return resultPayment, resultSettlement, nil
+}
+
+func derefUUID(id *uuid.UUID) uuid.UUID {
+	if id == nil {
+		return uuid.Nil
+	}
+	return *id
+}
+func derefInt(v *int) any {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
+func optionalTime(t *time.Time) any {
+	if t == nil {
+		return nil
+	}
+	return *t
+}
+
+// ListSettlementsByInstallment devolve o histórico de baixas de uma parcela
+// em ordem de paid_at,id (ADR 0058 §2.4); usado por
+// GET /titles/{id}/settlements.
+func (r *Repository) ListSettlementsByInstallment(ctx context.Context, installmentID uuid.UUID) ([]Settlement, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result := []Settlement{}
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT `+settlementColumns+` FROM finance.settlement
+			WHERE tenant_id=$1 AND installment_id=$2 ORDER BY paid_at, id`, tenantID, installmentID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			item, err := scanSettlement(rows)
+			if err != nil {
+				return err
+			}
+			result = append(result, item)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("listar baixas: %w", err)
+	}
+	return result, nil
+}

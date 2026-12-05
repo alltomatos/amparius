@@ -70,7 +70,9 @@ func TestTitleCostCenterReclassify(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"cost_center_id", "cost_center_reclass_idempotency_key", "updated_at", "version"}
+	// status entrou na migration 0059 (FIN-03B, issue #159): a baixa
+	// determinística precisa transicionar open -> partially_paid -> paid.
+	want := []string{"cost_center_id", "cost_center_reclass_idempotency_key", "status", "updated_at", "version"}
 	if len(updatableColumns) != len(want) {
 		t.Fatalf("grant de UPDATE em finance.title deveria ter %d colunas, tem %v", len(want), updatableColumns)
 	}

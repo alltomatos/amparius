@@ -103,7 +103,33 @@ func (r *Repository) ProjectCashFlow(ctx context.Context, companyID uuid.UUID, h
 		if err != nil {
 			return fmt.Errorf("converter saldo inicial: %w", err)
 		}
-		result.OpeningBalanceCents = openingCents
+		// Saldo das sessões de caixa ABERTAS do CNPJ (fundo + movimentos +
+		// baixas em dinheiro), dívida da FIN-03D fechada na CAIXA-02: o
+		// dinheiro em custódia na loja entra no saldo inicial do horizonte.
+		var openCashCents int64
+		if err := tx.QueryRow(ctx, `
+			SELECT COALESCE(sum(
+				s.opening_amount
+				+ COALESCE(m.total_in, 0) - COALESCE(m.total_out, 0)
+				+ COALESCE(p.cash, 0)
+			) * 100, 0)::bigint
+			FROM finance.cash_session s
+			JOIN finance.cash_point pt ON pt.tenant_id = s.tenant_id AND pt.id = s.point_id
+			LEFT JOIN LATERAL (
+				SELECT sum(amount) FILTER (WHERE kind='in') AS total_in,
+				       sum(amount) FILTER (WHERE kind='out') AS total_out
+				FROM finance.cash_movement
+				WHERE tenant_id = s.tenant_id AND session_id = s.id
+			) m ON true
+			LEFT JOIN LATERAL (
+				SELECT sum(amount) AS cash FROM finance.payment
+				WHERE tenant_id = s.tenant_id AND session_id = s.id AND method='cash'
+			) p ON true
+			WHERE s.tenant_id=$1 AND pt.company_id=$2 AND s.status='open'`,
+			tenantID, companyID).Scan(&openCashCents); err != nil {
+			return fmt.Errorf("saldo de caixa aberto: %w", err)
+		}
+		result.OpeningBalanceCents = openingCents + openCashCents
 
 		titleRows, err := tx.Query(ctx, `
 			SELECT i.due_date, t.direction, i.id,

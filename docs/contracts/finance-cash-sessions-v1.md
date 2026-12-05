@@ -1,152 +1,181 @@
-# Contrato HTTP v1 de sessões de caixa
+# Contrato HTTP v2 de caixa: sessões, pontos e lote de conferência
 
-A fatia FIN-02A da #99 opera no SaaS online. Todas as operações usam o
-tenant autenticado. Para abertura e fechamento, a API usa o ID do usuário
-autenticado. Cada usuário pode ter uma sessão aberta por tenant.
-As leituras usam `finance:read` e as escritas usam `finance:write`.
+A fatia FIN-02A da #99 opera no SaaS online. Todas as operações usam o tenant
+autenticado e a empresa do principal (nunca `company_id` do corpo). Leitura usa
+`finance:read`; escrita usa `finance:write`; a decisão de aprovação usa a
+permissão do `kind` (L4): `finance:approve_payment`, `finance:approve_cash` ou
+`finance:approve_cash_batch`.
+
+> **Mudança v1 → v2 (ADR 0058 §6, CAIXA-02).** Abertura de sessão passa a
+> exigir `point_id`; o fechamento aceita contagem por forma de pagamento,
+> `approval_id` e pode responder `409 CASH_TOLERANCE_EXCEEDED`; entram os
+> endpoints de ponto de caixa e de lote de conferência. Os campos antigos
+> continuam válidos: um corpo v1 de abertura sem ponto é recusado com
+> `400 VALIDATION_ERROR`.
+
+## Sessões de caixa
 
 | Método e caminho | Corpo ou filtros | Resposta |
 | --- | --- | --- |
-| `POST /v1/finance/cash-sessions` | `{"opening_amount_cents":10000}` | 201 e sessão aberta |
+| `POST /v1/finance/cash-sessions` | `{"opening_amount_cents":10000,"point_id":"<uuid>"}` | 201 e sessão aberta |
 | `GET /v1/finance/cash-sessions` | `status=open\|closed`, `limit`, `cursor` opcionais | 200 com `items` e `next_cursor` quando houver outra página |
 | `GET /v1/finance/cash-sessions/{id}` | UUID no caminho | 200 com sessão e totais |
-| `POST /v1/finance/cash-sessions/{id}/close` | `{"counted_amount_cents":14470,"note":"Conferência de turno"}` | 200 e sessão fechada. `note` é opcional |
-| `POST /v1/finance/cash-movements` | `{"session_id":"<uuid>","kind":"out","amount_cents":500,"reason":"Sangria"}` | 201 e movimento. `kind` aceita `in` (suprimento) ou `out` (sangria) |
+| `POST /v1/finance/cash-sessions/{id}/close` | `{"counted_amount_cents":14470,"note":"...","counts":[{"method":"pix","counted_amount_cents":4000}],"approval_id":"<uuid>"}` | 200 e sessão fechada; 409 `CASH_TOLERANCE_EXCEEDED` com `approval_id` quando a diferença excede a tolerância |
+| `POST /v1/finance/cash-movements` | `{"session_id":"<uuid>","kind":"out","amount_cents":500,"reason":"Sangria"}` | 201 e movimento (`in` = suprimento, `out` = sangria) |
 | `GET /v1/finance/cash-sessions/{id}/movements` | `limit` opcional | 200 com `items` em ordem de `occurred_at,id` |
 | `GET /v1/finance/cash-sessions/{id}/reconciliation` | UUID no caminho | 200 com sessão e totais |
 | `POST /v1/finance/payments` | `cash_session_id` opcional no corpo da baixa | 201 com o vínculo da baixa. [Contrato de pagamentos](finance-titles-payments-v1.md) |
 
-A listagem ordena por `opened_at,id`. O cursor opaco aponta para o último
-item da página anterior. Reutilize os filtros ao passar o cursor. O limite
-padrão é 100 e valores acima de 1000 usam o padrão, como na listagem de
-títulos.
+Cada usuário mantém **uma** sessão aberta por tenant. `point_id` deve
+referenciar um ponto ativo de um CNPJ; trocar de ponto encerra a sessão anterior
+no ponto antigo (com o esperado como contado, diferença zero e nota
+"encerrada automaticamente na troca de ponto") antes de abrir a nova. Ponto
+`legacy` do tenant (sem CNPJ) existe só para sessões históricas e não abre
+sessão nova.
 
 A sessão expõe `id`, `user_id`, `opened_by_name`, `status`, `opened_at`,
 `closed_at`, `opening_amount_cents`, `expected_amount_cents`,
-`counted_amount_cents`, `difference_amount_cents`, `closed_by` e `note`.
-`opened_by_name` é resolvido via o serviço público do módulo Identity
-(`identity.Repository.AppUserNames`, AGENTS.md §4) no mesmo tenant —
-Financeiro não lê `identity.app_user` diretamente. Vem `null` quando o
-usuário não existe mais. Os campos do fechamento são nulos
-enquanto a sessão está aberta. No detalhe e na conciliação o esperado de
-sessão aberta é calculado na leitura. Essas duas respostas também incluem
-`movement_in_cents`, `movement_out_cents` e `payments_by_method_cents`. O
-mapa de pagamentos inclui os métodos com baixas vinculadas. Um movimento
-expõe `id`, `session_id`, `kind`, `amount_cents`, `reason`, `occurred_at` e
-`idempotency_key`. O servidor atribui os horários de caixa e os retorna em
-UTC.
+`counted_amount_cents`, `difference_amount_cents`, `closed_by`, `note`,
+`point_id`, `requires_approval` e `approval_id`. `opened_by_name` vem do
+serviço público do módulo Identity. Os campos do fechamento são nulos enquanto
+a sessão está aberta. No detalhe e na conciliação o esperado de sessão aberta é
+calculado na leitura; essas respostas incluem `movement_in_cents`,
+`movement_out_cents` e `payments_by_method_cents`.
 
-Apenas o usuário que abriu a sessão pode registrar movimento
-(`POST /v1/finance/cash-movements`) ou fechá-la
-(`POST /v1/finance/cash-sessions/{id}/close`) enquanto ela estiver aberta;
-qualquer outro usuário autenticado do mesmo tenant recebe
-`403 CASH_SESSION_NOT_OPENER`. No replay autenticado de um movimento, a API verifica primeiro quem
-abriu a sessão do movimento já gravado. Se o solicitante for outro usuário,
-retorna `403 CASH_SESSION_NOT_OPENER` antes de devolver o movimento (201)
-ou avaliar conflito de conteúdo (409). Papéis, tolerância e substituição por
-gerente ficam para uma decisão de negócio futura (Q3) e não são tratados
-aqui.
+`counts` é opcional e registra a contagem por forma de pagamento (v2). `cash`
+é obrigatório e igual a `counted_amount_cents`; as demais formas alimentam a
+conferência do lote. Cada envio grava uma linha versionada
+(`finance.cash_session_count`): a anterior vira `superseded_at`, nunca é
+alterada nem apagada.
 
-No caminho não estrito da rota de desenvolvimento, um movimento novo
-também verifica quem abriu a sessão. O replay desse caminho ainda pula
-essa verificação. A rota existe apenas em `development` e funciona sem
-autenticação. Se passar a autenticar o ator, aplicar a mesma verificação
-do replay estrito e cobrir o caso com teste de regressão.
+Apenas o usuário que abriu a sessão pode registrar movimento ou fechá-la
+enquanto estiver aberta; outro usuário do mesmo tenant recebe
+`403 CASH_SESSION_NOT_OPENER`.
 
-A listagem e o detalhe incluem `opened_by_name` sem mudança de esquema.
+### Tolerância de fechamento
 
-Use `reason` (movimento) e `note` (fechamento) apenas para registrar o contexto operacional. Não inclua dados pessoais, como nomes, CPF ou contatos.
+`finance.cash_tolerance` com `scope='session'` define o limite vigente por
+tenant; sem linha vigente o limite é **0** (falha fechada). Com
+`|diferença| <= tolerância` o fechamento conclui em 200 e registra a diferença,
+sem ajuste financeiro.
+
+Acima da tolerância, `POST .../close` responde `409 CASH_TOLERANCE_EXCEEDED`
+com `approval_id`; a sessão continua `open` com `requires_approval=true`,
+guardando contagens e justificativa. O pedido `cash_close` carrega
+`expected/counted/difference` com sinal e exige `finance:approve_cash` na
+decisão, com segregação (quem fechou não aprova). Aprovado, o cliente repete o
+close com `approval_id` e chave nova e recebe 200; se a contagem mudar em
+relação ao snapshot, o close responde `409 APPROVAL_NOT_GRANTED`.
+
+## Pontos de caixa
+
+| Método e caminho | Corpo | Resposta |
+| --- | --- | --- |
+| `POST /v1/finance/cash-points` | `{"code":"loja-01","name":"Loja 01","status":"active"}` | 201 e ponto |
+| `GET /v1/finance/cash-points` | — | 200 com `items` (inclui o `legacy` do tenant) |
+| `PATCH /v1/finance/cash-points/{id}` | `{"status":"inactive","expected_version":1}` | 200 e ponto |
+
+`code` é único por empresa (`UNIQUE (tenant_id, company_id, code)`), imutável
+após o cadastro, minúsculo (`^[a-z0-9][a-z0-9-]{0,63}$`). Nome e status são
+editáveis com `expected_version`; status aceita `active`/`inactive`.
+
+## Lote de conferência (tesouraria)
+
+O lote é documento de conferência e custódia, **não receita**: não cria
+título, pagamento nem documento fiscal. Estados:
+`draft → pending_approval → closed → imported`; rejeição volta a `draft`;
+`draft`/`pending_approval`/`closed → cancelled`; `imported` é final.
+
+| Método e caminho | Corpo | Resposta |
+| --- | --- | --- |
+| `POST /v1/finance/cash-batches` | `{"session_ids":["<uuid>"],"destination_session_id":"<uuid>"?}` | 201 e lote `draft` |
+| `GET /v1/finance/cash-batches` | `status`, `limit` | 200 com `items` |
+| `GET /v1/finance/cash-batches/{id}` | — | 200 com itens e formas (contagem cega) |
+| `POST /v1/finance/cash-batches/{id}/sessions` | `{"session_id":"<uuid>","expected_version":1}` | 200 e lote recalculado |
+| `POST /v1/finance/cash-batches/{id}/sessions/{sessionId}/release` | `{"expected_version":1}` | 200 e item liberado |
+| `POST /v1/finance/cash-batches/{id}/count` | `{"expected_version":1,"methods":[{"method":"cash","counted_amount_cents":15000,"justification":"..."}],"items":[{"session_id":"<uuid>","justification":"..."}]}` | 200 e lote |
+| `POST /v1/finance/cash-batches/{id}/close` | `{"expected_version":1}` | 200 fechado; 409 `CASH_TOLERANCE_EXCEEDED` com `approval_id` quando a diferença excede a tolerância `batch` |
+| `POST /v1/finance/cash-batches/{id}/cancel` | `{"expected_version":1}` | 200 cancelado, itens liberados |
+| `POST /v1/finance/cash-batches/{id}/import` | `{"destination_session_id":"<uuid>"?}` | 200 importado (idempotente) |
+
+Regras:
+
+- O lote aceita somente sessão **fechada**, do mesmo tenant e da empresa do
+  ponto; a mesma sessão só pode estar em um lote ativo (`released_at IS NULL`).
+  Violação → `409 CASH_BATCH_SESSION_INELIGIBLE`; empresa/tenant validados por
+  gatilho e FK composta, não só na aplicação.
+- Contagem cega: antes de existir contagem lançada, a resposta de lote **omite**
+  `expected_amount_cents`, `counted_amount_cents` e `difference_amount_cents`,
+  devolve `counting=true` e, por forma, `status:"counting"`. O esperado de
+  dinheiro é o da sessão; o das demais formas é a soma das baixas por método.
+  Totais e diferenças são sempre calculados no servidor, em centavos inteiros.
+- Diferença por item exige `justification` do item; quando a contagem da
+  tesouraria por forma não é explicada pela soma das contagens das sessões,
+  exige também `justification` da forma. Sem isso, o fechamento →
+  `409 CASH_BATCH_INVALID_STATE`.
+- Tolerância do lote usa `finance.cash_tolerance` com `scope='batch'` (mesma
+  tabela, cadastro separado). Sem linha vigente, limite 0 e qualquer diferença
+  exige aprovação. Acima do limite, o lote vai a `pending_approval` com
+  `expected/counted/difference` com sinal em `finance.approval` (`kind=cash_batch`);
+  a decisão exige `finance:approve_cash_batch` e segregação. Aprovação fecha;
+  rejeição volta a `draft`, limpa `approval_id`/`requires_approval`, marca
+  `released_at` nos itens e preserva o histórico.
+- Importação: destino precisa estar aberto, ser do mesmo tenant/empresa e não
+  ser uma das sessões conferidas, senão `409 CASH_BATCH_INVALID_STATE`. Cria no
+  máximo **um** `cash_movement` `in` com o total de dinheiro conferido
+  (`method='cash'`); dinheiro zero não cria movimento. Repetir devolve o mesmo
+  resultado. Lote importado é imutável.
+- Evento `finance.cash_batch.imported` v1 na outbox, na mesma transação, com
+  `batch_id`, `company_id`, `sessions`, `cash_cents` e `imported_at`; sem PII.
 
 ## Conciliação
 
-`expected_amount_cents = opening_amount_cents + movement_in_cents - movement_out_cents + payments_by_method_cents.cash`.
-Sem baixa em dinheiro, o termo correspondente vale zero.
+`expected_amount_cents = opening_amount_cents + movement_in_cents -
+movement_out_cents + payments_by_method_cents.cash`.
 `difference_amount_cents = counted_amount_cents - expected_amount_cents`.
-Pix, transferência, cartão e boleto entram no detalhamento por método.
-Valores monetários são inteiros em centavos. Abertura e contagem aceitam
-zero. Movimentos e baixas exigem valores positivos.
+Pix, transferência, cartão e boleto entram no detalhamento por método. Valores
+monetários são inteiros em centavos. Abertura e contagem aceitam zero;
+movimentos e baixas exigem valores positivos.
 
-Exemplo com abertura de 10000, suprimento de 2000, sangria de 500, baixa em
-dinheiro de 3000 e Pix de 4000. Se a contagem for de 14470 centavos, o
-fechamento persiste a diferença de -30 centavos e preserva os lançamentos.
-
-Cada novo fechamento confirmado com diferença emite `finance_cash_session_close_difference` e incrementa `amparius_finance_cash_session_close_difference_total`; a API expõe o contador em `127.0.0.1:$API_METRICS_PORT/metrics` quando a porta é configurada.
-
-```json
-{
-  "status": "closed",
-  "opening_amount_cents": 10000,
-  "movement_in_cents": 2000,
-  "movement_out_cents": 500,
-  "payments_by_method_cents": {"cash": 3000, "pix": 4000},
-  "expected_amount_cents": 14500,
-  "counted_amount_cents": 14470,
-  "difference_amount_cents": -30
-}
-```
+A diferença nunca vira receita, despesa, título ou ajuste de banco; é
+divergência de custódia, com log estruturado e o contador
+`amparius_finance_cash_session_close_difference_total`.
 
 ## Idempotência e erros
 
-Cada escrita exige `Idempotency-Key` (1 a 200 caracteres após remover
-espaços nas pontas). A chave é única por tenant e tipo de operação. Com
-a mesma chave e os mesmos dados, o replay devolve o registro existente,
-inclusive após o fechamento. Chaves de abertura e fechamento podem ter o
-mesmo texto porque são de operações distintas. Na abertura e no fechamento,
-o usuário autenticado também compõe a identidade da operação. Strings do
-corpo são normalizadas removendo espaços nas pontas.
+Toda escrita exige `Idempotency-Key` (1 a 200 caracteres), exceto onde o
+contrato usa `expected_version` (contagem, fechar, cancelar, incluir/remover
+sessão do lote). A chave é única por tenant e tipo de operação; repetir com o
+mesmo corpo devolve o mesmo registro, corpo diferente →
+`409 IDEMPOTENCY_CONFLICT`. A criação do lote compara o conjunto de sessões e o
+destino; a importação é idempotente pela chave interna do lote e pelo status.
 
 Erros usam o envelope `{code, message, details, traceId}`.
 
 | HTTP | Código | Condição |
 | --- | --- | --- |
-| 400 | `VALIDATION_ERROR` | Corpo, parâmetro, UUID ou chave inválida ou ausente quando exigida |
-| 401 | `AUTHENTICATION_REQUIRED` / `UNAUTHENTICATED` | Credencial inválida ou usuário ausente em escrita de caixa |
-| 403 | `PERMISSION_DENIED` / `SCOPE_FORBIDDEN` | Papel ou escopo rejeitado |
-| 403 | `CASH_SESSION_NOT_OPENER` | Movimento ou fechamento pedido por usuário diferente de quem abriu a sessão |
-| 404 | `FINANCE_REFERENCE_NOT_FOUND` | Sessão ou referência inexistente no tenant |
-| 409 | `CASH_SESSION_ALREADY_OPEN` | Sessão aberta para o usuário quando uma nova abertura é pedida |
-| 409 | `CASH_SESSION_ALREADY_CLOSED` | Nova operação de fechar, movimentar ou vincular baixa em sessão fechada |
-| 409 | `IDEMPOTENCY_CONFLICT` | Chave já registrada com outros dados |
-| 409 | `FINANCE_CONFLICT` | Regra financeira rejeitou a operação, como sobrepagamento |
-| 503 | `FINANCE_UNAVAILABLE` | Repositório indisponível |
+| 400 | `VALIDATION_ERROR` | Corpo, parâmetro, UUID, chave ou contagem inválida |
+| 401 | `AUTHENTICATION_REQUIRED` / `UNAUTHENTICATED` | Credencial inválida ou usuário ausente |
+| 403 | `PERMISSION_DENIED` / `SCOPE_FORBIDDEN` | Permissão, papel ou escopo rejeitado |
+| 403 | `CASH_SESSION_NOT_OPENER` | Movimento/fechamento por quem não abriu a sessão |
+| 404 | `FINANCE_REFERENCE_NOT_FOUND` | Referência inexistente no tenant |
+| 409 | `CASH_SESSION_ALREADY_OPEN` | Nova abertura no mesmo ponto para quem já tem sessão aberta |
+| 409 | `CASH_SESSION_ALREADY_CLOSED` | Operação em sessão fechada |
+| 409 | `CASH_TOLERANCE_EXCEEDED` | Diferença de sessão/lote acima da tolerância; corpo traz `approval_id` |
+| 409 | `CASH_BATCH_INVALID_STATE` | Transição inválida, lote importado, totais/justificativa divergentes, destino inválido |
+| 409 | `CASH_BATCH_SESSION_INELIGIBLE` | Sessão aberta, de outra empresa/tenant ou já em lote ativo |
+| 409 | `CASH_SESSION_IN_BATCH` | Correção de contagem com a sessão em lote ativo |
+| 409 | `CASH_POINT_INACTIVE` / `CASH_POINT_CODE_CONFLICT` | Ponto inativo/inválido ou código já usado na empresa |
+| 409 | `APPROVAL_NOT_GRANTED` / `APPROVAL_ALREADY_USED` / `APPROVAL_ALREADY_DECIDED` / `IDEMPOTENCY_CONFLICT` | Aprovação ou chave reutilizada com conteúdo diferente |
+| 503 | `FINANCE_UNAVAILABLE` | Repositório/outbox indisponível |
 
 ## Implantação
 
-Aplique a migração `0040` antes de disponibilizar o código. Registros legados
-fechados recebem o valor de abertura como esperado e contado, diferença zero
-e `closed_at=opened_at` quando o horário de fechamento estiver ausente.
-Esses valores históricos identificam um preenchimento de migração.
-Mais de uma sessão legada aberta para o mesmo usuário no tenant fará a
-migração falhar atomicamente para evitar fechamento implícito.
+Aplique a migração `0062` antes do código. Ela cria os pontos `legacy` por
+tenant/CNPJ e faz o backfill de `cash_session.point_id` pela empresa do
+usuário quando há exatamente uma; sessões históricas sem empresa ficam no
+ponto `legacy` do tenant. Sessões fechadas legadas recebem uma contagem `cash`
+com o `counted_amount` histórico.
 
-OFX/CNAB, papéis específicos de caixa, tolerância, relay/offline e Loja 04
-são tratados em outras fatias.
-
-## Latência local
-
-Medição em 27/11/2026 no Windows, com PostgreSQL 16 em Docker descartável
-via loopback. As requisições passaram pelo roteador HTTP, autenticação
-sintética, repositório e PostgreSQL real com o papel `amparius_app`.
-O teste executou 20 ciclos de aquecimento e 200 ciclos sequenciais de
-abertura, sangria, baixa em dinheiro, fechamento e consulta de conciliação.
-Cada duração inclui o processamento HTTP no processo de teste e a
-transação no banco. Percentis pelo posto mais próximo, em milissegundos.
-A medição local não estabelece um SLO de produção.
-
-| Operação | n | p50 (ms) | p95 (ms) | p99 (ms) |
-| --- | ---: | ---: | ---: | ---: |
-| Abrir | 200 | 10,347 | 13,904 | 18,015 |
-| Movimentar | 200 | 11,889 | 16,010 | 19,182 |
-| Baixar | 200 | 12,128 | 16,088 | 22,050 |
-| Fechar | 200 | 11,913 | 16,109 | 19,306 |
-| Conciliar | 200 | 5,960 | 7,845 | 9,882 |
-
-Com o banco descartável migrado até `0040` e os DSNs de aplicação e
-administração configurados em `AMPA_TEST_POSTGRES_DSN` e
-`AMPA_TEST_POSTGRES_ADMIN_DSN`, execute no PowerShell:
-
-```powershell
-$env:AMPA_FIN02A_LATENCY = '1'
-go test ./internal/modules/finance -run '^TestCashSessionHTTPPostgres$' -v -count=1
-Remove-Item Env:AMPA_FIN02A_LATENCY
-```
+OFX/CNAB, papéis específicos de caixa, restrição de operador por ponto e
+ledger ficam em fatias próprias.

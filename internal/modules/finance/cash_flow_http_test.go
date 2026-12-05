@@ -81,8 +81,14 @@ func TestCashFlowProjectionHTTP(t *testing.T) {
 		disable := []string{
 			"ALTER TABLE finance.title DISABLE TRIGGER title_history_preserve",
 			"ALTER TABLE finance.installment DISABLE TRIGGER installment_history_preserve",
+			"ALTER TABLE finance.cash_session DISABLE TRIGGER cash_session_history_preserve",
+			"ALTER TABLE finance.cash_point DISABLE TRIGGER cash_point_history_preserve",
+			"ALTER TABLE finance.cash_movement DISABLE TRIGGER cash_movement_append_only",
 		}
 		enable := []string{
+			"ALTER TABLE finance.cash_movement ENABLE TRIGGER cash_movement_append_only",
+			"ALTER TABLE finance.cash_point ENABLE TRIGGER cash_point_history_preserve",
+			"ALTER TABLE finance.cash_session ENABLE TRIGGER cash_session_history_preserve",
 			"ALTER TABLE finance.installment ENABLE TRIGGER installment_history_preserve",
 			"ALTER TABLE finance.title ENABLE TRIGGER title_history_preserve",
 		}
@@ -92,6 +98,9 @@ func TestCashFlowProjectionHTTP(t *testing.T) {
 			}
 		}
 		for _, statement := range []string{
+			"DELETE FROM finance.cash_movement WHERE tenant_id = $1",
+			"DELETE FROM finance.cash_session WHERE tenant_id = $1",
+			"DELETE FROM finance.cash_point WHERE tenant_id = $1",
 			"DELETE FROM finance.plan_cycle WHERE tenant_id = $1",
 			"DELETE FROM finance.plan_contract WHERE tenant_id = $1",
 			"DELETE FROM finance.installment WHERE tenant_id = $1",
@@ -340,6 +349,61 @@ func TestCashFlowProjectionHTTP(t *testing.T) {
 			t.Fatalf("dupla contagem do ciclo faturado: title=%d cycle=%d (%+v)", titleFifteen, cycleFifteen, p.Entries)
 		}
 		_ = sawBilledDouble
+	})
+
+	// CAIXA-02 (dívida da FIN-03D): o saldo das sessões de caixa ABERTAS do
+	// CNPJ entra no saldo inicial do horizonte, e título sem CNPJ não pode ser
+	// somado à projeção de nenhuma empresa (balde "sem CNPJ", AC-19/§7).
+	t.Run("CAIXA-02: saldo de sessão aberta entra no saldo inicial; sem CNPJ fica fora", func(t *testing.T) {
+		ctxA := db.WithCompany(db.WithTenant(ctx, tenantID), companyA)
+		point, err := repo.CreateCashPoint(ctxA, finance.CashPoint{
+			CompanyID: companyA, Code: "fluxo", Name: "Fluxo", Status: "active"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		userID := uuid.New()
+		session, err := repo.OpenCashSession(ctxA, "cash-flow-open", finance.CashSession{
+			UserID: userID, OpeningAmountCents: 12000, PointID: point.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.RecordCashMovement(ctxA, "cash-flow-mov", finance.CashMovement{
+			SessionID: session.ID, Kind: "in", AmountCents: 2000, Reason: "suprimento", ActorUserID: userID}); err != nil {
+			t.Fatal(err)
+		}
+		// Título sem empresa (balde "sem CNPJ"): nunca entra na projeção de A.
+		noCompanyCtx := db.WithTenant(ctx, tenantID)
+		title, err := repo.CreateTitle(noCompanyCtx, finance.Title{
+			Direction: "receivable", AmountCents: 777, DueDate: today, Status: "open", Origin: "manual"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		installment, err := repo.CreateInstallment(noCompanyCtx, finance.Installment{
+			TitleID: title.ID, Number: 1, AmountCents: 777, DueDate: today, Status: "open"})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		status, body := get("owner-a", "company_id="+companyA.String())
+		if status != http.StatusOK {
+			t.Fatalf("status=%d body=%s", status, body)
+		}
+		var p projection
+		if err := json.Unmarshal(body, &p); err != nil {
+			t.Fatal(err)
+		}
+		// 20000 das contas bancárias de A + 12000 de fundo + 2000 de suprimento.
+		if p.OpeningBalanceCents != 34000 {
+			t.Fatalf("opening_balance_cents esperado 34000 (banco + sessão aberta), veio %d", p.OpeningBalanceCents)
+		}
+		for _, e := range p.Entries {
+			if e.ReferenceID == installment.ID.String() {
+				t.Fatalf("título sem CNPJ não pode aparecer na projeção de uma empresa: %+v", e)
+			}
+			if e.Source == "title_receivable" && e.AmountCents == 777 {
+				t.Fatalf("valor do título sem CNPJ vazou para a projeção: %+v", e)
+			}
+		}
 	})
 
 	t.Run("projeção da empresa B usa horizonte default de 90 dias", func(t *testing.T) {

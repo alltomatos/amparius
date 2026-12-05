@@ -12,12 +12,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alltomatos/amparius/internal/modules/outbox"
 	"github.com/alltomatos/amparius/internal/platform/audit"
 	"github.com/alltomatos/amparius/internal/platform/db"
 	"github.com/alltomatos/amparius/internal/platform/observability"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
+
+// ErrOutboxRequired é devolvido quando uma operação que precisa publicar um
+// evento de domínio (ADR 0058 §9) é chamada sem WithOutboxEvents configurado.
+var ErrOutboxRequired = errors.New("repositório de outbox não configurado para publicar evento de domínio")
 
 var (
 	ErrNotFound              = errors.New("registro financeiro não encontrado")
@@ -75,9 +80,13 @@ type Payment struct {
 	// parcela (ADR 0058 §1.1); o restante é multa/juros, detalhado em
 	// finance.settlement. Para pagamentos fora da baixa com encargo (legado),
 	// é igual a AmountCents.
-	PrincipalAmountCents int64
-	PaidAt               time.Time
+	PrincipalAmountCents              int64
+	PaidAt                            time.Time
 	Method, Reference, IdempotencyKey string
+	// ApprovalID é a aprovação consumida por esta baixa quando o pagamento
+	// excede o teto vigente (ADR 0058 §3, FIN-03C); uuid.Nil quando a baixa
+	// não precisou de aprovação.
+	ApprovalID uuid.UUID
 }
 type CashSession struct {
 	ID, TenantID, UserID                                           uuid.UUID
@@ -125,11 +134,12 @@ type PartyNameResolver interface {
 }
 
 type Repository struct {
-	database   *db.DB
-	logger     *slog.Logger
-	metrics    *observability.Metrics
-	userNames  AppUserNameResolver
-	partyNames PartyNameResolver
+	database     *db.DB
+	logger       *slog.Logger
+	metrics      *observability.Metrics
+	userNames    AppUserNameResolver
+	partyNames   PartyNameResolver
+	outboxEvents *outbox.Repository
 }
 
 type RepositoryOption func(*Repository)
@@ -155,6 +165,16 @@ func WithAppUserNameResolver(resolver AppUserNameResolver) RepositoryOption {
 func WithPartyNameResolver(resolver PartyNameResolver) RepositoryOption {
 	return func(repo *Repository) {
 		repo.partyNames = resolver
+	}
+}
+
+// WithOutboxEvents injeta o repositório de outbox usado para publicar
+// eventos de domínio (ex.: finance.approval.decided, ADR 0058 §9) na mesma
+// transação da escrita que os gera. Sem essa opção, DecideApproval falha com
+// ErrOutboxRequired em vez de decidir silenciosamente sem publicar o evento.
+func WithOutboxEvents(events *outbox.Repository) RepositoryOption {
+	return func(repo *Repository) {
+		repo.outboxEvents = events
 	}
 }
 
@@ -880,12 +900,14 @@ func (r *Repository) CreatePaymentIdempotent(ctx context.Context, key string, pa
 
 const paymentColumns = `id,tenant_id,installment_id,COALESCE(bank_account_id,'00000000-0000-0000-0000-000000000000'::uuid),
 	(amount * 100)::bigint,(principal_amount * 100)::bigint,paid_at,method,COALESCE(reference,''),idempotency_key,
-	COALESCE(session_id,'00000000-0000-0000-0000-000000000000'::uuid)`
+	COALESCE(session_id,'00000000-0000-0000-0000-000000000000'::uuid),
+	COALESCE(approval_id,'00000000-0000-0000-0000-000000000000'::uuid)`
 
 func scanPayment(row pgx.Row) (Payment, error) {
 	var item Payment
 	err := row.Scan(&item.ID, &item.TenantID, &item.InstallmentID, &item.BankAccountID,
-		&item.AmountCents, &item.PrincipalAmountCents, &item.PaidAt, &item.Method, &item.Reference, &item.IdempotencyKey, &item.CashSessionID)
+		&item.AmountCents, &item.PrincipalAmountCents, &item.PaidAt, &item.Method, &item.Reference, &item.IdempotencyKey, &item.CashSessionID,
+		&item.ApprovalID)
 	return item, err
 }
 

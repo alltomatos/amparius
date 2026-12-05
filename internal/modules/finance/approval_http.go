@@ -1,0 +1,182 @@
+package finance
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/alltomatos/amparius/internal/platform/auth"
+	httpserver "github.com/alltomatos/amparius/internal/platform/http"
+	"github.com/google/uuid"
+)
+
+// ApprovalOperationalService é o contrato autenticado de aprovação de baixa a
+// pagar (ADR 0058 §3/§8, FIN-03C).
+type ApprovalOperationalService interface {
+	RequestPaymentApproval(ctx context.Context, idempotencyKey string, installmentID, companyID, requestedBy uuid.UUID, amountCents int64) (Approval, error)
+	DecideApproval(ctx context.Context, approvalID, decidedBy uuid.UUID, decision, note string) (Approval, ApprovalDecision, error)
+	ListApprovals(ctx context.Context, status string) ([]ApprovalWithDecision, error)
+}
+
+type approvalHandler struct{ service ApprovalOperationalService }
+
+// ApprovalAuthenticatedRoutes monta as rotas de aprovação (ADR 0058 §8):
+// criar/repetir pedido (finance:write), decidir (finance:approve_payment —
+// as outras permissões de aprovação entram quando cash_close/cash_batch
+// forem implementados) e listar a fila (finance:read).
+func ApprovalAuthenticatedRoutes(service ApprovalOperationalService) []httpserver.AuthenticatedRoute {
+	h := approvalHandler{service: service}
+	return []httpserver.AuthenticatedRoute{
+		{Pattern: "POST /v1/finance/approvals", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.requestApproval)},
+		{Pattern: "POST /v1/finance/approvals/{id}/decision", Permission: auth.PermissionFinanceApprovePayment, Handler: h.available(h.decideApproval)},
+		{Pattern: "GET /v1/finance/approvals", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listApprovals)},
+	}
+}
+
+func (h approvalHandler) available(next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if h.service == nil {
+			writeFinanceProductionError(w, r, http.StatusServiceUnavailable, "FINANCE_UNAVAILABLE", "financeiro indisponível")
+			return
+		}
+		next(w, r)
+	})
+}
+
+type approvalRequestPayload struct {
+	InstallmentID *string `json:"installment_id"`
+	CompanyID     *string `json:"company_id"`
+	AmountCents   *int64  `json:"amount_cents"`
+}
+
+func (h approvalHandler) requestApproval(w http.ResponseWriter, r *http.Request) {
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" || len([]rune(key)) > 200 {
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "Idempotency-Key inválida")
+		return
+	}
+	principal, err := auth.PrincipalFromContext(r.Context())
+	if err != nil || principal.UserID == uuid.Nil {
+		writeFinanceProductionError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "principal ausente")
+		return
+	}
+	payload, err := decodeFinanceBody[approvalRequestPayload](w, r)
+	if err != nil {
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "pedido de aprovação inválido")
+		return
+	}
+	installmentID, err := optionalFinanceUUID("installment_id", payload.InstallmentID)
+	if err != nil || installmentID == uuid.Nil {
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "installment_id é obrigatório")
+		return
+	}
+	companyID := principal.CompanyID
+	if payload.CompanyID != nil {
+		companyID, err = optionalFinanceUUID("company_id", payload.CompanyID)
+		if err != nil || companyID == uuid.Nil {
+			writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "company_id inválido")
+			return
+		}
+	}
+	if payload.AmountCents == nil || *payload.AmountCents <= 0 {
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "amount_cents é obrigatório")
+		return
+	}
+	approval, err := h.service.RequestPaymentApproval(r.Context(), key, installmentID, companyID, principal.UserID, *payload.AmountCents)
+	if err != nil {
+		writeApprovalServiceError(w, r, err)
+		return
+	}
+	writeFinanceProductionJSON(w, http.StatusCreated, approvalResponse(approval, nil))
+}
+
+type approvalDecisionPayload struct {
+	Decision *string `json:"decision"`
+	Note     *string `json:"note"`
+}
+
+func (h approvalHandler) decideApproval(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(strings.TrimSpace(r.PathValue("id")))
+	if err != nil || id == uuid.Nil {
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "id de aprovação inválido")
+		return
+	}
+	principal, err := auth.PrincipalFromContext(r.Context())
+	if err != nil || principal.UserID == uuid.Nil {
+		writeFinanceProductionError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "principal ausente")
+		return
+	}
+	payload, err := decodeFinanceBody[approvalDecisionPayload](w, r)
+	if err != nil || payload.Decision == nil {
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "decisão inválida")
+		return
+	}
+	note := ""
+	if payload.Note != nil {
+		note = *payload.Note
+	}
+	approval, decision, err := h.service.DecideApproval(r.Context(), id, principal.UserID, strings.TrimSpace(*payload.Decision), note)
+	if err != nil {
+		writeApprovalServiceError(w, r, err)
+		return
+	}
+	writeFinanceProductionJSON(w, http.StatusOK, approvalResponse(approval, &decision))
+}
+
+func (h approvalHandler) listApprovals(w http.ResponseWriter, r *http.Request) {
+	status := strings.TrimSpace(r.URL.Query().Get("status"))
+	items, err := h.service.ListApprovals(r.Context(), status)
+	if err != nil {
+		writeApprovalServiceError(w, r, err)
+		return
+	}
+	response := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		response = append(response, approvalResponse(item.Approval, item.Decision))
+	}
+	writeFinanceProductionJSON(w, http.StatusOK, map[string]any{"items": response})
+}
+
+func approvalResponse(item Approval, decision *ApprovalDecision) map[string]any {
+	status := "pending"
+	response := map[string]any{
+		"approval_id":  item.ID,
+		"company_id":   item.CompanyID,
+		"kind":         item.Kind,
+		"subject_type": item.SubjectType,
+		"subject_id":   item.SubjectID,
+		"amount_cents": item.AmountCents,
+		"reason_code":  item.ReasonCode,
+		"requested_by": item.RequestedBy,
+		"requested_at": item.RequestedAt.UTC().Format(time.RFC3339Nano),
+	}
+	if decision != nil {
+		status = decision.Decision
+		response["decided_by"] = decision.DecidedBy
+		response["decided_at"] = decision.DecidedAt.UTC().Format(time.RFC3339Nano)
+	}
+	response["status"] = status
+	return response
+}
+
+func writeApprovalServiceError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, ErrApprovalNotGranted):
+		writeFinanceProductionError(w, r, http.StatusConflict, "APPROVAL_NOT_GRANTED", "aprovação não concedida para esta baixa")
+	case errors.Is(err, ErrApprovalAlreadyUsed):
+		writeFinanceProductionError(w, r, http.StatusConflict, "APPROVAL_ALREADY_USED", "aprovação já utilizada em outra baixa")
+	case errors.Is(err, ErrApprovalAlreadyDecided):
+		writeFinanceProductionError(w, r, http.StatusConflict, "APPROVAL_ALREADY_DECIDED", "aprovação já decidida")
+	case errors.Is(err, ErrSelfApprovalNotAllowed):
+		writeFinanceProductionError(w, r, http.StatusForbidden, "SELF_APPROVAL_NOT_ALLOWED", "quem solicitou a aprovação não pode decidi-la")
+	case errors.Is(err, ErrInvalidApprovalDecision):
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "decisão inválida")
+	case errors.Is(err, ErrOutboxRequired):
+		writeFinanceProductionError(w, r, http.StatusServiceUnavailable, "FINANCE_UNAVAILABLE", "financeiro indisponível")
+	default:
+		writeFinanceProductionServiceError(w, r, err)
+	}
+}

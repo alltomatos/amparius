@@ -1,0 +1,422 @@
+package finance
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/alltomatos/amparius/internal/modules/outbox"
+	"github.com/alltomatos/amparius/internal/platform/audit"
+	"github.com/alltomatos/amparius/internal/platform/db"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+var (
+	// ErrApprovalRequired é devolvido quando a baixa a pagar excede o teto
+	// vigente (ou não há teto vigente, falha fechada) e precisa de aprovação
+	// antes de ser executada (ADR 0058 §3, AC-07/AC-10). Nenhum payment é
+	// gravado e a chave de idempotência da baixa não é consumida.
+	ErrApprovalRequired = errors.New("baixa acima do teto exige aprovação")
+	// ErrApprovalNotGranted cobre aprovação inexistente, não decidida, não
+	// aprovada, ou cujo valor/parcela não corresponde à baixa solicitada
+	// (AC-09).
+	ErrApprovalNotGranted = errors.New("aprovação não concedida para esta baixa")
+	// ErrApprovalAlreadyUsed é a reutilização de um approval_id já consumido
+	// por outro pagamento (AC-09, UNIQUE(tenant_id, approval_id)).
+	ErrApprovalAlreadyUsed = errors.New("aprovação já utilizada em outra baixa")
+	// ErrApprovalAlreadyDecided é a segunda decisão sobre o mesmo pedido
+	// (AC-08, UNIQUE(tenant_id, approval_id) em approval_decision).
+	ErrApprovalAlreadyDecided = errors.New("aprovação já decidida")
+	// ErrSelfApprovalNotAllowed é a segregação de funções (ADR 0058 §3, L4):
+	// quem pediu a aprovação não pode decidi-la. A aplicação checa antes de
+	// inserir; o gatilho approval_decision_reject_self é o backstop do banco.
+	ErrSelfApprovalNotAllowed = errors.New("quem solicitou a aprovação não pode decidi-la")
+	// ErrInvalidApprovalDecision cobre um valor de decisão fora do domínio
+	// ('approved'/'rejected').
+	ErrInvalidApprovalDecision = errors.New("decisão de aprovação inválida")
+)
+
+// PaymentThreshold é o teto vigente de baixa a pagar sem aprovação (ADR 0058
+// §3). Ausência de linha vigente é falha fechada: toda baixa exige aprovação.
+type PaymentThreshold struct {
+	ID, TenantID, CompanyID uuid.UUID
+	AmountCents             int64
+	ValidFrom               time.Time
+	ValidTo                 *time.Time
+	Version                 int
+}
+
+// Approval é o pedido imutável de aprovação (ADR 0058 §1.2/§3). Nesta fatia
+// (FIN-03C) só kind="payment_release"/subject_type="installment" é emitido
+// pela aplicação; o restante do domínio (cash_close/cash_batch) é modelado
+// no banco (migration 0060) para não exigir afrouxar CHECK nas fatias
+// seguintes.
+type Approval struct {
+	ID, TenantID, CompanyID, SubjectID, RequestedBy uuid.UUID
+	Kind, SubjectType, ReasonCode, IdempotencyKey   string
+	AmountCents                                     int64
+	RequestedAt                                     time.Time
+}
+
+// ApprovalDecision é a decisão (única, append-only) sobre um Approval.
+type ApprovalDecision struct {
+	ID, TenantID, ApprovalID, DecidedBy uuid.UUID
+	Decision, Note                      string
+	DecidedAt                           time.Time
+}
+
+const approvalColumns = `id,tenant_id,company_id,kind,subject_type,subject_id,(amount*100)::bigint,reason_code,requested_by,requested_at,idempotency_key`
+
+func scanApproval(row pgx.Row) (Approval, error) {
+	var item Approval
+	err := row.Scan(&item.ID, &item.TenantID, &item.CompanyID, &item.Kind, &item.SubjectType, &item.SubjectID,
+		&item.AmountCents, &item.ReasonCode, &item.RequestedBy, &item.RequestedAt, &item.IdempotencyKey)
+	return item, err
+}
+
+// resolvePaymentThresholdCents devolve o teto vigente em centavos na data
+// informada, com a mesma precedência CNPJ>tenant do finance.charge_rule
+// (0059); nil quando não há teto vigente (falha fechada: o chamador deve
+// tratar como "sempre exige aprovação").
+func resolvePaymentThresholdCents(ctx context.Context, tx pgx.Tx, tenantID, companyID uuid.UUID, onDate time.Time) (*int64, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT (amount*100)::bigint FROM finance.payment_threshold
+		WHERE tenant_id=$1 AND valid_from<=$2 AND (valid_to IS NULL OR valid_to>=$2)
+		  AND (company_id=$3 OR company_id IS NULL)
+		ORDER BY (company_id IS NOT NULL) DESC, valid_from DESC
+		LIMIT 1`, tenantID, onDate, optionalUUID(companyID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return nil, rows.Err()
+	}
+	var cents int64
+	if err := rows.Scan(&cents); err != nil {
+		return nil, err
+	}
+	return &cents, rows.Err()
+}
+
+// RequestPaymentApproval cria (ou repete, por idempotência) o pedido de
+// aprovação de uma baixa a pagar acima do teto (ADR 0058 §3, AC-07/AC-32).
+// A chave de idempotência enviada na baixa original é gravada em
+// approval.idempotency_key — domínio separado de payment.idempotency_key —
+// e repetir a mesma chave com o mesmo installment_id/valor devolve o mesmo
+// pedido sem duplicar; corpo diferente é ErrIdempotencyConflict.
+func (r *Repository) RequestPaymentApproval(ctx context.Context, idempotencyKeyValue string, installmentID, companyID, requestedBy uuid.UUID, amountCents int64) (Approval, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return Approval{}, err
+	}
+	if installmentID == uuid.Nil || companyID == uuid.Nil || requestedBy == uuid.Nil {
+		return Approval{}, ErrNotFound
+	}
+	if err := validateAmount(amountCents, true); err != nil {
+		return Approval{}, err
+	}
+	key, err := idempotencyKey(idempotencyKeyValue)
+	if err != nil {
+		return Approval{}, err
+	}
+
+	var result Approval
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := lockFinanceKey(ctx, tx, tenantID, "payment-approval", key); err != nil {
+			return err
+		}
+		existing, err := approvalByKey(ctx, tx, tenantID, key)
+		if err == nil {
+			if existing.SubjectID != installmentID || existing.AmountCents != amountCents {
+				return ErrIdempotencyConflict
+			}
+			result = existing
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		approval, err := scanApproval(tx.QueryRow(ctx, `
+			INSERT INTO finance.approval (tenant_id,company_id,kind,subject_type,subject_id,amount,reason_code,requested_by,idempotency_key)
+			VALUES ($1,$2,'payment_release','installment',$3,$4::numeric,'above_threshold',$5,$6)
+			RETURNING `+approvalColumns, tenantID, companyID, installmentID, centsToNumericMust(amountCents), requestedBy, key))
+		if err != nil {
+			return fmt.Errorf("gravar pedido de aprovação: %w", err)
+		}
+		if _, auditErr := audit.AppendTx(ctx, tx, audit.Entry{
+			Action:         "finance.payment.approval_requested",
+			ResourceType:   "finance.approval",
+			ResourceID:     approval.ID,
+			Outcome:        audit.OutcomeSuccess,
+			Detail:         []byte(fmt.Sprintf(`{"installment_id":%q,"amount_cents":%d}`, installmentID, amountCents)),
+			RetentionUntil: time.Now().UTC().Add(financeAuditRetention),
+		}); auditErr != nil {
+			return auditErr
+		}
+		result = approval
+		return nil
+	})
+	if err != nil {
+		return Approval{}, err
+	}
+	return result, nil
+}
+
+func approvalByKey(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, key string) (Approval, error) {
+	return scanApproval(tx.QueryRow(ctx, `SELECT `+approvalColumns+` FROM finance.approval WHERE tenant_id=$1 AND idempotency_key=$2`, tenantID, key))
+}
+
+func centsToNumericMust(cents int64) string {
+	v, err := centsToNumeric(cents)
+	if err != nil {
+		return "0"
+	}
+	return v
+}
+
+// DecideApproval registra a decisão (aprovar/rejeitar) de um pedido (ADR
+// 0058 §3, AC-08). Segregação de funções: decidedBy == approval.requested_by
+// é recusado em código (ErrSelfApprovalNotAllowed) e, como backstop, pelo
+// gatilho approval_decision_reject_self. Uma segunda decisão sobre o mesmo
+// pedido é ErrApprovalAlreadyDecided. Publica finance.approval.decided v1
+// via outbox na mesma transação (ADR §9); nota de decisão nunca entra no
+// payload nem no audit.log.
+func (r *Repository) DecideApproval(ctx context.Context, approvalID, decidedBy uuid.UUID, decision, note string) (Approval, ApprovalDecision, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return Approval{}, ApprovalDecision{}, err
+	}
+	if approvalID == uuid.Nil || decidedBy == uuid.Nil {
+		return Approval{}, ApprovalDecision{}, ErrNotFound
+	}
+	if decision != "approved" && decision != "rejected" {
+		return Approval{}, ApprovalDecision{}, ErrInvalidApprovalDecision
+	}
+
+	var resultApproval Approval
+	var resultDecision ApprovalDecision
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := lockFinanceKey(ctx, tx, tenantID, "approval-decision", approvalID.String()); err != nil {
+			return err
+		}
+		approval, err := scanApproval(tx.QueryRow(ctx, `SELECT `+approvalColumns+` FROM finance.approval WHERE tenant_id=$1 AND id=$2`, tenantID, approvalID))
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if approval.RequestedBy == decidedBy {
+			return ErrSelfApprovalNotAllowed
+		}
+		var existingCount int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM finance.approval_decision WHERE tenant_id=$1 AND approval_id=$2`, tenantID, approvalID).Scan(&existingCount); err != nil {
+			return err
+		}
+		if existingCount > 0 {
+			return ErrApprovalAlreadyDecided
+		}
+
+		noteValue := optionalString(note)
+		decisionRow := tx.QueryRow(ctx, `
+			INSERT INTO finance.approval_decision (tenant_id,approval_id,decision,decided_by,note)
+			VALUES ($1,$2,$3,$4,$5)
+			RETURNING id,tenant_id,approval_id,decision,decided_by,decided_at`,
+			tenantID, approvalID, decision, decidedBy, noteValue)
+		var item ApprovalDecision
+		if scanErr := decisionRow.Scan(&item.ID, &item.TenantID, &item.ApprovalID, &item.Decision, &item.DecidedBy, &item.DecidedAt); scanErr != nil {
+			if _, ok := asUniqueViolation(scanErr, "approval_decision_tenant_approval_uq"); ok {
+				return ErrApprovalAlreadyDecided
+			}
+			return scanErr
+		}
+		item.Note = note
+
+		if _, auditErr := audit.AppendTx(ctx, tx, audit.Entry{
+			Action:         "finance.payment.approval_decided",
+			ResourceType:   "finance.approval",
+			ResourceID:     approvalID,
+			Outcome:        audit.OutcomeSuccess,
+			Detail:         []byte(fmt.Sprintf(`{"approval_id":%q,"kind":%q,"decision":%q}`, approvalID, approval.Kind, decision)),
+			RetentionUntil: time.Now().UTC().Add(financeAuditRetention),
+		}); auditErr != nil {
+			return auditErr
+		}
+
+		if r.outboxEvents == nil {
+			return ErrOutboxRequired
+		}
+		payload := fmt.Sprintf(`{"approval_id":%q,"kind":%q,"subject_id":%q,"decision":%q,"amount_cents":%d,"decided_at":%q}`,
+			approvalID, approval.Kind, approval.SubjectID, decision, approval.AmountCents, item.DecidedAt.UTC().Format(time.RFC3339Nano))
+		if _, err := r.outboxEvents.AppendTx(ctx, tx, outbox.Event{
+			TenantID:       tenantID,
+			AggregateType:  "finance.approval",
+			AggregateID:    approvalID,
+			EventType:      "finance.approval.decided",
+			Version:        1,
+			IdempotencyKey: fmt.Sprintf("finance.approval.decided:%s", approvalID),
+			Payload:        []byte(payload),
+		}); err != nil {
+			return fmt.Errorf("publicar finance.approval.decided: %w", err)
+		}
+
+		resultApproval = approval
+		resultDecision = item
+		return nil
+	})
+	if err != nil {
+		return Approval{}, ApprovalDecision{}, err
+	}
+	return resultApproval, resultDecision, nil
+}
+
+// approvedDecision devolve a decisão de um pedido, se houver; (ApprovalDecision{}, pgx.ErrNoRows) quando ainda não decidido.
+func approvalDecisionByApprovalID(ctx context.Context, tx pgx.Tx, tenantID, approvalID uuid.UUID) (ApprovalDecision, error) {
+	var item ApprovalDecision
+	err := tx.QueryRow(ctx, `SELECT id,tenant_id,approval_id,decision,decided_by,decided_at,COALESCE(note,'') FROM finance.approval_decision WHERE tenant_id=$1 AND approval_id=$2`, tenantID, approvalID).
+		Scan(&item.ID, &item.TenantID, &item.ApprovalID, &item.Decision, &item.DecidedBy, &item.DecidedAt, &item.Note)
+	return item, err
+}
+
+// ApprovalWithDecision é um Approval com sua decisão, quando já houver uma
+// (GET /v1/finance/approvals, ADR 0058 §8).
+type ApprovalWithDecision struct {
+	Approval
+	Decision *ApprovalDecision
+}
+
+// ListApprovals lista os pedidos de aprovação do tenant, mais recentes
+// primeiro, filtrando por status quando informado ("pending"/"approved"/
+// "rejected"; vazio lista todos).
+func (r *Repository) ListApprovals(ctx context.Context, status string) ([]ApprovalWithDecision, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result := []ApprovalWithDecision{}
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT a.id,a.tenant_id,a.company_id,a.kind,a.subject_type,a.subject_id,(a.amount*100)::bigint,a.reason_code,a.requested_by,a.requested_at,a.idempotency_key,
+				d.id, d.decision, d.decided_by, d.decided_at, COALESCE(d.note,'')
+			FROM finance.approval a
+			LEFT JOIN finance.approval_decision d ON d.tenant_id = a.tenant_id AND d.approval_id = a.id
+			WHERE a.tenant_id = $1
+			ORDER BY a.requested_at DESC, a.id DESC`, tenantID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var item ApprovalWithDecision
+			var decisionID *uuid.UUID
+			var decision, note *string
+			var decidedBy *uuid.UUID
+			var decidedAt *time.Time
+			if err := rows.Scan(&item.ID, &item.TenantID, &item.CompanyID, &item.Kind, &item.SubjectType, &item.SubjectID,
+				&item.AmountCents, &item.ReasonCode, &item.RequestedBy, &item.RequestedAt, &item.IdempotencyKey,
+				&decisionID, &decision, &decidedBy, &decidedAt, &note); err != nil {
+				return err
+			}
+			if decisionID != nil {
+				item.Decision = &ApprovalDecision{ID: *decisionID, TenantID: tenantID, ApprovalID: item.ID,
+					Decision: *decision, DecidedBy: *decidedBy, DecidedAt: *decidedAt, Note: *note}
+			}
+			currentStatus := "pending"
+			if item.Decision != nil {
+				currentStatus = item.Decision.Decision
+			}
+			if status != "" && status != currentStatus {
+				continue
+			}
+			result = append(result, item)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("listar aprovações: %w", err)
+	}
+	return result, nil
+}
+
+// SettlePayableInstallment executa a baixa a pagar com porta de aprovação
+// por teto (ADR 0058 §3, AC-07/AC-08/AC-09/AC-10/AC-32). Sem approval_id:
+// resolve o teto vigente (falha fechada quando não há teto) e, se o valor da
+// baixa exceder o teto (ou não houver teto), cria/repete o pedido de
+// aprovação e devolve ErrApprovalRequired com o Approval criado — nenhum
+// payment é gravado e a Idempotency-Key da baixa não é consumida (fica
+// guardada em approval.idempotency_key). Com approval_id: valida que a
+// aprovação existe, foi decidida como "approved", corresponde exatamente à
+// parcela/valor pedidos, e ainda não foi consumida por outro pagamento, e
+// então delega ao motor de baixa da FIN-03B (SettleInstallment) passando o
+// approval_id a gravar — a baixa em si usa uma Idempotency-Key nova,
+// independente da usada no pedido de aprovação.
+func (r *Repository) SettlePayableInstallment(ctx context.Context, idempotencyKeyValue string, installmentID, companyID, requestedBy uuid.UUID, paymentAmountCents int64, paidAt time.Time, method, reference string, bankAccountID, cashSessionID, approvalID uuid.UUID) (Payment, Settlement, Approval, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return Payment{}, Settlement{}, Approval{}, err
+	}
+	if paidAt.IsZero() {
+		paidAt = time.Now()
+	}
+
+	if approvalID == uuid.Nil {
+		var thresholdCents *int64
+		err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+			thresholdCents, err = resolvePaymentThresholdCents(ctx, tx, tenantID, companyID, paidAt)
+			return err
+		})
+		if err != nil {
+			return Payment{}, Settlement{}, Approval{}, err
+		}
+		if thresholdCents == nil || paymentAmountCents > *thresholdCents {
+			approval, err := r.RequestPaymentApproval(ctx, idempotencyKeyValue, installmentID, companyID, requestedBy, paymentAmountCents)
+			if err != nil {
+				return Payment{}, Settlement{}, Approval{}, err
+			}
+			return Payment{}, Settlement{}, approval, ErrApprovalRequired
+		}
+		payment, settlement, err := r.SettleInstallment(ctx, idempotencyKeyValue, installmentID, paymentAmountCents, paidAt, method, reference, bankAccountID, cashSessionID)
+		return payment, settlement, Approval{}, err
+	}
+
+	var approval Approval
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		approval, err = scanApproval(tx.QueryRow(ctx, `SELECT `+approvalColumns+` FROM finance.approval WHERE tenant_id=$1 AND id=$2`, tenantID, approvalID))
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if approval.SubjectID != installmentID || approval.AmountCents != paymentAmountCents {
+			return ErrApprovalNotGranted
+		}
+		decision, err := approvalDecisionByApprovalID(ctx, tx, tenantID, approvalID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrApprovalNotGranted
+			}
+			return err
+		}
+		if decision.Decision != "approved" {
+			return ErrApprovalNotGranted
+		}
+		var used bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM finance.payment WHERE tenant_id=$1 AND approval_id=$2)`, tenantID, approvalID).Scan(&used); err != nil {
+			return err
+		}
+		if used {
+			return ErrApprovalAlreadyUsed
+		}
+		return nil
+	})
+	if err != nil {
+		return Payment{}, Settlement{}, Approval{}, err
+	}
+
+	payment, settlement, err := r.SettleInstallment(ctx, idempotencyKeyValue, installmentID, paymentAmountCents, paidAt, method, reference, bankAccountID, cashSessionID, approvalID)
+	return payment, settlement, approval, err
+}

@@ -46,10 +46,17 @@ const (
 	PermissionFinanceRead      Permission = "finance:read"
 	PermissionFinanceWrite     Permission = "finance:write"
 	PermissionFinancePost      Permission = "finance:post"
-	PermissionFuneralRead      Permission = "funeral:read"
-	PermissionFuneralWrite     Permission = "funeral:write"
-	PermissionInventoryRead    Permission = "inventory:read"
-	PermissionInventoryWrite   Permission = "inventory:write"
+	// Aprovação por teto e segregação de funções (ADR 0058 §3, L4, FIN-03C):
+	// uma permissão por tipo de aprovação, todas record_scope="all" por
+	// empresa. A segregação requisitante/decisor é reforçada no banco
+	// (gatilho approval_decision_reject_self), não apenas por estas permissões.
+	PermissionFinanceApprovePayment   Permission = "finance:approve_payment"
+	PermissionFinanceApproveCash      Permission = "finance:approve_cash"
+	PermissionFinanceApproveCashBatch Permission = "finance:approve_cash_batch"
+	PermissionFuneralRead             Permission = "funeral:read"
+	PermissionFuneralWrite            Permission = "funeral:write"
+	PermissionInventoryRead           Permission = "inventory:read"
+	PermissionInventoryWrite          Permission = "inventory:write"
 
 	// Permissões finas de administração de acesso (ADR 0056 §2, RBAC-01B).
 	// São as mesmas concedidas ao grupo access_manager na migration 0048 e a

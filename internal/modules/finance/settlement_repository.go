@@ -13,7 +13,18 @@ import (
 	"github.com/alltomatos/amparius/internal/platform/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
+
+// asUniqueViolation reconhece a violação de uma constraint UNIQUE específica
+// (código 23505 do Postgres) sem ambiguidade com outras falhas de inserção.
+func asUniqueViolation(err error, constraint string) (*pgconn.PgError, bool) {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == constraint {
+		return pgErr, true
+	}
+	return nil, false
+}
 
 var (
 	// ErrChargeRuleOverlap é devolvido quando a vigência da regra colide com
@@ -217,7 +228,11 @@ func scanSettlement(row pgx.Row) (Settlement, error) {
 // da parcela e do título a partir do saldo de principal. Idempotente por
 // Idempotency-Key: repetir a mesma chave com o mesmo corpo devolve o mesmo
 // payment_id sem duplicar (AC-06); corpo diferente é ErrIdempotencyConflict.
-func (r *Repository) SettleInstallment(ctx context.Context, idempotencyKeyValue string, installmentID uuid.UUID, paymentAmountCents int64, paidAt time.Time, method, reference string, bankAccountID, cashSessionID uuid.UUID) (Payment, Settlement, error) {
+func (r *Repository) SettleInstallment(ctx context.Context, idempotencyKeyValue string, installmentID uuid.UUID, paymentAmountCents int64, paidAt time.Time, method, reference string, bankAccountID, cashSessionID uuid.UUID, approvalID ...uuid.UUID) (Payment, Settlement, error) {
+	var approval uuid.UUID
+	if len(approvalID) > 0 {
+		approval = approvalID[0]
+	}
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {
 		return Payment{}, Settlement{}, err
@@ -369,10 +384,14 @@ func (r *Repository) SettleInstallment(ctx context.Context, idempotencyKeyValue 
 		}
 
 		payment, err := scanPayment(tx.QueryRow(ctx, `
-			INSERT INTO finance.payment (tenant_id,installment_id,bank_account_id,amount,principal_amount,paid_at,method,reference,idempotency_key,session_id)
-			VALUES ($1,$2,$3,$4::numeric,$5::numeric,$6,$7,$8,$9,$10)
+			INSERT INTO finance.payment (tenant_id,installment_id,bank_account_id,amount,principal_amount,paid_at,method,reference,idempotency_key,session_id,approval_id)
+			VALUES ($1,$2,$3,$4::numeric,$5::numeric,$6,$7,$8,$9,$10,$11)
 			RETURNING `+paymentColumns, tenantID, installmentID, optionalUUID(bankAccountID), amountNumeric,
-			principalPaidNumeric, paidAt, method, optionalString(reference), key, optionalUUID(cashSessionID)))
+			principalPaidNumeric, paidAt, method, optionalString(reference), key, optionalUUID(cashSessionID), optionalUUID(approval)))
+		if pgErr, ok := asUniqueViolation(err, "payment_tenant_approval_uq"); ok {
+			_ = pgErr
+			return ErrApprovalAlreadyUsed
+		}
 		if err != nil {
 			return fmt.Errorf("gravar pagamento da baixa: %w", err)
 		}

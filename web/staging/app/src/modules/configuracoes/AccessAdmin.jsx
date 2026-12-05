@@ -1,8 +1,12 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { Language, translator } from "../../i18n.js";
+import lifecycle from "./access-lifecycle.pt-BR.json";
+import lifecyclePt from "./access-lifecycle.pt-PT.json";
+import lifecycleEs from "./access-lifecycle.es-419.json";
+import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { QueryClientProvider, useQueries, useQuery, useQueryClient } from "@tanstack/preact-query";
 import { Icon } from "../../components/icon.jsx";
 import { HelpButton } from "../../help.js";
-import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "../../components/ui/dialog.jsx";
+import { Dialog, DialogContent, DialogClose, DialogTitle, DialogTrigger } from "../../components/ui/dialog.jsx";
 import { Button } from "../../components/ui/button.jsx";
 import { Input } from "../../components/ui/input.jsx";
 import { Card, CardContent } from "../../components/ui/card.jsx";
@@ -12,6 +16,12 @@ import { canAccess } from "./access-route.js";
 
 const groupsPath = "/groups";
 const part = encodeURIComponent;
+const lifecycleLocales = { "pt-PT": lifecyclePt, "es-419": lifecycleEs };
+
+function useLifecycleMessages() {
+  const { locale } = useContext(Language);
+  return translator(lifecycle, lifecycleLocales[locale]);
+}
 
 export default function AccessAdmin({ ctx, activeTab }) {
   const user = ctx.session.currentUser?.();
@@ -42,8 +52,8 @@ function requestInScope(model, path, permission, options) {
 
 function permissionFor(path, action) {
   if (path.endsWith("/permissions")) return "group_permission:" + action;
-  if (path.startsWith("/users/")) return "user_group:" + action;
-  if (path.startsWith("/users?")) return "user:" + action;
+  if (/^\/users\/[^/]+\/groups(?:\/|$)/.test(path)) return "user_group:" + action;
+  if (/^\/users(?:[?\/]|$)/.test(path)) return "user:" + action;
   return "group:" + action;
 }
 
@@ -66,7 +76,8 @@ function ReadState({ query, children }) {
   return children(query.data);
 }
 
-function WriteForm({ model, path, method, payload, children, label, allowRemoval = false, onSaved }) {
+function WriteForm({ model, path, method, payload, children, label, onSaved, localized = false, destructive = false }) {
+  const t = useLifecycleMessages();
   const client = useQueryClient();
   const active = useRef(null);
   const retry = useRef(null);
@@ -75,9 +86,9 @@ function WriteForm({ model, path, method, payload, children, label, allowRemoval
 
   async function submit(event) {
     event.preventDefault();
-    if (active.current || state.error?.status === 409) return;
-    const body = payload(new FormData(event.currentTarget), event.submitter);
-    const requestMethod = event.submitter?.value === "remove" ? "DELETE" : method;
+    if (active.current || (state.error?.status === 409 || (state.saved && localized && !children))) return;
+    const body = payload(new FormData(event.currentTarget));
+    const requestMethod = method;
     const fingerprint = JSON.stringify([path, requestMethod, body]);
     if (retry.current?.fingerprint !== fingerprint) {
       retry.current = { fingerprint, idempotencyKey: crypto.randomUUID() };
@@ -98,7 +109,10 @@ function WriteForm({ model, path, method, payload, children, label, allowRemoval
       setState({ saved: true });
       await client.invalidateQueries({ queryKey: model.key });
     } catch (error) {
-      if (!controller.signal.aborted) setState({ error });
+      if (!controller.signal.aborted) {
+        setState({ error });
+        if (error.code === "VERSION_CONFLICT") await client.invalidateQueries({ queryKey: model.key });
+      }
     } finally {
       active.current = null;
     }
@@ -108,16 +122,16 @@ function WriteForm({ model, path, method, payload, children, label, allowRemoval
     <form class="grid gap-2" onSubmit={submit}>
       <fieldset class="grid gap-2" disabled={state.pending || state.error?.status === 409}>
         {children}
-        <Button type="submit">{label}</Button>
-        {allowRemoval && <Button type="submit" value="remove" variant="destructive">Remover vínculo</Button>}
+        <Button type="submit" variant={destructive ? "destructive" : "default"} disabled={localized && state.saved && !children}>{label}</Button>
       </fieldset>
-      {state.pending && <p role="status">Salvando…</p>}
-      {state.saved && <p role="status">Alteração salva.</p>}
-      {state.error && <p role="alert">{accessError(state.error)}</p>}
+      {state.pending && <p role="status">{localized ? t("access.saving") : "Salvando…"}</p>}
+      {state.saved && <p role="status">{localized ? t("access.saved") : "Alteração salva."}</p>}
+      {state.error && <p role="alert">{localized ? lifecycleError(t, state.error) : accessError(state.error)}</p>}
       {state.error?.status === 409 && <Button type="button" onClick={async () => {
         await client.invalidateQueries({ queryKey: model.key });
+        retry.current = null;
         setState({});
-      }}>Atualizar dados</Button>}
+      }}>{localized ? t("access.reload") : "Atualizar dados"}</Button>}
     </form>
   );
 }
@@ -137,7 +151,8 @@ function Modal({ label, title, icon, screen, children }) {
     </DialogTrigger>
     <DialogContent aria-describedby={undefined} className="max-h-[85dvh] overflow-y-auto"
       onOpenAutoFocus={event => {
-        const field = event.target.querySelector("input:not([disabled]):not([type=hidden])");
+        const field = event.target.querySelector("[data-cancel]") ||
+          event.target.querySelector("input:not([disabled]):not([type=hidden])");
         if (field) {
           event.preventDefault();
           field.focus();
@@ -145,7 +160,7 @@ function Modal({ label, title, icon, screen, children }) {
       }}>
       <div class="flex items-center gap-3 pr-8">
         <DialogTitle className="break-words">{title}</DialogTitle>
-        <HelpButton screen={screen} />
+        {screen && <HelpButton screen={screen} />}
       </div>
       {children}
     </DialogContent>
@@ -202,24 +217,27 @@ function Groups({ model }) {
         <Modal screen="erp.access.group.edit" label={(model.can("group:write") && !group.systemGroup ? "Editar grupo " : "Detalhes de ") + group.name} title={group.name}>
           <GroupDetail model={model} groupId={group.id} />
         </Modal>
+        {model.can("group:write") && !group.systemGroup && <GroupActions model={model} group={group} />}
       </li>)}</ul>;
     }}</ReadState>
   </CardContent></Card>;
 }
 
 function GroupDetail({ model, groupId }) {
+  const t = useLifecycleMessages();
   const path = groupsPath + "/" + part(groupId);
   const detail = useRead(model, path);
   return <Card><CardContent className="grid gap-4">
     <ReadState query={detail}>{(group) => <>
 
       <p>Código: {group.code} · Versão: {group.version}{group.systemGroup && " · Grupo de sistema"}</p>
-      {model.can("group:write") && !group.systemGroup &&
+      {model.can("group:write") && !group.systemGroup && !group.archivedAt &&
         <WriteForm model={model} path={path} method="PATCH" label="Salvar nome"
           payload={(data) => ({ name: data.get("name").trim(), version: group.version })}>
           <label>Nome do grupo<Input key={group.version} name="name" defaultValue={group.name} required /></label>
         </WriteForm>}
-      {model.can("group_permission:read") && <Permissions model={model} path={path + "/permissions"} systemGroup={group.systemGroup} />}
+      {model.can("group_permission:read") && <Permissions model={model} path={path + "/permissions"} systemGroup={group.systemGroup || Boolean(group.archivedAt)} />}
+      {group.archivedAt && <p>{t("access.archived")}</p>}
     </>}</ReadState>
   </CardContent></Card>;
 }
@@ -282,16 +300,21 @@ function companyLabel(model, companyId) {
 }
 
 function UserDirectory({ model }) {
+  const t = useLifecycleMessages();
   const canList = model.can("user:read");
   const canReadLinks = model.can("user_group:read");
   const users = useRead(model, "/users?limit=200", canList);
-  const groups = useRead(model, groupsPath, canList && canReadLinks);
+  const groups = useRead(model, groupsPath, (canList && canReadLinks) || model.can("user:write"));
   return <Card><CardContent className="grid gap-4">
-    {canInvite(model.ctx.session.currentUser?.()) && <div class="flex justify-end">
+    <div class="flex flex-wrap justify-end gap-2">
+      {model.can("user:write") && <Modal screen="erp.access.user.invite" label={t("access.create")} title={t("access.create")}>
+        <CreateUser model={model} groups={groups} />
+      </Modal>}
+      {canInvite(model.ctx.session.currentUser?.()) &&
       <Modal screen="erp.access.user.invite" label="Novo usuário" title="Convidar usuário" icon="user-plus">
         <InviteUser model={model} />
-      </Modal>
-    </div>}
+      </Modal>}
+    </div>
     {canList
       ? <ReadState query={users}>{({ items }) => <UserList model={model} users={items} groups={groups} />}</ReadState>
       : <p role="status">A listagem de usuários exige permissão de leitura de usuários.</p>}
@@ -328,6 +351,7 @@ const pageSize = 12;
 const userGroupsPath = (userId) => "/users/" + part(userId) + "/groups";
 
 function UserList({ model, users, groups }) {
+  const t = useLifecycleMessages();
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [groupId, setGroupId] = useState("");
@@ -357,7 +381,7 @@ function UserList({ model, users, groups }) {
           setPage(0);
         }}>
           <option value="">Todos</option>
-          {statuses.map((value) => <option key={value} value={value}>{statusLabel(value)}</option>)}
+          {statuses.map((value) => <option key={value} value={value}>{statusLabel(value, t)}</option>)}
         </select>
       </label>
       {canReadLinks && <ReadState query={groups}>{({ items }) => <label class="grid gap-1">Departamento nesta página
@@ -393,7 +417,8 @@ function UserList({ model, users, groups }) {
             {items.map((item) => <li key={item.groupId} class="rounded-full border px-2 text-xs">{item.groupName}</li>)}
           </ul> : <p class="text-xs text-muted-foreground">Sem departamentos</p>}</ReadState>}
         </div>
-        <span class="rounded-full border px-2 py-1 text-xs">{statusLabel(user.status)}</span>
+        <span class="rounded-full border px-2 py-1 text-xs">{statusLabel(user.status, t)}</span>
+        {model.can("user:write") && <UserActions model={model} user={user} />}
         {canReadLinks && <Modal screen="erp.access.user.links" label={"Gerenciar vínculos de " + name} title={name}>
           <ReadState query={groups}>{({ items }) => <UserLinks model={model} groups={items} userId={user.id} />}</ReadState>
         </Modal>}
@@ -407,28 +432,32 @@ function UserList({ model, users, groups }) {
   </>;
 }
 
-function statusLabel(status) {
-  return ({ active: "Ativo", inactive: "Inativo", suspended: "Suspenso", pending_auth: "Aguardando ativação" })[status] ?? status ?? "Indisponível";
+function statusLabel(status, t) {
+  return ({ active: "Ativo", disabled: t("access.disabled"), inactive: "Inativo", suspended: "Suspenso", pending_auth: "Aguardando ativação" })[status] ?? status ?? "Indisponível";
 }
 
 function UserLinks({ model, groups, userId }) {
+  const t = useLifecycleMessages();
   const [groupId, selectGroup] = useState("");
   const path = userGroupsPath(userId);
   const links = useRead(model, path);
   return <ReadState query={links}>{({ items }) => <>
       {items.length ? <ul>{items.map((item) => <li key={item.groupId} class="mb-2 rounded-md border px-3 py-2 text-sm">
         {item.groupName} · {companyLabel(model, item.companyId)}
+        {model.can("user_group:write") && <ConfirmAction model={model} action="unlink"
+          path={path + "/" + part(item.groupId)} method="DELETE" />}
       </li>)}</ul> : <p>Nenhum vínculo cadastrado.</p>}
       {model.can("user_group:write") && <>
         <label>Departamento do vínculo
           <select value={groupId} onChange={(event) => selectGroup(event.currentTarget.value)}>
             <option value="">Selecione um departamento</option>
-            {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+            {groups.filter(group => !group.archivedAt).map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
           </select>
         </label>
-        {groupId && <WriteForm key={path + groupId} model={model} path={path + "/" + part(groupId)} method="PUT"
-          payload={(data, submitter) => submitter?.value === "remove" ? undefined : { companyId: data.get("company") || null }}
-          label="Salvar vínculo" allowRemoval={items.some((item) => item.groupId === groupId)}>
+        {groups.some(group => group.id === groupId && !group.archivedAt) &&
+          <WriteForm key={path + groupId} model={model} path={path + "/" + part(groupId)} method="PUT"
+          payload={(data) => ({ companyId: data.get("company") || null })}
+          label={t("access.link")} localized>
           <label>Empresa do vínculo
             <select name="company" defaultValue={(items.find((item) => item.groupId === groupId) ?? model.scope).companyId ?? ""}>
               <option value={model.scope.companyId}>Empresa ativa</option>
@@ -440,4 +469,93 @@ function UserLinks({ model, groups, userId }) {
         </WriteForm>}
       </>}
     </>}</ReadState>;
+}
+
+function lifecycleError(t, error) {
+  const known = ["EMAIL_TAKEN", "GROUP_ARCHIVED", "VERSION_CONFLICT", "INVITE_NOT_PENDING",
+    "GROUP_IN_USE", "PERMISSION_ESCALATION", "GROUP_PROTECTED"];
+  const key = known.includes(error.code) ? error.code : [401, 403, 409].includes(error.status) ? error.status : "generic";
+  return t("access.error." + key);
+}
+
+function ActivationToken({ token }) {
+  const t = useLifecycleMessages();
+  const input = useRef(null);
+  useEffect(() => input.current?.focus(), []);
+  return <div class="grid gap-2">
+    <p role="status">{t("access.token_notice")}</p>
+    <label>{t("access.token")}<Input ref={input} readOnly value={token} /></label>
+  </div>;
+}
+
+function CreateUser({ model, groups }) {
+  const t = useLifecycleMessages();
+  const [token, setToken] = useState("");
+  if (token) return <ActivationToken token={token} />;
+  return <WriteForm model={model} path="/users" method="POST" label={t("access.create")}
+    localized onSaved={result => setToken(result.bootstrapToken)}
+    payload={data => ({
+      name: data.get("name").trim(),
+      email: data.get("email").trim(),
+      groups: data.getAll("group").map(groupId => ({
+        groupId, ...(data.get("company:" + groupId) && { companyId: data.get("company:" + groupId) }),
+      })),
+    })}>
+    <label>{t("access.name")}<Input name="name" required /></label>
+    <label>{t("access.email")}<Input name="email" type="email" required /></label>
+    <ReadState query={groups}>{({ items }) => <fieldset class="grid gap-2">
+      <legend>{t("access.groups")}</legend>
+      {items.filter(group => !group.archivedAt).map(group => <fieldset key={group.id} class="grid gap-1 rounded-md border p-2">
+        <label><input type="checkbox" name="group" value={group.id} /> {group.name}</label>
+        <label>{t("access.company")}<select name={"company:" + group.id}>
+          <option value={model.scope.companyId}>{t("access.active_company")}</option>
+          <option value="">{t("access.tenant")}</option>
+        </select></label>
+      </fieldset>)}
+    </fieldset>}</ReadState>
+  </WriteForm>;
+}
+
+function ConfirmAction({ model, action, path, method = "POST", version, destructive = false }) {
+  const t = useLifecycleMessages();
+  const label = t("access." + action);
+  return <Modal label={label} title={label}>
+    <ActionForm {...{ model, action, path, method, version, destructive }} />
+  </Modal>;
+}
+
+function ActionForm({ model, action, path, method, version, destructive }) {
+  const t = useLifecycleMessages();
+  const [token, setToken] = useState("");
+  if (token) return <ActivationToken token={token} />;
+  return <>
+    <p>{t("access.confirm." + action)}</p>
+    <WriteForm model={model} path={path} method={method} label={t("access.confirm")} localized
+      destructive={destructive} payload={() => version === undefined ? undefined : { version }}
+      onSaved={action === "resend" ? result => setToken(result.bootstrapToken) : undefined} />
+    <DialogClose asChild><Button type="button" variant="outline" data-cancel>{t("access.cancel")}</Button></DialogClose>
+  </>;
+}
+
+function UserActions({ model, user }) {
+  const path = "/users/" + part(user.id);
+  return <div class="flex flex-wrap gap-2">
+    {Number.isInteger(user.version) && (user.status === "active" || user.status === "disabled") &&
+      <ConfirmAction model={model} action={user.status === "disabled" ? "reactivate" : "deactivate"}
+        path={path + (user.status === "disabled" ? "/reactivate" : "/deactivate")} version={user.version}
+        destructive={user.status === "active"} />}
+    {user.status === "pending_auth" &&
+      <ConfirmAction model={model} action="resend" path={path + "/resend-invite"} />}
+    <ConfirmAction model={model} action="revoke" path={path + "/revoke-sessions"} destructive />
+  </div>;
+}
+
+function GroupActions({ model, group }) {
+  if (!Number.isInteger(group.version)) return null;
+  const path = groupsPath + "/" + part(group.id);
+  return <div class="flex flex-wrap gap-2">
+    {!group.archivedAt && <ConfirmAction model={model} action="archive"
+      path={path + "/archive"} version={group.version} destructive />}
+    <ConfirmAction model={model} action="delete" path={path} method="DELETE" version={group.version} destructive />
+  </div>;
 }

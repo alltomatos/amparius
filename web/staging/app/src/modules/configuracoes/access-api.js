@@ -22,7 +22,11 @@ export async function accessRequest(ctx, path, { method = "GET", body, signal, i
   const response = await authorizedFetch(ctx, path === invitePath ? path : "/v1/identity" + path, {
     method, headers, signal, body: JSON.stringify(body),
   });
-  if (!response.ok) throw Object.assign(new Error("Falha na operação"), { status: response.status });
+  if (!response.ok) {
+    const payload = await response.json?.().catch(() => null);
+    throw Object.assign(new Error("Falha na operação"), { status: response.status, code: payload?.code });
+  }
+  if (response.status === 204) return null;
   return response.json();
 }
 

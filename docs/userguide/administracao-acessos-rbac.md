@@ -2,7 +2,7 @@
 help_id: administracao-acessos-rbac
 title: Administração de acessos: grupos
 locale: pt-BR
-version: 1
+version: 2
 app: erp-web
 module: identity
 screen_id: erp.access.groups
@@ -51,15 +51,14 @@ Termos usados nas telas:
 
 ## Ações
 
-- **Buscar grupos** — filtra a lista já carregada, sem nova consulta.
-- **Criar grupo** — abre o modal de criação (só com `identity.group:write`).
-- **Editar grupo / Detalhes** — abre o modal do grupo. Grupos de sistema abrem
-  somente em modo detalhe; grupos personalizados permitem renomear e editar a
-  matriz, conforme a permissão.
-- **Atualizar** — repete a leitura quando ela falha.
-
-A tela **não** exclui, arquiva nem desativa grupo. Essas operações existem
-apenas pela API nesta versão.
+- **Criar usuário:** informe nome e e-mail. Selecione os grupos iniciais e a empresa do vínculo quando necessário. Copie o código de ativação antes de fechar e entregue-o por um canal seguro.
+- **Convidar usuário:** o convite legado continua disponível para quem pode administrar convites na empresa ativa.
+- **Desativar ou reativar usuário:** confirme a mudança. Desativar bloqueia novos acessos e revoga as sessões. Se a versão mudou, atualize os dados e confirme novamente.
+- **Reenviar convite:** disponível enquanto o usuário aguarda ativação. Copie o novo código antes de fechar. O convite anterior é invalidado.
+- **Revogar sessões:** confirme a ação. A renovação das sessões é bloqueada e os acessos de curta duração expiram normalmente.
+- **Gerenciar vínculos:** consulte os grupos atuais, escolha o grupo e o escopo para adicionar um vínculo ou confirme a remoção de um vínculo listado. Você só pode administrar grupos dentro do próprio acesso.
+- **Arquivar ou excluir grupo:** confirme a ação. Grupos arquivados mantêm o histórico e deixam de aceitar novos vínculos ou permissões. A exclusão exige um grupo sem vínculos nem permissões. Grupos de sistema são protegidos.
+- **Pela API:** a edição administrativa do nome de um usuário continua disponível pelo contrato HTTP.
 
 ## Estados
 

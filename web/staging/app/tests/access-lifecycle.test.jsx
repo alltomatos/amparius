@@ -1,0 +1,149 @@
+import { beforeEach, expect, it, vi } from "vitest";
+import { render, screen, within } from "@testing-library/preact";
+import userEvent from "@testing-library/user-event";
+import AccessAdmin from "@/modules/configuracoes/AccessAdmin.jsx";
+import { resetQueryClientForTests } from "@/tenant/query.js";
+
+beforeEach(resetQueryClientForTests);
+const group = { id: "staff", code: "staff", name: "Atendimento", version: 3 };
+const account = { id: "account", name: "Pessoa Exemplo", email: "example@example.test", version: 7 };
+const token = "test." + btoa(JSON.stringify({ tenant_id: "tenant", company_id: "company", sub: "admin" })) + ".test";
+const reply = (status, payload) => new Response(payload ? JSON.stringify(payload) : null, { status });
+
+function setup({ status = "active", tab = "usuarios", write = () => reply(200, {}) } = {}) {
+  const operator = { id: "admin", companyId: "company", effectivePermissions:
+    ["group:read", "group:write", "user:read", "user:write", "user_group:read", "user_group:write"].map(p => "identity." + p) };
+  const fetchImpl = vi.fn((url, req) => {
+    if (req.method !== "GET") return write(url, req);
+    if (url.includes("/users?")) return reply(200, { items: [{ ...account, status }] });
+    if (url.endsWith("/users/account/groups")) return reply(200, { items: [{ groupId: group.id, groupName: group.name }] });
+    if (url.endsWith("/groups/staff")) return reply(200, group);
+    return reply(200, { items: [group] });
+  });
+  render(<AccessAdmin activeTab={tab} ctx={{ fetchImpl, apiBase: "", session: {
+    getAccessToken: () => token, currentUser: () => operator,
+  } }} />);
+  return { user: userEvent.setup(), writes: () => fetchImpl.mock.calls.filter(([, req]) => req.method !== "GET") };
+}
+
+const actions = [
+  ["Desativar usuário", "active", "usuarios", "POST", "/users/account/deactivate", 7],
+  ["Reativar usuário", "disabled", "usuarios", "POST", "/users/account/reactivate", 7],
+  ["Reenviar convite", "pending_auth", "usuarios", "POST", "/users/account/resend-invite"],
+  ["Revogar sessões", "active", "usuarios", "POST", "/users/account/revoke-sessions"],
+  ["Arquivar grupo", "active", "grupos", "POST", "/groups/staff/archive", 3],
+  ["Excluir grupo", "active", "grupos", "DELETE", "/groups/staff", 3],
+];
+
+it.each(actions)("%s exige confirmação, restaura foco no Escape e envia o contrato", async (label, status, tab, method, path, version) => {
+  const { user, writes } = setup({ status, tab, write: () => method === "DELETE"
+    ? reply(204) : reply(200, { bootstrapToken: "codigo-ficticio" }) });
+  const trigger = await screen.findByRole("button", { name: label });
+  await user.click(trigger);
+  let dialog = within(screen.getByRole("dialog", { name: label }));
+  expect(dialog.getByRole("button", { name: "Cancelar" })).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(trigger).toHaveFocus();
+  expect(writes()).toHaveLength(0);
+  await user.click(trigger);
+  dialog = within(screen.getByRole("dialog", { name: label }));
+  await user.click(dialog.getByRole("button", { name: "Confirmar" }));
+  expect(writes()).toHaveLength(1);
+  const [[url, req]] = writes();
+  expect(url).toBe("/v1/identity" + path);
+  expect(req.method).toBe(method);
+  expect(req.headers["Idempotency-Key"]).toBeTruthy();
+  expect(req.body).toBe(version === undefined ? undefined : JSON.stringify({ version }));
+  if (label === "Reenviar convite") {
+    expect(await dialog.findByLabelText("Código de ativação")).toHaveValue("codigo-ficticio");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByDisplayValue("codigo-ficticio")).toBeNull();
+  } else {
+    expect(await dialog.findByText("Alteração salva.")).toBeVisible();
+  }
+});
+
+it.each([
+  [401, "UNAUTHENTICATED", "Sessão inválida"],
+  [403, "PERMISSION_ESCALATION", "Você só pode conceder"],
+  [409, "VERSION_CONFLICT", "Os dados mudaram"],
+])("distingue a falha %s e exige nova confirmação depois do conflito", async (status, code, message) => {
+  const { user, writes } = setup({ write: () => reply(status, { code, message: "texto interno" }) });
+  await user.click(await screen.findByRole("button", { name: "Desativar usuário" }));
+  const confirm = screen.getByRole("button", { name: "Confirmar" });
+  await user.click(confirm);
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(screen.queryByText("texto interno")).toBeNull();
+  if (status === 409) {
+    expect(confirm).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Atualizar dados" }));
+    expect(confirm).toBeEnabled();
+    expect(writes()).toHaveLength(1);
+  } else {
+    await user.click(confirm);
+    expect(writes()).toHaveLength(2);
+    expect(writes()[0][1].headers["Idempotency-Key"]).toBe(writes()[1][1].headers["Idempotency-Key"]);
+  }
+});
+
+it("cria usuário com grupo inicial e remove o código ao fechar", async () => {
+  const { user, writes } = setup({ write: () => reply(201, { bootstrapToken: "codigo-unico" }) });
+  await user.click(await screen.findByRole("button", { name: "Criar usuário" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Criar usuário" }));
+  await user.type(dialog.getByLabelText("Nome"), "Pessoa Nova");
+  await user.type(dialog.getByLabelText("E-mail"), "nova@example.test");
+  await user.click(await dialog.findByRole("checkbox", { name: "Atendimento" }));
+  await user.click(dialog.getByRole("button", { name: "Criar usuário" }));
+  expect(await dialog.findByLabelText("Código de ativação")).toHaveValue("codigo-unico");
+  const [[url, req]] = writes();
+  expect(url).toBe("/v1/identity/users");
+  expect(req.headers["Idempotency-Key"]).toBeTruthy();
+  expect(JSON.parse(req.body)).toEqual({ name: "Pessoa Nova", email: "nova@example.test",
+    groups: [{ groupId: "staff", companyId: "company" }] });
+  await user.keyboard("{Escape}");
+  expect(screen.queryByDisplayValue("codigo-unico")).toBeNull();
+});
+
+it("adiciona vínculo e remove o vínculo listado com confirmação", async () => {
+  const { user, writes } = setup();
+  await user.click(await screen.findByRole("button", { name: "Gerenciar vínculos de Pessoa Exemplo" }));
+  await user.selectOptions(await screen.findByLabelText("Departamento do vínculo"), "staff");
+  await user.selectOptions(screen.getByLabelText("Empresa do vínculo"), "company");
+  await user.click(screen.getByRole("button", { name: "Salvar vínculo" }));
+  await screen.findByText("Alteração salva.");
+  await user.click(screen.getByRole("button", { name: "Remover vínculo" }));
+  await user.click(screen.getByRole("button", { name: "Confirmar" }));
+  expect(writes().map(([, req]) => req.method)).toEqual(["PUT", "DELETE"]);
+  for (const [url, req] of writes()) {
+    expect(url).toBe("/v1/identity/users/account/groups/staff");
+    expect(req.headers["Idempotency-Key"]).toBeTruthy();
+  }
+  expect(writes()[0][1].body).toBe(JSON.stringify({ companyId: "company" }));
+  expect(writes()[1][1].body).toBeUndefined();
+});
+
+
+it.each([
+  ["Reenviar convite", "pending_auth", "usuarios", "INVITE_NOT_PENDING", "não está aguardando"],
+  ["Arquivar grupo", "active", "grupos", "GROUP_ARCHIVED", "grupo está arquivado"],
+  ["Excluir grupo", "active", "grupos", "GROUP_IN_USE", "grupo ainda tem permissões ou vínculos"],
+])("%s informa a causa do conflito", async (label, status, tab, code, message) => {
+  const { user } = setup({ status, tab, write: () => reply(409, { code }) });
+  await user.click(await screen.findByRole("button", { name: label }));
+  await user.click(screen.getByRole("button", { name: "Confirmar" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+});
+
+it.each([
+  ["EMAIL_TAKEN", "usuário com esse e-mail"],
+  ["GROUP_ARCHIVED", "grupo está arquivado"],
+])("criação informa o conflito %s sem exibir código", async (code, message) => {
+  const { user } = setup({ write: () => reply(409, { code }) });
+  await user.click(await screen.findByRole("button", { name: "Criar usuário" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Criar usuário" }));
+  await user.type(dialog.getByLabelText("Nome"), "Pessoa Nova");
+  await user.type(dialog.getByLabelText("E-mail"), "nova@example.test");
+  await user.click(dialog.getByRole("button", { name: "Criar usuário" }));
+  expect(await dialog.findByRole("alert")).toHaveTextContent(message);
+  expect(dialog.queryByLabelText("Código de ativação")).toBeNull();
+});

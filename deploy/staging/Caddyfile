@@ -165,7 +165,7 @@
 
 	@finance_create {
 		method POST
-		path /v1/finance/titles /v1/finance/payments /v1/finance/approvals /v1/finance/cash-points /v1/finance/cash-batches /v1/parties
+		path /v1/finance/titles /v1/finance/payments /v1/finance/payment-thresholds /v1/finance/approvals /v1/finance/cash-points /v1/finance/cash-batches /v1/parties
 	}
 	handle @finance_create {
 		request_body {
@@ -178,7 +178,7 @@
 
 	@finance_patch {
 		method PATCH
-		path_regexp ^/v1/finance/(titles/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/cost-center|cash-points/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+		path_regexp ^/v1/finance/(titles/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/cost-center|(cash-points|payment-thresholds)/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
 	}
 	handle @finance_patch {
 		request_body {

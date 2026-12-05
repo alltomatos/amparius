@@ -212,13 +212,13 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 		var title struct{ ID string }
 		_ = json.Unmarshal(titleBody, &title)
 
-		installment, err := repo.CreateInstallment(db.WithTenant(ctx, ownerA.TenantID), finance.Installment{
-			TitleID: uuid.MustParse(title.ID), Number: 1, AmountCents: 10000,
-			DueDate: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Status: "open",
-		})
-		if err != nil {
-			t.Fatal(err)
+		// A criação manual já gera a parcela à vista (ADR 0058): a parcela
+		// não é mais criada aqui, só resolvida.
+		balances, err := repo.ListInstallmentBalances(db.WithTenant(ctx, ownerA.TenantID), uuid.MustParse(title.ID), 10)
+		if err != nil || len(balances) != 1 {
+			t.Fatalf("parcela à vista do título: balances=%+v err=%v", balances, err)
 		}
+		installment := balances[0].Installment
 
 		pay := func(h http.Handler, token, key, body string) []byte {
 			req := httptest.NewRequest(http.MethodPost, payments, strings.NewReader(body)).WithContext(ctx)
@@ -265,18 +265,18 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 	})
 
 	t.Run("parcelas expõem pago e saldo do título", func(t *testing.T) {
-		titleBody := request(t, handler, http.MethodPost, titles, "owner-a", `{"direction":"receivable","amount_cents":10000,"due_date":"2026-12-01","status":"open","origin":"sale"}`, 201, "")
+		titleBody := request(t, handler, http.MethodPost, titles, "owner-a", `{"direction":"receivable","amount_cents":10000,"due_date":"2026-12-01","status":"open","origin":"sale","installments":[`+
+			`{"number":1,"amount_cents":6000,"due_date":"2026-12-01"},`+
+			`{"number":2,"amount_cents":4000,"due_date":"2027-01-01"}]}`, 201, "")
 		var title struct{ ID string }
 		_ = json.Unmarshal(titleBody, &title)
 		titleID := uuid.MustParse(title.ID)
 		tenantCtx := db.WithTenant(ctx, ownerA.TenantID)
-		first, err := repo.CreateInstallment(tenantCtx, finance.Installment{TitleID: titleID, Number: 1, AmountCents: 6000, DueDate: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Status: "open"})
-		if err != nil {
-			t.Fatal(err)
+		balances, err := repo.ListInstallmentBalances(tenantCtx, titleID, 10)
+		if err != nil || len(balances) != 2 {
+			t.Fatalf("parcelas do título: balances=%+v err=%v", balances, err)
 		}
-		if _, err := repo.CreateInstallment(tenantCtx, finance.Installment{TitleID: titleID, Number: 2, AmountCents: 4000, DueDate: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), Status: "open"}); err != nil {
-			t.Fatal(err)
-		}
+		first := balances[0].Installment
 
 		pay := func(key string, amount int64) {
 			body := `{"installment_id":"` + first.ID.String() + `","amount_cents":` + strconv.FormatInt(amount, 10) + `,"method":"pix"}`
@@ -326,6 +326,98 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 
 		request(t, handler, http.MethodGet, titles+"/"+title.ID+"/installments", "owner-b", "", 404, "FINANCE_REFERENCE_NOT_FOUND")
 		request(t, handler, http.MethodGet, titles+"/"+uuid.NewString()+"/installments", "owner-a", "", 404, "FINANCE_REFERENCE_NOT_FOUND")
+	})
+
+	t.Run("criação manual de título gera parcela (ADR 0058)", func(t *testing.T) {
+		installmentsOf := func(t *testing.T, titleID string) []struct {
+			Number      int    `json:"number"`
+			AmountCents int64  `json:"amount_cents"`
+			DueDate     string `json:"due_date"`
+		} {
+			t.Helper()
+			body := request(t, handler, http.MethodGet, titles+"/"+titleID+"/installments", "owner-a", "", 200, "")
+			var result struct {
+				Items []struct {
+					Number      int    `json:"number"`
+					AmountCents int64  `json:"amount_cents"`
+					DueDate     string `json:"due_date"`
+				} `json:"items"`
+			}
+			if err := json.Unmarshal(body, &result); err != nil {
+				t.Fatal(err)
+			}
+			return result.Items
+		}
+
+		t.Run("sem installments cria uma parcela à vista com valor e vencimento do título", func(t *testing.T) {
+			body := request(t, handler, http.MethodPost, titles, "owner-a", `{"direction":"receivable","amount_cents":12345,"due_date":"2026-12-10","status":"open","origin":"sale"}`, 201, "")
+			var created struct{ ID string }
+			if err := json.Unmarshal(body, &created); err != nil || created.ID == "" {
+				t.Fatalf("título criado inválido: %s", body)
+			}
+			items := installmentsOf(t, created.ID)
+			if len(items) != 1 {
+				t.Fatalf("esperada 1 parcela à vista, obtidas %d: %+v", len(items), items)
+			}
+			if items[0].Number != 1 || items[0].AmountCents != 12345 || items[0].DueDate != "2026-12-10" {
+				t.Fatalf("parcela à vista não replica o título: %+v", items[0])
+			}
+		})
+
+		t.Run("com installments cria as parcelas informadas na mesma transação", func(t *testing.T) {
+			payload := `{"direction":"receivable","amount_cents":10000,"due_date":"2026-12-01","status":"open","origin":"sale","installments":[` +
+				`{"number":1,"amount_cents":4000,"due_date":"2026-12-01"},` +
+				`{"number":2,"amount_cents":6000,"due_date":"2027-01-01"}]}`
+			body := request(t, handler, http.MethodPost, titles, "owner-a", payload, 201, "")
+			var created struct{ ID string }
+			if err := json.Unmarshal(body, &created); err != nil || created.ID == "" {
+				t.Fatalf("título criado inválido: %s", body)
+			}
+			items := installmentsOf(t, created.ID)
+			if len(items) != 2 {
+				t.Fatalf("esperadas 2 parcelas, obtidas %d: %+v", len(items), items)
+			}
+			if items[0].Number != 1 || items[0].AmountCents != 4000 || items[0].DueDate != "2026-12-01" {
+				t.Fatalf("primeira parcela: %+v", items[0])
+			}
+			if items[1].Number != 2 || items[1].AmountCents != 6000 || items[1].DueDate != "2027-01-01" {
+				t.Fatalf("segunda parcela: %+v", items[1])
+			}
+		})
+
+		t.Run("soma divergente das installments é rejeitada sem criar título nem parcela", func(t *testing.T) {
+			var titlesBefore int
+			if err := admin.QueryRow(ctx, `SELECT count(*) FROM finance.title WHERE tenant_id=$1`, ownerA.TenantID).Scan(&titlesBefore); err != nil {
+				t.Fatal(err)
+			}
+			var installmentsBefore int
+			if err := admin.QueryRow(ctx, `SELECT count(*) FROM finance.installment WHERE tenant_id=$1`, ownerA.TenantID).Scan(&installmentsBefore); err != nil {
+				t.Fatal(err)
+			}
+
+			payload := `{"direction":"receivable","amount_cents":10000,"due_date":"2026-12-01","status":"open","origin":"sale","installments":[` +
+				`{"number":1,"amount_cents":4000,"due_date":"2026-12-01"},` +
+				`{"number":2,"amount_cents":5999,"due_date":"2027-01-01"}]}`
+			request(t, handler, http.MethodPost, titles, "owner-a", payload, 400, "VALIDATION_ERROR")
+
+			var titlesAfter, installmentsAfter int
+			if err := admin.QueryRow(ctx, `SELECT count(*) FROM finance.title WHERE tenant_id=$1`, ownerA.TenantID).Scan(&titlesAfter); err != nil {
+				t.Fatal(err)
+			}
+			if err := admin.QueryRow(ctx, `SELECT count(*) FROM finance.installment WHERE tenant_id=$1`, ownerA.TenantID).Scan(&installmentsAfter); err != nil {
+				t.Fatal(err)
+			}
+			if titlesAfter != titlesBefore || installmentsAfter != installmentsBefore {
+				t.Fatalf("soma divergente não deveria criar nada: títulos %d->%d, parcelas %d->%d", titlesBefore, titlesAfter, installmentsBefore, installmentsAfter)
+			}
+		})
+
+		t.Run("isolamento por tenant: parcela de owner-a não aparece para owner-b", func(t *testing.T) {
+			body := request(t, handler, http.MethodPost, titles, "owner-a", `{"direction":"receivable","amount_cents":500,"due_date":"2026-12-05","status":"open","origin":"sale"}`, 201, "")
+			var created struct{ ID string }
+			_ = json.Unmarshal(body, &created)
+			request(t, handler, http.MethodGet, titles+"/"+created.ID+"/installments", "owner-b", "", 404, "FINANCE_REFERENCE_NOT_FOUND")
+		})
 	})
 
 	t.Run("referência ausente e entrada inválida têm resultado explícito", func(t *testing.T) {

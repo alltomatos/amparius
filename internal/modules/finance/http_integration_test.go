@@ -176,11 +176,21 @@ func TestDevelopmentFinanceHTTPPostgresTenantIsolationAndCleanup(t *testing.T) {
 		t.Fatalf("criar título = %d: %s", title.Code, title.Body.String())
 	}
 	titleID := readID(t, title, "title")
-	installment := request(http.MethodPost, "/_dev/finance/titles/"+titleID+"/installments", tenantA, `{"number":1,"amount_cents":10000,"due_date":"2026-11-24","status":"open"}`, "")
-	if installment.Code != http.StatusCreated {
-		t.Fatalf("criar parcela = %d: %s", installment.Code, installment.Body.String())
+	// A criação manual já gera a parcela à vista (ADR 0058); só resolvemos o
+	// id criado automaticamente em vez de inserir uma segunda.
+	installmentList := request(http.MethodGet, "/_dev/finance/titles/"+titleID+"/installments", tenantA, "", "")
+	if installmentList.Code != http.StatusOK {
+		t.Fatalf("listar parcelas = %d: %s", installmentList.Code, installmentList.Body.String())
 	}
-	installmentID := readID(t, installment, "installment")
+	var installmentsEnvelope struct {
+		Installments []struct {
+			ID string `json:"id"`
+		} `json:"installments"`
+	}
+	if err := json.Unmarshal(installmentList.Body.Bytes(), &installmentsEnvelope); err != nil || len(installmentsEnvelope.Installments) != 1 {
+		t.Fatalf("parcela à vista do título: %s", installmentList.Body.String())
+	}
+	installmentID := installmentsEnvelope.Installments[0].ID
 	session := request(http.MethodPost, "/_dev/finance/cash-sessions", tenantA, `{"opening_amount_cents":5000,"status":"open"}`, "")
 	if session.Code != http.StatusCreated {
 		t.Fatalf("abrir caixa = %d: %s", session.Code, session.Body.String())

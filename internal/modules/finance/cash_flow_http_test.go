@@ -184,31 +184,18 @@ func TestCashFlowProjectionHTTP(t *testing.T) {
 		return created.ID
 	}
 
-	addInstallment := func(titleID string, amountCents int64, dueDate time.Time) {
-		t.Helper()
-		id, err := uuid.Parse(titleID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		tenantScope := db.WithTenant(ctx, tenantID)
-		if _, err := repo.CreateInstallment(tenantScope, finance.Installment{TenantID: tenantID, TitleID: id, Number: 1, AmountCents: amountCents, DueDate: dueDate, Status: "open"}); err != nil {
-			t.Fatalf("criar parcela: %v", err)
-		}
-	}
+	// Criação manual agora gera a parcela à vista automaticamente (ADR 0058):
+	// não é mais preciso criar a parcela à parte depois do título.
 
 	// Empresa A: um recebível atrasado (vence no dia 1 do horizonte), um
 	// recebível e um pagável dentro do horizonte de 30 dias.
-	overdueReceivable := createTitle("owner-a", "receivable", 10000, today.AddDate(0, 0, -5))
-	addInstallment(overdueReceivable, 10000, today.AddDate(0, 0, -5))
-	futureReceivable := createTitle("owner-a", "receivable", 5000, today.AddDate(0, 0, 10))
-	addInstallment(futureReceivable, 5000, today.AddDate(0, 0, 10))
-	futurePayable := createTitle("owner-a", "payable", 3000, today.AddDate(0, 0, 20))
-	addInstallment(futurePayable, 3000, today.AddDate(0, 0, 20))
+	createTitle("owner-a", "receivable", 10000, today.AddDate(0, 0, -5))
+	createTitle("owner-a", "receivable", 5000, today.AddDate(0, 0, 10))
+	createTitle("owner-a", "payable", 3000, today.AddDate(0, 0, 20))
 
 	// Empresa B: título com valor bem maior, para provar que nunca soma na
 	// projeção da empresa A (AC-19).
-	otherCompanyTitle := createTitle("owner-b", "receivable", 999900, today.AddDate(0, 0, 5))
-	addInstallment(otherCompanyTitle, 999900, today.AddDate(0, 0, 5))
+	createTitle("owner-b", "receivable", 999900, today.AddDate(0, 0, 5))
 
 	// Saldo inicial de caixa da empresa A: bank_account.opening_balance (L8).
 	if _, err := admin.Exec(ctx,
@@ -241,7 +228,6 @@ func TestCashFlowProjectionHTTP(t *testing.T) {
 		t.Fatalf("criar ciclo pending: %v", err)
 	}
 	billedTitle := createTitle("owner-a", "receivable", 15000, today.AddDate(0, 0, 8))
-	addInstallment(billedTitle, 15000, today.AddDate(0, 0, 8))
 	billedTitleID, _ := uuid.Parse(billedTitle)
 	if _, err := admin.Exec(ctx,
 		`INSERT INTO finance.plan_cycle (tenant_id, plan_contract_id, competence, due_date, amount, status, title_id)

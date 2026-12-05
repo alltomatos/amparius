@@ -51,12 +51,14 @@ func TestTitleCostCenterReclassifyHTTP(t *testing.T) {
 		cleanupCtx, stop := context.WithTimeout(context.Background(), 15*time.Second)
 		defer stop()
 		disable := []string{
+			"ALTER TABLE finance.installment DISABLE TRIGGER installment_history_preserve",
 			"ALTER TABLE finance.title DISABLE TRIGGER title_history_preserve",
 			"ALTER TABLE audit.log DISABLE TRIGGER audit_log_append_only",
 		}
 		enable := []string{
 			"ALTER TABLE audit.log ENABLE TRIGGER audit_log_append_only",
 			"ALTER TABLE finance.title ENABLE TRIGGER title_history_preserve",
+			"ALTER TABLE finance.installment ENABLE TRIGGER installment_history_preserve",
 		}
 		for _, statement := range disable {
 			if _, err := admin.Exec(cleanupCtx, statement); err != nil {
@@ -71,6 +73,7 @@ func TestTitleCostCenterReclassifyHTTP(t *testing.T) {
 		defer func() { _ = tx.Rollback(cleanupCtx) }()
 		for _, statement := range []string{
 			"DELETE FROM audit.log WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.installment WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM finance.title WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM finance.cost_center WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.user_company WHERE tenant_id = ANY($1::uuid[])",

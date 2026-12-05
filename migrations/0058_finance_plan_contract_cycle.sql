@@ -54,8 +54,10 @@ CREATE TABLE finance.plan_contract (
     CONSTRAINT plan_contract_dates_ck CHECK (end_date IS NULL OR end_date >= start_date),
     -- billing_day fixo por contrato, imutavel apos o cadastro (L5): so faz
     -- sentido em modo subscription, dentro do ciclo mensal de faturamento.
-    CONSTRAINT plan_contract_installments_ck CHECK (mode = 'subscription' OR installments_count > 0),
-    CONSTRAINT plan_contract_billing_day_ck CHECK (mode <> 'subscription' OR billing_day BETWEEN 1 AND 28)
+    CONSTRAINT plan_contract_installments_ck
+        CHECK (mode <> 'single' OR (installments_count IS NOT NULL AND installments_count > 0)),
+    CONSTRAINT plan_contract_billing_day_ck
+        CHECK (mode <> 'subscription' OR (billing_day IS NOT NULL AND billing_day BETWEEN 1 AND 28))
 );
 
 -- finance.plan_cycle: ciclo mensal de cobranca de um plan_contract. Um

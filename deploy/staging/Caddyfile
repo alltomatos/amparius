@@ -93,8 +93,7 @@
 	}
 
 	# B6 (rodada 2): abas Caixa/sessoes e Parcelas do modulo Financeiro do /app.
-	# GET exatos que o client web chama; POST e as demais rotas de finance
-	# continuam 404 na borda. Tenant, empresa e papel vem do token na API.
+	# Tenant, empresa e papel vem do token na API.
 	@finance_cash_sessions {
 		method GET
 		path /v1/finance/cash-sessions
@@ -106,8 +105,7 @@
 	}
 
 	# FIN-02A: caixa (abrir, fechar, movimentos, conciliacao). Metodos exatos,
-	# UUID validado por regex, corpo maximo de 4 KB. Pagamentos, POST de titulos
-	# e /_dev seguem 404 na borda. Tenant, empresa e papel vem do token na API.
+	# UUID validado por regex e corpo maximo de 4 KB.
 	@cash_open_move {
 		method POST
 		path_regexp ^/v1/finance/(cash-sessions|cash-movements)$
@@ -144,11 +142,61 @@
 		}
 	}
 
-	@finance_titles {
+	# FIN-03 e CAIXA-02: rotas autenticadas e cadastro de contrapartes.
+	@finance_list {
 		method GET
-		path /v1/finance/titles
+		path /v1/finance/titles /v1/finance/approvals /v1/finance/cash-flow /v1/finance/cash-points /v1/finance/cash-batches /v1/parties
 	}
-	handle @finance_titles {
+	handle @finance_list {
+		reverse_proxy 127.0.0.1:18080 {
+			header_down Cache-Control "no-store"
+		}
+	}
+
+	@finance_detail {
+		method GET
+		path_regexp ^/v1/finance/(titles/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(/installments)?|cash-batches/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+	}
+	handle @finance_detail {
+		reverse_proxy 127.0.0.1:18080 {
+			header_down Cache-Control "no-store"
+		}
+	}
+
+	@finance_create {
+		method POST
+		path /v1/finance/titles /v1/finance/payments /v1/finance/approvals /v1/finance/cash-points /v1/finance/cash-batches /v1/parties
+	}
+	handle @finance_create {
+		request_body {
+			max_size 4KB
+		}
+		reverse_proxy 127.0.0.1:18080 {
+			header_down Cache-Control "no-store"
+		}
+	}
+
+	@finance_patch {
+		method PATCH
+		path_regexp ^/v1/finance/(titles/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/cost-center|cash-points/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+	}
+	handle @finance_patch {
+		request_body {
+			max_size 4KB
+		}
+		reverse_proxy 127.0.0.1:18080 {
+			header_down Cache-Control "no-store"
+		}
+	}
+
+	@finance_action {
+		method POST
+		path_regexp ^/v1/finance/(approvals/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/decision|cash-batches/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/(sessions(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/release)?|count|close|cancel|import))$
+	}
+	handle @finance_action {
+		request_body {
+			max_size 4KB
+		}
 		reverse_proxy 127.0.0.1:18080 {
 			header_down Cache-Control "no-store"
 		}

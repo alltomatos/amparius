@@ -18,6 +18,7 @@ import (
 
 	"github.com/alltomatos/amparius/internal/modules/finance"
 	"github.com/alltomatos/amparius/internal/modules/identity"
+	"github.com/alltomatos/amparius/internal/modules/outbox"
 	"github.com/alltomatos/amparius/internal/platform/auth"
 	"github.com/alltomatos/amparius/internal/platform/db"
 	httpserver "github.com/alltomatos/amparius/internal/platform/http"
@@ -160,7 +161,11 @@ func TestCashSessionHTTPPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo, err := finance.NewRepository(database, finance.WithCashSessionObservability(logger, metrics), finance.WithAppUserNameResolver(identityRepository))
+	outboxRepository, err := outbox.NewRepository(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := finance.NewRepository(database, finance.WithCashSessionObservability(logger, metrics), finance.WithAppUserNameResolver(identityRepository), finance.WithOutboxEvents(outboxRepository))
 	if err != nil {
 		t.Fatal(err)
 	}

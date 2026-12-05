@@ -2,7 +2,10 @@ package finance_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
 	"os"
 	"testing"
 	"time"
@@ -161,6 +164,14 @@ func TestCashBatch_CAIXA02(t *testing.T) {
 		}
 	}
 
+	// Sessões fechadas com diferença são a base das divergências do lote. Esta
+	// tolerância de sessão ampla permite criá-las; ela é expirada antes do
+	// bloco AC-17, que exige tolerância zero para cobrir o 409 de fechamento.
+	if _, err := adminPool.Exec(ctx, `INSERT INTO finance.cash_tolerance (tenant_id, scope, amount, valid_from)
+		VALUES ($1,'session',100000.00,'2020-01-01')`, tenantA); err != nil {
+		t.Fatal(err)
+	}
+
 	u1 := uuid.New()
 	first, err := repository.OpenCashSession(ctxA, "open-u1-1", finance.CashSession{
 		UserID: u1, OpeningAmountCents: 10000, PointID: pointA1.ID})
@@ -224,6 +235,31 @@ func TestCashBatch_CAIXA02(t *testing.T) {
 
 	closedSession := openClosed(uuid.New(), "s-closed", pointA1.ID, 10000, 2000, 12000)
 
+	// AC-09/ADR §9: o fechamento publica finance.cash_session.closed v1 na
+	// outbox, na mesma transação, com UUIDs/centavos e sem PII.
+	var closedEventType, closedEventKey string
+	var closedPayload []byte
+	if err := adminPool.QueryRow(ctx, `SELECT event_type, idempotency_key, payload::text
+		FROM outbox.event WHERE tenant_id=$1 AND aggregate_id=$2 AND event_type='finance.cash_session.closed'`,
+		tenantA, closedSession.ID).Scan(&closedEventType, &closedEventKey, &closedPayload); err != nil {
+		t.Fatalf("evento finance.cash_session.closed ausente: %v", err)
+	}
+	if want := "finance.cash_session.closed:" + closedSession.ID.String(); closedEventKey != want {
+		t.Fatalf("chave do evento = %q, esperado %q", closedEventKey, want)
+	}
+	var closedEvent map[string]any
+	if err := json.Unmarshal(closedPayload, &closedEvent); err != nil {
+		t.Fatalf("payload do evento inválido: %v (%s)", err, closedPayload)
+	}
+	for _, field := range []string{"session_id", "point_id", "expected_cents", "counted_cents", "difference_cents", "requires_approval"} {
+		if _, ok := closedEvent[field]; !ok {
+			t.Fatalf("payload do evento sem %s: %s", field, closedPayload)
+		}
+	}
+	if closedEvent["expected_cents"] != float64(12000) || closedEvent["counted_cents"] != float64(12000) || closedEvent["difference_cents"] != float64(0) {
+		t.Fatalf("payload do evento com totais divergentes: %s", closedPayload)
+	}
+
 	// AC-22: lote só aceita sessão fechada, do mesmo tenant e da empresa do
 	// ponto; sessão em outro lote ativo (ou de outra empresa) é recusada.
 	if _, err := repository.CreateCashBatch(ctxA, "batch-open", finance.CashBatchRequest{
@@ -277,7 +313,7 @@ func TestCashBatch_CAIXA02(t *testing.T) {
 	// AC-24 (fail-closed): sem tolerância de lote vigente, qualquer diferença
 	// exige aprovação; a contagem da tesouraria não explicada pelos itens
 	// exige justificativa por método.
-	diffSession := openClosed(uuid.New(), "s-diff", pointA1.ID, 5000, 0, 5000)
+	diffSession := openClosed(uuid.New(), "s-diff", pointA1.ID, 5000, 0, 5100)
 	diffBatch, err := repository.CreateCashBatch(ctxA, "batch-diff", finance.CashBatchRequest{
 		SessionIDs: []uuid.UUID{diffSession.ID}})
 	if err != nil {
@@ -295,7 +331,8 @@ func TestCashBatch_CAIXA02(t *testing.T) {
 		t.Fatalf("diferença sem justificativa deveria falhar, veio %v", err)
 	}
 	countedDiff, err := repository.CountCashBatch(ctxA, diffBatch.ID, loadedDiff.Version,
-		[]finance.CashBatchCountInput{{Method: "cash", CountedCents: 5100, Justification: "sobra de troco"}}, nil)
+		[]finance.CashBatchCountInput{{Method: "cash", CountedCents: 5100, Justification: "sobra de troco"}},
+		[]finance.CashBatchItemJustification{{SessionID: diffSession.ID, Justification: "sobra de troco"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,14 +363,15 @@ func TestCashBatch_CAIXA02(t *testing.T) {
 
 	// AC-34: rejeição volta a draft, limpa aprovação, libera itens e
 	// preserva o histórico; a sessão pode entrar em outro lote.
-	rejectSession := openClosed(uuid.New(), "s-reject", pointA1.ID, 7000, 0, 7000)
+	rejectSession := openClosed(uuid.New(), "s-reject", pointA1.ID, 7000, 0, 6800)
 	rejectBatch, err := repository.CreateCashBatch(ctxA, "batch-reject", finance.CashBatchRequest{
 		SessionIDs: []uuid.UUID{rejectSession.ID}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	countedReject, err := repository.CountCashBatch(ctxA, rejectBatch.ID, rejectBatch.Version,
-		[]finance.CashBatchCountInput{{Method: "cash", CountedCents: 6800, Justification: "falta"}}, nil)
+		[]finance.CashBatchCountInput{{Method: "cash", CountedCents: 6800, Justification: "falta"}},
+		[]finance.CashBatchItemJustification{{SessionID: rejectSession.ID, Justification: "falta"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,19 +408,218 @@ func TestCashBatch_CAIXA02(t *testing.T) {
 		VALUES ($1,'batch',5.00,'2020-01-01')`, tenantA); err != nil {
 		t.Fatal(err)
 	}
-	toleranceSession := openClosed(uuid.New(), "s-tol", pointA1.ID, 3000, 0, 3000)
+	toleranceSession := openClosed(uuid.New(), "s-tol", pointA1.ID, 3000, 0, 3100)
 	toleranceBatch, err := repository.CreateCashBatch(ctxA, "batch-tolerance", finance.CashBatchRequest{
 		SessionIDs: []uuid.UUID{toleranceSession.ID}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	countedTolerance, err := repository.CountCashBatch(ctxA, toleranceBatch.ID, toleranceBatch.Version,
-		[]finance.CashBatchCountInput{{Method: "cash", CountedCents: 3100, Justification: "troco"}}, nil)
+		[]finance.CashBatchCountInput{{Method: "cash", CountedCents: 3100, Justification: "troco"}},
+		[]finance.CashBatchItemJustification{{SessionID: toleranceSession.ID, Justification: "troco"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result, _, err := repository.CloseCashBatch(ctxA, toleranceBatch.ID, countedTolerance.Version, uuid.New()); err != nil || result.Status != "closed" {
 		t.Fatalf("dentro da tolerância deveria fechar direto: %v / %+v", err, result)
+	}
+
+	// B1 (AC-24/AC-33, invariante 10): forma contada na sessão sem
+	// baixa/esperado entra no lote com expected_amount=0 e não pode sumir dos
+	// totais. cash=0 e card=1000, sem baixa em cartão: o lote tem de ir a
+	// pending_approval com diferença +1000, nunca fechar com zero.
+	cardUser := uuid.New()
+	cardSession, err := repository.OpenCashSession(ctxA, "s-card-only", finance.CashSession{
+		UserID: cardUser, OpeningAmountCents: 0, PointID: pointA1.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cardClosed, _, err := repository.CloseCashSession(ctxA, cardSession.ID, "s-card-only-close", finance.CashClosure{
+		CountedCents: 0, UserID: cardUser, Counts: map[string]int64{"card": 1000}})
+	if err != nil {
+		t.Fatalf("fechar sessão cash=0/card=1000: %v", err)
+	}
+	if cardClosed.DifferenceAmountCents == nil || *cardClosed.DifferenceAmountCents != 0 {
+		t.Fatalf("diferença da sessão deveria ser zero (só dinheiro): %+v", cardClosed)
+	}
+	cardBatch, err := repository.CreateCashBatch(ctxA, "batch-card-only", finance.CashBatchRequest{
+		SessionIDs: []uuid.UUID{cardClosed.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cardMethodFound := false
+	for _, method := range cardBatch.Methods {
+		if method.Method == "card" {
+			cardMethodFound = true
+			if method.ExpectedCents != 0 {
+				t.Fatalf("cartão sem esperado deveria entrar com expected 0: %+v", method)
+			}
+		}
+	}
+	if !cardMethodFound {
+		t.Fatalf("forma card contada na sessão deveria existir no lote para a tesouraria contar: %+v", cardBatch.Methods)
+	}
+	cardCounted, err := repository.CountCashBatch(ctxA, cardBatch.ID, cardBatch.Version,
+		[]finance.CashBatchCountInput{{Method: "cash", CountedCents: 0}, {Method: "card", CountedCents: 1000}},
+		[]finance.CashBatchItemJustification{{SessionID: cardClosed.ID, Justification: "cartão sem baixa"}})
+	if err != nil {
+		t.Fatalf("contar cash e card no lote: %v", err)
+	}
+	if cardCounted.ExpectedCents == nil || *cardCounted.ExpectedCents != 0 ||
+		cardCounted.CountedCents == nil || *cardCounted.CountedCents != 1000 ||
+		cardCounted.DifferenceCents == nil || *cardCounted.DifferenceCents != 1000 {
+		t.Fatalf("totais do lote perderam o cartão conferido: %+v", cardCounted)
+	}
+	cardPending, cardApproval, err := repository.CloseCashBatch(ctxA, cardBatch.ID, cardCounted.Version, uuid.New())
+	if !errors.Is(err, finance.ErrCashToleranceExceeded) {
+		t.Fatalf("diferença +1000 deveria exigir aprovação, veio %v / %+v", err, cardPending)
+	}
+	if cardPending.Status != "pending_approval" || cardPending.DifferenceCents == nil || *cardPending.DifferenceCents != 1000 ||
+		cardApproval.DifferenceAmountCents == nil || *cardApproval.DifferenceAmountCents != 1000 {
+		t.Fatalf("lote deveria ficar pending_approval com diferença +1000: %+v / %+v", cardPending, cardApproval)
+	}
+
+	// B2 (AC-23/ADR §8): contagem cega por método no HTTP real. Sessão com
+	// cash=5000 e pix=3000; contar só cash não pode revelar o esperado de pix
+	// nem os totais do cabeçalho.
+	blindUser := uuid.New()
+	blindSession, err := repository.OpenCashSession(ctxA, "s-blind", finance.CashSession{
+		UserID: blindUser, OpeningAmountCents: 5000, PointID: pointA1.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blindClosed, _, err := repository.CloseCashSession(ctxA, blindSession.ID, "s-blind-close", finance.CashClosure{
+		CountedCents: 5000, UserID: blindUser, Counts: map[string]int64{"pix": 3000}})
+	if err != nil {
+		t.Fatalf("fechar sessão cash=5000/pix=3000: %v", err)
+	}
+	blindBatch, err := repository.CreateCashBatch(ctxA, "batch-blind", finance.CashBatchRequest{
+		SessionIDs: []uuid.UUID{blindClosed.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blindHandler := cashTestHandler(repository, cashTestGate{
+		"Bearer blind": {Subject: "blind", TenantID: tenantA, UserID: uuid.New(), CompanyID: companyA, MFAAuthenticated: true},
+	})
+	blindPath := "/v1/finance/cash-batches/" + blindBatch.ID.String()
+	type blindMethodView struct {
+		Method     string `json:"method"`
+		Status     string `json:"status"`
+		Expected   *int64 `json:"expected_amount_cents"`
+		Counted    *int64 `json:"counted_amount_cents"`
+		Difference *int64 `json:"difference_amount_cents"`
+	}
+	type blindBatchView struct {
+		Version    int               `json:"version"`
+		Expected   *int64            `json:"expected_amount_cents"`
+		Counted    *int64            `json:"counted_amount_cents"`
+		Difference *int64            `json:"difference_amount_cents"`
+		Methods    []blindMethodView `json:"methods"`
+	}
+	blindGET := func() blindBatchView {
+		t.Helper()
+		res := cashHTTPRequest(context.Background(), blindHandler, http.MethodGet, blindPath, "blind", "", "")
+		assertCashHTTP(t, res, http.StatusOK, "")
+		var view blindBatchView
+		if err := json.Unmarshal(res.Body.Bytes(), &view); err != nil {
+			t.Fatalf("resposta do lote inválida: %v (%s)", err, res.Body)
+		}
+		return view
+	}
+	methodByCode := func(view blindBatchView, code string) blindMethodView {
+		t.Helper()
+		for _, method := range view.Methods {
+			if method.Method == code {
+				return method
+			}
+		}
+		t.Fatalf("método %s ausente da resposta: %+v", code, view.Methods)
+		return blindMethodView{}
+	}
+	countHTTP := func(version int, body string) blindBatchView {
+		t.Helper()
+		res := cashHTTPRequest(context.Background(), blindHandler, http.MethodPost, blindPath+"/count", "blind", "",
+			fmt.Sprintf(`{"expected_version":%d,%s`, version, body))
+		assertCashHTTP(t, res, http.StatusOK, "")
+		var view blindBatchView
+		if err := json.Unmarshal(res.Body.Bytes(), &view); err != nil {
+			t.Fatalf("resposta da contagem inválida: %v (%s)", err, res.Body)
+		}
+		return view
+	}
+
+	before := blindGET()
+	if before.Expected != nil || before.Counted != nil || before.Difference != nil {
+		t.Fatalf("sem contagem o cabeçalho não pode trazer totais: %+v", before)
+	}
+	if cashMethod := methodByCode(before, "cash"); cashMethod.Expected != nil {
+		t.Fatalf("sem contagem nem cash pode trazer esperado: %+v", cashMethod)
+	}
+
+	afterCash := countHTTP(blindBatch.Version, `"methods":[{"method":"cash","counted_amount_cents":5000}]}`)
+	if afterCash.Expected != nil || afterCash.Counted != nil || afterCash.Difference != nil {
+		t.Fatalf("com só cash contado o cabeçalho não pode revelar totais: %+v", afterCash)
+	}
+	if cashMethod := methodByCode(afterCash, "cash"); cashMethod.Expected == nil || *cashMethod.Expected != 5000 {
+		t.Fatalf("cash contado deveria revelar o esperado 5000: %+v", cashMethod)
+	}
+	if pixMethod := methodByCode(afterCash, "pix"); pixMethod.Expected != nil || pixMethod.Counted != nil || pixMethod.Difference != nil || pixMethod.Status != "counting" {
+		t.Fatalf("pix ainda não contado não pode revelar esperado/contado/diferença: %+v", pixMethod)
+	}
+
+	afterPix := countHTTP(afterCash.Version, `"methods":[{"method":"pix","counted_amount_cents":3000}]}`)
+	if afterPix.Expected == nil || *afterPix.Expected != 5000 ||
+		afterPix.Counted == nil || *afterPix.Counted != 8000 ||
+		afterPix.Difference == nil || *afterPix.Difference != 3000 {
+		t.Fatalf("com todas as formas contadas o cabeçalho deveria revelar 5000/8000/3000: %+v", afterPix)
+	}
+	if pixMethod := methodByCode(afterPix, "pix"); pixMethod.Expected == nil || *pixMethod.Expected != 0 ||
+		pixMethod.Counted == nil || *pixMethod.Counted != 3000 {
+		t.Fatalf("pix contado deveria revelar esperado 0 e contado 3000: %+v", pixMethod)
+	}
+
+	// B3 (ADR §6.1/§10): o relay sincroniza a sessão closed + requires_approval
+	// sem approval_id. O estado precisa ser aceito, mas a sessão fica fora do
+	// lote até o pedido cash_close ser aprovado e vinculado.
+	offlineUser := uuid.New()
+	offlineSession, err := repository.OpenCashSession(ctxA, "s-offline", finance.CashSession{
+		UserID: offlineUser, OpeningAmountCents: 2000, PointID: pointA1.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adminPool.Exec(ctx, `UPDATE finance.cash_session SET
+		status='closed', closed_at=statement_timestamp(), closed_by=$3,
+		expected_amount=2000, counted_amount=1800, difference_amount=-200,
+		requires_approval=true, approval_id=NULL
+		WHERE tenant_id=$1 AND id=$2`, tenantA, offlineSession.ID, offlineUser); err != nil {
+		t.Fatalf("estado offline closed+requires_approval sem approval_id deveria ser aceito (B3): %v", err)
+	}
+	if _, err := repository.CreateCashBatch(ctxA, "batch-offline", finance.CashBatchRequest{
+		SessionIDs: []uuid.UUID{offlineSession.ID}}); !errors.Is(err, finance.ErrCashBatchSessionIneligible) {
+		t.Fatalf("sessão com aprovação de fechamento pendente deveria ficar fora do lote, veio %v", err)
+	}
+	var offlineApproval, offlineRequester, offlineDecider uuid.UUID
+	offlineRequester, offlineDecider = uuid.New(), uuid.New()
+	if err := adminPool.QueryRow(ctx, `INSERT INTO finance.approval
+		(tenant_id,company_id,kind,subject_type,subject_id,amount,expected_amount,counted_amount,
+		 difference_amount,reason_code,requested_by,idempotency_key)
+		VALUES ($1,$2,'cash_close','cash_session',$3,200.00,2000.00,1800.00,-200.00,
+		 'cash_difference',$4,$5) RETURNING id`,
+		tenantA, companyA, offlineSession.ID, offlineRequester, "offline-close-"+offlineSession.ID.String()).Scan(&offlineApproval); err != nil {
+		t.Fatalf("criar pedido cash_close após o sync: %v", err)
+	}
+	if _, err := adminPool.Exec(ctx, `INSERT INTO finance.approval_decision
+		(tenant_id,approval_id,decision,decided_by) VALUES ($1,$2,'approved',$3)`,
+		tenantA, offlineApproval, offlineDecider); err != nil {
+		t.Fatalf("aprovar pedido cash_close após o sync: %v", err)
+	}
+	if _, err := adminPool.Exec(ctx, `UPDATE finance.cash_session SET approval_id=$3
+		WHERE tenant_id=$1 AND id=$2`, tenantA, offlineSession.ID, offlineApproval); err != nil {
+		t.Fatalf("vincular aprovação à sessão offline: %v", err)
+	}
+	if _, err := repository.CreateCashBatch(ctxA, "batch-offline-approved", finance.CashBatchRequest{
+		SessionIDs: []uuid.UUID{offlineSession.ID}}); err != nil {
+		t.Fatalf("sessão com cash_close aprovado deveria entrar no lote: %v", err)
 	}
 
 	// AC-25/AC-26: importação cria no máximo um movimento 'in' com o dinheiro
@@ -506,7 +743,12 @@ func TestCashBatch_CAIXA02(t *testing.T) {
 	}
 
 	// AC-17 (fechamento de sessão acima da tolerância): 409 com snapshot,
-	// aprovação por outro usuário e revalidação do número aprovado.
+	// aprovação por outro usuário e revalidação do número aprovado. A
+	// tolerância ampla usada para criar as sessões com diferença expira aqui.
+	if _, err := adminPool.Exec(ctx, `UPDATE finance.cash_tolerance SET valid_to = CURRENT_DATE - 1
+		WHERE tenant_id=$1 AND scope='session'`, tenantA); err != nil {
+		t.Fatal(err)
+	}
 	toleranceUser := uuid.New()
 	toleranceCash, err := repository.OpenCashSession(ctxA, "s-close-tol", finance.CashSession{
 		UserID: toleranceUser, OpeningAmountCents: 10000, PointID: pointA1.ID})

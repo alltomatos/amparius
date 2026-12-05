@@ -398,8 +398,6 @@ func writeFinanceProductionServiceError(w http.ResponseWriter, r *http.Request, 
 		writeFinanceProductionError(w, r, http.StatusConflict, "CASH_BATCH_INVALID_STATE", "estado do lote de caixa não permite a operação")
 	case errors.Is(err, ErrCashBatchSessionIneligible):
 		writeFinanceProductionError(w, r, http.StatusConflict, "CASH_BATCH_SESSION_INELIGIBLE", "sessão inelegível para o lote de caixa")
-	case errors.Is(err, ErrCashSessionInBatch):
-		writeFinanceProductionError(w, r, http.StatusConflict, "CASH_SESSION_IN_BATCH", "sessão de caixa está em lote de conferência ativo")
 	case errors.Is(err, ErrApprovalNotGranted):
 		writeFinanceProductionError(w, r, http.StatusConflict, "APPROVAL_NOT_GRANTED", "aprovação não concedida para esta operação")
 	case errors.Is(err, ErrApprovalAlreadyUsed):

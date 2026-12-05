@@ -3,9 +3,11 @@ package finance
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
+	"github.com/alltomatos/amparius/internal/modules/outbox"
 	"github.com/alltomatos/amparius/internal/platform/db"
 	"github.com/alltomatos/amparius/internal/platform/observability"
 	"github.com/google/uuid"
@@ -155,6 +157,9 @@ func (r *Repository) OpenCashSession(ctx context.Context, key string, item CashS
 					map[string]int64{"cash": *closed.CountedAmountCents}); err != nil {
 					return err
 				}
+			}
+			if err := r.appendCashSessionClosedEvent(ctx, tx, tenantID, closed); err != nil {
+				return err
 			}
 		}
 
@@ -430,6 +435,9 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 		if err := recordCashSessionCounts(ctx, tx, tenantID, id, closure.UserID, counts); err != nil {
 			return err
 		}
+		if err := r.appendCashSessionClosedEvent(ctx, tx, tenantID, result); err != nil {
+			return err
+		}
 		closedNow = true
 		result.OpenedByName, err = r.appUserName(ctx, tenantID, result.UserID)
 		return err
@@ -471,6 +479,39 @@ func closeCashSessionRow(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID,
 			updated_at=statement_timestamp(), version=version+1
 		FROM movements, payments WHERE tenant_id=$1 AND id=$2 RETURNING `+cashSessionColumns,
 		tenantID, id, counted, closure.UserID, key, optionalString(closure.Note), requiresApproval, optionalUUID(approvalID)))
+}
+
+// appendCashSessionClosedEvent publica finance.cash_session.closed v1 na
+// outbox, na mesma transação do fechamento (ADR 0058 §9): UUIDs, enums e
+// centavos, sem PII (nota livre nunca entra no evento).
+func (r *Repository) appendCashSessionClosedEvent(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, session CashSession) error {
+	if r.outboxEvents == nil {
+		return ErrOutboxRequired
+	}
+	expected, counted, difference := int64(0), int64(0), int64(0)
+	if session.ExpectedAmountCents != nil {
+		expected = *session.ExpectedAmountCents
+	}
+	if session.CountedAmountCents != nil {
+		counted = *session.CountedAmountCents
+	}
+	if session.DifferenceAmountCents != nil {
+		difference = *session.DifferenceAmountCents
+	}
+	payload := fmt.Sprintf(`{"session_id":%q,"point_id":%q,"expected_cents":%d,"counted_cents":%d,"difference_cents":%d,"requires_approval":%t}`,
+		session.ID, session.PointID, expected, counted, difference, session.RequiresApproval)
+	if _, err := r.outboxEvents.AppendTx(ctx, tx, outbox.Event{
+		TenantID:       tenantID,
+		AggregateType:  "finance.cash_session",
+		AggregateID:    session.ID,
+		EventType:      "finance.cash_session.closed",
+		Version:        1,
+		IdempotencyKey: "finance.cash_session.closed:" + session.ID.String(),
+		Payload:        []byte(payload),
+	}); err != nil {
+		return fmt.Errorf("publicar finance.cash_session.closed: %w", err)
+	}
+	return nil
 }
 
 func cashSessionExpectedCents(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID) (int64, error) {

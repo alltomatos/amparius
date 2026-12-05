@@ -267,7 +267,7 @@ func (r *Repository) DecideApproval(ctx context.Context, approvalID, decidedBy u
 		// libera as sessões (AC-34). O lote é lido sob o tenant/empresa do
 		// decisor pela RLS.
 		if approval.Kind == "cash_batch" {
-			if err := applyCashBatchDecision(ctx, tx, tenantID, approval.SubjectID, decision); err != nil {
+			if err := applyCashBatchDecision(ctx, tx, tenantID, approval.SubjectID, decidedBy, decision); err != nil {
 				return err
 			}
 		}

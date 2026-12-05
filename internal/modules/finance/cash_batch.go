@@ -23,9 +23,6 @@ var (
 	// ErrCashBatchSessionIneligible: sessão aberta, de outra empresa/tenant ou
 	// já em outro lote ativo (CASH_BATCH_SESSION_INELIGIBLE).
 	ErrCashBatchSessionIneligible = errors.New("sessão inelegível para o lote de caixa")
-	// ErrCashSessionInBatch: sessão conferida em lote ativo não aceita correção
-	// de contagem (CASH_SESSION_IN_BATCH).
-	ErrCashSessionInBatch = errors.New("sessão de caixa está em lote de conferência ativo")
 	// ErrCashBatchNotCounted: fechamento sem contagem de todas as formas.
 	ErrCashBatchNotCounted = errors.New("contagem do lote incompleta")
 	// ErrCashBatchJustificationRequired: diferença sem justificativa por item
@@ -353,7 +350,12 @@ func (r *Repository) recalcCashBatchTx(ctx context.Context, tx pgx.Tx, tenantID,
 
 	expectedTotal := int64(0)
 	expectedByMethod := map[string]int64{"cash": 0}
-	// Fora do cursor: pgx não permite nova consulta com rows aberto.
+	activeMethods := map[string]bool{"cash": true}
+	// Fora do cursor: pgx não permite nova consulta com rows aberto. O
+	// conjunto de formas é a união do esperado e do contado nas sessões
+	// ativas: um método contado sem baixa/esperado também entra no lote com
+	// expected_amount = 0, senão o dinheiro conferido desaparece dos totais
+	// (AC-24/AC-33, invariante 10 do ADR 0058).
 	for _, item := range items {
 		if item.ReleasedAt != nil {
 			continue
@@ -365,21 +367,30 @@ func (r *Repository) recalcCashBatchTx(ctx context.Context, tx pgx.Tx, tenantID,
 		}
 		for method, cents := range amounts.ExpectedByMethod {
 			expectedByMethod[method] += cents
+			activeMethods[method] = true
+		}
+		for method := range amounts.CountedByMethod {
+			activeMethods[method] = true
 		}
 	}
 
-	// Sincroniza o conjunto de formas de pagamento do lote (cash sempre).
-	activeMethods := make([]string, 0, len(expectedByMethod))
-	for method := range expectedByMethod {
-		activeMethods = append(activeMethods, method)
+	// Sincroniza o conjunto de formas de pagamento do lote. Formas que
+	// deixaram de existir (item liberado/rejeitado) não podem manter contagem
+	// antiga: o ADR 0058 §6.2 manda recalcular ou anular a partir dos itens
+	// ativos, e a contagem velha não pode ressuscitar num item novo.
+	methodList := make([]string, 0, len(activeMethods))
+	for method := range activeMethods {
+		methodList = append(methodList, method)
 	}
-	// Formas que deixaram de existir (item liberado) voltam a esperado zero.
-	if _, err := tx.Exec(ctx, `UPDATE finance.cash_batch_method SET expected_amount=0
+	if _, err := tx.Exec(ctx, `UPDATE finance.cash_batch_method SET
+		expected_amount=0, counted_amount=NULL, difference_amount=NULL, justification=NULL,
+		version=version+1, updated_at=statement_timestamp()
 		WHERE tenant_id=$1 AND batch_id=$2 AND method <> ALL($3::text[])`,
-		tenantID, batchID, activeMethods); err != nil {
+		tenantID, batchID, methodList); err != nil {
 		return CashBatch{}, err
 	}
-	for method, expected := range expectedByMethod {
+	for method := range activeMethods {
+		expected := expectedByMethod[method]
 		if _, err := tx.Exec(ctx, `INSERT INTO finance.cash_batch_method
 			(tenant_id, batch_id, method, expected_amount) VALUES ($1,$2,$3,$4::numeric)
 			ON CONFLICT (tenant_id, batch_id, method) DO UPDATE SET expected_amount=EXCLUDED.expected_amount`,
@@ -403,6 +414,11 @@ func (r *Repository) recalcCashBatchTx(ctx context.Context, tx pgx.Tx, tenantID,
 			&method.DifferenceCents, &method.Justification); err != nil {
 			methodRows.Close()
 			return CashBatch{}, err
+		}
+		// Linhas de formas fora do conjunto ativo são histórico e não entram
+		// nos totais nem na resposta do lote.
+		if !activeMethods[method.Method] {
+			continue
 		}
 		if method.CountedCents == nil {
 			allCounted = false
@@ -479,7 +495,51 @@ func cashBatchItems(ctx context.Context, tx pgx.Tx, tenantID, batchID uuid.UUID)
 	return result, rows.Err()
 }
 
+// activeCashBatchMethods devolve o conjunto de formas de pagamento que
+// pertencem ao lote agora: união do esperado e do contado das sessões ativas.
+// Linhas de método fora desse conjunto são histórico de itens liberados e
+// ficam fora dos totais e da resposta.
+func activeCashBatchMethods(ctx context.Context, tx pgx.Tx, tenantID, batchID uuid.UUID) (map[string]bool, error) {
+	active := map[string]bool{"cash": true}
+	rows, err := tx.Query(ctx, `SELECT session_id FROM finance.cash_batch_item
+		WHERE tenant_id=$1 AND batch_id=$2 AND released_at IS NULL`, tenantID, batchID)
+	if err != nil {
+		return nil, err
+	}
+	sessions := []uuid.UUID{}
+	for rows.Next() {
+		var sessionID uuid.UUID
+		if err := rows.Scan(&sessionID); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		sessions = append(sessions, sessionID)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	for _, sessionID := range sessions {
+		amounts, err := loadSessionCashAmounts(ctx, tx, tenantID, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		for method := range amounts.ExpectedByMethod {
+			active[method] = true
+		}
+		for method := range amounts.CountedByMethod {
+			active[method] = true
+		}
+	}
+	return active, nil
+}
+
 func cashBatchMethods(ctx context.Context, tx pgx.Tx, tenantID, batchID uuid.UUID) ([]CashBatchMethod, error) {
+	active, err := activeCashBatchMethods(ctx, tx, tenantID, batchID)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := tx.Query(ctx, `SELECT method, (expected_amount*100)::bigint, (counted_amount*100)::bigint,
 		(difference_amount*100)::bigint, COALESCE(justification,'')
 		FROM finance.cash_batch_method WHERE tenant_id=$1 AND batch_id=$2 ORDER BY method`, tenantID, batchID)
@@ -494,7 +554,9 @@ func cashBatchMethods(ctx context.Context, tx pgx.Tx, tenantID, batchID uuid.UUI
 			&method.DifferenceCents, &method.Justification); err != nil {
 			return nil, err
 		}
-		result = append(result, method)
+		if active[method.Method] {
+			result = append(result, method)
+		}
 	}
 	return result, rows.Err()
 }
@@ -655,8 +717,12 @@ func (r *Repository) CountCashBatch(ctx context.Context, id uuid.UUID, expectedV
 		if expectedVersion != version {
 			return ErrVersionConflict
 		}
+		activeMethods, err := activeCashBatchMethods(ctx, tx, tenantID, id)
+		if err != nil {
+			return err
+		}
 		for _, count := range counts {
-			if !paymentMethods[count.Method] {
+			if !paymentMethods[count.Method] || !activeMethods[count.Method] {
 				return ErrInvalidHTTPFinanceRequest
 			}
 			if err := validateAmount(count.CountedCents, false); err != nil {
@@ -771,6 +837,21 @@ func (r *Repository) CloseCashBatch(ctx context.Context, id uuid.UUID, expectedV
 		}
 		differenceTotal := countedTotal - expectedTotal
 
+		// AC-33/invariante 10: cabeçalho, métodos ativos e itens ativos têm de
+		// fechar iguais; um item cujo contado não aparece em nenhum método (ou
+		// vice-versa) é estado inválido, nunca diferença zero silenciosa.
+		itemExpected, itemCounted := int64(0), int64(0)
+		for _, item := range items {
+			if item.ReleasedAt != nil {
+				continue
+			}
+			itemExpected += item.ExpectedCents
+			itemCounted += item.CountedCents
+		}
+		if expectedTotal != itemExpected || countedTotal != itemCounted {
+			return ErrCashBatchInvalidState
+		}
+
 		// Justificativa por método quando a contagem da tesouraria não é
 		// explicada pelas contagens das sessões (ADR 0058 §6.2/AC-24).
 		for _, method := range methods {
@@ -884,6 +965,14 @@ func (r *Repository) CancelCashBatch(ctx context.Context, id uuid.UUID, expected
 		if _, err := tx.Exec(ctx, `UPDATE finance.cash_batch_item
 			SET released_at=statement_timestamp(), updated_at=statement_timestamp()
 			WHERE tenant_id=$1 AND batch_id=$2 AND released_at IS NULL`, tenantID, id); err != nil {
+			return err
+		}
+		// ADR 0058 §6.2: em cancelled os totais do cabeçalho e dos métodos são
+		// recalculados ou nulos a partir dos itens ativos (aqui, nenhum).
+		if _, err := tx.Exec(ctx, `UPDATE finance.cash_batch_method SET
+			expected_amount=0, counted_amount=NULL, difference_amount=NULL, justification=NULL,
+			version=version+1, updated_at=statement_timestamp()
+			WHERE tenant_id=$1 AND batch_id=$2`, tenantID, id); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE finance.cash_batch SET
@@ -1037,7 +1126,7 @@ func (r *Repository) ImportCashBatch(ctx context.Context, id, destinationID, use
 // applyCashBatchDecision aplica, no mesmo commit da decis�o, a transi��o do
 // lote: aprova��o fecha; rejei��o volta a rascunho, limpa a aprova��o e
 // libera as sess�es para outro lote, sem apagar itens (AC-34).
-func applyCashBatchDecision(ctx context.Context, tx pgx.Tx, tenantID, batchID uuid.UUID, decision string) error {
+func applyCashBatchDecision(ctx context.Context, tx pgx.Tx, tenantID, batchID, decidedBy uuid.UUID, decision string) error {
 	var status string
 	err := tx.QueryRow(ctx, `SELECT status FROM finance.cash_batch
 		WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenantID, batchID).Scan(&status)
@@ -1053,8 +1142,9 @@ func applyCashBatchDecision(ctx context.Context, tx pgx.Tx, tenantID, batchID uu
 	if decision == "approved" {
 		_, err := tx.Exec(ctx, `UPDATE finance.cash_batch SET
 			status='closed', closed_at=COALESCE(closed_at, statement_timestamp()),
+			closed_by=COALESCE(closed_by, $3),
 			version=version+1, updated_at=statement_timestamp()
-			WHERE tenant_id=$1 AND id=$2`, tenantID, batchID)
+			WHERE tenant_id=$1 AND id=$2`, tenantID, batchID, decidedBy)
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE finance.cash_batch_item
@@ -1063,7 +1153,8 @@ func applyCashBatchDecision(ctx context.Context, tx pgx.Tx, tenantID, batchID uu
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE finance.cash_batch_method
-		SET counted_amount=NULL, difference_amount=NULL, version=version+1, updated_at=statement_timestamp()
+		SET expected_amount=0, counted_amount=NULL, difference_amount=NULL, justification=NULL,
+			version=version+1, updated_at=statement_timestamp()
 		WHERE tenant_id=$1 AND batch_id=$2`, tenantID, batchID); err != nil {
 		return err
 	}

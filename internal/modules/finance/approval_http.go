@@ -45,7 +45,13 @@ func (h approvalHandler) decisionPermission(r *http.Request, ctx context.Context
 	}
 	kind, err := h.service.ApprovalKind(ctx, id)
 	if err != nil {
-		return auth.PermissionFinanceApprovePayment, nil
+		// Somente "pedido inexistente" cai no fallback de approve_payment para
+		// o handler responder 404 sem vazar existência. Qualquer outro erro
+		// (banco indisponível, timeout) falha fechado com 503.
+		if errors.Is(err, ErrNotFound) {
+			return auth.PermissionFinanceApprovePayment, nil
+		}
+		return "", err
 	}
 	switch kind {
 	case "cash_close":

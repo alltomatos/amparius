@@ -58,6 +58,18 @@ func cashBatchWriteScope(w http.ResponseWriter, r *http.Request) (string, uuid.U
 	return key, principal.UserID, true
 }
 
+// cashBatchActor identifica o usuário das escritas do lote que usam
+// expected_version ou o próprio id/status como idempotência (fechar, cancelar,
+// importar), sem exigir uma chave de cliente que o handler não utilizaria.
+func cashBatchActor(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	principal, err := auth.PrincipalFromContext(r.Context())
+	if err != nil || principal.UserID == uuid.Nil {
+		writeFinanceProductionError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "usuário autenticado obrigatório")
+		return uuid.Nil, false
+	}
+	return principal.UserID, true
+}
+
 func (h productionHandler) createCashBatch(w http.ResponseWriter, r *http.Request) {
 	key, _, ok := cashBatchWriteScope(w, r)
 	if !ok {
@@ -222,11 +234,10 @@ func (h productionHandler) countCashBatch(w http.ResponseWriter, r *http.Request
 }
 
 func (h productionHandler) closeCashBatch(w http.ResponseWriter, r *http.Request) {
-	key, userID, ok := cashBatchWriteScope(w, r)
+	userID, ok := cashBatchActor(w, r)
 	if !ok {
 		return
 	}
-	_ = key
 	id, ok := cashSessionPathID(w, r)
 	if !ok {
 		return
@@ -273,7 +284,7 @@ func (h productionHandler) cancelCashBatch(w http.ResponseWriter, r *http.Reques
 }
 
 func (h productionHandler) importCashBatch(w http.ResponseWriter, r *http.Request) {
-	_, userID, ok := cashBatchWriteScope(w, r)
+	userID, ok := cashBatchActor(w, r)
 	if !ok {
 		return
 	}
@@ -299,14 +310,16 @@ func (h productionHandler) importCashBatch(w http.ResponseWriter, r *http.Reques
 	writeFinanceProductionJSON(w, http.StatusOK, cashBatchResponse(batch))
 }
 
-// cashBatchResponse aplica a contagem cega (AC-23): enquanto nenhuma forma de
-// pagamento tiver contagem lançada, esperado, contado e diferença não são
-// devolvidos — apenas o identificador e o status da forma/do item.
+// cashBatchResponse aplica a contagem cega por método (AC-23, ADR 0058 §8):
+// o esperado, o contado e a diferença de uma forma só aparecem depois de
+// existir contagem daquela forma. Os totais do cabeçalho e dos itens só
+// aparecem quando todas as formas ativas estiverem contadas, porque o total
+// também revelaria o esperado das formas pendentes.
 func cashBatchResponse(batch CashBatch) map[string]any {
-	reveal := false
+	allCounted := len(batch.Methods) > 0
 	for _, method := range batch.Methods {
-		if method.CountedCents != nil {
-			reveal = true
+		if method.CountedCents == nil {
+			allCounted = false
 			break
 		}
 	}
@@ -322,9 +335,9 @@ func cashBatchResponse(batch CashBatch) map[string]any {
 		"closed_by":              optionalID(batch.ClosedBy),
 		"closed_at":              cashBatchTime(batch.ClosedAt),
 		"imported_at":            cashBatchTime(batch.ImportedAt),
-		"counting":               !reveal,
+		"counting":               !allCounted,
 	}
-	if reveal {
+	if allCounted {
 		response["expected_amount_cents"] = batch.ExpectedCents
 		response["counted_amount_cents"] = batch.CountedCents
 		response["difference_amount_cents"] = batch.DifferenceCents
@@ -337,7 +350,7 @@ func cashBatchResponse(batch CashBatch) map[string]any {
 			"justification": optionalString(item.Justification),
 			"released_at":   cashBatchTime(item.ReleasedAt),
 		}
-		if reveal {
+		if allCounted {
 			entry["expected_amount_cents"] = item.ExpectedCents
 			entry["counted_amount_cents"] = item.CountedCents
 			entry["difference_amount_cents"] = item.DifferenceCents
@@ -353,13 +366,11 @@ func cashBatchResponse(batch CashBatch) map[string]any {
 			"justification": optionalString(method.Justification),
 			"status":        "counting",
 		}
-		if reveal {
+		if method.CountedCents != nil {
+			entry["status"] = "counted"
 			entry["expected_amount_cents"] = method.ExpectedCents
 			entry["counted_amount_cents"] = method.CountedCents
 			entry["difference_amount_cents"] = method.DifferenceCents
-		}
-		if method.CountedCents != nil {
-			entry["status"] = "counted"
 		}
 		methods = append(methods, entry)
 	}

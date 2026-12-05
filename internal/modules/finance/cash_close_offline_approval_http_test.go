@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alltomatos/amparius/internal/modules/finance"
 	"github.com/alltomatos/amparius/internal/modules/identity"
@@ -20,6 +21,7 @@ import (
 	httpserver "github.com/alltomatos/amparius/internal/platform/http"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // TestCashCloseOfflineApprovalHTTP_CAIXA02 fecha o ciclo B3 (ADR 0058 §6.1)
@@ -37,11 +39,15 @@ import (
 //  6. sessão rejeitada continua fora do lote.
 //
 // O tenant/empresa/usuários vêm do onboarding e do convite de acesso, ambos
-// executados pela própria conexão da aplicação — nenhum INSERT privilegiado.
+// executados pela própria conexão da aplicação — nenhum INSERT privilegiado. O
+// teardown usa o DSN admin apenas para apagar o tenant criado (mesmo padrão dos
+// demais testes de integração), porque identity.tenant/company/app_user não têm
+// DELETE concedido a amparius_app.
 func TestCashCloseOfflineApprovalHTTP_CAIXA02(t *testing.T) {
 	dsn := os.Getenv("AMPA_TEST_POSTGRES_DSN")
-	if dsn == "" {
-		t.Skip("AMPA_TEST_POSTGRES_DSN não definido")
+	adminDSN := os.Getenv("AMPA_TEST_POSTGRES_ADMIN_DSN")
+	if dsn == "" || adminDSN == "" {
+		t.Skip("AMPA_TEST_POSTGRES_DSN e AMPA_TEST_POSTGRES_ADMIN_DSN são necessários")
 	}
 	ctx := context.Background()
 	database, err := db.New(ctx, dsn)
@@ -49,6 +55,14 @@ func TestCashCloseOfflineApprovalHTTP_CAIXA02(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(database.Close)
+	admin, err := pgxpool.New(ctx, adminDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.Ping(ctx); err != nil {
+		admin.Close()
+		t.Fatal(err)
+	}
 	outboxRepository, err := outbox.NewRepository(database)
 	if err != nil {
 		t.Fatal(err)
@@ -71,6 +85,79 @@ func TestCashCloseOfflineApprovalHTTP_CAIXA02(t *testing.T) {
 	tenantID, companyID, ownerID := onboarded.TenantID, onboarded.CompanyID, onboarded.OwnerUserID
 	ctxTenant := db.WithTenant(ctx, tenantID)
 	ctxA := db.WithCompany(ctxTenant, companyID)
+
+	// Teardown: apaga somente o tenant criado por este teste (financeiro,
+	// outbox, auditoria e identidade), sem deixar tenants/eventos que quebrem
+	// identity e outbox em execuções seguintes no mesmo banco. Triggers
+	// append-only/histórico são desabilitados apenas dentro da transação do
+	// teardown.
+	t.Cleanup(func() {
+		defer admin.Close()
+		cleanupCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+		defer stop()
+		tx, err := admin.Begin(cleanupCtx)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = tx.Rollback(cleanupCtx) }()
+		triggers := []string{
+			"finance.cash_batch_item", "finance.cash_batch_method", "finance.cash_batch",
+			"finance.cash_session_count", "finance.cash_point", "finance.cash_movement", "finance.payment",
+			"finance.cash_session", "finance.cash_tolerance", "finance.approval_decision", "finance.approval",
+			"outbox.event_attempt", "outbox.event", "audit.log",
+		}
+		for _, table := range triggers {
+			if _, err := tx.Exec(cleanupCtx, "ALTER TABLE "+table+" DISABLE TRIGGER USER"); err != nil {
+				t.Logf("disable trigger %s: %v", table, err)
+			}
+		}
+		for _, statement := range []string{
+			"DELETE FROM finance.cash_batch_item WHERE tenant_id=$1",
+			"DELETE FROM finance.cash_batch_method WHERE tenant_id=$1",
+			"DELETE FROM finance.cash_batch WHERE tenant_id=$1",
+			"DELETE FROM finance.cash_session_count WHERE tenant_id=$1",
+			"DELETE FROM finance.cash_movement WHERE tenant_id=$1",
+			"DELETE FROM finance.payment WHERE tenant_id=$1",
+			"DELETE FROM finance.cash_session WHERE tenant_id=$1",
+			"DELETE FROM finance.cash_point WHERE tenant_id=$1",
+			"DELETE FROM finance.cash_tolerance WHERE tenant_id=$1",
+			"DELETE FROM finance.approval_decision WHERE tenant_id=$1",
+			"DELETE FROM finance.approval WHERE tenant_id=$1",
+			"DELETE FROM outbox.event_attempt WHERE tenant_id=$1",
+			"DELETE FROM outbox.event WHERE tenant_id=$1",
+			"DELETE FROM audit.log WHERE tenant_id=$1",
+			"DELETE FROM identity.credential_token WHERE tenant_id=$1",
+			"DELETE FROM identity.group_mutation_idempotency WHERE tenant_id=$1",
+			"DELETE FROM identity.user_group WHERE tenant_id=$1",
+			"DELETE FROM identity.group_permission WHERE tenant_id=$1",
+			"DELETE FROM identity.user_role WHERE tenant_id=$1",
+			"DELETE FROM identity.role WHERE tenant_id=$1",
+			"DELETE FROM identity.onboarding_request WHERE tenant_id=$1",
+			"DELETE FROM identity.user_company WHERE tenant_id=$1",
+			"DELETE FROM identity.login_audit WHERE tenant_id=$1",
+			"DELETE FROM identity.refresh_token WHERE tenant_id=$1",
+			"DELETE FROM identity.ui_preference WHERE tenant_id=$1",
+			"DELETE FROM identity.app_user WHERE tenant_id=$1",
+			"DELETE FROM identity.access_group WHERE tenant_id=$1",
+			"DELETE FROM identity.establishment WHERE tenant_id=$1",
+			"DELETE FROM identity.company WHERE tenant_id=$1",
+			"DELETE FROM identity.tenant WHERE id=$1",
+		} {
+			if _, err := tx.Exec(cleanupCtx, statement, tenantID); err != nil {
+				t.Errorf("cleanup %q: %v", statement, err)
+				return
+			}
+		}
+		for _, table := range triggers {
+			if _, err := tx.Exec(cleanupCtx, "ALTER TABLE "+table+" ENABLE TRIGGER USER"); err != nil {
+				t.Logf("enable trigger %s: %v", table, err)
+			}
+		}
+		if err := tx.Commit(cleanupCtx); err != nil {
+			t.Error(err)
+		}
+	})
 
 	// Aprovador separado, criado pelo convite de acesso (também como
 	// amparius_app). Sem grupos: a autorização do teste é o gate HTTP.

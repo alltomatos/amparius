@@ -206,7 +206,7 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 			return nil, func() {}, fmt.Errorf("criar repositório financeiro: %w", err)
 		}
 		financeHandler = finance.NewDevelopmentHTTPHandler(financeRepository)
-		authenticatedRoutes = append(authenticatedRoutes, finance.AuthenticatedRoutes(financeRepository)...)
+		authenticatedRoutes = append(authenticatedRoutes, finance.AuthenticatedRoutes(financeRepository, identityRepository)...)
 		authenticatedRoutes = append(authenticatedRoutes, finance.ApprovalAuthenticatedRoutes(financeRepository)...)
 		funeralRepository, err := funeral.NewRepository(database, outboxRepository)
 		if err != nil {
@@ -335,7 +335,7 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 			closeAll()
 			return nil, func() {}, fmt.Errorf("criar repositório financeiro: %w", err)
 		}
-		authenticatedRoutes = append(authenticatedRoutes, finance.AuthenticatedRoutes(financeRepository)...)
+		authenticatedRoutes = append(authenticatedRoutes, finance.AuthenticatedRoutes(financeRepository, identityRepository)...)
 		authenticatedRoutes = append(authenticatedRoutes, finance.ApprovalAuthenticatedRoutes(financeRepository)...)
 
 		funeralRepository, err := funeral.NewRepository(database, outboxRepository)

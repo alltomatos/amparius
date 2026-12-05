@@ -3,14 +3,20 @@ package finance_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/alltomatos/amparius/internal/modules/finance"
+	"github.com/alltomatos/amparius/internal/modules/identity"
 	"github.com/alltomatos/amparius/internal/modules/outbox"
 	"github.com/alltomatos/amparius/internal/platform/auth"
 	"github.com/alltomatos/amparius/internal/platform/db"
+	httpserver "github.com/alltomatos/amparius/internal/platform/http"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -57,7 +63,17 @@ func TestFinancePaymentsHTTP_PayableApprovalGate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tenantA := uuid.New()
+	tenantA, tenantB := uuid.New(), uuid.New()
+	if _, err := adminPool.Exec(ctx, `INSERT INTO identity.tenant (id,name,document,regime,status) VALUES ($1,$2,$2,'economic_group','active')`, tenantB, "FIN03F-"+tenantB.String()); err != nil {
+		t.Fatal(err)
+	}
+	var role string
+	var superuser, bypass bool
+	if err := database.WithTenantTx(db.WithTenant(ctx, tenantA), func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT current_user, rolsuper, rolbypassrls FROM pg_roles WHERE rolname=current_user`).Scan(&role, &superuser, &bypass)
+	}); err != nil || role != "amparius_app" || superuser || bypass {
+		t.Fatalf("papel de teste: %s superuser=%v bypass=%v err=%v", role, superuser, bypass, err)
+	}
 	if _, err := adminPool.Exec(ctx, `INSERT INTO identity.tenant (id,name,document,regime,status) VALUES ($1,$2,$3,$4,$5)`,
 		tenantA, "FIN03C-HTTP "+tenantA.String(), "doc-"+tenantA.String(), "economic_group", "active"); err != nil {
 		t.Fatal(err)
@@ -76,7 +92,7 @@ func TestFinancePaymentsHTTP_PayableApprovalGate(t *testing.T) {
 		tx, cleanupErr := adminPool.Begin(cleanupCtx)
 		if cleanupErr == nil {
 			defer func() { _ = tx.Rollback(cleanupCtx) }()
-			ids := []uuid.UUID{tenantA}
+			ids := []uuid.UUID{tenantA, tenantB}
 			for _, statement := range []string{
 				"ALTER TABLE outbox.event DISABLE TRIGGER event_history_preserve",
 				"ALTER TABLE finance.payment DISABLE TRIGGER payment_append_only",
@@ -101,6 +117,11 @@ func TestFinancePaymentsHTTP_PayableApprovalGate(t *testing.T) {
 				"DELETE FROM finance.installment WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM finance.title WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM audit.log WHERE tenant_id = ANY($1::uuid[])",
+				"DELETE FROM identity.user_group WHERE tenant_id = ANY($1::uuid[])",
+				"DELETE FROM identity.group_permission WHERE tenant_id = ANY($1::uuid[])",
+				"DELETE FROM identity.access_group WHERE tenant_id = ANY($1::uuid[])",
+				"DELETE FROM identity.user_role WHERE tenant_id = ANY($1::uuid[])",
+				"DELETE FROM identity.role WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM identity.app_user WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM identity.company WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM identity.tenant WHERE id = ANY($1::uuid[])",
@@ -144,8 +165,65 @@ func TestFinancePaymentsHTTP_PayableApprovalGate(t *testing.T) {
 			t.Fatalf("criar app_user de teste: %v", err)
 		}
 	}
+	if _, err := adminPool.Exec(ctx, `INSERT INTO identity.role (tenant_id,code,name) VALUES ($1,'owner','Owner'),($1,'admin','Admin'),($1,'viewer','Viewer')`, tenantA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adminPool.Exec(ctx, `INSERT INTO identity.user_role (tenant_id,user_id,role_id)
+		SELECT tenant_id, CASE code WHEN 'owner' THEN $2::uuid ELSE $3::uuid END, id
+		FROM identity.role WHERE tenant_id=$1 AND code IN ('owner','admin')`, tenantA, requesterID, deciderID); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		if _, err := adminPool.Exec(ctx, `SELECT identity.seed_rbac_groups($1)`, tenantA); err != nil {
+			t.Fatal(err)
+		}
+		var count int
+		if err := adminPool.QueryRow(ctx, `
+			SELECT count(*) FROM identity.group_permission p
+			JOIN identity.access_group g ON g.tenant_id=p.tenant_id AND g.id=p.group_id
+			WHERE p.tenant_id=$1 AND p.module_code='finance'
+			AND p.action IN ('approve_payment','approve_cash','approve_cash_batch','configure_approval_threshold')
+			AND p.company_id IS NULL AND p.record_scope='all'`, tenantA).Scan(&count); err != nil || count != 8 {
+			t.Fatalf("seed %d: esperava 8 concessões, obtive %d (%v)", attempt, count, err)
+		}
+	}
+	identities, err := identity.NewRepository(database)
+	if err != nil {
+		t.Fatal(err)
+	}
 	requesterPrincipal := auth.Principal{Subject: "requester", TenantID: tenantA, UserID: requesterID, CompanyID: companyA, MFAAuthenticated: true}
-	handler := cashTestHandler(repository, cashTestGate{"Bearer requester": requesterPrincipal})
+	reader, outsider, decider := requesterPrincipal, requesterPrincipal, requesterPrincipal
+	reader.Subject = "reader"
+	outsider.TenantID = tenantB
+	decider.UserID = deciderID
+	reader.UserID = uuid.New()
+	gate := thresholdTestGate{
+		cashTestGate: cashTestGate{"Bearer requester": requesterPrincipal, "Bearer reader": reader, "Bearer outsider": outsider, "Bearer decider": decider},
+		resolver:     identities,
+	}
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	handler := httpserver.New(logger, httpserver.Options{
+		Authenticator:       gate,
+		AuthenticatedRoutes: append(finance.AuthenticatedRoutes(repository, identities), finance.ApprovalAuthenticatedRoutes(repository)...),
+	}).Handler()
+	const thresholds = "/v1/finance/payment-thresholds"
+	createThreshold := func(token, from string, status int, code string) string {
+		t.Helper()
+		res := cashHTTPRequest(ctx, handler, "POST", thresholds, token, "", `{"company_id":"`+companyA.String()+`","amount_cents":50000,"valid_from":"`+from+`"}`)
+		assertCashHTTP(t, res, status, code)
+		if status != 201 {
+			return ""
+		}
+		var item finance.PaymentThreshold
+		if err := json.Unmarshal(res.Body.Bytes(), &item); err != nil || item.ID == uuid.Nil || item.Version != 1 {
+			t.Fatalf("teto criado: %s (%v)", res.Body, err)
+		}
+		return item.ID.String()
+	}
+	endThreshold := func(token, id, date string, status int, code string) {
+		t.Helper()
+		assertCashHTTP(t, cashHTTPRequest(ctx, handler, "PATCH", thresholds+"/"+id, token, "", `{"valid_to":"`+date+`","expected_version":1}`), status, code)
+	}
 
 	newPayable := func(amountCents int64) uuid.UUID {
 		title, err := repository.CreateTitle(ctxA, finance.Title{Direction: "payable", AmountCents: amountCents,
@@ -187,13 +265,35 @@ func TestFinancePaymentsHTTP_PayableApprovalGate(t *testing.T) {
 		t.Fatal("sem teto não deveria gravar payment")
 	}
 
-	// Teto vigente de R$1.000,00 para a empresa A a partir de 2026-01-01.
-	if err := database.WithTenantTx(ctxA, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO finance.payment_threshold (tenant_id, company_id, amount, valid_from)
-			VALUES ($1, $2, 1000.00, $3)`, tenantA, companyA, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
-		return err
+	createThreshold("reader", "2000-01-01", 403, "PERMISSION_DENIED")
+	future := createThreshold("requester", "2099-01-01", 201, "")
+	code, body = post("http-future", `{"installment_id":"`+noThreshold.String()+`","amount_cents":5000,"method":"pix"}`)
+	if code != 409 || body["code"] != "APPROVAL_REQUIRED" || paymentCount("http-future") != 0 {
+		t.Fatalf("teto futuro: %d %v", code, body)
+	}
+	endThreshold("requester", future, "2099-02-01", 200, "")
+	createThreshold("requester", "2000-01-01", 409, "PAYMENT_THRESHOLD_OVERLAP")
+	res := cashHTTPRequest(ctx, handler, "POST", thresholds, "requester", "", `{"company_id":"`+companyA.String()+`","amount_cents":50000,"valid_from":"2000-01-01","valid_to":"2098-12-31"}`)
+	assertCashHTTP(t, res, 201, "")
+	var active finance.PaymentThreshold
+	if err := json.Unmarshal(res.Body.Bytes(), &active); err != nil || active.ID == uuid.Nil {
+		t.Fatalf("teto vigente: %s (%v)", res.Body, err)
+	}
+	endThreshold("outsider", active.ID.String(), "2000-02-01", 403, "PERMISSION_DENIED")
+	if _, err := repository.EndPaymentThreshold(db.WithTenant(ctx, tenantB), active.ID, time.Date(2000, 2, 1, 0, 0, 0, 0, time.UTC), 1); !errors.Is(err, finance.ErrNotFound) {
+		t.Fatalf("alteração de teto de outro tenant: %v", err)
+	}
+	if err := database.WithTenantTx(db.WithTenant(ctx, tenantB), func(ctx context.Context, tx pgx.Tx) error {
+		var count int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM finance.payment_threshold WHERE id=$1`, active.ID).Scan(&count); err != nil {
+			return err
+		}
+		if count != 0 {
+			t.Errorf("RLS retornou %d teto(s) de outro tenant", count)
+		}
+		return nil
 	}); err != nil {
-		t.Fatalf("criar teto vigente: %v", err)
+		t.Fatal(err)
 	}
 
 	// Abaixo do teto: liquida direto via HTTP, sem aprovação.
@@ -222,15 +322,15 @@ func TestFinancePaymentsHTTP_PayableApprovalGate(t *testing.T) {
 		t.Fatal("acima do teto sem aprovação não deveria gravar payment")
 	}
 
-	// Segregação de funções: o próprio requisitante não pode decidir seu
-	// pedido (a decisão roda pelo motor da FIN-03C, já exercitada via HTTP em
-	// POST /v1/finance/approvals/{id}/decision; aqui confirmamos o backstop
-	// que bloqueia o fluxo de baixa).
-	if _, _, err := repository.DecideApproval(ctxA, approvalID, requesterID, "approved", ""); err == nil {
-		t.Fatal("requisitante não deveria conseguir decidir sua própria aprovação")
-	}
-	if _, _, err := repository.DecideApproval(ctxA, approvalID, deciderID, "approved", ""); err != nil {
-		t.Fatalf("decisor diferente deveria aprovar: %v", err)
+	decisionPath := "/v1/finance/approvals/" + approvalID.String() + "/decision"
+	assertCashHTTP(t, cashHTTPRequest(ctx, handler, "POST", decisionPath, "requester", "", `{"decision":"approved"}`), 403, "SELF_APPROVAL_NOT_ALLOWED")
+	assertCashHTTP(t, cashHTTPRequest(ctx, handler, "POST", decisionPath, "decider", "", `{"decision":"approved"}`), 200, "")
+	endThreshold("requester", active.ID.String(), "2000-02-01", 200, "")
+	endThreshold("requester", active.ID.String(), "2000-02-01", 409, "VERSION_CONFLICT")
+	assertCashHTTP(t, cashHTTPRequest(ctx, handler, "PATCH", thresholds+"/"+active.ID.String(), "requester", "", `{"valid_to":"2000-02-02","expected_version":2}`), 400, "VALIDATION_ERROR")
+	code, body = post("http-ended", `{"installment_id":"`+noThreshold.String()+`","amount_cents":5000,"method":"pix"}`)
+	if code != 409 || body["code"] != "APPROVAL_REQUIRED" || paymentCount("http-ended") != 0 {
+		t.Fatalf("teto encerrado: %d %v", code, body)
 	}
 
 	// Com approval_id aprovado no corpo: 201 e consumo da aprovação.
@@ -265,4 +365,14 @@ func TestFinancePaymentsHTTP_PayableApprovalGate(t *testing.T) {
 	if code != 201 {
 		t.Fatalf("receivable deveria liquidar sem gate de aprovação: status=%d body=%v", code, body)
 	}
+}
+
+type thresholdTestGate struct {
+	cashTestGate
+	resolver auth.EffectivePermissionResolver
+}
+
+func (g thresholdTestGate) AllowsEffective(ctx context.Context, principal auth.Principal, permission auth.Permission) (auth.EffectivePermission, error) {
+	module, action, _ := strings.Cut(string(permission), ":")
+	return g.resolver.ResolveEffectivePermission(ctx, principal.TenantID, principal.UserID, principal.CompanyID, module, action)
 }

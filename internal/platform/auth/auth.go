@@ -53,6 +53,11 @@ const (
 	PermissionFinanceApprovePayment   Permission = "finance:approve_payment"
 	PermissionFinanceApproveCash      Permission = "finance:approve_cash"
 	PermissionFinanceApproveCashBatch Permission = "finance:approve_cash_batch"
+	// PermissionFinanceConfigureApprovalThreshold configura o teto de baixa a
+	// pagar sem aprovação (finance.payment_threshold, ADR 0058 §3, FIN-03F).
+	// Deliberadamente distinta das permissões approve_*: quem define o teto
+	// não precisa ser quem aprova baixas acima dele.
+	PermissionFinanceConfigureApprovalThreshold Permission = "finance:configure_approval_threshold"
 	PermissionFuneralRead             Permission = "funeral:read"
 	PermissionFuneralWrite            Permission = "funeral:write"
 	PermissionInventoryRead           Permission = "inventory:read"

@@ -1,0 +1,54 @@
+.context-help-trigger {
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid currentColor;
+  border-radius: .5rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.context-help {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  padding: 0;
+  width: min(400px, 100%);
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  background: var(--card, #fff);
+  color: var(--foreground, #1c2830);
+}
+.context-help[open] { display: flex; flex-direction: column; }
+.context-help::backdrop { background: rgb(0 0 0 / 35%); }
+.context-help > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px;
+  border-bottom: 1px solid var(--border, #d7dfe3);
+}
+.context-help h2 { font-size: 1.25rem; font-weight: 700; }
+.context-help h3 { margin-block: 1rem .5rem; font-weight: 700; }
+.context-help header button { min-height: 44px; cursor: pointer; }
+.context-help-content { padding: 16px; overflow: auto; overflow-wrap: anywhere; }
+.context-help-content p, .context-help-content table { margin-block: .5rem; }
+.context-help-content :is(ol, ul) { padding-inline-start: 1.5rem; }
+.context-help-content ol { list-style: decimal; }
+.context-help-content ul { list-style: disc; }
+.context-help-content :is(th, td) { padding: .35rem; border: 1px solid var(--border, #d7dfe3); }
+.context-help-table { overflow-x: auto; }
+.context-help-table table { min-width: 24rem; }
+.context-help-content blockquote { border-inline-start: 3px solid; padding-inline-start: .75rem; }
+.context-help-content footer { margin-top: 1.25rem; font-size: .875rem; }
+.context-help-link { text-decoration: underline; cursor: pointer; text-align: start; }
+.context-help-skeleton::after {
+  content: "";
+  display: block;
+  height: 6rem;
+  margin-top: 1rem;
+  background: repeating-linear-gradient(to bottom, var(--border, #d7dfe3) 0 12px, transparent 12px 24px);
+  border-radius: .4rem;
+}
+@media (max-width: 959px) { .context-help { width: 100%; } }

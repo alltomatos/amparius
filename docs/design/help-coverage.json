@@ -1,0 +1,380 @@
+{
+  "schemaVersion": 1,
+  "generatedBy": "HELP-01A/02 (ADR 0057)",
+  "updatedAt": "2026-12-04",
+  "deadlineDefault": "2027-01-31",
+  "apps": ["control-plane", "erp-web", "desktop"],
+  "legacyDebt": [
+    {"file":"auditoria-lgpd.md","deadline":"2027-01-31"},
+    {"file":"authentication.md","deadline":"2027-01-31"},
+    {"file":"fiscal-nfse.md","deadline":"2027-01-31"},
+    {"file":"funeral-atendimento.md","deadline":"2027-01-31"},
+    {"file":"ia-control-plane.md","deadline":"2027-01-31"},
+    {"file":"operacao-staging.md","deadline":"2027-01-31"},
+    {"file":"relay-offline.md","deadline":"2027-01-31"}
+  ],
+  "entries": [
+    {
+      "app": "control-plane",
+      "screenId": "cp.context",
+      "helpId": "control-plane-contexto-ativo",
+      "kind": "screen",
+      "status": "partial",
+      "specRef": "CP-02",
+      "note": "Cabeçalho da página única: tenant e empresa do token. Troca de contexto não está implementada."
+    },
+    {
+      "app": "control-plane",
+      "screenId": "cp.companies",
+      "helpId": "control-plane-empresas",
+      "kind": "screen",
+      "status": "partial",
+      "specRef": "CP-04",
+      "note": "Lista, filtro por razão social e paginação por cursor. Criação/edição de empresa não existe nesta tela."
+    },
+    {
+      "app": "control-plane",
+      "screenId": "cp.entitlements",
+      "helpId": "control-plane-licencas",
+      "kind": "screen",
+      "status": "published",
+      "specRef": "CP-05",
+      "note": "Licenças da empresa selecionada: módulo, status, validade e uso/quota, com paginação."
+    },
+    {
+      "app": "control-plane",
+      "screenId": "cp.entitlement-detail",
+      "helpId": "control-plane-detalhe-licenca",
+      "kind": "screen",
+      "status": "published",
+      "specRef": "CP-06",
+      "note": "Detalhe da licença e ações de conceder/reativar, revogar, ajustar quota e validade. Os valores são pedidos por diálogos nativos do navegador, não por modal do produto."
+    },
+    {
+      "app": "control-plane",
+      "screenId": "cp.audit",
+      "helpId": "control-plane-auditoria",
+      "kind": "screen",
+      "status": "published",
+      "specRef": "CP-09",
+      "note": "Timeline de eventos do entitlement selecionado, com ator, ação, origem e data."
+    },
+    {
+      "app": "control-plane",
+      "screenId": "cp.login",
+      "helpId": "control-plane-login",
+      "kind": "screen",
+      "status": "planned",
+      "deadline": "2027-01-31",
+      "specRef": "CP-01",
+      "note": "Hoje a sessão chega por AMPARIUS_CONFIG; não há tela de login no control plane."
+    },
+    {
+      "app": "control-plane",
+      "screenId": "cp.dashboard",
+      "helpId": "control-plane-visao-geral",
+      "kind": "screen",
+      "status": "planned",
+      "deadline": "2027-01-31",
+      "specRef": "CP-03",
+      "note": "A página control-plane-visao-geral.md existe como rascunho antecipado (agregados de plataforma descritos no guia antigo); esta tela não está implementada no control plane."
+    },
+    {
+      "app": "control-plane",
+      "screenId": "cp.ai",
+      "helpId": "control-plane-ia-quota",
+      "kind": "screen",
+      "status": "planned",
+      "deadline": "2027-01-31",
+      "specRef": "CP-07",
+      "note": "Telas 08/09/10 dos mockups (provedores, modelos/cota, consumo) não existem no control plane."
+    },
+    {
+      "app": "control-plane",
+      "screenId": "cp.users",
+      "helpId": "control-plane-usuarios-grupos",
+      "kind": "screen",
+      "status": "planned",
+      "deadline": "2027-01-31",
+      "specRef": "CP-08",
+      "note": "O RBAC do tenant é administrado no ERP web (administracao-acessos-rbac e telas erp-acessos-*), não no control plane."
+    },
+
+    {
+      "app": "erp-web",
+      "screenId": "erp.login",
+      "helpId": "erp-login",
+      "kind": "screen",
+      "status": "published",
+      "specRef": "CW-01",
+      "note": "Login no mesmo bundle do ERP, antes de autenticar. Campo de MFA existe, mas o contrato v1 atual não envia código."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.home",
+      "helpId": "client-web-navegacao-modulos",
+      "kind": "screen",
+      "status": "published",
+      "specRef": "CW-02",
+      "note": "Grade de módulos liberados para o usuário na empresa ativa."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.finance",
+      "helpId": "erp-financeiro",
+      "kind": "screen",
+      "status": "published",
+      "specRef": "CW-03",
+      "note": "Página do módulo Financeiro e abas; Pagamentos, Contas a pagar e Contas a receber são placeholders 'em breve'."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.finance.cash",
+      "helpId": "caixa-sessoes-e-conciliacao",
+      "kind": "screen",
+      "status": "partial",
+      "specRef": "CW-03",
+      "note": "Aba Caixa/sessões: lista, filtro, detalhe e reconciliação. Conciliação bancária/OFX citada na página ainda não existe nesta tela."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.finance.cash.open",
+      "helpId": "erp-financeiro-caixa-abrir",
+      "kind": "modal",
+      "status": "published",
+      "specRef": "CW-03",
+      "note": "Modal de abertura de sessão de caixa."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.finance.cash.movement",
+      "helpId": "erp-financeiro-caixa-movimento",
+      "kind": "modal",
+      "status": "published",
+      "specRef": "CW-03",
+      "note": "Modal de entrada/saída (sangria e suprimento) da sessão aberta."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.finance.cash.close",
+      "helpId": "erp-financeiro-caixa-fechar",
+      "kind": "modal",
+      "status": "published",
+      "specRef": "CW-03",
+      "note": "Modal de fechamento com valor contado e confirmação explícita quando há diferença."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.finance.titles",
+      "helpId": "erp-financeiro-parcelas",
+      "kind": "screen",
+      "status": "published",
+      "specRef": "CW-03",
+      "note": "Aba Parcelas: tabela somente leitura de títulos, com paginação por cursor."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.finance.payments",
+      "helpId": "erp-financeiro-pagamentos",
+      "kind": "screen",
+      "status": "planned",
+      "deadline": "2027-01-31",
+      "specRef": "CW-03",
+      "note": "Aba 'em breve'; nenhuma chamada de rede é feita."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.finance.payables",
+      "helpId": "erp-financeiro-contas-a-pagar",
+      "kind": "screen",
+      "status": "planned",
+      "deadline": "2027-01-31",
+      "specRef": "CW-03",
+      "note": "Aba 'em breve'; nenhuma chamada de rede é feita."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.finance.receivables",
+      "helpId": "erp-financeiro-contas-a-receber",
+      "kind": "screen",
+      "status": "planned",
+      "deadline": "2027-01-31",
+      "specRef": "CW-03",
+      "note": "Aba 'em breve'; nenhuma chamada de rede é feita."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.funeral",
+      "helpId": "erp-funerario",
+      "kind": "screen",
+      "status": "partial",
+      "specRef": "CW-03",
+      "note": "Placeholder 'em breve' no client web. O atendimento funerário existe no cliente desktop (CL-02/CL-03)."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.catalog",
+      "helpId": "erp-catalogo",
+      "kind": "screen",
+      "status": "partial",
+      "specRef": "CW-03",
+      "note": "Placeholder 'em breve'."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.inventory",
+      "helpId": "erp-estoque",
+      "kind": "screen",
+      "status": "partial",
+      "specRef": "CW-03",
+      "note": "Placeholder 'em breve'. O módulo só aparece se o backend liberar o código inventory."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.settings",
+      "helpId": "erp-configuracoes",
+      "kind": "screen",
+      "status": "published",
+      "specRef": "CW-04",
+      "note": "Preferência de navegação e idioma, gravadas por usuário/empresa."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.access.groups",
+      "helpId": "administracao-acessos-rbac",
+      "kind": "screen",
+      "status": "published",
+      "specRef": "CW-07",
+      "note": "Lista de grupos (departamentos de acesso) e ponto de entrada da administração de acessos."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.access.group.create",
+      "helpId": "erp-acessos-grupo-criar",
+      "kind": "modal",
+      "status": "published",
+      "specRef": "CW-07",
+      "note": "Modal de criação de grupo."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.access.group.edit",
+      "helpId": "erp-acessos-grupo-editar",
+      "kind": "modal",
+      "status": "published",
+      "specRef": "CW-07",
+      "note": "Modal de detalhe do grupo: renomear e editar a matriz de permissões."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.access.users",
+      "helpId": "erp-acessos-usuarios",
+      "kind": "screen",
+      "status": "published",
+      "specRef": "CW-07",
+      "note": "Diretório de usuários com busca, status, filtro por departamento na página e paginação local."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.access.user.invite",
+      "helpId": "erp-acessos-usuario-convidar",
+      "kind": "modal",
+      "status": "published",
+      "specRef": "CW-07",
+      "note": "Modal que cria convite e mostra o código de ativação uma vez."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.access.user.links",
+      "helpId": "erp-acessos-usuario-vinculos",
+      "kind": "modal",
+      "status": "published",
+      "specRef": "CW-07",
+      "note": "Modal de vínculos do usuário com grupos e empresa."
+    },
+    {
+      "app": "erp-web",
+      "screenId": null,
+      "helpId": "reclassificacao-centro-custo-titulo",
+      "kind": "flow",
+      "status": "published",
+      "specRef": "CW-03",
+      "note": "Artigo de jornada sem tela própria; alcançável por related e pelo índice."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.entitlement.blocked",
+      "helpId": "entitlement-modulo-bloqueado",
+      "kind": "state",
+      "status": "published",
+      "specRef": "CW-03",
+      "note": "Painel de estado do ModuleShell quando o módulo não está liberado (deep link sem licença). O diálogo/toast T2 ainda não existe nesta versão."
+    },
+
+    {
+      "app": "desktop",
+      "screenId": "CL-01",
+      "helpId": "cliente-painel-dia",
+      "kind": "screen",
+      "status": "published",
+      "specRef": "CL-01",
+      "note": "Painel do dia do cliente de estação (egui)."
+    },
+    {
+      "app": "desktop",
+      "screenId": "CL-02",
+      "helpId": "cliente-atendimento-funeral",
+      "kind": "screen",
+      "status": "published",
+      "specRef": "CL-02",
+      "note": "Formulário de atendimento funerário, com referências opacas e fila offline."
+    },
+    {
+      "app": "desktop",
+      "screenId": "CL-03",
+      "helpId": "cliente-ordens-servico",
+      "kind": "screen",
+      "status": "published",
+      "specRef": "CL-03",
+      "note": "Cartões das ordens de serviço da jornada local, na mesma janela do atendimento."
+    },
+    {
+      "app": "desktop",
+      "screenId": "CL-05",
+      "helpId": "cliente-sincronizacao",
+      "kind": "screen",
+      "status": "published",
+      "specRef": "CL-05",
+      "note": "Backlog, resultado da última execução e tarefas de revisão."
+    },
+    {
+      "app": "desktop",
+      "screenId": "CL-05.review",
+      "helpId": "cliente-revisao-conflito",
+      "kind": "state",
+      "status": "published",
+      "specRef": "CL-05",
+      "note": "Detalhe somente leitura de uma tarefa de revisão; não resolve conflito."
+    },
+    {
+      "app": "desktop",
+      "screenId": "CL-04",
+      "helpId": "cliente-offline-contingencia",
+      "kind": "screen",
+      "status": "planned",
+      "deadline": "2027-01-31",
+      "specRef": "CL-04",
+      "note": "Hoje a operação offline é faixa/banner de conexão no painel do dia, sem tela própria."
+    },
+    {
+      "app": "desktop",
+      "screenId": "CL-06",
+      "helpId": "cliente-configuracao-inicial",
+      "kind": "screen",
+      "status": "planned",
+      "deadline": "2027-01-31",
+      "specRef": "CL-06",
+      "note": "SetupApp (app.rs): tela de pré-identidade 'Configuração necessária', quando tenant/dispositivo ainda não estão definidos. Sem página nesta fatia; entra como estado publicado quando a UI de ajuda do desktop existir."
+    }
+  ]
+}

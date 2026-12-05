@@ -100,6 +100,16 @@ jobs:
             -count=1 -v | tee /tmp/visible-modules.log
           grep -q -- '--- PASS: TestVisibleModulesEndpointWithControlPlanePostgres' /tmp/visible-modules.log
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Os testes de contrato de internal/modules/help lêem dist/help
+      # (artefato gerado, não commitado) — sem este passo eles pulam em
+      # silêncio (ver repoDistHelp em http_test.go).
+      - name: Gerar dist/help (ADR 0057, HELP-01B)
+        run: node scripts/help/build.mjs --check
+
       - name: Testes
         run: go test ./... -count=1 -p 1 -timeout 20m
 
@@ -132,6 +142,18 @@ jobs:
             -v "$GITHUB_WORKSPACE/deploy/staging/Caddyfile:/etc/caddy/Caddyfile:ro" \
             caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 \
             caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+      - name: Validar catalogo de ajuda
+        working-directory: ${{ github.workspace }}
+        env:
+          HELP_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ -n "$HELP_BASE_SHA" && "$HELP_BASE_SHA" =~ [1-9a-f] ]]; then
+            git fetch --no-tags --depth=1 origin "$HELP_BASE_SHA"
+            export HELP_BASE_REF="$HELP_BASE_SHA"
+          fi
+          node scripts/help/build.mjs --check
+          node --test scripts/help/build.test.mjs
 
       - name: Build
         run: npm run build

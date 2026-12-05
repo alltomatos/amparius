@@ -1,4 +1,7 @@
 {
+  "help.open_modal": "Abrir ayuda de este diálogo",
+  "help.access": "Cómo obtener acceso",
+  "help.open_button": "Abrir ayuda de esta pantalla",
   "shell.actions.home": "Inicio",
   "shell.actions.logout": "Cerrar sesión",
   "shell.company.switch": "Cambiar de empresa",

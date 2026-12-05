@@ -20,7 +20,7 @@ cp web/staging/login.html web/staging/login.js web/staging/auth.css web/staging/
   web/staging/company-switch-ui.js "$destination/"
 cp web/control-plane/styles.css "$destination/"
 cp web/staging/panel-demo.js web/staging/staging.css web/control-plane/styles.css \
-  web/control-plane/helpers.js web/control-plane/app.js "$destination/manager/"
+  web/control-plane/helpers.js web/control-plane/screens.js web/control-plane/help.mjs web/control-plane/help.css web/control-plane/app.js "$destination/manager/"
 cp assets/brand/amparius-logo.svg "$destination/manager/assets/brand/"
 
 # Client web por módulos (CW-01..CW-06), servido na raiz de hml.amparius.com
@@ -44,6 +44,7 @@ done
 mkdir -p "$destination/app/dist"
 cp web/staging/app/index.html "$destination/app/index.html"
 cp web/staging/app/dist/*.js web/staging/app/dist/*.css "$destination/app/dist/"
+cp -R web/staging/app/dist/help-* "$destination/app/dist/"
 # Recarrega a pagina quando o bfcache a reexibe apos um deploy novo.
 cp web/staging/app/bfcache-reload.js "$destination/app/"
 # Scripts clássicos reaproveitados pelo index.html do app (mesma pasta).

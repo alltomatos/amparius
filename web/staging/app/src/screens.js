@@ -1,0 +1,21 @@
+export const screens = [
+  {"screenId":"erp.login","helpId":"erp-login","kind":"screen"},
+  {"screenId":"erp.home","helpId":"client-web-navegacao-modulos","kind":"screen"},
+  {"screenId":"erp.finance","helpId":"erp-financeiro","kind":"screen"},
+  {"screenId":"erp.finance.cash","helpId":"caixa-sessoes-e-conciliacao","kind":"screen"},
+  {"screenId":"erp.finance.cash.open","helpId":"erp-financeiro-caixa-abrir","kind":"modal"},
+  {"screenId":"erp.finance.cash.movement","helpId":"erp-financeiro-caixa-movimento","kind":"modal"},
+  {"screenId":"erp.finance.cash.close","helpId":"erp-financeiro-caixa-fechar","kind":"modal"},
+  {"screenId":"erp.finance.titles","helpId":"erp-financeiro-parcelas","kind":"screen"},
+  {"screenId":"erp.funeral","helpId":"erp-funerario","kind":"screen"},
+  {"screenId":"erp.catalog","helpId":"erp-catalogo","kind":"screen"},
+  {"screenId":"erp.inventory","helpId":"erp-estoque","kind":"screen"},
+  {"screenId":"erp.settings","helpId":"erp-configuracoes","kind":"screen"},
+  {"screenId":"erp.access.groups","helpId":"administracao-acessos-rbac","kind":"screen"},
+  {"screenId":"erp.access.group.create","helpId":"erp-acessos-grupo-criar","kind":"modal"},
+  {"screenId":"erp.access.group.edit","helpId":"erp-acessos-grupo-editar","kind":"modal"},
+  {"screenId":"erp.access.users","helpId":"erp-acessos-usuarios","kind":"screen"},
+  {"screenId":"erp.access.user.invite","helpId":"erp-acessos-usuario-convidar","kind":"modal"},
+  {"screenId":"erp.access.user.links","helpId":"erp-acessos-usuario-vinculos","kind":"modal"},
+  {"screenId":"erp.entitlement.blocked","helpId":"entitlement-modulo-bloqueado","kind":"state"}
+];

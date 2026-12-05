@@ -5,6 +5,7 @@
   "description": "Client web do SaaS (ADR 0045/0050/0052): Preact + preact/compat, shadcn/ui copiado localmente, Tailwind v4, TanStack, build esbuild.",
   "type": "module",
   "scripts": {
+    "help:check": "node ../../../scripts/help/build.mjs --check",
     "build": "node build.mjs",
     "test": "npm run check-ui-imports && node --test tests/*.test.mjs && vitest run",
     "test:node": "node --test tests/*.test.mjs",

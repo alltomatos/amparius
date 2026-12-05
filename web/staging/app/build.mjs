@@ -18,6 +18,7 @@ import path, { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { atAliasPlugin } from "./scripts/esbuild-at-alias.mjs";
+import { generate, readInputs } from "../../../scripts/help/build.mjs";
 import { checkSelectCsp, EXPECTED_SELECT_STYLE_HASH } from "./scripts/select-csp.mjs";
 
 const APP_DIR = dirname(fileURLToPath(import.meta.url));
@@ -46,6 +47,15 @@ if (!existsSync(tailwindBin)) {
 mkdirSync(CACHE_DIR, { recursive: true });
 rmSync("dist", { recursive: true, force: true });
 mkdirSync("dist", { recursive: true });
+const catalog = generate(readInputs());
+const catalogHash = contentHash(catalog.get("manifest.sha256"));
+const catalogDirectory = `dist/help-${catalogHash}`;
+mkdirSync(catalogDirectory, { recursive: true });
+for (const [file, content] of catalog) {
+  if (file.startsWith("pages/") && !JSON.parse(content).retired) {
+    writeFileSync(path.join(catalogDirectory, path.basename(file)), content);
+  }
+}
 
 execFileSync(
   process.execPath,
@@ -63,6 +73,7 @@ function esbuildOptions({ entryPoints, outdir, entryNames, write, logLevel = "si
   return {
     entryPoints,
     bundle: true,
+    define: { HELP_CATALOG_HASH: JSON.stringify(catalogHash) },
     splitting: true,
     format: "esm",
     outdir,
@@ -169,7 +180,11 @@ function closure(metaOutputs, entryPath, { includeDynamic = false } = {}) {
     seen.add(key);
     for (const imported of out.imports || []) {
       if (imported.kind === "import-statement") walk(imported.path, allowDynamic);
-      else if (allowDynamic && imported.kind === "dynamic-import") walk(imported.path, false);
+      else if (allowDynamic && imported.kind === "dynamic-import") {
+        // Ajuda só baixa após interação ou deep link, fora da abertura da home.
+        const helpEntry = findEntryOutput(metaOutputs, "src/help-panel.js");
+        if (!helpEntry || absKey(imported.path) !== absKey(helpEntry)) walk(imported.path, false);
+      }
     }
   };
   walk(entryPath, includeDynamic);

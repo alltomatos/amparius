@@ -1,4 +1,5 @@
 {
+  "help.open_button": "Abrir ayuda de esta pantalla",
   "auth.login.remember": "Recordarme",
   "auth.login.company_title": "Elija la empresa",
   "auth.login.mfa_title": "Confirme el código",

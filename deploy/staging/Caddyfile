@@ -21,6 +21,14 @@
 	handle @health {
 		reverse_proxy 127.0.0.1:18080
 	}
+
+	@help {
+		method GET HEAD
+		path /v1/help/*
+	}
+	handle @help {
+		reverse_proxy 127.0.0.1:18080
+	}
 }
 
 # Superficie publica minima do login do cliente web (ADR 0048 secoes 5 e 6,
@@ -192,6 +200,12 @@ hml.amparius.com {
 		file_server
 	}
 
+	@client_help_link {
+		method GET HEAD
+		path_regexp help_link ^/ajuda/([a-z0-9]+(?:-[a-z0-9]+)*)/?$
+	}
+	redir @client_help_link /#/help/{re.help_link.1} 308
+
 	# Compatibilidade: o caminho antigo /app e /app/* redireciona para a raiz.
 	@legacy_app {
 		path /app /app/*
@@ -227,13 +241,13 @@ manager.amparius.com {
 
 	@panel {
 		method GET HEAD
-		path / /staging.css /panel-demo.js /styles.css /helpers.js /app.js /assets/brand/amparius-logo.svg
+		path / /staging.css /panel-demo.js /styles.css /helpers.js /screens.js /help.mjs /help.css /app.js /assets/brand/amparius-logo.svg
 	}
 	handle @panel {
 		root * /srv/amparius-preview/manager
 		header {
 			Cache-Control "no-store"
-			Content-Security-Policy "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+			Content-Security-Policy "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 			X-Content-Type-Options "nosniff"
 			Referrer-Policy "no-referrer"
 			X-Robots-Tag "noindex, nofollow"

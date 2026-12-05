@@ -40,6 +40,9 @@ func TestLoadFromUsaPadroesDeDesenvolvimento(t *testing.T) {
 	if cfg.PostgresDSN == "" || cfg.RedisAddr == "" || cfg.RabbitMQURL == "" {
 		t.Fatal("DSNs padrão não deveriam ser vazios")
 	}
+	if cfg.HelpCatalogDir != "dist/help" {
+		t.Fatalf("HelpCatalogDir = %q, quer %q", cfg.HelpCatalogDir, "dist/help")
+	}
 }
 
 func TestLoadFromSobrescreveComAmbiente(t *testing.T) {
@@ -56,6 +59,7 @@ func TestLoadFromSobrescreveComAmbiente(t *testing.T) {
 		"OBJECT_STORAGE_ACCESS_KEY":     "access",
 		"OBJECT_STORAGE_SECRET_KEY":     "secret",
 		"ENABLE_DEV_ONBOARDING":         "true",
+		"HELP_CATALOG_DIR":              "/srv/amparius/help",
 	}))
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
@@ -81,6 +85,9 @@ func TestLoadFromSobrescreveComAmbiente(t *testing.T) {
 	}
 	if !cfg.EnableDevOnboarding {
 		t.Fatal("EnableDevOnboarding deveria ser true")
+	}
+	if cfg.HelpCatalogDir != "/srv/amparius/help" {
+		t.Fatalf("HelpCatalogDir = %q, quer %q", cfg.HelpCatalogDir, "/srv/amparius/help")
 	}
 }
 

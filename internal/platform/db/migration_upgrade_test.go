@@ -192,8 +192,8 @@ func TestMigration0059BackfillsAppendOnlyPaymentTable(t *testing.T) {
 
 	// 3. Upgrade: 0059 roda com pagamentos na tabela e o restante vai ate 63.
 	runGoose(t, root, upgradeDSN, "up")
-	if version := gooseVersionApplied(t, ctx, conn); version != 63 {
-		t.Fatalf("versao final = %d, quer 63", version)
+	if version := gooseVersionApplied(t, ctx, conn); version != 64 {
+		t.Fatalf("versao final = %d, quer 64", version)
 	}
 
 	type paymentRow struct {

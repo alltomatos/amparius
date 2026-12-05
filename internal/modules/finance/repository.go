@@ -71,8 +71,13 @@ type Payment struct {
 	ID, TenantID, InstallmentID, BankAccountID uuid.UUID
 	CashSessionID                              uuid.UUID
 	AmountCents                                int64
-	PaidAt                                     time.Time
-	Method, Reference, IdempotencyKey          string
+	// PrincipalAmountCents é a parte do pagamento que abate o principal da
+	// parcela (ADR 0058 §1.1); o restante é multa/juros, detalhado em
+	// finance.settlement. Para pagamentos fora da baixa com encargo (legado),
+	// é igual a AmountCents.
+	PrincipalAmountCents int64
+	PaidAt               time.Time
+	Method, Reference, IdempotencyKey string
 }
 type CashSession struct {
 	ID, TenantID, UserID                                           uuid.UUID
@@ -853,8 +858,8 @@ func (r *Repository) CreatePaymentIdempotent(ctx context.Context, key string, pa
 			}
 		}
 		result, err = scanPayment(tx.QueryRow(ctx, `
-			INSERT INTO finance.payment (tenant_id,installment_id,bank_account_id,amount,paid_at,method,reference,idempotency_key,session_id)
-			VALUES ($1,$2,$3,$4::numeric,COALESCE(NULLIF($5::timestamptz,'0001-01-01 00:00:00+00'::timestamptz),now()),$6,$7,$8,$9)
+			INSERT INTO finance.payment (tenant_id,installment_id,bank_account_id,amount,principal_amount,paid_at,method,reference,idempotency_key,session_id)
+			VALUES ($1,$2,$3,$4::numeric,$4::numeric,COALESCE(NULLIF($5::timestamptz,'0001-01-01 00:00:00+00'::timestamptz),now()),$6,$7,$8,$9)
 			ON CONFLICT (tenant_id,idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 			RETURNING `+paymentColumns, tenantID, payment.InstallmentID, optionalUUID(payment.BankAccountID), amount,
 			payment.PaidAt, payment.Method, optionalString(payment.Reference), key, optionalUUID(payment.CashSessionID)))
@@ -874,13 +879,13 @@ func (r *Repository) CreatePaymentIdempotent(ctx context.Context, key string, pa
 }
 
 const paymentColumns = `id,tenant_id,installment_id,COALESCE(bank_account_id,'00000000-0000-0000-0000-000000000000'::uuid),
-	(amount * 100)::bigint,paid_at,method,COALESCE(reference,''),idempotency_key,
+	(amount * 100)::bigint,(principal_amount * 100)::bigint,paid_at,method,COALESCE(reference,''),idempotency_key,
 	COALESCE(session_id,'00000000-0000-0000-0000-000000000000'::uuid)`
 
 func scanPayment(row pgx.Row) (Payment, error) {
 	var item Payment
 	err := row.Scan(&item.ID, &item.TenantID, &item.InstallmentID, &item.BankAccountID,
-		&item.AmountCents, &item.PaidAt, &item.Method, &item.Reference, &item.IdempotencyKey, &item.CashSessionID)
+		&item.AmountCents, &item.PrincipalAmountCents, &item.PaidAt, &item.Method, &item.Reference, &item.IdempotencyKey, &item.CashSessionID)
 	return item, err
 }
 

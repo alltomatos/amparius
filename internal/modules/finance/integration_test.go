@@ -122,6 +122,8 @@ func TestRepositoryFinanceTenantIsolationAndPaymentBalance(t *testing.T) {
 				"ALTER TABLE finance.installment DISABLE TRIGGER installment_history_preserve",
 				"ALTER TABLE finance.title DISABLE TRIGGER title_history_preserve",
 				"ALTER TABLE finance.cash_session DISABLE TRIGGER cash_session_history_preserve",
+				"ALTER TABLE finance.cash_session_count DISABLE TRIGGER cash_session_count_history_preserve",
+				"ALTER TABLE finance.cash_point DISABLE TRIGGER cash_point_history_preserve",
 				"ALTER TABLE finance.cash_movement DISABLE TRIGGER cash_movement_append_only",
 				"ALTER TABLE finance.ledger_entry DISABLE TRIGGER ledger_entry_append_only",
 			} {
@@ -135,7 +137,9 @@ func TestRepositoryFinanceTenantIsolationAndPaymentBalance(t *testing.T) {
 				"DELETE FROM finance.ledger_entry WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM finance.installment WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM finance.title WHERE tenant_id = ANY($1::uuid[])",
+				"DELETE FROM finance.cash_session_count WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM finance.cash_session WHERE tenant_id = ANY($1::uuid[])",
+				"DELETE FROM finance.cash_point WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM finance.bank_account WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM finance.cost_center WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM finance.account WHERE tenant_id = ANY($1::uuid[])",
@@ -152,6 +156,8 @@ func TestRepositoryFinanceTenantIsolationAndPaymentBalance(t *testing.T) {
 				"ALTER TABLE finance.installment ENABLE TRIGGER installment_history_preserve",
 				"ALTER TABLE finance.title ENABLE TRIGGER title_history_preserve",
 				"ALTER TABLE finance.cash_session ENABLE TRIGGER cash_session_history_preserve",
+				"ALTER TABLE finance.cash_session_count ENABLE TRIGGER cash_session_count_history_preserve",
+				"ALTER TABLE finance.cash_point ENABLE TRIGGER cash_point_history_preserve",
 				"ALTER TABLE finance.cash_movement ENABLE TRIGGER cash_movement_append_only",
 				"ALTER TABLE finance.ledger_entry ENABLE TRIGGER ledger_entry_append_only",
 			} {

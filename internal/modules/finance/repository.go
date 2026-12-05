@@ -48,8 +48,8 @@ type Title struct {
 	Direction                                      string
 	AmountCents                                    int64
 	DueDate                                        time.Time
-	Status, Origin, Description, IdempotencyKey string
-	Version                                     int
+	Status, Origin, Description, IdempotencyKey    string
+	Version                                        int
 	// PartyName vem do serviço público do módulo Party (Repository.Names),
 	// nunca de JOIN direto em party.party (AGENTS.md §4). Vazio quando
 	// PartyID é nulo ou não resolve no tenant.
@@ -96,6 +96,14 @@ type CashSession struct {
 	ExpectedAmountCents, CountedAmountCents, DifferenceAmountCents *int64
 	ClosedBy                                                       uuid.UUID
 	CloseNote                                                      string
+	// PointID é o ponto de caixa (finance.cash_point) onde a sessão foi
+	// aberta; obrigatório para sessões novas (ADR 0058 §6.2).
+	PointID uuid.UUID
+	// RequiresApproval/ApprovalID ligam a sessão ao pedido cash_close quando o
+	// fechamento excede a tolerância vigente (ADR 0058 §6.1). Sessões antigas
+	// ficam com requires_approval = false e approval_id nulo.
+	RequiresApproval bool
+	ApprovalID       uuid.UUID
 	// OpenedByName is resolved via the Identity module's public service
 	// (AppUserNameResolver), never by querying identity.app_user directly
 	// (AGENTS.md §4); it stays empty when unresolved.
@@ -958,12 +966,35 @@ func (r *Repository) CreateCashSession(ctx context.Context, item CashSession) (C
 	item.TenantID = tenantID
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
+		// Caminho de desenvolvimento sem ponto explícito usa o ponto 'legacy'
+		// do tenant, criado pela migration 0062; a rota de produção exige
+		// point_id (ADR 0058 §6.2).
+		pointID := item.PointID
+		if pointID == uuid.Nil {
+			// Caminho de desenvolvimento sem ponto explícito usa o ponto
+			// 'legacy' do tenant (criado sob demanda para tenants posteriores
+			// à migration 0062); a rota de produção exige point_id
+			// (ADR 0058 §6.2).
+			lookupErr := tx.QueryRow(ctx, `SELECT id FROM finance.cash_point
+				WHERE tenant_id=$1 AND code='legacy' AND company_id IS NULL`, tenantID).Scan(&pointID)
+			if errors.Is(lookupErr, pgx.ErrNoRows) {
+				if _, err := tx.Exec(ctx, `INSERT INTO finance.cash_point (tenant_id, company_id, code, name, status)
+					VALUES ($1,NULL,'legacy','Caixa legado','active') ON CONFLICT DO NOTHING`, tenantID); err != nil {
+					return err
+				}
+				lookupErr = tx.QueryRow(ctx, `SELECT id FROM finance.cash_point
+					WHERE tenant_id=$1 AND code='legacy' AND company_id IS NULL`, tenantID).Scan(&pointID)
+			}
+			if lookupErr != nil {
+				return lookupErr
+			}
+		}
 		item, err = scanCashSession(tx.QueryRow(ctx, `INSERT INTO finance.cash_session
-			(tenant_id,user_id,opening_amount,status,closed_at,expected_amount,counted_amount,difference_amount)
-			VALUES ($1,$2,$3::numeric,$4,CASE WHEN $4='closed' THEN now() END,
+			(tenant_id,user_id,opening_amount,status,point_id,closed_at,expected_amount,counted_amount,difference_amount)
+			VALUES ($1,$2,$3::numeric,$4,$5,CASE WHEN $4='closed' THEN now() END,
 			        CASE WHEN $4='closed' THEN $3::numeric END, CASE WHEN $4='closed' THEN $3::numeric END,
 			        CASE WHEN $4='closed' THEN 0 END) RETURNING `+cashSessionColumns,
-			tenantID, optionalUUID(item.UserID), amount, item.Status))
+			tenantID, optionalUUID(item.UserID), amount, item.Status, pointID))
 		return err
 	})
 	if err != nil {

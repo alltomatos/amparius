@@ -3,6 +3,7 @@ package finance
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/alltomatos/amparius/internal/platform/auth"
+	"github.com/alltomatos/amparius/internal/platform/observability"
 	"github.com/google/uuid"
 )
 
@@ -19,14 +21,18 @@ func (h productionHandler) openCashSession(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	payload, err := decodeFinanceBody[struct {
-		Amount json.RawMessage `json:"opening_amount_cents"`
+		Amount  json.RawMessage `json:"opening_amount_cents"`
+		PointID *string         `json:"point_id"`
 	}](w, r)
 	amount, amountErr := financeAmount(payload.Amount, false)
-	if err != nil || amountErr != nil {
+	pointID, pointErr := optionalFinanceUUID("point_id", payload.PointID)
+	if err != nil || amountErr != nil || pointErr != nil || pointID == uuid.Nil {
 		writeFinanceProductionServiceError(w, r, ErrInvalidHTTPFinanceRequest)
 		return
 	}
-	item, err := h.service.OpenCashSession(r.Context(), key, CashSession{UserID: userID, OpeningAmountCents: amount})
+	item, err := h.service.OpenCashSession(r.Context(), key, CashSession{
+		UserID: userID, OpeningAmountCents: amount, PointID: pointID,
+	})
 	if err != nil {
 		writeFinanceProductionServiceError(w, r, err)
 		return
@@ -46,15 +52,41 @@ func (h productionHandler) closeCashSession(w http.ResponseWriter, r *http.Reque
 	payload, err := decodeFinanceBody[struct {
 		Amount json.RawMessage `json:"counted_amount_cents"`
 		Note   *string         `json:"note"`
+		Counts []struct {
+			Method      string          `json:"method"`
+			AmountCents json.RawMessage `json:"counted_amount_cents"`
+		} `json:"counts"`
+		ApprovalID *string `json:"approval_id"`
 	}](w, r)
 	amount, amountErr := financeAmount(payload.Amount, false)
-	if err != nil || amountErr != nil {
+	approvalID, approvalErr := optionalFinanceUUID("approval_id", payload.ApprovalID)
+	if err != nil || amountErr != nil || approvalErr != nil {
 		writeFinanceProductionServiceError(w, r, ErrInvalidHTTPFinanceRequest)
 		return
 	}
-	item, err := h.service.CloseCashSession(r.Context(), id, key, CashClosure{
+	counts := make(map[string]int64, len(payload.Counts))
+	for _, count := range payload.Counts {
+		cents, countErr := financeAmount(count.AmountCents, false)
+		if countErr != nil || strings.TrimSpace(count.Method) == "" {
+			writeFinanceProductionServiceError(w, r, ErrInvalidHTTPFinanceRequest)
+			return
+		}
+		counts[strings.TrimSpace(count.Method)] = cents
+	}
+	item, approval, err := h.service.CloseCashSession(r.Context(), id, key, CashClosure{
 		CountedCents: amount, UserID: userID, Note: optionalFinanceString(payload.Note),
+		Counts: counts, ApprovalID: approvalID,
 	})
+	if errors.Is(err, ErrCashToleranceExceeded) {
+		writeFinanceProductionJSON(w, http.StatusConflict, map[string]any{
+			"code":        "CASH_TOLERANCE_EXCEEDED",
+			"message":     "diferença de caixa acima da tolerância exige aprovação",
+			"approval_id": approval.ID,
+			"details":     cashSessionProductionResponse(item),
+			"traceId":     observability.TraceIDFromContext(r.Context()),
+		})
+		return
+	}
 	if err != nil {
 		writeFinanceProductionServiceError(w, r, err)
 		return
@@ -236,5 +268,8 @@ func cashSessionProductionResponse(item CashSession) map[string]any {
 	response["difference_amount_cents"] = item.DifferenceAmountCents
 	response["closed_by"] = optionalID(item.ClosedBy)
 	response["note"] = optionalString(item.CloseNote)
+	response["point_id"] = optionalID(item.PointID)
+	response["requires_approval"] = item.RequiresApproval
+	response["approval_id"] = optionalID(item.ApprovalID)
 	return response
 }

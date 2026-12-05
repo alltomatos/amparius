@@ -32,11 +32,23 @@ type FinanceOperationalService interface {
 	OpenCashSession(context.Context, string, CashSession) (CashSession, error)
 	ListCashSessionPage(context.Context, CashSessionFilter) ([]CashSession, *CashSessionPosition, error)
 	GetCashSessionByID(context.Context, uuid.UUID) (CashSession, error)
-	CloseCashSession(context.Context, uuid.UUID, string, CashClosure) (CashSession, error)
+	CloseCashSession(context.Context, uuid.UUID, string, CashClosure) (CashSession, Approval, error)
 	GetCashReconciliation(context.Context, uuid.UUID) (CashReconciliation, error)
 	RecordCashMovement(context.Context, string, CashMovement) (CashMovement, error)
 	ListCashMovements(context.Context, uuid.UUID, int) ([]CashMovement, error)
 	ProjectCashFlow(ctx context.Context, companyID uuid.UUID, horizonOverride *int) (CashFlowProjection, error)
+	CreateCashPoint(context.Context, CashPoint) (CashPoint, error)
+	ListCashPoints(context.Context) ([]CashPoint, error)
+	UpdateCashPointStatus(ctx context.Context, id uuid.UUID, status string, expectedVersion int) (CashPoint, error)
+	CreateCashBatch(context.Context, string, CashBatchRequest) (CashBatch, error)
+	GetCashBatch(context.Context, uuid.UUID) (CashBatch, error)
+	ListCashBatches(ctx context.Context, status string, limit int) ([]CashBatch, error)
+	AddCashBatchSession(ctx context.Context, id uuid.UUID, expectedVersion int, sessionID, userID uuid.UUID) (CashBatch, error)
+	ReleaseCashBatchSession(ctx context.Context, id uuid.UUID, expectedVersion int, sessionID uuid.UUID) (CashBatch, error)
+	CountCashBatch(ctx context.Context, id uuid.UUID, expectedVersion int, counts []CashBatchCountInput, items []CashBatchItemJustification) (CashBatch, error)
+	CloseCashBatch(ctx context.Context, id uuid.UUID, expectedVersion int, userID uuid.UUID) (CashBatch, Approval, error)
+	CancelCashBatch(ctx context.Context, id uuid.UUID, expectedVersion int) (CashBatch, error)
+	ImportCashBatch(ctx context.Context, id, destinationID, userID uuid.UUID) (CashBatch, error)
 }
 
 type productionHandler struct{ service FinanceOperationalService }
@@ -62,6 +74,18 @@ func AuthenticatedRoutes(service FinanceOperationalService) []httpserver.Authent
 		{Pattern: "GET /v1/finance/cash-sessions/{id}/movements", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listCashMovements)},
 		{Pattern: "GET /v1/finance/cash-sessions/{id}/reconciliation", Permission: auth.PermissionFinanceRead, Handler: h.available(h.getCashReconciliation)},
 		{Pattern: "GET /v1/finance/cash-flow", Permission: auth.PermissionFinanceRead, Handler: h.available(h.getCashFlow)},
+		{Pattern: "POST /v1/finance/cash-points", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.createCashPoint)},
+		{Pattern: "GET /v1/finance/cash-points", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listCashPoints)},
+		{Pattern: "PATCH /v1/finance/cash-points/{id}", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.updateCashPointStatus)},
+		{Pattern: "POST /v1/finance/cash-batches", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.createCashBatch)},
+		{Pattern: "GET /v1/finance/cash-batches", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listCashBatches)},
+		{Pattern: "GET /v1/finance/cash-batches/{id}", Permission: auth.PermissionFinanceRead, Handler: h.available(h.getCashBatch)},
+		{Pattern: "POST /v1/finance/cash-batches/{id}/sessions", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.addCashBatchSession)},
+		{Pattern: "POST /v1/finance/cash-batches/{id}/sessions/{sessionId}/release", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.releaseCashBatchSession)},
+		{Pattern: "POST /v1/finance/cash-batches/{id}/count", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.countCashBatch)},
+		{Pattern: "POST /v1/finance/cash-batches/{id}/close", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.closeCashBatch)},
+		{Pattern: "POST /v1/finance/cash-batches/{id}/cancel", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.cancelCashBatch)},
+		{Pattern: "POST /v1/finance/cash-batches/{id}/import", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.importCashBatch)},
 	}
 }
 
@@ -363,6 +387,25 @@ func writeFinanceProductionServiceError(w http.ResponseWriter, r *http.Request, 
 		writeFinanceProductionError(w, r, http.StatusConflict, "CASH_SESSION_ALREADY_CLOSED", "sessão de caixa já fechada")
 	case errors.Is(err, ErrCashSessionNotOpener):
 		writeFinanceProductionError(w, r, http.StatusForbidden, "CASH_SESSION_NOT_OPENER", "apenas quem abriu a sessão de caixa pode operá-la")
+	case errors.Is(err, ErrCashPointInactive):
+		writeFinanceProductionError(w, r, http.StatusConflict, "CASH_POINT_INACTIVE", "ponto de caixa inativo")
+	case errors.Is(err, ErrCashPointCompanyRequired):
+		writeFinanceProductionError(w, r, http.StatusConflict, "CASH_POINT_COMPANY_REQUIRED", "ponto de caixa sem empresa não abre sessão")
+	case errors.Is(err, ErrCashPointCodeConflict):
+		writeFinanceProductionError(w, r, http.StatusConflict, "CASH_POINT_CODE_CONFLICT", "código de ponto de caixa já existe na empresa")
+	case errors.Is(err, ErrCashBatchInvalidState), errors.Is(err, ErrCashBatchNoItems),
+		errors.Is(err, ErrCashBatchNotCounted), errors.Is(err, ErrCashBatchJustificationRequired):
+		writeFinanceProductionError(w, r, http.StatusConflict, "CASH_BATCH_INVALID_STATE", "estado do lote de caixa não permite a operação")
+	case errors.Is(err, ErrCashBatchSessionIneligible):
+		writeFinanceProductionError(w, r, http.StatusConflict, "CASH_BATCH_SESSION_INELIGIBLE", "sessão inelegível para o lote de caixa")
+	case errors.Is(err, ErrApprovalNotGranted):
+		writeFinanceProductionError(w, r, http.StatusConflict, "APPROVAL_NOT_GRANTED", "aprovação não concedida para esta operação")
+	case errors.Is(err, ErrApprovalAlreadyUsed):
+		writeFinanceProductionError(w, r, http.StatusConflict, "APPROVAL_ALREADY_USED", "aprovação já utilizada em outra operação")
+	case errors.Is(err, ErrApprovalAlreadyDecided):
+		writeFinanceProductionError(w, r, http.StatusConflict, "APPROVAL_ALREADY_DECIDED", "aprovação já decidida")
+	case errors.Is(err, ErrSelfApprovalNotAllowed):
+		writeFinanceProductionError(w, r, http.StatusForbidden, "SELF_APPROVAL_NOT_ALLOWED", "quem solicitou a aprovação não pode decidi-la")
 	case errors.Is(err, ErrInvalidAmount), errors.Is(err, ErrInvalidIdempotencyKey), errors.Is(err, ErrTenantMismatch), errors.Is(err, ErrInvalidHTTPFinanceRequest), errors.Is(err, ErrInvalidReasonCode):
 		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "dados financeiros inválidos")
 	case errors.Is(err, ErrVersionConflict):

@@ -83,6 +83,8 @@ func TestApproval_FIN03C(t *testing.T) {
 				"ALTER TABLE finance.approval_decision DISABLE TRIGGER approval_decision_append_only",
 				"ALTER TABLE finance.approval DISABLE TRIGGER approval_append_only",
 				"ALTER TABLE finance.cash_session DISABLE TRIGGER cash_session_history_preserve",
+				"ALTER TABLE finance.cash_session_count DISABLE TRIGGER cash_session_count_history_preserve",
+				"ALTER TABLE finance.cash_point DISABLE TRIGGER cash_point_history_preserve",
 				"ALTER TABLE finance.installment DISABLE TRIGGER installment_history_preserve",
 				"ALTER TABLE finance.title DISABLE TRIGGER title_history_preserve",
 				"ALTER TABLE audit.log DISABLE TRIGGER audit_log_append_only",
@@ -98,7 +100,9 @@ func TestApproval_FIN03C(t *testing.T) {
 				"DELETE FROM finance.approval_decision WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM finance.approval WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM finance.payment_threshold WHERE tenant_id = ANY($1::uuid[])",
+				"DELETE FROM finance.cash_session_count WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM finance.cash_session WHERE tenant_id = ANY($1::uuid[])",
+				"DELETE FROM finance.cash_point WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM finance.installment WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM finance.title WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM audit.log WHERE tenant_id = ANY($1::uuid[])",
@@ -117,6 +121,8 @@ func TestApproval_FIN03C(t *testing.T) {
 				"ALTER TABLE finance.approval_decision ENABLE TRIGGER approval_decision_append_only",
 				"ALTER TABLE finance.approval ENABLE TRIGGER approval_append_only",
 				"ALTER TABLE finance.cash_session ENABLE TRIGGER cash_session_history_preserve",
+				"ALTER TABLE finance.cash_session_count ENABLE TRIGGER cash_session_count_history_preserve",
+				"ALTER TABLE finance.cash_point ENABLE TRIGGER cash_point_history_preserve",
 				"ALTER TABLE finance.installment ENABLE TRIGGER installment_history_preserve",
 				"ALTER TABLE finance.title ENABLE TRIGGER title_history_preserve",
 				"ALTER TABLE audit.log ENABLE TRIGGER audit_log_append_only",
@@ -309,7 +315,14 @@ func TestApproval_FIN03C(t *testing.T) {
 
 	// AC-03: baixa a pagar vinculada a uma sessão de caixa aberta é aceita;
 	// sem sessão aberta (fechada ou inexistente) é recusada.
-	cashSession, err := repository.OpenCashSession(ctxA, "cash-open-ac03", finance.CashSession{UserID: requester, OpeningAmountCents: 10000})
+	ctxACompany := db.WithCompany(ctxA, companyA)
+	cashPoint, err := repository.CreateCashPoint(ctxACompany, finance.CashPoint{
+		CompanyID: companyA, Code: "caixa-ac03", Name: "Caixa AC-03", Status: "active"})
+	if err != nil {
+		t.Fatalf("AC-03 criar ponto de caixa: %v", err)
+	}
+	cashSession, err := repository.OpenCashSession(ctxACompany, "cash-open-ac03",
+		finance.CashSession{UserID: requester, OpeningAmountCents: 10000, PointID: cashPoint.ID})
 	if err != nil {
 		t.Fatalf("AC-03 abrir sessão de caixa: %v", err)
 	}
@@ -323,7 +336,7 @@ func TestApproval_FIN03C(t *testing.T) {
 	if cashSettlement.ID == uuid.Nil {
 		t.Fatal("AC-03 settlement vinculado à sessão de caixa deveria ter sido criado")
 	}
-	if _, err := repository.CloseCashSession(ctxA, cashSession.ID, "cash-close-ac03", finance.CashClosure{CountedCents: 40000, UserID: requester}); err != nil {
+	if _, _, err := repository.CloseCashSession(ctxA, cashSession.ID, "cash-close-ac03", finance.CashClosure{CountedCents: 40000, UserID: requester}); err != nil {
 		t.Fatalf("AC-03 fechar sessão de caixa: %v", err)
 	}
 	closedCashInstallment := newPayable(1000)

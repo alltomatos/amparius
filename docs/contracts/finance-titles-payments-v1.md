@@ -101,7 +101,7 @@ aberta do mesmo tenant. Uma baixa vinculada em dinheiro compõe o esperado
 no caixa. Os demais métodos aparecem no detalhamento da conciliação.
 O replay de uma baixa vinculada já registrada continua disponível após
 o fechamento. Alterar o vínculo em uma chave já usada gera conflito.
-[Contrato de sessões de caixa](finance-cash-sessions-v1.md).
+[Contrato de sessões de caixa](finance-cash-sessions-v2.md).
 
 O gatilho `finance.validate_payment_balance` rejeita quando a soma dos
 pagamentos da parcela excede o valor dela (`409 FINANCE_CONFLICT`), com o lock

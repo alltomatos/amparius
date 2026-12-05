@@ -1,0 +1,355 @@
+package finance_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/alltomatos/amparius/internal/modules/finance"
+	"github.com/alltomatos/amparius/internal/modules/identity"
+	"github.com/alltomatos/amparius/internal/modules/outbox"
+	"github.com/alltomatos/amparius/internal/platform/auth"
+	"github.com/alltomatos/amparius/internal/platform/db"
+	httpserver "github.com/alltomatos/amparius/internal/platform/http"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// TestCashCloseOfflineApprovalHTTP_CAIXA02 fecha o ciclo B3 (ADR 0058 §6.1)
+// inteiramente pelo caminho de servidor e pela conexão amparius_app (RLS),
+// sem pool de superusuário, SQL de bypass ou estado semeado direto em
+// finance.approval:
+//
+//  1. sessão sincronizada pelo relay (closed + requires_approval, approval_id
+//     nulo) fica fora do lote;
+//  2. POST /v1/finance/approvals com cash_session_id deriva o snapshot do
+//     estado persistido e é idempotente por Idempotency-Key;
+//  3. outro usuário decide com finance:approve_cash (quem pediu não decide);
+//  4. a aprovação vincula approval_id na sessão no mesmo commit;
+//  5. o gatilho validate_cash_batch_item passa a aceitar a sessão no lote;
+//  6. sessão rejeitada continua fora do lote.
+//
+// O tenant/empresa/usuários vêm do onboarding e do convite de acesso, ambos
+// executados pela própria conexão da aplicação — nenhum INSERT privilegiado. O
+// teardown usa o DSN admin apenas para apagar o tenant criado (mesmo padrão dos
+// demais testes de integração), porque identity.tenant/company/app_user não têm
+// DELETE concedido a amparius_app.
+func TestCashCloseOfflineApprovalHTTP_CAIXA02(t *testing.T) {
+	dsn := os.Getenv("AMPA_TEST_POSTGRES_DSN")
+	adminDSN := os.Getenv("AMPA_TEST_POSTGRES_ADMIN_DSN")
+	if dsn == "" || adminDSN == "" {
+		t.Skip("AMPA_TEST_POSTGRES_DSN e AMPA_TEST_POSTGRES_ADMIN_DSN são necessários")
+	}
+	ctx := context.Background()
+	database, err := db.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(database.Close)
+	admin, err := pgxpool.New(ctx, adminDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.Ping(ctx); err != nil {
+		admin.Close()
+		t.Fatal(err)
+	}
+	outboxRepository, err := outbox.NewRepository(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repository, err := finance.NewRepository(database, finance.WithOutboxEvents(outboxRepository))
+	if err != nil {
+		t.Fatal(err)
+	}
+	identities, err := identity.NewRepository(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Onboarding idempotente: cria tenant, empresa e owner pela função do
+	// módulo Identity, sem papel de superusuário.
+	onboarded, err := identities.Onboard(ctx, identity.DevelopmentRequest("caixa02-offline-approval"))
+	if err != nil {
+		t.Fatalf("onboarding: %v", err)
+	}
+	tenantID, companyID, ownerID := onboarded.TenantID, onboarded.CompanyID, onboarded.OwnerUserID
+	ctxTenant := db.WithTenant(ctx, tenantID)
+	ctxA := db.WithCompany(ctxTenant, companyID)
+
+	// Teardown: apaga somente o tenant criado por este teste (financeiro,
+	// outbox, auditoria e identidade), sem deixar tenants/eventos que quebrem
+	// identity e outbox em execuções seguintes no mesmo banco. Triggers
+	// append-only/histórico são desabilitados apenas dentro da transação do
+	// teardown.
+	t.Cleanup(func() {
+		defer admin.Close()
+		cleanupCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+		defer stop()
+		tx, err := admin.Begin(cleanupCtx)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = tx.Rollback(cleanupCtx) }()
+		triggers := []string{
+			"finance.cash_batch_item", "finance.cash_batch_method", "finance.cash_batch",
+			"finance.cash_session_count", "finance.cash_point", "finance.cash_movement", "finance.payment",
+			"finance.cash_session", "finance.cash_tolerance", "finance.approval_decision", "finance.approval",
+			"outbox.event_attempt", "outbox.event", "audit.log",
+		}
+		for _, table := range triggers {
+			if _, err := tx.Exec(cleanupCtx, "ALTER TABLE "+table+" DISABLE TRIGGER USER"); err != nil {
+				t.Logf("disable trigger %s: %v", table, err)
+			}
+		}
+		for _, statement := range []string{
+			"DELETE FROM finance.cash_batch_item WHERE tenant_id=$1",
+			"DELETE FROM finance.cash_batch_method WHERE tenant_id=$1",
+			"DELETE FROM finance.cash_batch WHERE tenant_id=$1",
+			"DELETE FROM finance.cash_session_count WHERE tenant_id=$1",
+			"DELETE FROM finance.cash_movement WHERE tenant_id=$1",
+			"DELETE FROM finance.payment WHERE tenant_id=$1",
+			"DELETE FROM finance.cash_session WHERE tenant_id=$1",
+			"DELETE FROM finance.cash_point WHERE tenant_id=$1",
+			"DELETE FROM finance.cash_tolerance WHERE tenant_id=$1",
+			"DELETE FROM finance.approval_decision WHERE tenant_id=$1",
+			"DELETE FROM finance.approval WHERE tenant_id=$1",
+			"DELETE FROM outbox.event_attempt WHERE tenant_id=$1",
+			"DELETE FROM outbox.event WHERE tenant_id=$1",
+			"DELETE FROM audit.log WHERE tenant_id=$1",
+			"DELETE FROM identity.credential_token WHERE tenant_id=$1",
+			"DELETE FROM identity.group_mutation_idempotency WHERE tenant_id=$1",
+			"DELETE FROM identity.user_group WHERE tenant_id=$1",
+			"DELETE FROM identity.group_permission WHERE tenant_id=$1",
+			"DELETE FROM identity.user_role WHERE tenant_id=$1",
+			"DELETE FROM identity.role WHERE tenant_id=$1",
+			"DELETE FROM identity.onboarding_request WHERE tenant_id=$1",
+			"DELETE FROM identity.user_company WHERE tenant_id=$1",
+			"DELETE FROM identity.login_audit WHERE tenant_id=$1",
+			"DELETE FROM identity.refresh_token WHERE tenant_id=$1",
+			"DELETE FROM identity.ui_preference WHERE tenant_id=$1",
+			"DELETE FROM identity.app_user WHERE tenant_id=$1",
+			"DELETE FROM identity.access_group WHERE tenant_id=$1",
+			"DELETE FROM identity.establishment WHERE tenant_id=$1",
+			"DELETE FROM identity.company WHERE tenant_id=$1",
+			"DELETE FROM identity.tenant WHERE id=$1",
+		} {
+			if _, err := tx.Exec(cleanupCtx, statement, tenantID); err != nil {
+				t.Errorf("cleanup %q: %v", statement, err)
+				return
+			}
+		}
+		for _, table := range triggers {
+			if _, err := tx.Exec(cleanupCtx, "ALTER TABLE "+table+" ENABLE TRIGGER USER"); err != nil {
+				t.Logf("enable trigger %s: %v", table, err)
+			}
+		}
+		if err := tx.Commit(cleanupCtx); err != nil {
+			t.Error(err)
+		}
+	})
+
+	// Aprovador separado, criado pelo convite de acesso (também como
+	// amparius_app). Sem grupos: a autorização do teste é o gate HTTP.
+	approver, err := identities.CreateAccessUserIdempotent(ctxTenant, "caixa02-offline-approver",
+		"aprovador.caixa02@amparius.invalid", "Aprovador Caixa 02", nil, identity.ActorGrantSet{})
+	if err != nil {
+		t.Fatalf("criar aprovador: %v", err)
+	}
+	approverID := approver.User.ID
+
+	points, err := repository.ListCashPoints(ctxA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pointID uuid.UUID
+	for _, point := range points {
+		if point.Code == "caixa-offline" {
+			pointID = point.ID
+			break
+		}
+	}
+	if pointID == uuid.Nil {
+		point, err := repository.CreateCashPoint(ctxA, finance.CashPoint{
+			CompanyID: companyID, Code: "caixa-offline", Name: "Caixa offline", Status: "active"})
+		if err != nil {
+			t.Fatalf("criar ponto: %v", err)
+		}
+		pointID = point.ID
+	}
+
+	gate := permissionGate{
+		principals: map[string]auth.Principal{
+			"Bearer owner":    {Subject: "owner", TenantID: tenantID, UserID: ownerID, CompanyID: companyID, MFAAuthenticated: true},
+			"Bearer approver": {Subject: "approver", TenantID: tenantID, UserID: approverID, CompanyID: companyID, MFAAuthenticated: true},
+		},
+		allowed: map[string]map[auth.Permission]bool{
+			"owner": {
+				auth.PermissionFinanceRead: true, auth.PermissionFinanceWrite: true,
+				auth.PermissionFinanceApproveCash: true,
+			},
+			"approver": {
+				auth.PermissionFinanceRead: true, auth.PermissionFinanceApproveCash: true,
+			},
+		},
+	}
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	handler := httpserver.New(logger, httpserver.Options{
+		Authenticator: gate,
+		AuthenticatedRoutes: append(
+			finance.AuthenticatedRoutes(repository),
+			finance.ApprovalAuthenticatedRoutes(repository)...,
+		),
+	}).Handler()
+
+	request := func(method, path, token, key, body string, status int, code string) *httptest.ResponseRecorder {
+		t.Helper()
+		res := cashHTTPRequest(ctx, handler, method, path, token, key, body)
+		if res.Code != status {
+			t.Fatalf("%s %s: status=%d, esperado=%d, corpo=%s", method, path, res.Code, status, res.Body)
+		}
+		if code != "" && !strings.Contains(res.Body.String(), `"code":"`+code+`"`) {
+			t.Fatalf("%s %s: código %s ausente: %s", method, path, code, res.Body)
+		}
+		return res
+	}
+
+	// openSyncedSession abre a sessão pelo endpoint real e grava o estado que o
+	// relay sincronizaria: closed + requires_approval, sem approval_id. O
+	// UPDATE usa a conexão amparius_app sob RLS (mesmo papel da aplicação).
+	openSyncedSession := func(openingCents, expectedCents, countedCents int64) uuid.UUID {
+		t.Helper()
+		opened := request(http.MethodPost, cashSessions, "owner", "open-"+uuid.NewString(),
+			`{"opening_amount_cents":`+itoa(openingCents)+`,"point_id":"`+pointID.String()+`"}`, http.StatusCreated, "")
+		var session struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(opened.Body.Bytes(), &session); err != nil || session.ID == "" {
+			t.Fatalf("abertura inválida: %s", opened.Body)
+		}
+		sessionID := uuid.MustParse(session.ID)
+		difference := countedCents - expectedCents
+		if err := database.WithTenantTx(ctxA, func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE finance.cash_session SET
+				status='closed', closed_at=statement_timestamp(), closed_by=$3,
+				expected_amount=$4::numeric/100, counted_amount=$5::numeric/100,
+				difference_amount=$6::numeric/100,
+				requires_approval=true, approval_id=NULL,
+				close_note='estado sincronizado pelo relay', version=version+1
+				WHERE tenant_id=$1 AND id=$2`,
+				tenantID, sessionID, ownerID, expectedCents, countedCents, difference)
+			return err
+		}); err != nil {
+			t.Fatalf("semear estado sincronizado pela conexão da aplicação: %v", err)
+		}
+		return sessionID
+	}
+
+	// 1. Sessão sincronizada sem aprovação fica fora do lote (gatilho 0063).
+	syncedID := openSyncedSession(2000, 2000, 1800)
+	request(http.MethodPost, "/v1/finance/cash-batches", "owner", "batch-before-"+uuid.NewString(),
+		`{"session_ids":["`+syncedID.String()+`"]}`, http.StatusConflict, "CASH_BATCH_SESSION_INELIGIBLE")
+
+	// 2. Pedido de aprovação do financeiro para a sessão já sincronizada,
+	// derivando o snapshot do estado persistido e nunca do corpo.
+	approvalKey := "approval-" + uuid.NewString()
+	created := request(http.MethodPost, "/v1/finance/approvals", "owner", approvalKey,
+		`{"cash_session_id":"`+syncedID.String()+`"}`, http.StatusCreated, "")
+	var approval struct {
+		ApprovalID    string `json:"approval_id"`
+		Kind          string `json:"kind"`
+		SubjectType   string `json:"subject_type"`
+		SubjectID     string `json:"subject_id"`
+		CompanyID     string `json:"company_id"`
+		ExpectedCents int64  `json:"expected_amount_cents"`
+		CountedCents  int64  `json:"counted_amount_cents"`
+		Difference    int64  `json:"difference_amount_cents"`
+		Status        string `json:"status"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &approval); err != nil {
+		t.Fatalf("pedido de aprovação inválido: %s", created.Body)
+	}
+	if approval.ApprovalID == "" || approval.Kind != "cash_close" || approval.SubjectType != "cash_session" ||
+		approval.SubjectID != syncedID.String() || approval.CompanyID != companyID.String() ||
+		approval.ExpectedCents != 2000 || approval.CountedCents != 1800 || approval.Difference != -200 ||
+		approval.Status != "pending" {
+		t.Fatalf("pedido cash_close divergente do estado persistido: %s", created.Body)
+	}
+	approvalID := uuid.MustParse(approval.ApprovalID)
+
+	// Repetir a chave devolve o mesmo pedido; corpo divergente conflita.
+	replayed := request(http.MethodPost, "/v1/finance/approvals", "owner", approvalKey,
+		`{"cash_session_id":"`+syncedID.String()+`"}`, http.StatusCreated, "")
+	if !strings.Contains(replayed.Body.String(), approval.ApprovalID) {
+		t.Fatalf("replay deveria devolver o mesmo pedido: %s", replayed.Body)
+	}
+
+	// Corpo com company_id/amount_cents para sessão é recusado: o snapshot vem
+	// do estado persistido.
+	request(http.MethodPost, "/v1/finance/approvals", "owner", "approval-bad-"+uuid.NewString(),
+		`{"cash_session_id":"`+syncedID.String()+`","amount_cents":1}`, http.StatusBadRequest, "VALIDATION_ERROR")
+
+	// 3. Segregação: quem pediu não decide, mesmo tendo approve_cash.
+	request(http.MethodPost, "/v1/finance/approvals/"+approvalID.String()+"/decision", "owner", "",
+		`{"decision":"approved"}`, http.StatusForbidden, "SELF_APPROVAL_NOT_ALLOWED")
+
+	// 4. Outro usuário aprova; o vínculo entra no mesmo commit.
+	decided := request(http.MethodPost, "/v1/finance/approvals/"+approvalID.String()+"/decision", "approver", "",
+		`{"decision":"approved"}`, http.StatusOK, "")
+	if !strings.Contains(decided.Body.String(), `"status":"approved"`) {
+		t.Fatalf("decisão aprovada não refletida: %s", decided.Body)
+	}
+	session := request(http.MethodGet, cashSessions+"/"+syncedID.String(), "owner", "", "", http.StatusOK, "")
+	var linked struct {
+		RequiresApproval bool    `json:"requires_approval"`
+		ApprovalID       *string `json:"approval_id"`
+		Status           string  `json:"status"`
+	}
+	if err := json.Unmarshal(session.Body.Bytes(), &linked); err != nil {
+		t.Fatal(err)
+	}
+	if !linked.RequiresApproval || linked.Status != "closed" || linked.ApprovalID == nil || *linked.ApprovalID != approvalID.String() {
+		t.Fatalf("sessão deveria estar vinculada à aprovação aprovada: %s", session.Body)
+	}
+
+	// 5. O gatilho valida_cash_batch_item passa a aceitar a sessão no lote.
+	batch := request(http.MethodPost, "/v1/finance/cash-batches", "owner", "batch-after-"+uuid.NewString(),
+		`{"session_ids":["`+syncedID.String()+`"]}`, http.StatusCreated, "")
+	if !strings.Contains(batch.Body.String(), syncedID.String()) {
+		t.Fatalf("lote deveria conter a sessão aprovada: %s", batch.Body)
+	}
+
+	// 6. Sessão rejeitada permanece fora do lote.
+	rejectedID := openSyncedSession(3000, 3000, 2800)
+	rejectedApproval := request(http.MethodPost, "/v1/finance/approvals", "owner", "approval-reject-"+uuid.NewString(),
+		`{"cash_session_id":"`+rejectedID.String()+`"}`, http.StatusCreated, "")
+	var rejected struct {
+		ApprovalID string `json:"approval_id"`
+	}
+	if err := json.Unmarshal(rejectedApproval.Body.Bytes(), &rejected); err != nil || rejected.ApprovalID == "" {
+		t.Fatalf("pedido da sessão rejeitada inválido: %s", rejectedApproval.Body)
+	}
+	request(http.MethodPost, "/v1/finance/approvals/"+rejected.ApprovalID+"/decision", "approver", "",
+		`{"decision":"rejected"}`, http.StatusOK, "")
+	request(http.MethodPost, "/v1/finance/cash-batches", "owner", "batch-rejected-"+uuid.NewString(),
+		`{"session_ids":["`+rejectedID.String()+`"]}`, http.StatusConflict, "CASH_BATCH_SESSION_INELIGIBLE")
+
+	// Pedido repetido depois de aprovado não reabre a pendência (a sessão já
+	// tem approval_id) e uma nova sessão aberta não usa este caminho.
+	request(http.MethodPost, "/v1/finance/approvals", "owner", "approval-again-"+uuid.NewString(),
+		`{"cash_session_id":"`+syncedID.String()+`"}`, http.StatusConflict, "CASH_SESSION_APPROVAL_NOT_PENDING")
+}
+
+func itoa(value int64) string {
+	return strconv.FormatInt(value, 10)
+}

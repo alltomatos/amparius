@@ -59,24 +59,50 @@ func enforcePermissionVersion(w http.ResponseWriter, r *http.Request, ctx contex
 	return false
 }
 
+// PermissionResolver resolve a permissão exigida por uma rota depois da
+// autenticação, quando a permissão depende do recurso pedido (ADR 0058 §8:
+// a decisão de aprovação exige `finance:approve_payment`,
+// `finance:approve_cash` ou `finance:approve_cash_batch` conforme o `kind` do
+// pedido). Recebe a requisição e o contexto já com tenant/empresa confiáveis,
+// nunca dados do corpo.
+type PermissionResolver func(*http.Request, context.Context, Principal) (Permission, error)
+
 // Require protege uma rota com autenticação, MFA, escopo tenant/empresa e uma
 // permissão RBAC. O middleware nunca aceita escopo vindo de header ou corpo.
 func Require(gate Gate, permission Permission, logger *slog.Logger) func(http.Handler) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	return requireRoute(gate, permission, nil, logger)
+}
+
+// RequireResolved é Require com permissão resolvida por recurso. A permissão
+// só é conhecida após autenticar, por isso o resolver roda com o principal e o
+// contexto de tenant/empresa já fixados; erro do resolver falha fechado.
+func RequireResolved(gate Gate, resolve PermissionResolver, logger *slog.Logger) func(http.Handler) http.Handler {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if resolve == nil {
+		return requireRoute(gate, "", nil, logger)
+	}
+	return requireRoute(gate, "", resolve, logger)
+}
+
+func requireRoute(gate Gate, static Permission, resolve PermissionResolver, logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if permission == "" {
-				logDecision(logger, r, permission, "PERMISSION_DENIED")
+			if resolve == nil && static == "" {
+				logDecision(logger, r, static, "PERMISSION_DENIED")
 				writeAuthError(w, r, http.StatusForbidden, "PERMISSION_DENIED", "permissão insuficiente")
 				return
 			}
 			if gate == nil {
-				logDecision(logger, r, permission, "unavailable")
+				logDecision(logger, r, static, "unavailable")
 				writeAuthError(w, r, http.StatusServiceUnavailable, "AUTHENTICATION_UNAVAILABLE", "autenticação indisponível")
 				return
 			}
+			permission := static
 			principal, err := gate.Authenticate(r.Context(), r.Header.Get("Authorization"))
 			if err != nil {
 				status, code, message := authenticationError(err)
@@ -99,6 +125,21 @@ func Require(gate Gate, permission Permission, logger *slog.Logger) func(http.Ha
 			// (nunca de header ou corpo do cliente).
 			requestCtx := db.WithTenant(r.Context(), principal.TenantID)
 			requestCtx = db.WithCompany(requestCtx, principal.CompanyID)
+
+			if resolve != nil {
+				resolved, resolveErr := resolve(r, requestCtx, principal)
+				if resolveErr != nil {
+					logDecision(logger, r, "", "PERMISSION_RESOLUTION_FAILED")
+					writeAuthError(w, r, http.StatusServiceUnavailable, "PERMISSION_RESOLUTION_FAILED", "falha ao resolver permissão")
+					return
+				}
+				if resolved == "" {
+					logDecision(logger, r, "", "PERMISSION_DENIED")
+					writeAuthError(w, r, http.StatusForbidden, "PERMISSION_DENIED", "permissão insuficiente")
+					return
+				}
+				permission = resolved
+			}
 
 			// A versão de permissão (pver) é verificada antes de resolver a
 			// permissão efetiva: um token stale deve sempre ser rejeitado

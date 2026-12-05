@@ -875,7 +875,7 @@ func accountResponse(item Account) map[string]any {
 	return map[string]any{"id": item.ID.String(), "code": item.Code, "name": item.Name, "type": item.Type, "status": item.Status, "parent_id": optionalID(item.ParentID)}
 }
 func titleResponse(item Title) map[string]any {
-	return map[string]any{"id": item.ID.String(), "direction": item.Direction, "party_id": optionalID(item.PartyID), "party_name": optionalFinanceStringValue(item.PartyName), "cost_center_id": optionalID(item.CostCenterID), "amount_cents": item.AmountCents, "due_date": item.DueDate.Format("2006-01-02"), "status": item.Status, "origin": item.Origin, "description": item.Description, "version": item.Version}
+	return map[string]any{"id": item.ID.String(), "direction": item.Direction, "party_id": optionalID(item.PartyID), "party_name": optionalFinanceStringValue(item.PartyName), "cost_center_id": optionalID(item.CostCenterID), "company_id": optionalID(item.CompanyID), "amount_cents": item.AmountCents, "due_date": item.DueDate.Format("2006-01-02"), "status": item.Status, "origin": item.Origin, "description": item.Description, "version": item.Version}
 }
 
 // optionalFinanceStringValue devolve nil para string vazia (parte ausente ou

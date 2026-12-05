@@ -44,10 +44,10 @@ type Account struct {
 	Code, Name, Type, Status string
 }
 type Title struct {
-	ID, TenantID, PartyID, CostCenterID         uuid.UUID
-	Direction                                   string
-	AmountCents                                 int64
-	DueDate                                     time.Time
+	ID, TenantID, PartyID, CostCenterID, CompanyID uuid.UUID
+	Direction                                      string
+	AmountCents                                    int64
+	DueDate                                        time.Time
 	Status, Origin, Description, IdempotencyKey string
 	Version                                     int
 	// PartyName vem do serviço público do módulo Party (Repository.Names),
@@ -392,7 +392,7 @@ func (r *Repository) CreateTitle(ctx context.Context, title Title) (Title, error
 	}
 	title.TenantID = tenantID
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `INSERT INTO finance.title (tenant_id,direction,party_id,cost_center_id,amount,due_date,status,origin,description,idempotency_key) VALUES ($1,$2,$3,$4,$5::numeric,$6,$7,$8,$9,$10) RETURNING id,version`, tenantID, title.Direction, optionalUUID(title.PartyID), optionalUUID(title.CostCenterID), amount, title.DueDate, title.Status, title.Origin, optionalString(title.Description), optionalString(title.IdempotencyKey)).Scan(&title.ID, &title.Version)
+		return tx.QueryRow(ctx, `INSERT INTO finance.title (tenant_id,direction,party_id,cost_center_id,company_id,amount,due_date,status,origin,description,idempotency_key) VALUES ($1,$2,$3,$4,$5,$6::numeric,$7,$8,$9,$10,$11) RETURNING id,version`, tenantID, title.Direction, optionalUUID(title.PartyID), optionalUUID(title.CostCenterID), optionalUUID(title.CompanyID), amount, title.DueDate, title.Status, title.Origin, optionalString(title.Description), optionalString(title.IdempotencyKey)).Scan(&title.ID, &title.Version)
 	})
 	if err != nil {
 		return Title{}, fmt.Errorf("criar título: %w", err)

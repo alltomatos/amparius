@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/alltomatos/amparius/internal/platform/auth"
+	"github.com/alltomatos/amparius/internal/platform/db"
 	httpserver "github.com/alltomatos/amparius/internal/platform/http"
 	"github.com/alltomatos/amparius/internal/platform/observability"
 	"github.com/google/uuid"
@@ -34,6 +36,7 @@ type FinanceOperationalService interface {
 	GetCashReconciliation(context.Context, uuid.UUID) (CashReconciliation, error)
 	RecordCashMovement(context.Context, string, CashMovement) (CashMovement, error)
 	ListCashMovements(context.Context, uuid.UUID, int) ([]CashMovement, error)
+	ProjectCashFlow(ctx context.Context, companyID uuid.UUID, horizonOverride *int) (CashFlowProjection, error)
 }
 
 type productionHandler struct{ service FinanceOperationalService }
@@ -58,6 +61,7 @@ func AuthenticatedRoutes(service FinanceOperationalService) []httpserver.Authent
 		{Pattern: "POST /v1/finance/cash-movements", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.recordCashMovement)},
 		{Pattern: "GET /v1/finance/cash-sessions/{id}/movements", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listCashMovements)},
 		{Pattern: "GET /v1/finance/cash-sessions/{id}/reconciliation", Permission: auth.PermissionFinanceRead, Handler: h.available(h.getCashReconciliation)},
+		{Pattern: "GET /v1/finance/cash-flow", Permission: auth.PermissionFinanceRead, Handler: h.available(h.getCashFlow)},
 	}
 }
 
@@ -82,6 +86,12 @@ func (h productionHandler) createTitle(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "título inválido")
 		return
+	}
+	// company_id vem sempre do principal autenticado, nunca do corpo (L7,
+	// ADR 0058 §1.1/AGENTS.md regra 2); ausente no contexto, o título fica
+	// no balde "sem CNPJ".
+	if principal, err := auth.PrincipalFromContext(r.Context()); err == nil {
+		item.CompanyID = principal.CompanyID
 	}
 	created, err := h.service.CreateTitle(r.Context(), item)
 	if err != nil {
@@ -282,6 +292,63 @@ func (h productionHandler) createPayment(w http.ResponseWriter, r *http.Request)
 	response := paymentResponse(created)
 	response["cash_session_id"] = optionalID(created.CashSessionID)
 	writeFinanceProductionJSON(w, http.StatusCreated, response)
+}
+
+func (h productionHandler) getCashFlow(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	companyID, err := uuid.Parse(strings.TrimSpace(query.Get("company_id")))
+	if err != nil || companyID == uuid.Nil {
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "company_id é obrigatório e deve ser UUID válido")
+		return
+	}
+	var horizonOverride *int
+	if raw := strings.TrimSpace(query.Get("horizon_days")); raw != "" {
+		value, err := strconv.Atoi(raw)
+		if err != nil {
+			writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "horizon_days deve ser inteiro entre 1 e 365")
+			return
+		}
+		horizonOverride = &value
+	}
+	// company_id confiável para a RLS vem da query (leitura por CNPJ dentro
+	// do mesmo tenant, ADR 0058 §8); nunca usado para escrita.
+	ctx := db.WithCompany(r.Context(), companyID)
+	projection, err := h.service.ProjectCashFlow(ctx, companyID, horizonOverride)
+	if err != nil {
+		writeFinanceProductionServiceError(w, r, err)
+		return
+	}
+	writeFinanceProductionJSON(w, http.StatusOK, cashFlowResponse(projection))
+}
+
+func cashFlowResponse(p CashFlowProjection) map[string]any {
+	entries := make([]map[string]any, 0, len(p.Entries))
+	for _, e := range p.Entries {
+		entries = append(entries, map[string]any{
+			"date":         e.Date.Format("2006-01-02"),
+			"direction":    e.Direction,
+			"amount_cents": e.AmountCents,
+			"source":       e.Source,
+			"reference_id": e.ReferenceID.String(),
+		})
+	}
+	daily := make([]map[string]any, 0, len(p.DailyBalance))
+	for _, d := range p.DailyBalance {
+		daily = append(daily, map[string]any{
+			"date":          d.Date.Format("2006-01-02"),
+			"balance_cents": d.BalanceCents,
+		})
+	}
+	return map[string]any{
+		"company_id":             p.CompanyID.String(),
+		"horizon_days":           p.HorizonDays,
+		"start_date":             p.StartDate.Format("2006-01-02"),
+		"opening_balance_cents":  p.OpeningBalanceCents,
+		"bank_balance_available": p.BankBalanceAvailable,
+		"entries":                entries,
+		"daily_balance":          daily,
+		"closing_balance_cents":  p.ClosingBalanceCents,
+	}
 }
 
 func writeFinanceProductionServiceError(w http.ResponseWriter, r *http.Request, err error) {

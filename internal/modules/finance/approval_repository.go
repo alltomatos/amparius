@@ -353,6 +353,29 @@ func (r *Repository) ListApprovals(ctx context.Context, status string) ([]Approv
 // então delega ao motor de baixa da FIN-03B (SettleInstallment) passando o
 // approval_id a gravar — a baixa em si usa uma Idempotency-Key nova,
 // independente da usada no pedido de aprovação.
+// GetInstallmentDirection devolve finance.title.direction ('payable' ou
+// 'receivable') da parcela, para a camada HTTP escolher entre o fluxo de
+// baixa a pagar com teto (SettlePayableInstallment) e o caminho a receber
+// preservado (CreatePaymentIdempotent).
+func (r *Repository) GetInstallmentDirection(ctx context.Context, installmentID uuid.UUID) (string, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return "", err
+	}
+	var direction string
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		row := tx.QueryRow(ctx, `SELECT t.direction FROM finance.installment i JOIN finance.title t ON t.tenant_id=i.tenant_id AND t.id=i.title_id WHERE i.tenant_id=$1 AND i.id=$2`, tenantID, installmentID)
+		return row.Scan(&direction)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	return direction, nil
+}
+
 func (r *Repository) SettlePayableInstallment(ctx context.Context, idempotencyKeyValue string, installmentID, companyID, requestedBy uuid.UUID, paymentAmountCents int64, paidAt time.Time, method, reference string, bankAccountID, cashSessionID, approvalID uuid.UUID) (Payment, Settlement, Approval, error) {
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {

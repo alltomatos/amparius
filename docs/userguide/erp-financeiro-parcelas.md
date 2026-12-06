@@ -2,71 +2,93 @@
 help_id: erp-financeiro-parcelas
 title: Parcelas e títulos
 locale: pt-BR
-version: 1
+version: 2
 app: erp-web
 module: finance
 screen_id: erp.finance.titles
 kind: screen
 status: published
-updated_at: 2026-12-04
-keywords: [parcelas, títulos, vencimento, contraparte, situação, paginação]
+updated_at: 2026-12-06
+keywords: [parcelas, títulos, vencimento, contraparte, situação, paginação, detalhe, histórico de baixas, baixa, aprovação]
 related: [erp-financeiro, caixa-sessoes-e-conciliacao]
 ---
 
 ## Propósito
 
-Lista os títulos do financeiro da empresa ativa, com vencimento, descrição,
-contraparte, situação e valor. É uma tabela **somente leitura** nesta versão.
+Lista os títulos do financeiro da empresa ativa e abre o detalhe de cada
+título. No detalhe aparecem as parcelas, o histórico de baixas e a ação para
+baixar uma parcela, com valores em reais e centavos.
 
 ## Quando usar
 
-Para conferir o que está em aberto, baixado, parcial ou cancelado antes de
-operar o caixa ou de procurar um título específico. Não há filtro de situação
-nesta aba: todos os títulos retornados pela API aparecem.
+Para conferir o que está em aberto, baixado, parcial ou cancelado, e para
+registrar a baixa de uma parcela. A lista não tem filtro de situação: todos os
+títulos retornados pela API aparecem. O detalhe é aberto pelo link da
+descrição do título.
 
 Pré-requisitos: licença `finance`, `finance:read` e empresa ativa resolvida.
+A ação de baixar exige `finance:write`.
 
 ## Campos
 
 | Campo | Obrigatório | Formato | Exemplo fictício |
 |---|---|---|---|
 | Vencimento | não (exibição) | data | 10/12/2026 |
-| Descrição | não (exibição) | texto truncado, completo no título do elemento | Serviço de velório |
+| Descrição | não (exibição) | texto; é o link para o detalhe | Serviço de velório |
 | Contraparte | não (exibição) | nome; se não vier, "Contraparte não resolvida" | Funerária Exemplo |
-| Situação | não (exibição) | Em aberto, Baixado, Parcial ou Cancelado | Em aberto |
+| Situação | não (exibição) | Em aberto, Parcialmente pago, Pago ou Cancelado | Em aberto |
 | Valor | não (exibição) | reais, alinhado à direita | R$ 1.250,00 |
+| Tipo do título | não (exibição, detalhe) | "A receber" ou "A pagar" | A receber |
+| Total, pago e saldo | não (exibição, detalhe) | reais | R$ 1.200,00 / R$ 300,00 / R$ 900,00 |
+| Histórico de baixas | não (exibição, detalhe) | data, parcela, valor, forma, referência, conta e sessão de caixa | 06/12/2026 · Pix · COMP-1234 |
 
-A API atual devolve apenas a referência da contraparte, não o nome; por isso a
-coluna pode mostrar "Contraparte não resolvida". Isso é contrato, não erro de
-tela.
+A API devolve a referência da contraparte, não o nome; por isso a lista pode
+mostrar "Contraparte não resolvida". Isso é contrato, não erro de tela.
 
 ## Ações
 
-- **Anterior / Próxima** — paginação por cursor, dez títulos por página. A
-  página e os cursores são escopados por empresa, usuário e filtros.
-
-Não há ação de abrir, editar, baixar ou cancelar título nesta versão.
+- **Abrir detalhe** — clique na descrição do título. O detalhe carrega título,
+  parcelas e histórico; se um bloco falhar, os outros continuam visíveis.
+- **Voltar** — retorna à lista de títulos.
+- **Carregar mais** — o histórico pagina de 20 em 20 sem duplicar linhas.
+- **Baixar parcela** — informe valor, forma de pagamento e, opcionalmente,
+  referência e data. Em dinheiro, se houver sessão de caixa aberta do usuário,
+  a tela oferece vinculá-la. O botão fica desabilitado quando a parcela não tem
+  saldo.
+- **Acima do teto de aprovação** — a tela avisa que outro usuário precisa
+  aprovar, mostra o identificador do pedido e permite repetir a baixa depois
+  da decisão. O identificador não persiste ao recarregar a página.
+- **Conflito de saldo** — a mensagem informa o saldo atual e mantém o
+  formulário aberto para correção.
 
 ## Estados
 
-- `loading`: quatro linhas em esqueleto.
-- `success`: linhas com os dados do título.
-- `empty`: "Nenhum título para os filtros escolhidos."
-- `error`: "Não foi possível carregar os títulos." com botão de nova tentativa.
-- `atualizando`: o rodapé mostra "· atualizando…" sem apagar as linhas atuais.
+- `loading`: esqueleto na lista e carregamento por bloco no detalhe.
+- `success`: lista, detalhe, parcelas e histórico preenchidos.
+- `empty`: "Nenhum título para os filtros escolhidos." ou histórico vazio.
+- `error`: "Não foi possível carregar os títulos." com nova tentativa.
+- `atualizando`: rodapé "· atualizando…" sem apagar as linhas atuais.
+- `offline`: a ação de baixa fica desabilitada e um aviso explica que é
+  preciso reconectar.
+- `sem permissão`: mensagem do módulo ou da tela quando o acesso não cobre a
+  empresa.
 
 ## Erros
 
 | Código | Quando aparece | O que a tela diz |
 |---|---|---|
 | `AUTHENTICATION_REQUIRED` | sessão expirada | volta ao login |
-| `PERMISSION_DENIED` | falta `finance:read` | não carrega a lista |
+| `PERMISSION_DENIED` | falta `finance:read` ou `finance:write` | acesso negado; sem permissão de escrita, a baixa fica indisponível |
+| `FINANCE_REFERENCE_NOT_FOUND` | título inexistente | "Título não encontrado" com voltar para a lista |
+| `FINANCE_CONFLICT` | sobrepagamento ou parcela sem saldo | mensagem com o saldo atual, sem fechar o formulário |
+| `APPROVAL_REQUIRED` | baixa acima do teto | aviso de aprovação com o identificador do pedido |
 | `UNAVAILABLE` / `FINANCE_UNAVAILABLE` | financeiro indisponível | tentar novamente |
 
 ## Permissões
 
-Exige `finance:read`. Escritas de título não existem nesta aba; quando
-existirem, exigirão permissão própria.
+Exige `finance:read` para listar e abrir o detalhe; `finance:write` para
+baixar parcela. As permissões de aprovação por teto são decididas no backend
+e não mudam o acesso à tela.
 
 ## Telas relacionadas
 

@@ -409,6 +409,83 @@ func TestFinancePaymentsHTTP_PayableApprovalGate(t *testing.T) {
 	if settledTitle.Status != "paid" {
 		t.Fatalf("título a receber deveria ficar paid após baixa total; status=%q", settledTitle.Status)
 	}
+
+	// Reteste de hml (docs/qa/hml-reteste-baixa-ar-2026-12-06.md): sobrepagamento
+	// deve devolver 409 FINANCE_CONFLICT (ErrOverpayment), nunca 503
+	// FINANCE_UNAVAILABLE.
+	overpayThresholdRes := cashHTTPRequest(ctx, handler, "POST", thresholds, "requester", "", `{"company_id":"`+companyA.String()+`","amount_cents":50000,"valid_from":"2020-01-01","valid_to":"2050-01-01"}`)
+	assertCashHTTP(t, overpayThresholdRes, 201, "")
+	overpayPayable := newPayable(30000)
+	code, body = post("http-overpay-ap", `{"installment_id":"`+overpayPayable.String()+`","amount_cents":40000,"method":"pix"}`)
+	if code != 409 || body["code"] != "FINANCE_CONFLICT" {
+		t.Fatalf("sobrepagamento de AP deveria ser 409 FINANCE_CONFLICT: status=%d body=%v", code, body)
+	}
+	if paymentCount("http-overpay-ap") != 0 {
+		t.Fatal("sobrepagamento de AP não deveria gravar payment")
+	}
+
+	overpayReceivableTitle, err := repository.CreateTitle(ctxA, finance.Title{Direction: "receivable", AmountCents: 50000,
+		DueDate: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC), Status: "open", Origin: "sale"})
+	if err != nil {
+		t.Fatalf("criar título a receber (sobrepagamento): %v", err)
+	}
+	overpayReceivableInstallment, err := repository.CreateInstallment(ctxA, finance.Installment{TitleID: overpayReceivableTitle.ID, Number: 1,
+		AmountCents: 50000, DueDate: overpayReceivableTitle.DueDate, Status: "open"})
+	if err != nil {
+		t.Fatalf("criar parcela a receber (sobrepagamento): %v", err)
+	}
+	code, body = post("http-overpay-ar", `{"installment_id":"`+overpayReceivableInstallment.ID.String()+`","amount_cents":60000,"method":"pix"}`)
+	if code != 409 || body["code"] != "FINANCE_CONFLICT" {
+		t.Fatalf("sobrepagamento de AR deveria ser 409 FINANCE_CONFLICT: status=%d body=%v", code, body)
+	}
+	if paymentCount("http-overpay-ar") != 0 {
+		t.Fatal("sobrepagamento de AR não deveria gravar payment")
+	}
+
+	// Baixa parcial de AR (lacuna apontada pelo Analista): status
+	// partially_paid e saldo remanescente corretos.
+	partialReceivableTitle, err := repository.CreateTitle(ctxA, finance.Title{Direction: "receivable", AmountCents: 30000,
+		DueDate: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC), Status: "open", Origin: "sale"})
+	if err != nil {
+		t.Fatalf("criar título a receber (parcial): %v", err)
+	}
+	partialReceivableInstallment, err := repository.CreateInstallment(ctxA, finance.Installment{TitleID: partialReceivableTitle.ID, Number: 1,
+		AmountCents: 30000, DueDate: partialReceivableTitle.DueDate, Status: "open"})
+	if err != nil {
+		t.Fatalf("criar parcela a receber (parcial): %v", err)
+	}
+	code, body = post("http-partial-ar", `{"installment_id":"`+partialReceivableInstallment.ID.String()+`","amount_cents":12000,"method":"pix"}`)
+	if code != 201 {
+		t.Fatalf("baixa parcial de AR deveria liquidar: status=%d body=%v", code, body)
+	}
+	partialSettlements, err := repository.ListTitleSettlements(ctxA, partialReceivableTitle.ID, 10, 0)
+	if err != nil {
+		t.Fatalf("listar settlements da baixa parcial de AR: %v", err)
+	}
+	if len(partialSettlements) != 1 {
+		t.Fatalf("baixa parcial de AR deveria gravar 1 settlement; obtive %d", len(partialSettlements))
+	}
+	partialInstallment, err := repository.GetInstallmentByID(ctxA, partialReceivableInstallment.ID)
+	if err != nil {
+		t.Fatalf("consultar parcela a receber (parcial): %v", err)
+	}
+	if partialInstallment.Status != "partially_paid" {
+		t.Fatalf("parcela a receber deveria ficar partially_paid; status=%q", partialInstallment.Status)
+	}
+	partialTitle, err := repository.GetTitleByID(ctxA, partialReceivableTitle.ID)
+	if err != nil {
+		t.Fatalf("consultar título a receber (parcial): %v", err)
+	}
+	if partialTitle.Status != "partially_paid" {
+		t.Fatalf("título a receber deveria ficar partially_paid; status=%q", partialTitle.Status)
+	}
+	partialBalance, err := repository.GetTitleBalance(ctxA, partialReceivableTitle.ID)
+	if err != nil {
+		t.Fatalf("consultar saldo do título a receber (parcial): %v", err)
+	}
+	if partialBalance.PaidCents != 12000 || partialBalance.BalanceCents != 18000 {
+		t.Fatalf("saldo da baixa parcial de AR incorreto: paid=%d balance=%d", partialBalance.PaidCents, partialBalance.BalanceCents)
+	}
 }
 
 type thresholdTestGate struct {

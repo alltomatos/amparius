@@ -397,6 +397,8 @@ func writeFinanceProductionServiceError(w http.ResponseWriter, r *http.Request, 
 		writeFinanceProductionError(w, r, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "chave de idempotência reutilizada com conteúdo diferente")
 	case errors.Is(err, ErrNoPrincipalBalance):
 		writeFinanceProductionError(w, r, http.StatusConflict, "FINANCE_CONFLICT", "parcela sem saldo de principal para baixar")
+	case errors.Is(err, ErrOverpayment):
+		writeFinanceProductionError(w, r, http.StatusConflict, "FINANCE_CONFLICT", "valor pago excede o saldo devido da parcela")
 	case errors.Is(err, ErrCashSessionAlreadyOpen):
 		writeFinanceProductionError(w, r, http.StatusConflict, "CASH_SESSION_ALREADY_OPEN", "já existe caixa aberto para o usuário")
 	case errors.Is(err, ErrCashSessionAlreadyClosed):

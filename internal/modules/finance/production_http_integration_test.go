@@ -46,14 +46,18 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 		cleanupCtx, stop := context.WithTimeout(context.Background(), 15*time.Second)
 		defer stop()
 		disable := []string{
+			"ALTER TABLE finance.settlement DISABLE TRIGGER settlement_append_only",
 			"ALTER TABLE finance.payment DISABLE TRIGGER payment_append_only",
 			"ALTER TABLE finance.installment DISABLE TRIGGER installment_history_preserve",
 			"ALTER TABLE finance.title DISABLE TRIGGER title_history_preserve",
+			"ALTER TABLE audit.log DISABLE TRIGGER audit_log_append_only",
 		}
 		enable := []string{
+			"ALTER TABLE finance.settlement ENABLE TRIGGER settlement_append_only",
 			"ALTER TABLE finance.payment ENABLE TRIGGER payment_append_only",
 			"ALTER TABLE finance.installment ENABLE TRIGGER installment_history_preserve",
 			"ALTER TABLE finance.title ENABLE TRIGGER title_history_preserve",
+			"ALTER TABLE audit.log ENABLE TRIGGER audit_log_append_only",
 		}
 		for _, statement := range disable {
 			if _, err := admin.Exec(cleanupCtx, statement); err != nil {
@@ -67,6 +71,7 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 		}
 		defer func() { _ = tx.Rollback(cleanupCtx) }()
 		for _, statement := range []string{
+			"DELETE FROM finance.settlement WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM finance.payment WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM finance.installment WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM finance.title WHERE tenant_id = ANY($1::uuid[])",
@@ -79,6 +84,7 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 			"DELETE FROM identity.user_group WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.group_permission WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.access_group WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM audit.log WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.app_user WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.establishment WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.company WHERE tenant_id = ANY($1::uuid[])",

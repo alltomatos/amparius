@@ -368,8 +368,8 @@ func TestFinancePaymentsHTTP_PayableApprovalGate(t *testing.T) {
 		t.Fatalf("reaproveitar approval_id deveria ser rejeitado: status=%d body=%v", code, body)
 	}
 
-	// Caminho receivable preservado: continua usando CreatePaymentIdempotent,
-	// sem qualquer gate de aprovação.
+	// Caminho receivable: sem gate de aprovação, mas liquidando via
+	// SettleInstallment (grava settlement e atualiza status).
 	receivableTitle, err := repository.CreateTitle(ctxA, finance.Title{Direction: "receivable", AmountCents: 10000,
 		DueDate: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC), Status: "open", Origin: "sale"})
 	if err != nil {
@@ -383,6 +383,31 @@ func TestFinancePaymentsHTTP_PayableApprovalGate(t *testing.T) {
 	code, body = post("http-receivable", `{"installment_id":"`+receivableInstallment.ID.String()+`","amount_cents":10000,"method":"pix"}`)
 	if code != 201 {
 		t.Fatalf("receivable deveria liquidar sem gate de aprovação: status=%d body=%v", code, body)
+	}
+
+	// Achado 2 da auditoria de hml (docs/qa/hml-auditoria-2026-12-06.md): a
+	// baixa de AR precisa gravar settlement (histórico) e atualizar o status
+	// da parcela/título, como já ocorre na baixa a pagar.
+	settlements, err := repository.ListTitleSettlements(ctxA, receivableTitle.ID, 10, 0)
+	if err != nil {
+		t.Fatalf("listar settlements do título a receber: %v", err)
+	}
+	if len(settlements) != 1 {
+		t.Fatalf("baixa de AR deveria gravar 1 settlement; obtive %d", len(settlements))
+	}
+	settledInstallment, err := repository.GetInstallmentByID(ctxA, receivableInstallment.ID)
+	if err != nil {
+		t.Fatalf("consultar parcela a receber: %v", err)
+	}
+	if settledInstallment.Status != "paid" {
+		t.Fatalf("parcela a receber deveria ficar paid após baixa total; status=%q", settledInstallment.Status)
+	}
+	settledTitle, err := repository.GetTitleByID(ctxA, receivableTitle.ID)
+	if err != nil {
+		t.Fatalf("consultar título a receber: %v", err)
+	}
+	if settledTitle.Status != "paid" {
+		t.Fatalf("título a receber deveria ficar paid após baixa total; status=%q", settledTitle.Status)
 	}
 }
 

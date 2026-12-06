@@ -2,13 +2,13 @@
 help_id: administracao-acessos-rbac
 title: Administração de acessos: grupos
 locale: pt-BR
-version: 2
+version: 3
 app: erp-web
 module: identity
 screen_id: erp.access.groups
 kind: screen
 status: published
-updated_at: 2026-12-04
+updated_at: 2026-12-05
 keywords: [grupos, permissões, departamentos, acesso, rbac, vínculo]
 related: [erp-acessos-grupo-criar, erp-acessos-grupo-editar, erp-acessos-usuarios, erp-acessos-usuario-vinculos]
 ---
@@ -52,7 +52,7 @@ Termos usados nas telas:
 ## Ações
 
 - **Criar usuário:** informe nome e e-mail. Selecione os grupos iniciais e a empresa do vínculo quando necessário. Copie o código de ativação antes de fechar e entregue-o por um canal seguro.
-- **Convidar usuário:** o convite legado continua disponível para quem pode administrar convites na empresa ativa.
+- **Convidar usuário:** o convite legado continua disponível para quem pode administrar convites na empresa ativa, mas só atribui o papel `owner`. Para auditor ou aprovador, crie o usuário com grupos (`POST /v1/identity/users` e `groups: [{groupId, companyId}]`): o vínculo com a empresa vem do grupo.
 - **Desativar ou reativar usuário:** confirme a mudança. Desativar bloqueia novos acessos e revoga as sessões. Se a versão mudou, atualize os dados e confirme novamente.
 - **Reenviar convite:** disponível enquanto o usuário aguarda ativação. Copie o novo código antes de fechar. O convite anterior é invalidado.
 - **Revogar sessões:** confirme a ação. A renovação das sessões é bloqueada e os acessos de curta duração expiram normalmente.

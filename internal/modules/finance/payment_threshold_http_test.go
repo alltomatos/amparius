@@ -367,20 +367,20 @@ func TestFinancePaymentThresholdsHTTP_FIN03G(t *testing.T) {
 	decide("configurer", approvalBody.ApprovalID, "approved", 403, "PERMISSION_DENIED")
 	decide("approver", approvalBody.ApprovalID, "approved", 200, "")
 
-	// (e) valid_to inclusivo: teto de um único dia vale até 23:59:59 do dia e
-	// deixa de valer às 00:00 do dia seguinte.
+	// (e) valid_to inclusivo no dia civil de America/Sao_Paulo: vale até
+	// 23:59:59 BRT do próprio dia e deixa de valer às 00:00 BRT do dia
+	// seguinte, mesmo quando em UTC já é o dia seguinte.
 	singleDay := "2026-03-10"
 	createThreshold("configurer", companyB.String(), "50000", singleDay, &singleDay, 201, "")
-	// 23:59:59 UTC do próprio valid_to ainda vale (limite inclusivo).
-	res = pay("requester-b", "fin03g-last-second", newPayable(50000), 50000, singleDay+"T23:59:59Z")
+	// 23:59:59 BRT do próprio valid_to ainda vale (limite inclusivo local).
+	res = pay("requester-b", "fin03g-last-second", newPayable(50000), 50000, "2026-03-10T23:59:59-03:00")
 	assertCashHTTP(t, res, 201, "")
-	// O mesmo instante UTC (2026-03-10T22:00Z) enviado com offset +09:00 —
-	// 07:00 do dia 11 no fuso do cliente — continua valendo: a comparação usa
-	// a data civil UTC do pagamento, não a data do offset recebido.
-	res = pay("requester-b", "fin03g-offset", newPayable(50000), 50000, "2026-03-11T07:00:00+09:00")
+	// 2026-03-11T02:00Z já é dia 11 em UTC, mas ainda é 23:00 BRT do dia 10:
+	// continua valendo — o fuso local não antecipa o corte.
+	res = pay("requester-b", "fin03g-utc-next-day", newPayable(50000), 50000, "2026-03-11T02:00:00Z")
 	assertCashHTTP(t, res, 201, "")
-	// No dia seguinte (00:00 UTC) o teto deixa de valer (fail-closed).
-	res = pay("requester-b", "fin03g-next-day", newPayable(50000), 50000, "2026-03-11T00:00:00Z")
+	// 00:00:00 BRT do dia seguinte: o teto deixa de valer (fail-closed).
+	res = pay("requester-b", "fin03g-next-day", newPayable(50000), 50000, "2026-03-11T00:00:00-03:00")
 	assertCashHTTP(t, res, 409, "APPROVAL_REQUIRED")
 
 	// (d) Teto tenant-wide (company_id nulo) e precedência do teto da empresa.

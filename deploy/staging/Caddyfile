@@ -48,7 +48,7 @@
 
 	@auth_post {
 		method POST
-		path_regexp ^/v1/auth/(login|refresh|logout)$
+		path_regexp ^/v1/auth/(login|refresh|logout|bootstrap/complete)$
 	}
 	handle @auth_post {
 		request_body {

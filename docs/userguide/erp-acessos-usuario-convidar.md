@@ -2,13 +2,13 @@
 help_id: erp-acessos-usuario-convidar
 title: Convidar usuário
 locale: pt-BR
-version: 1
+version: 2
 app: erp-web
 module: identity
 screen_id: erp.access.user.invite
 kind: modal
 status: published
-updated_at: 2026-12-04
+updated_at: 2026-12-05
 keywords: [convite, convidar usuário, código de ativação, papel, e-mail]
 related: [erp-acessos-usuarios, erp-acessos-usuario-vinculos, administracao-acessos-rbac]
 ---
@@ -28,6 +28,14 @@ pela tela.
 Pré-requisitos: `identity:write` na empresa ativa. O convite fica restrito à
 empresa ativa; não é possível convidar para outra empresa por este modal.
 
+> **Atenção:** este modal usa o convite legado e **não serve** para convidar um
+> auditor ou um aprovador. O legado grava papéis de `identity.role`, e a
+> instalação só tem o papel `owner`; por isso pedir `auditor` retorna `400`.
+> Para esses perfis, use `POST /v1/identity/users` com
+> `groups: [{groupId, companyId}]` — os grupos RBAC. O mesmo vale para quem
+> administra pela API sem tela: o vínculo com a empresa nasce do grupo, não do
+> papel legado.
+
 ## Campos
 
 | Campo | Obrigatório | Formato | Exemplo fictício |
@@ -38,7 +46,7 @@ empresa ativa; não é possível convidar para outra empresa por este modal.
 
 O convite legado **não** aplica a regra de subconjunto do fluxo administrativo
 novo. Para convites sujeitos à anti-escalada, use a API `POST /v1/identity/users`
-(ainda sem tela nesta versão).
+(ainda sem tela nesta versão), informando `groups: [{groupId, companyId}]`.
 
 ## Ações
 
@@ -48,6 +56,12 @@ novo. Para convites sujeitos à anti-escalada, use a API `POST /v1/identity/user
   facilitar a cópia; a tela não copia sozinha.
 - **Fechar** — encerra o modal. O código não pode ser consultado de novo por
   esta tela.
+
+- **Convidar pela API (auditor ou aprovador):** use `POST /v1/identity/users`
+  com `groups: [{groupId, companyId}]`. A empresa do grupo vira o vínculo do
+  usuário; sem `companyId`, o grupo vale para todo o tenant.
+- **Atribuir outro grupo depois:** `PUT /v1/identity/users/{id}/groups/{groupId}`
+  também grava o vínculo com a empresa, além de atualizar o grupo.
 
 Repetir o mesmo envio com a mesma chave devolve o mesmo convite; não cria dois.
 
@@ -63,7 +77,7 @@ Repetir o mesmo envio com a mesma chave devolve o mesmo convite; não cria dois.
 
 | Código | Quando aparece | O que o modal diz |
 |---|---|---|
-| `400` | e-mail, nome ou papel inválidos | mensagem de validação |
+| `400` | e-mail, nome ou papel inválidos; papel que não existe em `identity.role` (ex.: `auditor`) | mensagem de validação |
 | `403` | falta `identity:write` | "403 — Acesso negado." |
 | `409` | e-mail já cadastrado ou conflito | "409 — Conflito…" |
 | `401` | sessão expirada | entrar novamente |

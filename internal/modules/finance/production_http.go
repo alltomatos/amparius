@@ -26,9 +26,9 @@ type FinanceOperationalService interface {
 	ListTitlePage(context.Context, TitleListFilter) ([]Title, *TitleListPosition, error)
 	ReclassifyTitleCostCenter(ctx context.Context, idempotencyKey string, titleID, newCostCenterID uuid.UUID, expectedVersion int, reasonCode string) (Title, error)
 	ListInstallmentBalances(context.Context, uuid.UUID, int) ([]InstallmentBalance, error)
-	CreatePaymentIdempotent(context.Context, string, Payment) (Payment, error)
 	GetInstallmentDirection(ctx context.Context, installmentID uuid.UUID) (string, error)
 	SettlePayableInstallment(ctx context.Context, idempotencyKey string, installmentID, companyID, requestedBy uuid.UUID, paymentAmountCents int64, paidAt time.Time, method, reference string, bankAccountID, cashSessionID, approvalID uuid.UUID) (Payment, Settlement, Approval, error)
+	SettleInstallment(ctx context.Context, idempotencyKey string, installmentID uuid.UUID, paymentAmountCents int64, paidAt time.Time, method, reference string, bankAccountID, cashSessionID uuid.UUID, approvalID ...uuid.UUID) (Payment, Settlement, error)
 	OpenCashSession(context.Context, string, CashSession) (CashSession, error)
 	ListCashSessionPage(context.Context, CashSessionFilter) ([]CashSession, *CashSessionPosition, error)
 	GetCashSessionByID(context.Context, uuid.UUID) (CashSession, error)
@@ -322,7 +322,7 @@ func (h productionHandler) createPayment(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	created, err := h.service.CreatePaymentIdempotent(r.Context(), key, item)
+	created, _, err := h.service.SettleInstallment(r.Context(), key, item.InstallmentID, item.AmountCents, item.PaidAt, item.Method, item.Reference, item.BankAccountID, item.CashSessionID)
 	if err != nil {
 		writeFinanceProductionServiceError(w, r, err)
 		return
@@ -395,6 +395,8 @@ func writeFinanceProductionServiceError(w http.ResponseWriter, r *http.Request, 
 		writeFinanceProductionError(w, r, http.StatusNotFound, "FINANCE_REFERENCE_NOT_FOUND", "referência financeira não encontrada neste tenant")
 	case errors.Is(err, ErrIdempotencyConflict):
 		writeFinanceProductionError(w, r, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "chave de idempotência reutilizada com conteúdo diferente")
+	case errors.Is(err, ErrNoPrincipalBalance):
+		writeFinanceProductionError(w, r, http.StatusConflict, "FINANCE_CONFLICT", "parcela sem saldo de principal para baixar")
 	case errors.Is(err, ErrCashSessionAlreadyOpen):
 		writeFinanceProductionError(w, r, http.StatusConflict, "CASH_SESSION_ALREADY_OPEN", "já existe caixa aberto para o usuário")
 	case errors.Is(err, ErrCashSessionAlreadyClosed):

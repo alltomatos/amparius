@@ -216,3 +216,7 @@ da #79](../design/mvp-store-dashboard-read-evidence.md).
 - Na baixa a pagar, o teto vigente da empresa tem precedência sobre o
   do tenant. Valores iguais ou abaixo do teto passam direto. Sem teto
   vigente ou acima do teto, a baixa exige aprovação de outro usuário.
+- A vigência do teto é comparada com a **data civil do pagamento em
+  UTC** (o `paid_at` convertido para UTC antes de virar data), com
+  `valid_from` e `valid_to` inclusivos: o teto vale o dia inteiro de
+  `valid_to` e deixa de valer no dia seguinte.

@@ -92,9 +92,16 @@ func scanApproval(row pgx.Row) (Approval, error) {
 // (0059); nil quando não há teto vigente (falha fechada: o chamador deve
 // tratar como "sempre exige aprovação").
 func resolvePaymentThresholdCents(ctx context.Context, tx pgx.Tx, tenantID, companyID uuid.UUID, onDate time.Time) (*int64, error) {
+	// FIN-03G: valid_from/valid_to são datas civis e os limites são
+	// inclusivos (contrato finance-titles-payments-v1). Comparar a data com o
+	// timestamp de paid_at fazia o teto deixar de valer às 00:00 do próprio
+	// valid_to; a data civil do pagamento em UTC resolve os dois limites sem
+	// afrouxar o fail-closed (sem teto vigente = exige aprovação).
 	rows, err := tx.Query(ctx, `
 		SELECT (amount*100)::bigint FROM finance.payment_threshold
-		WHERE tenant_id=$1 AND valid_from<=$2 AND (valid_to IS NULL OR valid_to>=$2)
+		WHERE tenant_id=$1
+		  AND valid_from<=($2::timestamptz AT TIME ZONE 'UTC')::date
+		  AND (valid_to IS NULL OR valid_to>=($2::timestamptz AT TIME ZONE 'UTC')::date)
 		  AND (company_id=$3 OR company_id IS NULL)
 		ORDER BY (company_id IS NOT NULL) DESC, valid_from DESC
 		LIMIT 1`, tenantID, onDate, optionalUUID(companyID))

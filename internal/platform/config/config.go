@@ -30,6 +30,18 @@ const (
 	defaultRabbitMQURL         = "amqp://amparius:amparius@localhost:5672/"
 	defaultObjectStorageRegion = "auto"
 	defaultHelpCatalogDir      = "dist/help"
+
+	// Padrões do rate-limit geral da API (ADR 0060): conservadores,
+	// leitura maior que escrita, por janela de 1 minuto. Pensados para uma
+	// única instância do processo (ver ADR) — ajuste para baixo em ambientes
+	// com muitos tenants pequenos compartilhando a mesma instância, ou para
+	// cima só depois de medir o padrão real de uso.
+	defaultRateLimitEnabled            = true
+	defaultRateLimitWindow             = time.Minute
+	defaultRateLimitReadPerIP          = 120
+	defaultRateLimitWritePerIP         = 30
+	defaultRateLimitReadPerTenantUser  = 600
+	defaultRateLimitWritePerTenantUser = 120
 )
 
 // Config é a configuração imutável da aplicação.
@@ -84,6 +96,17 @@ type Config struct {
 	// migration; ausente ou corrompido, as rotas /v1/help/* respondem 503
 	// HELP_UNAVAILABLE sem impedir o boot do processo.
 	HelpCatalogDir string
+
+	// RateLimit* configura o rate-limit geral de /v1/* (ADR 0060): limites
+	// por tenant+usuário (pós-autenticação) e por IP confiável
+	// (pré-autenticação), separados entre leitura e escrita. Zero/negativo
+	// em qualquer *PerIP/*PerTenantUser desativa esse limite específico.
+	RateLimitEnabled            bool
+	RateLimitWindow             time.Duration
+	RateLimitReadPerIP          int
+	RateLimitWritePerIP         int
+	RateLimitReadPerTenantUser  int
+	RateLimitWritePerTenantUser int
 }
 
 // Load lê a configuração do ambiente do processo.
@@ -119,6 +142,31 @@ func LoadFrom(lookup LookupFunc) (Config, error) {
 		return Config{}, err
 	}
 
+	rateLimitEnabled, err := boolean(lookup, "RATE_LIMIT_ENABLED", defaultRateLimitEnabled)
+	if err != nil {
+		return Config{}, err
+	}
+	rateLimitWindow, err := duration(lookup, "RATE_LIMIT_WINDOW", defaultRateLimitWindow)
+	if err != nil {
+		return Config{}, err
+	}
+	rateLimitReadPerIP, err := integer(lookup, "RATE_LIMIT_READ_PER_IP", defaultRateLimitReadPerIP)
+	if err != nil {
+		return Config{}, err
+	}
+	rateLimitWritePerIP, err := integer(lookup, "RATE_LIMIT_WRITE_PER_IP", defaultRateLimitWritePerIP)
+	if err != nil {
+		return Config{}, err
+	}
+	rateLimitReadPerTenantUser, err := integer(lookup, "RATE_LIMIT_READ_PER_TENANT_USER", defaultRateLimitReadPerTenantUser)
+	if err != nil {
+		return Config{}, err
+	}
+	rateLimitWritePerTenantUser, err := integer(lookup, "RATE_LIMIT_WRITE_PER_TENANT_USER", defaultRateLimitWritePerTenantUser)
+	if err != nil {
+		return Config{}, err
+	}
+
 	cfg := Config{
 		Env:                 text(lookup, "APP_ENV", defaultEnv),
 		HTTPPort:            text(lookup, "HTTP_PORT", defaultHTTPPort),
@@ -147,6 +195,13 @@ func LoadFrom(lookup LookupFunc) (Config, error) {
 		AuthTrustedProxyCIDRs:      list(lookup, "AUTH_TRUSTED_PROXY_CIDRS"),
 
 		HelpCatalogDir: text(lookup, "HELP_CATALOG_DIR", defaultHelpCatalogDir),
+
+		RateLimitEnabled:            rateLimitEnabled,
+		RateLimitWindow:             rateLimitWindow,
+		RateLimitReadPerIP:          rateLimitReadPerIP,
+		RateLimitWritePerIP:         rateLimitWritePerIP,
+		RateLimitReadPerTenantUser:  rateLimitReadPerTenantUser,
+		RateLimitWritePerTenantUser: rateLimitWritePerTenantUser,
 	}
 
 	if err := cfg.validate(); err != nil {
@@ -225,6 +280,21 @@ func list(lookup LookupFunc, key string) []string {
 		}
 	}
 	return result
+}
+
+// integer lê uma variável numérica. Zero ou negativo é um valor válido (usado
+// pelo rate-limit para desativar um limite específico), só o parse inválido
+// é erro.
+func integer(lookup LookupFunc, key string, fallback int) (int, error) {
+	value, ok := lookup(key)
+	if !ok || value == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil {
+		return 0, fmt.Errorf("%w: %s inválido (%q): %v", ErrInvalidConfig, key, value, err)
+	}
+	return parsed, nil
 }
 
 func boolean(lookup LookupFunc, key string, fallback bool) (bool, error) {

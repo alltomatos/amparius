@@ -20,5 +20,16 @@ também a nota informada para auditoria e comparação em replays. O papel da
 aplicação recebe UPDATE apenas sobre as colunas usadas no fechamento.
 
 O contrato online está em [finance-cash-sessions-v2.md](../contracts/finance-cash-sessions-v2.md).
-OFX/CNAB, papéis específicos, política de tolerância, operação offline e
-interface da Loja 04 pertencem a outras fatias.
+OFX/CNAB e papéis específicos pertencem a outras fatias; operação offline
+(exceto o caixa do ADR 0058 §11) e interface da Loja 04 também. A tolerância de
+caixa está definida no [ADR 0058](0058-financeiro-ap-ar-caixa-fluxo-plano.md) §6.1.
+
+## Emenda — tolerância de caixa (ADR 0058, 04/12/2026)
+
+A política de tolerância deixou de estar fora desta fatia. O
+[ADR 0058](0058-financeiro-ap-ar-caixa-fluxo-plano.md) §6.1 define
+`finance.cash_tolerance` por tenant: diferença dentro do limite fecha como
+hoje; acima do limite, o fechamento exige justificativa e aprovação, a sessão
+continua aberta até a decisão (online; no relay, fecha localmente e sobe
+pendente de aprovação) e a diferença não vira ajuste financeiro. O contrato v2
+já registra o `close` com `approval_id` e o `409 CASH_TOLERANCE_EXCEEDED`.

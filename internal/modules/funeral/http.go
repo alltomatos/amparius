@@ -120,7 +120,7 @@ func checkFuneralAccess(r *http.Request, checker AccessChecker) error {
 	if checker == nil {
 		return entitlement.ErrEntitlementUnavailable
 	}
-	return checker.Check(r.Context(), entitlement.ModuleFuneral, time.Now().UTC())
+	return checker.Check(r.Context(), entitlement.ModuleFuneral, time.Now())
 }
 
 func writeAccessError(w http.ResponseWriter, err error) {

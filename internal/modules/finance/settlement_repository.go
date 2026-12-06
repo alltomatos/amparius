@@ -165,12 +165,17 @@ func optionalDate(t *time.Time) any {
 // resolveChargeRule busca a regra vigente na data do pagamento, pelo tenant,
 // direção e, com precedência, pelo CNPJ (ADR 0058 §2.2): regra do CNPJ vence
 // a do tenant; dentro do mesmo escopo, vence a de valid_from mais recente.
-// Sem regra vigente, devolve (nil, nil): encargos zero, rule_id null.
+// onDate é o instante do pagamento e o dia considerado é o civil de
+// America/Sao_Paulo, nunca o dia UTC: às 21:00 BRT o dia UTC já virou e a
+// baixa pegaria a regra do dia seguinte. Sem regra vigente, devolve (nil,
+// nil): encargos zero, rule_id null.
 func resolveChargeRule(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, direction string, companyID uuid.UUID, onDate time.Time) (*ChargeRule, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT `+chargeRuleColumns+`
 		FROM finance.charge_rule
-		WHERE tenant_id=$1 AND direction=$2 AND valid_from <= $3 AND (valid_to IS NULL OR valid_to >= $3)
+		WHERE tenant_id=$1 AND direction=$2
+		  AND valid_from <= (($3::timestamptz) AT TIME ZONE 'America/Sao_Paulo')::date
+		  AND (valid_to IS NULL OR valid_to >= (($3::timestamptz) AT TIME ZONE 'America/Sao_Paulo')::date)
 		  AND (company_id = $4 OR company_id IS NULL)
 		ORDER BY (company_id IS NOT NULL) DESC, valid_from DESC
 		LIMIT 1`, tenantID, direction, onDate, optionalUUID(companyID))

@@ -69,7 +69,7 @@ func (s *Service) ListForCompany(ctx context.Context, companyID uuid.UUID, at ti
 		return EntitlementPage{}, err
 	}
 
-	args := []any{tenantID, companyID, at.UTC().Format("2006-01-02")}
+	args := []any{tenantID, companyID, licenseDate(at)}
 	whereCursor := ""
 	if after != nil {
 		whereCursor = " AND (m.sort_order, m.code) > ($4, $5)"

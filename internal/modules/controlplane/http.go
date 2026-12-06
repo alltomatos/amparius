@@ -152,7 +152,7 @@ func (h *Handler) Entitlements(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "parâmetros de paginação inválidos", map[string]string{"field": "limit"})
 		return
 	}
-	page, err := h.entitlement.ListForCompany(r.Context(), companyID, time.Now().UTC(), r.URL.Query().Get("cursor"), limit)
+	page, err := h.entitlement.ListForCompany(r.Context(), companyID, time.Now(), r.URL.Query().Get("cursor"), limit)
 	if err != nil {
 		if errors.Is(err, entitlement.ErrInvalidCursor) {
 			h.writeError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "cursor inválido", map[string]string{"field": "cursor"})
@@ -183,7 +183,7 @@ func (h *Handler) EntitlementDetail(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, http.StatusServiceUnavailable, "ENTITLEMENT_UNAVAILABLE", "entitlement indisponível", nil)
 		return
 	}
-	item, err := reader.GetForCompany(r.Context(), companyID, moduleCode, time.Now().UTC())
+	item, err := reader.GetForCompany(r.Context(), companyID, moduleCode, time.Now())
 	if err != nil {
 		h.writeEntitlementError(w, r, err)
 		return

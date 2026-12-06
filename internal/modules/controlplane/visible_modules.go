@@ -102,7 +102,7 @@ func (h visibleModulesHandler) get(w http.ResponseWriter, r *http.Request) {
 		writeVisibleModulesError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "autenticação necessária")
 		return
 	}
-	page, err := h.reader.ListForCompany(r.Context(), principal.CompanyID, time.Now().UTC(), "", 100)
+	page, err := h.reader.ListForCompany(r.Context(), principal.CompanyID, time.Now(), "", 100)
 	if err != nil {
 		writeVisibleModulesError(w, r, http.StatusServiceUnavailable, "ENTITLEMENT_UNAVAILABLE", "entitlement indisponível")
 		return

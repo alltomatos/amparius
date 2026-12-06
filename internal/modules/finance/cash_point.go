@@ -155,14 +155,18 @@ func requireActiveCashPoint(ctx context.Context, tx pgx.Tx, tenantID, pointID uu
 }
 
 // resolveCashToleranceCents devolve a tolerância vigente em centavos para o
-// escopo ('session'/'batch') na data civil informada. Sem linha vigente o
-// limite é 0 (falha fechada, ADR 0058 §6.1/L11).
+// escopo ('session'/'batch') no dia civil de America/Sao_Paulo do instante
+// informado. A conversão acontece aqui, não no chamador: o instante cru
+// (inclusive time.Now().UTC()) é absoluto, e usar o dia UTC faria a
+// tolerância virar às 21:00 BRT (ADR 0058 §2.2). Sem linha vigente o limite
+// é 0 (falha fechada, ADR 0058 §6.1/L11).
 func resolveCashToleranceCents(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, scope string, onDate time.Time) (int64, error) {
 	var cents int64
 	err := tx.QueryRow(ctx, `
 		SELECT (amount * 100)::bigint FROM finance.cash_tolerance
-		WHERE tenant_id=$1 AND scope=$2 AND valid_from <= $3::date
-		  AND (valid_to IS NULL OR valid_to >= $3::date)
+		WHERE tenant_id=$1 AND scope=$2
+		  AND valid_from <= (($3::timestamptz) AT TIME ZONE 'America/Sao_Paulo')::date
+		  AND (valid_to IS NULL OR valid_to >= (($3::timestamptz) AT TIME ZONE 'America/Sao_Paulo')::date)
 		ORDER BY valid_from DESC, id DESC LIMIT 1`, tenantID, scope, onDate).
 		Scan(&cents)
 	if errors.Is(err, pgx.ErrNoRows) {

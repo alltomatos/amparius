@@ -754,8 +754,11 @@ func TestCashBatch_CAIXA02(t *testing.T) {
 
 	// AC-17 (fechamento de sessão acima da tolerância): 409 com snapshot,
 	// aprovação por outro usuário e revalidação do número aprovado. A
-	// tolerância ampla usada para criar as sessões com diferença expira aqui.
-	if _, err := adminPool.Exec(ctx, `UPDATE finance.cash_tolerance SET valid_to = CURRENT_DATE - 1
+	// A tolerância ampla usada para criar as sessões com diferença expira aqui.
+	// O corte é no dia civil de America/Sao_Paulo: CURRENT_DATE é o dia UTC e,
+	// entre 21:00 e 24:00 BRT, ainda seria o próprio dia local.
+	if _, err := adminPool.Exec(ctx, `UPDATE finance.cash_tolerance
+		SET valid_to = (now() AT TIME ZONE 'America/Sao_Paulo')::date - 1
 		WHERE tenant_id=$1 AND scope='session'`, tenantA); err != nil {
 		t.Fatal(err)
 	}

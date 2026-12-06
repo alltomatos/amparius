@@ -356,7 +356,7 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 		differenceCents := closure.CountedCents - expectedCents
 
 		if closure.ApprovalID == uuid.Nil {
-			toleranceCents, err := resolveCashToleranceCents(ctx, tx, tenantID, "session", time.Now().UTC())
+			toleranceCents, err := resolveCashToleranceCents(ctx, tx, tenantID, "session", time.Now())
 			if err != nil {
 				return err
 			}

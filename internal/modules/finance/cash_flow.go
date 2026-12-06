@@ -67,8 +67,7 @@ func (r *Repository) ProjectCashFlow(ctx context.Context, companyID uuid.UUID, h
 	}
 
 	result := CashFlowProjection{CompanyID: companyID, BankBalanceAvailable: true}
-	today := time.Now().UTC()
-	startDate := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
+	startDate := cashFlowStartDate(time.Now())
 	result.StartDate = startDate
 
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
@@ -213,6 +212,13 @@ func (r *Repository) ProjectCashFlow(ctx context.Context, companyID uuid.UUID, h
 
 	result.DailyBalance, result.ClosingBalanceCents = cashFlowAccumulate(result.StartDate, result.HorizonDays, result.OpeningBalanceCents, result.Entries)
 	return result, nil
+}
+
+// cashFlowStartDate fixa o dia 1 do horizonte no dia civil de
+// America/Sao_Paulo (ADR 0058 §2.2/§7). Usar o dia UTC faria o horizonte
+// saltar para o dia seguinte às 21:00 BRT.
+func cashFlowStartDate(now time.Time) time.Time {
+	return civilDate(now)
 }
 
 // cashFlowClampDate empurra datas vencidas (antes do início do horizonte)

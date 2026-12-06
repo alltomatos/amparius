@@ -871,7 +871,7 @@ func (r *Repository) CloseCashBatch(ctx context.Context, id uuid.UUID, expectedV
 			}
 		}
 
-		toleranceCents, err := resolveCashToleranceCents(ctx, tx, tenantID, "batch", time.Now().UTC())
+		toleranceCents, err := resolveCashToleranceCents(ctx, tx, tenantID, "batch", time.Now())
 		if err != nil {
 			return err
 		}

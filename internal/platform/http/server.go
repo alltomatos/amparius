@@ -12,10 +12,11 @@ import (
 
 // Server agrega rotas e middlewares do serviço HTTP.
 type Server struct {
-	logger    *slog.Logger
-	mux       *http.ServeMux
-	handler   http.Handler
-	readiness *readiness.Checker
+	logger      *slog.Logger
+	mux         *http.ServeMux
+	handler     http.Handler
+	readiness   *readiness.Checker
+	rateLimiter *apiRateLimiter
 }
 
 // Options controla dependências opcionais do servidor HTTP.
@@ -122,6 +123,17 @@ func (s *Server) Handler() http.Handler {
 	return s.handler
 }
 
+// Close para a varredura de fundo do rate-limit geral (ADR 0060 adendo),
+// sem deixar goroutine vazando. O chamador (cmd/api) deve incluí-la no
+// desligamento gracioso, junto das demais dependências fechadas em
+// closeAll. Nil-safe; seguro de chamar mais de uma vez.
+func (s *Server) Close() {
+	if s == nil {
+		return
+	}
+	s.rateLimiter.Close()
+}
+
 func (s *Server) routes(options Options) {
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
@@ -135,6 +147,7 @@ func (s *Server) routes(options Options) {
 	// esta quando registrada.
 	s.mux.HandleFunc("/v1/auth/", s.handleAuthUnavailable)
 	rateLimiter := newAPIRateLimiter(options.RateLimit)
+	s.rateLimiter = rateLimiter
 	for _, route := range options.AuthenticatedRoutes {
 		if route.Pattern == "" || route.Handler == nil {
 			continue
@@ -164,7 +177,13 @@ func (s *Server) routes(options Options) {
 		if route.Pattern == "" || route.Handler == nil {
 			continue
 		}
-		s.mux.Handle(route.Pattern, auth.RequirePlatform(options.PlatformAuthenticator, route.Permission, s.logger)(route.Handler))
+		// /admin/v1/* é autenticada (OIDC + MFA + platform_admin, ADR 0040) e
+		// passa pelas duas camadas do rate-limit geral (ADR 0060 adendo):
+		// pré-autenticação por IP, igual às demais rotas, e pós-autenticação
+		// com cota própria por usuário de plataforma (wrapPlatform), nunca
+		// misturada com a cota de tenant+usuário.
+		handler := auth.RequirePlatform(options.PlatformAuthenticator, route.Permission, s.logger)(rateLimiter.wrapPlatform(route.Handler))
+		s.mux.Handle(route.Pattern, rateLimiter.wrapPreAuth(handler))
 	}
 	if options.DevelopmentMode && options.DevelopmentOnboarding != nil {
 		s.mux.Handle("/_dev/onboarding", options.DevelopmentOnboarding)

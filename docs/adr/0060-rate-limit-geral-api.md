@@ -144,3 +144,120 @@ a cota ou o uso de outro tenant.
 - `httpserver.Options` ganha `RateLimit RateLimitConfig` (zero value
   desativado, não quebra nenhum chamador existente que não o define).
 - Não cobre OIDC/MFA/NFS-e, conforme pedido.
+
+## Adendo — 06/12/2026 (API-RATELIMIT-2)
+
+O parecer do Analista sobre API-RATELIMIT (`docs/qa/api-ratelimit-parecer.md`)
+deixou três lacunas não bloqueantes, fechadas nesta fatia:
+
+### A1. Varredura de fundo e teto de chaves (`internal/platform/ratelimit`)
+
+`Limiter.Allow` só podava as tentativas expiradas da própria chave quando ela
+era revisitada; uma chave que nunca volta (ex.: rotação de IP num ataque
+distribuído) crescia o mapa para sempre. Duas mudanças, sem quebrar a API
+existente (`NewLimiter` continua igual; teto é opt-in):
+
+1. `Limiter.Sweep(now time.Time)` percorre todas as chaves de uma vez e
+   remove as ociosas (toda tentativa fora da janela) — não lê o relógio do
+   sistema, então é testável sem `sleep` real.
+2. `Limiter.StartSweep(ctx, interval)` roda `Sweep` periodicamente em
+   segundo plano até `ctx` ser cancelado, sem vazar goroutine.
+   `apiRateLimiter.Close()` (chamado por `Server.Close()`, por sua vez
+   chamado em `closeAll` de `cmd/api/main.go`) cancela o contexto de todas
+   as 6 instâncias de `Limiter` (leitura/escrita × IP/tenant+usuário/usuário
+   de plataforma).
+3. `NewLimiterWithCap(window, max, maxKeys)` acrescenta um teto de chaves
+   distintas. Ao estourar o teto com uma chave nova, despeja a chave
+   rastreada há mais tempo (`lastSeen`) **entre as que não estão
+   bloqueadas**. Se toda chave rastreada já estiver bloqueada, nega a nova
+   chave (fail-closed) em vez de crescer o mapa sem limite ou de despejar —
+   e assim desbloquear — uma chave que já havia estourado. Uma chave
+   bloqueada nunca é despejada pelo teto nem pela varredura (suas tentativas
+   continuam dentro da janela, então nunca ficam ociosas).
+
+Novas variáveis de ambiente, com padrão conservador:
+
+| Variável | Padrão | Efeito |
+|---|---|---|
+| `RATE_LIMIT_MAX_KEYS` | `50000` | teto de chaves distintas por `Limiter`; `<=0` desativa |
+| `RATE_LIMIT_SWEEP_INTERVAL` | `5m` | intervalo da varredura de fundo; `<=0` desativa (poda por revisita continua valendo) |
+
+### A2. `/admin/v1/*` passa a ter rate-limit com cota própria
+
+Conferido em `internal/platform/http/server.go`: `/admin/v1/*`
+(`PlatformRoutes`) é autenticada (`auth.RequirePlatform` — OIDC + MFA +
+`platform_admin`, ADR 0040) mas **não** passava por nenhuma camada do
+rate-limit geral — decisão implícita, não documentada. Corrigido: agora
+`/admin/v1/*` passa pelas duas camadas, na mesma ordem das demais rotas:
+
+```
+wrapPreAuth( auth.RequirePlatform( wrapPlatform( handler ) ) )
+```
+
+1. Pré-autenticação por IP: reaproveita `ipRead`/`ipWrite` (mesma camada
+   usada por `/v1/*` — protege o custo de validar o bearer mesmo sem token
+   válido; não há motivo para uma allowlist de proxy confiável diferente
+   entre painel e rotas de tenant).
+2. Pós-autenticação, com cota **própria**
+   (`platformRead`/`platformWrite`), chaveada por
+   `auth.PlatformPrincipal.UserID` — nunca pela cota de tenant+usuário: um
+   operador de plataforma não compete por cota com os tenants que ele
+   administra, e o painel é operado por poucos operadores, não por tenants.
+
+Novas variáveis (mesma semântica das demais; leitura > escrita, teto mais
+baixo que o de tenant+usuário por ser um painel de poucos operadores):
+
+| Variável | Padrão |
+|---|---|
+| `RATE_LIMIT_READ_PER_PLATFORM_USER` | `120` |
+| `RATE_LIMIT_WRITE_PER_PLATFORM_USER` | `30` |
+
+### A3. Correção do `X-Forwarded-For`: último elemento não confiável, não o primeiro
+
+`clientip.From` tomava o **primeiro** elemento de `X-Forwarded-For` quando o
+peer imediato era um proxy confiável. Isso é inseguro quando o proxy
+*acrescenta* seu IP observado ao cabeçalho em vez de sobrescrevê-lo
+(comportamento padrão de `X-Forwarded-For` em nginx/Caddy com
+`header_up ... X-Forwarded-For {http.request.header.X-Forwarded-For},
+{http.request.remote.host}` ou equivalente): o início do cabeçalho é o que o
+*cliente* mandou, livremente forjável por ele mesmo depois de atravessar o
+proxy confiável (`"evil, meuIP"` chega ao proxy, que acrescenta o IP real
+observado: `"evil, meuIP, IPrealObservadoPeloProxy"`).
+
+Corrigido para ler da direita para a esquerda e devolver o primeiro elemento
+que **não** é, ele próprio, um proxy confiável conhecido (pula saltos
+acrescentados por outros proxies confiáveis numa cadeia com mais de um
+salto). Cobertura em `internal/platform/clientip/clientip_test.go`:
+cabeçalho forjado vindo de peer fora da allowlist continua ignorado (já
+provado antes); cabeçalho com prefixo forjado pelo cliente, vindo de dentro
+da allowlist, usa o último elemento (o que o proxy observou); cadeia com
+dois proxies confiáveis em sequência pula o salto intermediário.
+
+**Não provado por este adendo** (precisa ser confirmado operacionalmente, 
+sem alterar o Caddy nesta fatia): que o Caddy de hml/produção realmente
+*acrescenta* ao `X-Forwarded-For` em vez de confiar ciegamente no valor que
+vier do cliente, ou de sobrescrevê-lo por completo. Verificar no `Caddyfile`
+se a diretiva do proxy reverso usa `header_up` para acrescentar
+`{http.request.remote.host}` ao cabeçalho recebido (nunca repassar o
+cabeçalho do cliente sem acrescentar o IP observado), e que
+`AUTH_TRUSTED_PROXY_CIDRS` em produção/hml contém exatamente o(s) IP(s) do
+Caddy, não uma faixa mais larga.
+
+### Consequências do adendo
+
+- Sem migration.
+- `ratelimit.Limiter` ganha `Sweep`/`StartSweep`/`NewLimiterWithCap`; `Allow`
+  e `NewLimiter` mantêm a mesma assinatura e comportamento default (sem
+  teto, sem varredura).
+- `httpserver.RateLimitConfig` ganha `ReadPerPlatformUser`,
+  `WritePerPlatformUser`, `MaxKeys`, `SweepInterval`. `httpserver.Server`
+  ganha `Close()`; `cmd/api/main.go` chama `srv.Close()` em `closeAll` no
+  desligamento gracioso.
+- `config.Config` ganha `RateLimitReadPerPlatformUser`,
+  `RateLimitWritePerPlatformUser`, `RateLimitMaxKeys`,
+  `RateLimitSweepInterval`.
+- `clientip.From` muda de comportamento para peers confiáveis com mais de um
+  salto em `X-Forwarded-For`: antes devolvia o primeiro elemento, agora
+  devolve o último elemento não confiável. Afeta também o rate-limit de
+  login (ADR 0048), que reaproveita o mesmo pacote — correção, não
+  regressão, pelo motivo de segurança explicado acima.

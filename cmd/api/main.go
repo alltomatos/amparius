@@ -436,13 +436,17 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 		// /v1/auth/* (PublicRoutes) continua só com o rate-limit de login
 		// próprio (ADR 0048), não duplicado aqui.
 		RateLimit: httpserver.RateLimitConfig{
-			Enabled:            cfg.RateLimitEnabled,
-			Window:             cfg.RateLimitWindow,
-			Trusted:            trustedProxies,
-			ReadPerIP:          cfg.RateLimitReadPerIP,
-			WritePerIP:         cfg.RateLimitWritePerIP,
-			ReadPerTenantUser:  cfg.RateLimitReadPerTenantUser,
-			WritePerTenantUser: cfg.RateLimitWritePerTenantUser,
+			Enabled:              cfg.RateLimitEnabled,
+			Window:               cfg.RateLimitWindow,
+			Trusted:              trustedProxies,
+			ReadPerIP:            cfg.RateLimitReadPerIP,
+			WritePerIP:           cfg.RateLimitWritePerIP,
+			ReadPerTenantUser:    cfg.RateLimitReadPerTenantUser,
+			WritePerTenantUser:   cfg.RateLimitWritePerTenantUser,
+			ReadPerPlatformUser:  cfg.RateLimitReadPerPlatformUser,
+			WritePerPlatformUser: cfg.RateLimitWritePerPlatformUser,
+			MaxKeys:              cfg.RateLimitMaxKeys,
+			SweepInterval:        cfg.RateLimitSweepInterval,
 		},
 		AuthenticatedRoutes:      authenticatedRoutes,
 		PlatformRoutes:           platformRoutes,
@@ -461,7 +465,9 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 	for _, override := range overrides {
 		override(&options)
 	}
-	handler := httpserver.New(logger, options).Handler()
+	srv := httpserver.New(logger, options)
+	closers = append(closers, srv.Close)
+	handler := srv.Handler()
 
 	return handler, closeAll, nil
 }

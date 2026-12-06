@@ -42,6 +42,22 @@ const (
 	defaultRateLimitWritePerIP         = 30
 	defaultRateLimitReadPerTenantUser  = 600
 	defaultRateLimitWritePerTenantUser = 120
+	// defaultRateLimitReadPerPlatformUser/WritePerPlatformUser cobrem
+	// /admin/v1/* (ADR 0040), chaveado por usuário de plataforma
+	// (auth.PlatformPrincipal.UserID) em vez de tenant+usuário: é um painel
+	// operado por poucos operadores, não por tenants, então o teto é mais
+	// baixo que o de tenant+usuário comum.
+	defaultRateLimitReadPerPlatformUser  = 120
+	defaultRateLimitWritePerPlatformUser = 30
+	// defaultRateLimitMaxKeys é o teto de chaves distintas mantidas em
+	// memória por limitador (uma por classe: leitura/escrita × IP/
+	// tenant+usuário/usuário de plataforma). Pensado para uma rajada de IPs
+	// distintos (ex.: rotação de IP em um ataque) sem crescer o processo sem
+	// limite; ver ADR 0060 (adendo) para a política de estouro.
+	defaultRateLimitMaxKeys = 50_000
+	// defaultRateLimitSweepInterval é o intervalo da varredura de fundo que
+	// libera chaves ociosas (nunca revisitadas) antes do teto ser atingido.
+	defaultRateLimitSweepInterval = 5 * time.Minute
 )
 
 // Config é a configuração imutável da aplicação.
@@ -107,6 +123,18 @@ type Config struct {
 	RateLimitWritePerIP         int
 	RateLimitReadPerTenantUser  int
 	RateLimitWritePerTenantUser int
+	// RateLimitReadPerPlatformUser/WritePerPlatformUser cobrem /admin/v1/*
+	// (ADR 0040), chaveado por usuário de plataforma — cota própria, nunca
+	// compartilhada com a de tenant+usuário.
+	RateLimitReadPerPlatformUser  int
+	RateLimitWritePerPlatformUser int
+	// RateLimitMaxKeys limita quantas chaves distintas cada limitador
+	// mantém em memória; RateLimitSweepInterval é o intervalo da varredura
+	// de fundo que libera chaves ociosas. Zero/negativo em MaxKeys desativa
+	// o teto; zero/negativo em SweepInterval desativa a varredura de fundo
+	// (a poda por revisita em Allow continua valendo nos dois casos).
+	RateLimitMaxKeys       int
+	RateLimitSweepInterval time.Duration
 }
 
 // Load lê a configuração do ambiente do processo.
@@ -166,6 +194,22 @@ func LoadFrom(lookup LookupFunc) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	rateLimitReadPerPlatformUser, err := integer(lookup, "RATE_LIMIT_READ_PER_PLATFORM_USER", defaultRateLimitReadPerPlatformUser)
+	if err != nil {
+		return Config{}, err
+	}
+	rateLimitWritePerPlatformUser, err := integer(lookup, "RATE_LIMIT_WRITE_PER_PLATFORM_USER", defaultRateLimitWritePerPlatformUser)
+	if err != nil {
+		return Config{}, err
+	}
+	rateLimitMaxKeys, err := integer(lookup, "RATE_LIMIT_MAX_KEYS", defaultRateLimitMaxKeys)
+	if err != nil {
+		return Config{}, err
+	}
+	rateLimitSweepInterval, err := duration(lookup, "RATE_LIMIT_SWEEP_INTERVAL", defaultRateLimitSweepInterval)
+	if err != nil {
+		return Config{}, err
+	}
 
 	cfg := Config{
 		Env:                 text(lookup, "APP_ENV", defaultEnv),
@@ -196,12 +240,16 @@ func LoadFrom(lookup LookupFunc) (Config, error) {
 
 		HelpCatalogDir: text(lookup, "HELP_CATALOG_DIR", defaultHelpCatalogDir),
 
-		RateLimitEnabled:            rateLimitEnabled,
-		RateLimitWindow:             rateLimitWindow,
-		RateLimitReadPerIP:          rateLimitReadPerIP,
-		RateLimitWritePerIP:         rateLimitWritePerIP,
-		RateLimitReadPerTenantUser:  rateLimitReadPerTenantUser,
-		RateLimitWritePerTenantUser: rateLimitWritePerTenantUser,
+		RateLimitEnabled:              rateLimitEnabled,
+		RateLimitWindow:               rateLimitWindow,
+		RateLimitReadPerIP:            rateLimitReadPerIP,
+		RateLimitWritePerIP:           rateLimitWritePerIP,
+		RateLimitReadPerTenantUser:    rateLimitReadPerTenantUser,
+		RateLimitWritePerTenantUser:   rateLimitWritePerTenantUser,
+		RateLimitReadPerPlatformUser:  rateLimitReadPerPlatformUser,
+		RateLimitWritePerPlatformUser: rateLimitWritePerPlatformUser,
+		RateLimitMaxKeys:              rateLimitMaxKeys,
+		RateLimitSweepInterval:        rateLimitSweepInterval,
 	}
 
 	if err := cfg.validate(); err != nil {

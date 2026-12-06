@@ -205,6 +205,11 @@ type Settlement struct {
 	DaysLate, GraceDays                                           int
 	InterestFrom                                                  *time.Time
 	PaidAt, ComputedAt                                            time.Time
+	// Method, Reference, BankAccountID e CashSessionID vêm de finance.payment
+	// (ADR 0058 §8, fatia de contrato do histórico) e só são preenchidos por
+	// ListTitleSettlements, que faz o JOIN; demais consultas deixam-os zerados.
+	Method, Reference            string
+	BankAccountID, CashSessionID uuid.UUID
 }
 
 const settlementColumns = `id,tenant_id,payment_id,installment_id,
@@ -224,6 +229,22 @@ func scanSettlement(row pgx.Row) (Settlement, error) {
 		&item.PenaltyPaidCents, &item.InterestPaidCents, &item.PrincipalPaidCents,
 		&item.PrincipalWrittenOffCents, &item.ChargesPaidCents, &item.TotalDueCents,
 		&item.DaysLate, &item.GraceDays, &item.InterestFrom, &item.PaidAt, &item.ComputedAt)
+	return item, err
+}
+
+// scanSettlementWithPayment lê as mesmas colunas de scanSettlement mais os
+// campos do payment (method, reference, bank_account_id, cash_session_id)
+// trazidos pelo JOIN de ListTitleSettlements.
+func scanSettlementWithPayment(row pgx.Row) (Settlement, error) {
+	var item Settlement
+	err := row.Scan(&item.ID, &item.TenantID, &item.PaymentID, &item.InstallmentID,
+		&item.RuleID, &item.RuleVersion,
+		&item.PaymentAmountCents, &item.PrincipalBeforeCents, &item.PrincipalAfterCents,
+		&item.PenaltyTotalCents, &item.InterestTotalCents, &item.DiscountTotalCents,
+		&item.PenaltyPaidCents, &item.InterestPaidCents, &item.PrincipalPaidCents,
+		&item.PrincipalWrittenOffCents, &item.ChargesPaidCents, &item.TotalDueCents,
+		&item.DaysLate, &item.GraceDays, &item.InterestFrom, &item.PaidAt, &item.ComputedAt,
+		&item.Method, &item.Reference, &item.BankAccountID, &item.CashSessionID)
 	return item, err
 }
 
@@ -512,20 +533,31 @@ func (r *Repository) ListTitleSettlements(ctx context.Context, titleID uuid.UUID
 	if offset < 0 {
 		offset = 0
 	}
+	const settlementColumnsWithPayment = `s.id,s.tenant_id,s.payment_id,s.installment_id,
+		COALESCE(s.rule_id,'00000000-0000-0000-0000-000000000000'::uuid),COALESCE(s.rule_version,0),
+		(s.payment_amount*100)::bigint,(s.principal_before*100)::bigint,(s.principal_after*100)::bigint,
+		(s.penalty_total*100)::bigint,(s.interest_total*100)::bigint,(s.discount_total*100)::bigint,
+		(s.penalty_paid*100)::bigint,(s.interest_paid*100)::bigint,(s.principal_paid*100)::bigint,
+		(s.principal_written_off*100)::bigint,(s.charges_paid*100)::bigint,(s.total_due*100)::bigint,
+		s.days_late,s.grace_days,s.interest_from,s.paid_at,s.computed_at,
+		p.method,COALESCE(p.reference,''),
+		COALESCE(p.bank_account_id,'00000000-0000-0000-0000-000000000000'::uuid),
+		COALESCE(p.session_id,'00000000-0000-0000-0000-000000000000'::uuid)`
 	result := []Settlement{}
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT `+settlementColumns+` FROM finance.settlement
-			WHERE tenant_id=$1
-			  AND installment_id IN (
+		rows, err := tx.Query(ctx, `SELECT `+settlementColumnsWithPayment+` FROM finance.settlement s
+			JOIN finance.payment p ON p.tenant_id=s.tenant_id AND p.id=s.payment_id
+			WHERE s.tenant_id=$1
+			  AND s.installment_id IN (
 				SELECT id FROM finance.installment WHERE tenant_id=$1 AND title_id=$2
 			  )
-			ORDER BY paid_at, id LIMIT $3 OFFSET $4`, tenantID, titleID, listLimit(limit), offset)
+			ORDER BY s.paid_at, s.id LIMIT $3 OFFSET $4`, tenantID, titleID, listLimit(limit), offset)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			item, err := scanSettlement(rows)
+			item, err := scanSettlementWithPayment(rows)
 			if err != nil {
 				return err
 			}

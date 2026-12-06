@@ -573,12 +573,20 @@ exigindo `finance:configure_approval_threshold`. A listagem de tetos devolve os
 tetos vigentes da empresa na data civil, incluindo o teto do tenant
 (`company_id` nulo) como fallback, e ordena a linha da empresa antes da linha do
 tenant — a primeira é a efetiva. A leitura de baixas é **tenant-wide**, como a
-listagem de títulos: não filtra `company_id`, decisão mantida nesta fatia. O
-shape atual expõe a composição do settlement e **não** os campos do payment
-(`method`, `reference`, `bank_account_id`, `cash_session_id`); incluí-los fica
-para a fatia de contrato do histórico. A paginação é por `limit`/`offset`, sem
-`next`/`total`/`has_more`, e `limit` acima de 1000 normaliza para o default 100:
-o contrato de página fica **pendente**, registrado e não implementado aqui.
+listagem de títulos: não filtra `company_id`, decisão mantida nesta fatia. A
+paginação é por `limit`/`offset`, sem `next`/`total`/`has_more`, e `limit`
+acima de 1000 normaliza para o default 100: o contrato de página fica
+**pendente**, registrado e não implementado aqui.
+
+**Campos do payment no histórico de baixas (FIN-SETTLE-FIELDS, 06/12/2026):**
+cada item de `GET /v1/finance/titles/{id}/settlements` ganhou `method`,
+`reference`, `bank_account_id` e `cash_session_id`, lidos do `payment` da
+baixa (coluna `session_id` da tabela; o campo JSON mantém o nome
+`cash_session_id` do contrato). São nulos quando o payment não os tiver
+(`reference` vazio, ou `bank_account_id`/`cash_session_id` ausentes porque a
+baixa foi em dinheiro sem sessão, ou eletrônica sem conta). Mudança aditiva:
+nenhum campo existente foi removido ou renomeado; sem migration nova e sem
+mudança de permissão (`finance:read` continua cobrindo a rota).
 
 **Contagem cega:** enquanto não houver contagem registrada para a sessão/método,
 as respostas de sessão e de lote **omitem** `expected_amount_cents`,

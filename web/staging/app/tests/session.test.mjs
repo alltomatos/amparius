@@ -86,7 +86,7 @@ test("leituras de caixa preservam opened_by_name, nomes ausentes e os centavos",
     assert.equal(init.headers.Authorization, "Bearer tok-caixa");
     assert.equal(init.cache, "no-store");
     assert.equal(init.redirect, "error");
-    if (url === "http://api/v1/finance/cash-sessions?limit=10&status=open&cursor=p%2B2") {
+    if (url === "http://api/v1/finance/cash-sessions?status=open&cursor=p%2B2&limit=10") {
       return jsonResponse({
         items: [
           { ...base, opened_by_name: "Marina Alves" },
@@ -143,4 +143,15 @@ test("as duas escritas de caixa preservam o código de domínio recebido no HTTP
 
 test("bootstrap falha alto sem os scripts clássicos, em vez de seguir sem rede", () => {
   assert.throws(() => bootstrapSession({ AMPARIUS_CONFIG: {} }), /client-api\.js e auth-session\.js/);
+});
+test("429 conserva Retry-After e o token da sessao no transporte do app", async () => {
+  const fake = fakeWindow({ token: "active" });
+  const events = [];
+  fake.window.dispatchEvent = (event) => events.push(event);
+  fake.window.fetch = async () => new Response("{}", { status: 429, headers: { "Retry-After": "30" } });
+  const ctx = bootstrapSession(fake.window);
+  await assert.rejects(ctx.clientAPI.searchParties("teste"), { status: 429, retryAfter: 30 });
+  assert.deepEqual(events.map(({ type, detail }) => [type, detail]), [["amparius:rate-limit", 30]]);
+  assert.equal(ctx.session.isAuthenticated(), true);
+  assert.equal(ctx.session.getAccessToken(), "active");
 });

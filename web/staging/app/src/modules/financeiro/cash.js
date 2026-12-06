@@ -150,9 +150,9 @@ export function writeErrorMessage(err, t = defaultText) {
   const code = err && err.code ? String(err.code) : "";
   switch (code) {
     case "CASH_SESSION_ALREADY_OPEN":
-      return "Já existe um caixa aberto para este usuário neste ponto.";
+      return t("finance.cash.already_open_at_point");
     case "CASH_POINT_COMPANY_REQUIRED":
-      return "Este ponto de caixa não está vinculado a uma empresa. Selecione um ponto da empresa ativa.";
+      return t("finance.cash.point_company_required");
     case "CASH_SESSION_ALREADY_CLOSED":
       return t("finance.cash.already_closed");
     case "CASH_SESSION_NOT_OPENER":

@@ -19,6 +19,7 @@
   "home.modules.count": "{count} módulos habilitados para su rol en esta empresa.",
   "shell.module.loading": "Cargando módulo…",
   "shell.module.forbidden": "No tiene acceso a este módulo en esta empresa.",
+  "shell.module.title_forbidden": "No tiene permiso para ver este título",
   "shell.module.error": "No se pudo abrir este módulo.",
   "shell.tabs.label": "Pestañas del módulo",
   "shell.tabs.unavailable": "Esta función aún no está disponible. Le avisaremos cuando lo esté.",

@@ -1,3 +1,4 @@
+import { accessScope } from "../configuracoes/access-api.js";
 import { clearTenantCache } from "../../tenant/query.js";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/preact-query";
@@ -47,19 +48,40 @@ export function TitleDetail(props) {
   if (!props.user.effectivePermissions?.includes("finance:read")) {
     return <p role="alert">{t("denied")}</p>;
   }
-  return <TitleDetailView {...props} />;
+  const scope = accessScope(props.ctx);
+  const storageKey = scope && "amparius.finance.approvals:" +
+    JSON.stringify([scope.tenantId, scope.companyId, scope.userId, props.titleId]);
+  return <TitleDetailView key={storageKey} storageKey={storageKey} tenantId={scope?.tenantId} {...props} />;
 }
 
-function TitleDetailView({ titleId, user, ctx }) {
+function loadApprovals(key) {
+  try {
+    return key ? JSON.parse(sessionStorage.getItem(key), (field, value) => field === "amount_cents" ? BigInt(value) : value) || {} : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveApprovals(key, approvals) {
+  if (!key) return;
+  try {
+    if (Object.keys(approvals).length) sessionStorage.setItem(key, JSON.stringify(approvals, (_, value) => typeof value === "bigint" ? String(value) : value));
+    else sessionStorage.removeItem(key);
+  } catch {
+    // A informação continua disponível nesta tela quando o storage está bloqueado.
+  }
+}
+
+function TitleDetailView({ titleId, user, ctx, tenantId, storageKey }) {
   const { clientAPI: api, session } = ctx;
   const client = useQueryClient();
   const online = useOnline();
   const [selected, setSelected] = useState(null);
-  const [approvals, setApprovals] = useState({});
+  const [approvals, setApprovals] = useState(() => loadApprovals(storageKey));
   const [success, setSuccess] = useState(false);
   const trigger = useRef(null);
   const expired = useRef(false);
-  const scope = ["finance-title-detail", user.tenantId, user.companyId, user.id, titleId];
+  const scope = ["finance-title-detail", tenantId, user.companyId, user.id, titleId];
   const title = useQuery({ queryKey: [...scope, "title"], queryFn: () => api.getTitle(titleId), retry: false });
   const installments = useQuery({
     queryKey: [...scope, "installments"], queryFn: () => api.listTitleInstallments(titleId), retry: false,
@@ -80,7 +102,7 @@ function TitleDetailView({ titleId, user, ctx }) {
   function sameSession() {
     const current = session?.currentUser();
     return !session || (current?.id === user.id && current.companyId === user.companyId &&
-      current.tenantId === user.tenantId);
+      accessScope(ctx)?.tenantId === tenantId);
   }
 
   async function expire() {
@@ -117,11 +139,10 @@ function TitleDetailView({ titleId, user, ctx }) {
   }
 
   function settled(id) {
-    setApprovals((previous) => {
-      const next = { ...previous };
-      delete next[id];
-      return next;
-    });
+    const next = { ...approvals };
+    delete next[id];
+    setApprovals(next);
+    saveApprovals(storageKey, next);
     close();
     setSuccess(true);
     void client.invalidateQueries({ queryKey: scope });
@@ -161,19 +182,27 @@ function TitleDetailView({ titleId, user, ctx }) {
             <TableHeader><TableRow>{["installment", "due", "amount", "paidAmount", "balance", "status", "actions"].map((key) =>
               <TableHead key={key}>{t(key)}</TableHead>)}</TableRow></TableHeader>
             <TableBody>{rows.map((row) => {
+              const tooltipId = "settlement-reason-" + row.id;
               const reason = !canWrite ? "writeDenied" : row.balance_cents <= 0 ? "noBalance" : !online ? "offline" : null;
               return <TableRow key={row.id}>
                 <TableCell>{row.number}</TableCell><TableCell>{formatDueDate(row.due_date)}</TableCell>
                 {[row.amount_cents, row.paid_cents, row.balance_cents].map((value, i) => <TableCell key={i}>{formatCents(value)}</TableCell>)}
                 <TableCell><Status value={row.status} /></TableCell>
-                <TableCell>{title.data?.status !== "cancelled" && <span title={reason ? t(reason) : undefined}>
-                  <Button size="sm" disabled={Boolean(reason) || !title.data || title.isError}
-                    aria-description={reason ? t(reason) : undefined}
+                <TableCell>{title.data?.status !== "cancelled" && <span class="group relative inline-flex">
+                  <Button size="sm" disabled={!title.data || title.isError}
+                    aria-disabled={reason ? "true" : undefined}
+                    className={reason ? "cursor-not-allowed opacity-50" : undefined}
+                    aria-describedby={reason ? tooltipId : undefined}
                     onClick={(event) => {
+                      if (reason) return;
                       trigger.current = event.currentTarget;
                       setSuccess(false);
                       setSelected(row);
                     }}>{t(approvals[row.id] ? "resume" : "settle")}</Button>
+                  {reason && <span id={tooltipId} role="tooltip"
+                    class="pointer-events-none absolute bottom-full right-0 z-10 mb-1 w-max max-w-56 rounded bg-foreground px-2 py-1 text-xs whitespace-normal text-background opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+                    {t(reason)}
+                  </span>}
                 </span>}</TableCell>
               </TableRow>;
             })}</TableBody>
@@ -206,7 +235,9 @@ function TitleDetailView({ titleId, user, ctx }) {
       {selected && <SettlementDialog api={api} user={user} installment={selected} approval={approvals[selected.id]}
         online={online} sameSession={sameSession} t={t} onClose={close} onSuccess={() => settled(selected.id)}
         onApproval={(approval) => {
-          setApprovals((previous) => ({ ...previous, [selected.id]: approval }));
+          const next = { ...approvals, [selected.id]: approval };
+          setApprovals(next);
+          saveApprovals(storageKey, next);
           close();
         }} onConflict={refreshConflict} onExpired={expire} />}
     </div>

@@ -1,6 +1,5 @@
 import { Language, translator } from "../../i18n.js";
 import lifecycle from "./access-lifecycle.pt-BR.json";
-import lifecyclePt from "./access-lifecycle.pt-PT.json";
 import lifecycleEs from "./access-lifecycle.es-419.json";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { QueryClientProvider, useQueries, useQuery, useQueryClient } from "@tanstack/preact-query";
@@ -16,7 +15,7 @@ import { canAccess } from "./access-route.js";
 
 const groupsPath = "/groups";
 const part = encodeURIComponent;
-const lifecycleLocales = { "pt-PT": lifecyclePt, "es-419": lifecycleEs };
+const lifecycleLocales = { "es-419": lifecycleEs };
 
 function useLifecycleMessages() {
   const { locale } = useContext(Language);

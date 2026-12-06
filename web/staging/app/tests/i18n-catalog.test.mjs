@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
 const catalog = (name) => JSON.parse(readFileSync(new URL(`../src/locales/${name}.json`, import.meta.url), "utf8"));
@@ -7,7 +7,7 @@ const catalog = (name) => JSON.parse(readFileSync(new URL(`../src/locales/${name
 for (const [base, prefix] of [["login", "login."], ["shell", ""], ["finance", "finance."]]) {
   test(`os catálogos de ${base} têm as mesmas chaves e parâmetros`, () => {
     const fallback = catalog(`${base}.pt-BR`);
-    for (const locale of ["pt-PT", "es-419"]) {
+    for (const locale of ["es-419"]) {
       const messages = catalog(prefix + locale);
       assert.deepEqual(Object.keys(messages).sort(), Object.keys(fallback).sort());
       const parameters = (text) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
@@ -18,3 +18,13 @@ for (const [base, prefix] of [["login", "login."], ["shell", ""], ["finance", "f
     }
   });
 }
+
+test("o client web não publica catálogos nem textos de interface em pt-PT", () => {
+  const source = new URL("../src/", import.meta.url);
+  const legacy = /pt-PT|Prestações|Terminar sessão|Registar movimento|utilizador|palavra-passe/iu;
+  for (const file of readdirSync(source, { recursive: true, withFileTypes: true })) {
+    if (!file.isFile()) continue;
+    assert.doesNotMatch(file.name, legacy);
+    assert.doesNotMatch(readFileSync(file.parentPath + "/" + file.name, "utf8"), legacy, file.name);
+  }
+});

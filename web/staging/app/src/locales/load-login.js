@@ -1,5 +1,4 @@
 const catalogs = {
-  "pt-PT": () => import("./login.pt-PT.json"),
   "es-419": () => import("./login.es-419.json"),
 };
 

@@ -548,11 +548,12 @@ decididas em L4: `finance:approve_payment`, `finance:approve_cash` e
 | --- | --- | --- | --- |
 | `POST /v1/finance/titles` | `finance:write` | `Idempotency-Key` (novo requisito) | Manual; parcelas transacionais; `company_id` do contexto |
 | `GET /v1/finance/titles`, `GET /{id}` | `finance:read` | — | Lista/detalhe com saldo de principal |
-| `GET /v1/finance/titles/{id}/settlements` | `finance:read` | — | Histórico de baixas + composição (novo) |
+| `GET /v1/finance/titles/{id}/settlements` | `finance:read` | — | Histórico de baixas + composição (novo); tenant-wide como a listagem de títulos; shape sem campos do payment |
 | `POST /v1/finance/payments` | `finance:write` | `Idempotency-Key`; lock da parcela | Baixa total/parcial; calcula encargos; exige `approval_id` acima do teto |
 | `POST /v1/finance/approvals` | `finance:write` | `Idempotency-Key` | Cria pedido (`payment_release`/`cash_close`/`cash_batch`) |
 | `POST /v1/finance/approvals/{id}/decision` | `finance:approve_payment` / `finance:approve_cash` / `finance:approve_cash_batch` (pelo `kind` do pedido) | decisão única; sem replay | Aprova/rejeita, com segregação |
 | `GET /v1/finance/approvals` | `finance:read` | — | Fila por status/kind; expõe `requested_by` |
+| `GET /v1/finance/payment-thresholds` | `finance:read` | — | Tetos vigentes na data civil; empresa antes de tenant (a primeira é a efetiva) |
 | `POST /v1/finance/plan-contracts` | `finance:write` | `Idempotency-Key` | Cadastro do plano (single/subscription) |
 | `POST /v1/finance/plan-contracts/{id}/cycles` | `finance:write` | `Idempotency-Key` + unique competência | Gera ciclo/título idempotente (manual ou job) |
 | `GET /v1/finance/plan-contracts`, `GET /{id}` | `finance:read` | — | Lista/detalhe com ciclos e títulos |
@@ -565,6 +566,19 @@ decididas em L4: `finance:approve_payment`, `finance:approve_cash` e
 | `POST /v1/finance/cash-batches/{id}/import` | idem | chave do lote + status | Importa; movimento só se dinheiro > 0 |
 | `GET /v1/finance/cash-batches`, `GET /{id}` | `finance:read` | — | Lote, itens e totais; sem `expected` antes da contagem |
 | `GET /v1/finance/cash-flow` | `finance:read` | — | Projeção; `company_id` e `horizon_days` |
+
+**Leitura de tetos e de baixas (06/12/2026):** as duas rotas GET usam
+`finance:read`, como o resto da leitura financeira; a configuração continua
+exigindo `finance:configure_approval_threshold`. A listagem de tetos devolve os
+tetos vigentes da empresa na data civil, incluindo o teto do tenant
+(`company_id` nulo) como fallback, e ordena a linha da empresa antes da linha do
+tenant — a primeira é a efetiva. A leitura de baixas é **tenant-wide**, como a
+listagem de títulos: não filtra `company_id`, decisão mantida nesta fatia. O
+shape atual expõe a composição do settlement e **não** os campos do payment
+(`method`, `reference`, `bank_account_id`, `cash_session_id`); incluí-los fica
+para a fatia de contrato do histórico. A paginação é por `limit`/`offset`, sem
+`next`/`total`/`has_more`, e `limit` acima de 1000 normaliza para o default 100:
+o contrato de página fica **pendente**, registrado e não implementado aqui.
 
 **Contagem cega:** enquanto não houver contagem registrada para a sessão/método,
 as respostas de sessão e de lote **omitem** `expected_amount_cents`,

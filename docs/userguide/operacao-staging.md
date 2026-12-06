@@ -153,6 +153,23 @@ desenvolvimento com banco, abra o túnel a partir de uma estação autorizada:
 ssh -N -L 127.0.0.1:18080:127.0.0.1:18080 omniroute
 ```
 
+### Dados simulados em hml (05/12/2026)
+
+Em `hml.amparius.com` é permitido **criar cenários e dados de teste** para
+validação, sem obrigação de apagá-los depois. O dado precisa ser claramente
+sintético: prefixo `FICTICIO` ou `DEMO`, nenhum dado real de pessoa ou empresa,
+sem `/_dev`, sem segredo exposto e sem alterar schema ou imagem. Só o
+Especialista CI/CD e Deploy opera a VPS; analista e QA pedem o cenário a ele.
+
+A criação **pela API pública** está temporariamente bloqueada: no smoke de
+escrita do head `37aa5a7`, login (200) e logout (204) funcionaram, mas os `POST`
+de partes, títulos, pagamentos, pontos de caixa e lotes responderam **404** por
+roteamento do edge, sem nenhum registro criado. A regra de dados simulados
+continua valendo; o que falta é a rota de escrita exposta na borda.
+
+Regra completa, retenção e fluxo para pedir um cenário:
+[hml-dados-simulados.md](../operations/hml-dados-simulados.md).
+
 ### Administração de acessos no client web
 
 Em **Cadastros → Departamentos**, selecione um departamento para

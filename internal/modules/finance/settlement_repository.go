@@ -491,6 +491,49 @@ func optionalTime(t *time.Time) any {
 	return *t
 }
 
+// ListTitleSettlements devolve, paginado, o histórico de baixas de todas as
+// parcelas de um título (ADR 0058 §2.4/§8), em ordem estável de paid_at,id.
+// Usa uma única query com subconsulta em finance.installment, sem N+1; a RLS
+// por tenant continua valendo nas duas tabelas. A existência do título é
+// validada pelo chamador (GET devolve 404 quando não pertence ao tenant).
+func (r *Repository) ListTitleSettlements(ctx context.Context, titleID uuid.UUID, limit, offset int) ([]Settlement, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if titleID == uuid.Nil {
+		return nil, ErrNotFound
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	result := []Settlement{}
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT `+settlementColumns+` FROM finance.settlement
+			WHERE tenant_id=$1
+			  AND installment_id IN (
+				SELECT id FROM finance.installment WHERE tenant_id=$1 AND title_id=$2
+			  )
+			ORDER BY paid_at, id LIMIT $3 OFFSET $4`, tenantID, titleID, listLimit(limit), offset)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			item, err := scanSettlement(rows)
+			if err != nil {
+				return err
+			}
+			result = append(result, item)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("listar baixas do título: %w", err)
+	}
+	return result, nil
+}
+
 // ListSettlementsByInstallment devolve o histórico de baixas de uma parcela
 // em ordem de paid_at,id (ADR 0058 §2.4); usado por
 // GET /titles/{id}/settlements.

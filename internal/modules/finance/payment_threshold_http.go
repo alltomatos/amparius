@@ -95,6 +95,26 @@ func (h productionHandler) endPaymentThreshold(w http.ResponseWriter, r *http.Re
 	writeFinanceProductionJSON(w, http.StatusOK, paymentThresholdResponse(item))
 }
 
+func (h productionHandler) listPaymentThresholds(w http.ResponseWriter, r *http.Request) {
+	principal, err := auth.PrincipalFromContext(r.Context())
+	if err != nil || principal.CompanyID == uuid.Nil {
+		writeFinanceProductionError(w, r, http.StatusForbidden, "PERMISSION_DENIED", "empresa ausente no contexto")
+		return
+	}
+	// Data de competência: hoje no fuso do módulo (America/Sao_Paulo) como
+	// data civil, para comparar com valid_from/valid_to sem deslocar por UTC.
+	items, err := h.service.ListPaymentThresholds(r.Context(), principal.CompanyID, civilDate(time.Now()))
+	if err != nil {
+		writeFinanceProductionServiceError(w, r, err)
+		return
+	}
+	response := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		response = append(response, paymentThresholdResponse(item))
+	}
+	writeFinanceProductionJSON(w, http.StatusOK, map[string]any{"items": response})
+}
+
 func paymentThresholdResponse(item PaymentThreshold) map[string]any {
 	response := map[string]any{
 		"id":           item.ID,

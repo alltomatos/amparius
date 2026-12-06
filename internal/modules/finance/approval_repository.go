@@ -631,8 +631,49 @@ func (r *Repository) SettlePayableInstallment(ctx context.Context, idempotencyKe
 		return payment, settlement, Approval{}, err
 	}
 
+	key, err := idempotencyKey(idempotencyKeyValue)
+	if err != nil {
+		return Payment{}, Settlement{}, Approval{}, err
+	}
+
 	var approval Approval
+	var replayPayment Payment
+	var replaySettlement Settlement
+	var replayed bool
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		// AC-06: o replay de uma baixa aprovada precisa ser resolvido antes da
+		// checagem de "aprovação já usada". A mesma (tenant, Idempotency-Key)
+		// que SettleInstallment usa é consultada aqui: se o pagamento já
+		// existe, devolve-se o mesmo payment/settlement sem gravar nada; corpo
+		// divergente (parcela, valor ou aprovação) é conflito. Só quando não há
+		// pagamento com a chave o fluxo segue para validar a aprovação.
+		if err := lockFinanceKey(ctx, tx, tenantID, "settlement", key); err != nil {
+			return err
+		}
+		existing, lookupErr := paymentByKey(ctx, tx, tenantID, key)
+		if lookupErr == nil {
+			if existing.InstallmentID != installmentID || existing.AmountCents != paymentAmountCents || existing.ApprovalID != approvalID {
+				return ErrIdempotencyConflict
+			}
+			settlementRow, settlementErr := scanSettlement(tx.QueryRow(ctx,
+				`SELECT `+settlementColumns+` FROM finance.settlement WHERE tenant_id=$1 AND payment_id=$2`, tenantID, existing.ID))
+			if settlementErr != nil {
+				return settlementErr
+			}
+			loadedApproval, approvalErr := scanApproval(tx.QueryRow(ctx, `SELECT `+approvalColumns+` FROM finance.approval WHERE tenant_id=$1 AND id=$2`, tenantID, approvalID))
+			if approvalErr != nil {
+				return approvalErr
+			}
+			replayPayment = existing
+			replaySettlement = settlementRow
+			approval = loadedApproval
+			replayed = true
+			return nil
+		}
+		if !errors.Is(lookupErr, pgx.ErrNoRows) {
+			return lookupErr
+		}
+
 		approval, err = scanApproval(tx.QueryRow(ctx, `SELECT `+approvalColumns+` FROM finance.approval WHERE tenant_id=$1 AND id=$2`, tenantID, approvalID))
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -664,6 +705,9 @@ func (r *Repository) SettlePayableInstallment(ctx context.Context, idempotencyKe
 	})
 	if err != nil {
 		return Payment{}, Settlement{}, Approval{}, err
+	}
+	if replayed {
+		return replayPayment, replaySettlement, approval, nil
 	}
 
 	payment, settlement, err := r.SettleInstallment(ctx, idempotencyKeyValue, installmentID, paymentAmountCents, paidAt, method, reference, bankAccountID, cashSessionID, approvalID)

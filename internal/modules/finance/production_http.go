@@ -51,6 +51,8 @@ type FinanceOperationalService interface {
 	ImportCashBatch(ctx context.Context, id, destinationID, userID uuid.UUID) (CashBatch, error)
 	CreatePaymentThreshold(ctx context.Context, companyID uuid.UUID, amountCents int64, validFrom time.Time, validTo *time.Time) (PaymentThreshold, error)
 	EndPaymentThreshold(ctx context.Context, id uuid.UUID, validTo time.Time, expectedVersion int) (PaymentThreshold, error)
+	ListPaymentThresholds(ctx context.Context, companyID uuid.UUID, onDate time.Time) ([]PaymentThreshold, error)
+	ListTitleSettlements(ctx context.Context, titleID uuid.UUID, limit, offset int) ([]Settlement, error)
 }
 
 type productionHandler struct {
@@ -72,6 +74,7 @@ func AuthenticatedRoutes(service FinanceOperationalService, grants ...auth.Effec
 		{Pattern: "GET /v1/finance/titles", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listTitles)},
 		{Pattern: "GET /v1/finance/titles/{id}", Permission: auth.PermissionFinanceRead, Handler: h.available(h.getTitle)},
 		{Pattern: "GET /v1/finance/titles/{id}/installments", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listInstallments)},
+		{Pattern: "GET /v1/finance/titles/{id}/settlements", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listTitleSettlements)},
 		{Pattern: "PATCH /v1/finance/titles/{id}/cost-center", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.reclassifyTitleCostCenter)},
 		{Pattern: "POST /v1/finance/payments", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.createPayment)},
 		{Pattern: "POST /v1/finance/cash-sessions", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.openCashSession)},
@@ -95,6 +98,7 @@ func AuthenticatedRoutes(service FinanceOperationalService, grants ...auth.Effec
 		{Pattern: "POST /v1/finance/cash-batches/{id}/cancel", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.cancelCashBatch)},
 		{Pattern: "POST /v1/finance/cash-batches/{id}/import", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.importCashBatch)},
 		{Pattern: "POST /v1/finance/payment-thresholds", Permission: auth.PermissionFinanceConfigureApprovalThreshold, Handler: h.available(h.createPaymentThreshold)},
+		{Pattern: "GET /v1/finance/payment-thresholds", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listPaymentThresholds)},
 		{Pattern: "PATCH /v1/finance/payment-thresholds/{id}", Permission: auth.PermissionFinanceConfigureApprovalThreshold, Handler: h.available(h.endPaymentThreshold)},
 	}
 }

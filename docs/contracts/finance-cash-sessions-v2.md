@@ -204,6 +204,7 @@ Erros usam o envelope `{code, message, details, traceId}`.
 | 409 | `CASH_BATCH_INVALID_STATE` | Transição inválida, lote importado, totais/justificativa divergentes, destino inválido |
 | 409 | `CASH_BATCH_SESSION_INELIGIBLE` | Sessão aberta, de outra empresa/tenant, já em lote ativo ou com aprovação de fechamento pendente |
 | 409 | `CASH_POINT_INACTIVE` / `CASH_POINT_CODE_CONFLICT` | Ponto inativo/inválido ou código já usado na empresa |
+| 409 | `CASH_POINT_COMPANY_REQUIRED` | Ponto de caixa sem empresa vinculada não abre sessão |
 | 409 | `APPROVAL_NOT_GRANTED` / `APPROVAL_ALREADY_USED` / `APPROVAL_ALREADY_DECIDED` / `IDEMPOTENCY_CONFLICT` | Aprovação ou chave reutilizada com conteúdo diferente |
 | 503 | `FINANCE_UNAVAILABLE` | Repositório/outbox indisponível |
 | 503 | `PERMISSION_RESOLUTION_FAILED` | Falha ao resolver a permissão do `kind` da aprovação (falha fechada) |

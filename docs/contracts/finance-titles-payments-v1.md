@@ -83,6 +83,31 @@ negativo). Título inexistente ou de outro tenant responde
 O saldo é derivado das baixas; o `status` persistido da parcela não é
 recalculado por esta leitura.
 
+## `GET /v1/finance/titles/{id}/settlements`
+
+Exige `finance:read`. Retorna `{"items":[...]}` com o histórico de baixas e a
+composição de cada settlement, em ordem estável de `paid_at, id` e paginado por
+`limit`/`offset`. `limit` ausente usa 100; valor acima de 1000 normaliza para o
+default; `limit`/`offset` inválidos respondem `400 VALIDATION_ERROR`. Título
+inexistente ou de outro tenant responde `404 FINANCE_REFERENCE_NOT_FOUND`;
+título sem baixas responde `200 {"items":[]}`. Assim como a listagem de títulos,
+a leitura é tenant-wide e não filtra `company_id`.
+
+Valores monetários são inteiros em centavos; `paid_at` e `computed_at` são UTC;
+`interest_from` é data. Cada item traz:
+
+`id`, `payment_id`, `installment_id`, `method`, `reference`,
+`bank_account_id`, `cash_session_id`, `payment_amount_cents`,
+`principal_before_cents`, `principal_after_cents`, `penalty_total_cents`,
+`interest_total_cents`, `discount_total_cents`, `penalty_paid_cents`,
+`interest_paid_cents`, `principal_paid_cents`, `principal_written_off_cents`,
+`charges_paid_cents`, `total_due_cents`, `days_late`, `grace_days`, `rule_id`,
+`rule_version`, `interest_from`, `paid_at` e `computed_at`.
+
+`method`, `reference`, `bank_account_id` e `cash_session_id` vêm do payment e
+são `null` quando ausentes. `rule_id`, `rule_version` e `interest_from` são
+`null` quando a baixa não usou regra de encargo.
+
 ## `POST /v1/finance/payments`
 
 Exige `finance:write` e o cabeçalho `Idempotency-Key` (1 a 200 caracteres).
@@ -106,9 +131,15 @@ o fechamento. Alterar o vínculo em uma chave já usada gera conflito.
 O gatilho `finance.validate_payment_balance` rejeita quando a soma dos
 pagamentos da parcela excede o valor dela (`409 FINANCE_CONFLICT`), com o lock
 `SELECT ... FOR UPDATE` serializando escritores concorrentes. Repetir a mesma
-`Idempotency-Key` com o mesmo corpo devolve o mesmo `id` sem duplicar o
-lançamento; a chave de idempotência é persistida em
+`Idempotency-Key` com o mesmo corpo devolve `201` com o mesmo `payment_id` sem
+duplicar o lançamento; a chave de idempotência é persistida em
 `finance.payment.idempotency_key`.
+
+Em título **a receber**, a baixa grava `finance.settlement` e atualiza parcela
+e título, com o mesmo comportamento da baixa a pagar. Sobrepagamento acima do
+saldo da parcela e baixa em parcela sem saldo de principal respondem
+`409 FINANCE_CONFLICT`; acima do teto de aprovação, `409 APPROVAL_REQUIRED` tem
+precedência sobre a validação de saldo.
 
 Resposta `201 Created` com o pagamento (`id`, `installment_id`,
 `bank_account_id`, `amount_cents`, `paid_at`, `method`, `reference`,

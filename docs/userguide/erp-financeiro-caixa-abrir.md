@@ -35,8 +35,7 @@ automaticamente, conforme o contrato de caixa v2.
 | Ponto de caixa | sim | selecione um ponto ativo da empresa | Loja 01 |
 | Valor de abertura (R$) | sim | valor em reais; aceita `780,50`, `780.50`, `1.234,56` ou `R$ 780,50` | 150,00 |
 
-O contrato v2 aceita zero e rejeita valores negativos. Houve relato de recusa
-de zero em homologação. Se ocorrer, informe o erro ao suporte. O formulário
+O valor de abertura pode ser zero. Valores negativos são rejeitados. O formulário
 converte o valor para centavos sem arredondamento silencioso.
 
 ## Ações

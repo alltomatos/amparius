@@ -2,13 +2,13 @@
 help_id: erp-acessos-usuario-vinculos
 title: Gerenciar vínculos do usuário
 locale: pt-BR
-version: 1
+version: 2
 app: erp-web
 module: identity
 screen_id: erp.access.user.links
 kind: modal
 status: published
-updated_at: 2026-12-04
+updated_at: 2026-12-05
 keywords: [vínculo, grupo, departamento, empresa, remover vínculo]
 related: [erp-acessos-usuarios, administracao-acessos-rbac, erp-acessos-grupo-editar]
 ---
@@ -43,7 +43,9 @@ para todas as empresas do tenant, sujeito às permissões do grupo.
 ## Ações
 
 - **Salvar vínculo** — cria ou atualiza o vínculo do departamento escolhido com
-  a empresa escolhida, usando `Idempotency-Key`.
+  a empresa escolhida, usando `Idempotency-Key`. Pela API, equivale a
+  `PUT /v1/identity/users/{id}/groups/{groupId}`, que grava o vínculo do grupo
+  **e** o vínculo do usuário com a empresa.
 - **Remover vínculo** — aparece quando o departamento já está vinculado; remove
   o vínculo inteiro (não existe remoção parcial por empresa).
 - **Atualizar dados** — relê o usuário e a lista após conflito.

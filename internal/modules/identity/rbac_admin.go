@@ -814,14 +814,14 @@ func (r *Repository) AssignUserGroup(ctx context.Context, userID, groupID uuid.U
 		value := *companyID
 		company = &value
 	}
+	// identity.assign_user_group (migration 0057) grava identity.user_group E
+	// identity.user_company na mesma transação SECURITY DEFINER: um INSERT
+	// direto aqui só alcançava user_group (amparius_app tem apenas GRANT
+	// SELECT em user_company, migration 0032) e deixava o usuário sem vínculo
+	// de empresa, igual ao bug corrigido em CreateAccessUserIdempotent.
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
-			INSERT INTO identity.user_group (tenant_id, user_id, group_id, company_id, assigned_by)
-			VALUES ($1, $2, $3, $4, $5)
-			ON CONFLICT (tenant_id, user_id, group_id)
-			DO UPDATE SET company_id = EXCLUDED.company_id,
-			              assigned_by = EXCLUDED.assigned_by,
-			              assigned_at = now()`,
+			SELECT identity.assign_user_group($1, $2, $3, $4, $5)`,
 			tenantID, userID, groupID, company, nullableUUID(assignedBy))
 		return err
 	})

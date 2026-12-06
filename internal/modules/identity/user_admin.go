@@ -185,10 +185,30 @@ func (r *Repository) CreateAccessUserIdempotent(ctx context.Context, idempotency
 			return json.Unmarshal(cachedResult, &result)
 		}
 
+		// Empresas dos vínculos pedidos: identity.create_invite já grava
+		// identity.user_company junto com o usuário e os papéis legados, na
+		// mesma transação SECURITY DEFINER (migration 0041). Sem isto, o
+		// usuário era criado com grupo/company_id em identity.user_group mas
+		// ZERO linhas em identity.user_company, e o bootstrap/login seguinte
+		// falhava com 403 COMPANY_NOT_ALLOWED mesmo com o vínculo de grupo
+		// correto (evidência CI/CD, API 455811c/Goose 64).
+		companySet := make(map[uuid.UUID]struct{}, len(groups))
+		companyIDs := make([]uuid.UUID, 0, len(groups))
+		for _, g := range groups {
+			if g.CompanyID == nil || *g.CompanyID == uuid.Nil {
+				continue
+			}
+			if _, dup := companySet[*g.CompanyID]; dup {
+				continue
+			}
+			companySet[*g.CompanyID] = struct{}{}
+			companyIDs = append(companyIDs, *g.CompanyID)
+		}
+
 		var userID uuid.UUID
 		if err := tx.QueryRow(ctx, `
 			SELECT user_id FROM identity.create_invite($1, $2, $3, $4, $5)`,
-			tenantID, email, name, []string{}, []uuid.UUID{}).Scan(&userID); err != nil {
+			tenantID, email, name, []string{}, companyIDs).Scan(&userID); err != nil {
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 				return ErrAccessUserEmailTaken

@@ -16,6 +16,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -86,6 +88,40 @@ func dsnForDatabase(t *testing.T, baseDSN, database string) string {
 	}
 	parsed.Path = "/" + database
 	return parsed.String()
+}
+
+var migrationFileVersion = regexp.MustCompile(`^(\d+)_`)
+
+// latestMigrationVersion le migrations/ e devolve o maior numero de versao
+// presente no repositorio, sem fixar um valor que fica defasado a cada nova
+// migration (issue #169, QA-0059: o teste esperava 64 e quebrou ao chegar 66).
+func latestMigrationVersion(t *testing.T, root string) int64 {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(root, "migrations"))
+	if err != nil {
+		t.Fatalf("listar migrations/: %v", err)
+	}
+	var latest int64 = -1
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		match := migrationFileVersion.FindStringSubmatch(entry.Name())
+		if match == nil {
+			continue
+		}
+		version, err := strconv.ParseInt(match[1], 10, 64)
+		if err != nil {
+			continue
+		}
+		if version > latest {
+			latest = version
+		}
+	}
+	if latest < 59 {
+		t.Fatalf("maior versao de migration encontrada = %d, quer >= 59 (0059 deve existir)", latest)
+	}
+	return latest
 }
 
 func gooseVersionApplied(t *testing.T, ctx context.Context, conn *pgx.Conn) int64 {
@@ -190,10 +226,13 @@ func TestMigration0059BackfillsAppendOnlyPaymentTable(t *testing.T) {
 		t.Fatal("finance.payment.principal_amount ja existia na versao 58")
 	}
 
-	// 3. Upgrade: 0059 roda com pagamentos na tabela e o restante vai ate 63.
+	// 3. Upgrade: 0059 roda com pagamentos na tabela e o restante segue
+	// ate a ultima migration presente no repositorio (nao fixar o numero:
+	// ele muda a cada nova fatia).
+	wantVersion := latestMigrationVersion(t, root)
 	runGoose(t, root, upgradeDSN, "up")
-	if version := gooseVersionApplied(t, ctx, conn); version != 64 {
-		t.Fatalf("versao final = %d, quer 64", version)
+	if version := gooseVersionApplied(t, ctx, conn); version != wantVersion {
+		t.Fatalf("versao final = %d, quer %d", version, wantVersion)
 	}
 
 	type paymentRow struct {

@@ -62,6 +62,50 @@ func (r *Repository) CreatePaymentThreshold(ctx context.Context, companyID uuid.
 	return item, nil
 }
 
+// ListPaymentThresholds devolve os tetos vigentes para a empresa autenticada
+// na data de competência informada (ADR 0058 §3). Inclui o teto do tenant
+// (company_id nulo, que vale como fallback para a empresa) e o da própria
+// empresa; a linha da empresa vem primeiro, depois a mais recente, como em
+// resolvePaymentThresholdCents. Sem teto vigente devolve lista vazia — não é
+// erro e o chamador trata a ausência como falha fechada na baixa.
+func (r *Repository) ListPaymentThresholds(ctx context.Context, companyID uuid.UUID, onDate time.Time) ([]PaymentThreshold, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result := []PaymentThreshold{}
+	onDateText := onDate.Format("2006-01-02")
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT id, tenant_id, COALESCE(company_id, '00000000-0000-0000-0000-000000000000'::uuid),
+				(amount*100)::bigint, valid_from, valid_to, version
+			FROM finance.payment_threshold
+			WHERE tenant_id=$1
+			  AND valid_from <= $2::date
+			  AND (valid_to IS NULL OR valid_to >= $2::date)
+			  AND (company_id = $3 OR company_id IS NULL)
+			ORDER BY (company_id IS NOT NULL) DESC, valid_from DESC, id`,
+			tenantID, onDateText, optionalUUID(companyID))
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var item PaymentThreshold
+			if err := rows.Scan(&item.ID, &item.TenantID, &item.CompanyID, &item.AmountCents,
+				&item.ValidFrom, &item.ValidTo, &item.Version); err != nil {
+				return err
+			}
+			result = append(result, item)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("listar tetos de aprovação: %w", err)
+	}
+	return result, nil
+}
+
 // EndPaymentThreshold encerra a vigência de um teto existente (PATCH,
 // FIN-03F): grava valid_to com controle otimista por version. Não reabre
 // vigência nem altera amount/valid_from/company_id.

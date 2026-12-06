@@ -60,7 +60,9 @@ func (h productionHandler) listTitleSettlements(w http.ResponseWriter, r *http.R
 
 // settlementResponse expõe a composição append-only do settlement (ADR 0058
 // §1.2) em centavos e datas UTC. rule_id/rule_version/interest_from são nulos
-// quando a baixa não usou regra de encargo.
+// quando a baixa não usou regra de encargo. method/reference/bank_account_id/
+// cash_session_id vêm do payment (ADR 0058 §8, fatia de contrato do
+// histórico) e são nulos quando o payment não os tiver preenchido.
 func settlementResponse(item Settlement) map[string]any {
 	response := map[string]any{
 		"id":                          item.ID,
@@ -94,5 +96,17 @@ func settlementResponse(item Settlement) map[string]any {
 	} else {
 		response["interest_from"] = nil
 	}
+	if item.Method != "" {
+		response["method"] = item.Method
+	} else {
+		response["method"] = nil
+	}
+	if item.Reference != "" {
+		response["reference"] = item.Reference
+	} else {
+		response["reference"] = nil
+	}
+	response["bank_account_id"] = optionalID(item.BankAccountID)
+	response["cash_session_id"] = optionalID(item.CashSessionID)
 	return response
 }

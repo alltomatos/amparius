@@ -9,6 +9,7 @@ import (
 	"github.com/alltomatos/amparius/internal/modules/finance"
 	"github.com/alltomatos/amparius/internal/platform/db"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -83,6 +84,8 @@ func TestFinanceReadRoutes_FINReads(t *testing.T) {
 				"ALTER TABLE finance.settlement DISABLE TRIGGER settlement_append_only",
 				"ALTER TABLE finance.installment DISABLE TRIGGER installment_history_preserve",
 				"ALTER TABLE finance.title DISABLE TRIGGER title_history_preserve",
+				"ALTER TABLE finance.cash_session DISABLE TRIGGER cash_session_history_preserve",
+				"ALTER TABLE finance.cash_point DISABLE TRIGGER cash_point_history_preserve",
 			} {
 				if _, cleanupErr = tx.Exec(cleanupCtx, statement); cleanupErr != nil {
 					break
@@ -93,6 +96,9 @@ func TestFinanceReadRoutes_FINReads(t *testing.T) {
 				"DELETE FROM audit.log WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM finance.settlement WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM finance.payment WHERE tenant_id = ANY($1::uuid[])",
+				"DELETE FROM finance.cash_session WHERE tenant_id = ANY($1::uuid[])",
+				"DELETE FROM finance.cash_point WHERE tenant_id = ANY($1::uuid[])",
+				"DELETE FROM finance.bank_account WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM finance.payment_threshold WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM finance.installment WHERE tenant_id = ANY($1::uuid[])",
 				"DELETE FROM finance.title WHERE tenant_id = ANY($1::uuid[])",
@@ -111,6 +117,8 @@ func TestFinanceReadRoutes_FINReads(t *testing.T) {
 				"ALTER TABLE finance.settlement ENABLE TRIGGER settlement_append_only",
 				"ALTER TABLE finance.installment ENABLE TRIGGER installment_history_preserve",
 				"ALTER TABLE finance.title ENABLE TRIGGER title_history_preserve",
+				"ALTER TABLE finance.cash_session ENABLE TRIGGER cash_session_history_preserve",
+				"ALTER TABLE finance.cash_point ENABLE TRIGGER cash_point_history_preserve",
 			} {
 				if cleanupErr != nil {
 					break
@@ -254,5 +262,74 @@ func TestFinanceReadRoutes_FINReads(t *testing.T) {
 	if history[0].PaymentAmountCents != 100000 || history[0].PrincipalPaidCents != 100000 ||
 		history[0].PrincipalAfterCents != 0 || history[0].TotalDueCents != 100000 {
 		t.Fatalf("composição inesperada da primeira baixa: %+v", history[0])
+	}
+
+	// --- FIN-SETTLE-FIELDS: campos do payment no histórico (method, --------
+	// reference, bank_account_id, cash_session_id), nulos quando ausentes. ---
+	var bankAccountID uuid.UUID
+	if err := database.WithTenantTx(ctxA, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			INSERT INTO finance.bank_account (tenant_id, name, kind, status)
+			VALUES ($1, $2, $3, $4) RETURNING id`, tenantA, "Conta FINREAD", "checking", "active").Scan(&bankAccountID)
+	}); err != nil {
+		t.Fatalf("criar conta bancária: %v", err)
+	}
+	var cashPointID, cashSessionID uuid.UUID
+	ctxACompany := db.WithCompany(ctxA, companyA)
+	if err := database.WithTenantTx(ctxACompany, func(ctx context.Context, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO finance.cash_point (tenant_id, company_id, code, name, status)
+			VALUES ($1, $2, $3, $4, $5) RETURNING id`, tenantA, companyA, "finread", "Ponto FINREAD", "active").Scan(&cashPointID); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `
+			INSERT INTO finance.cash_session (tenant_id, point_id, opening_amount, status)
+			VALUES ($1, $2, $3, $4) RETURNING id`, tenantA, cashPointID, 0, "open").Scan(&cashSessionID)
+	}); err != nil {
+		t.Fatalf("abrir sessão de caixa: %v", err)
+	}
+
+	fieldsTitle := newTitle(200000)
+	electronicInstallment := newInstallment(fieldsTitle.ID, 1, 100000)
+	cashInstallment := newInstallment(fieldsTitle.ID, 2, 100000)
+
+	_, electronicSettlement, err := repository.SettleInstallment(ctxA, "read-settle-fields-electronic", electronicInstallment.ID, 100000,
+		time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC), "pix", "NSU-123", bankAccountID, uuid.Nil)
+	if err != nil {
+		t.Fatalf("baixar parcela com conta bancária: %v", err)
+	}
+	_, cashSettlement, err := repository.SettleInstallment(ctxA, "read-settle-fields-cash", cashInstallment.ID, 100000,
+		time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC), "cash", "", uuid.Nil, cashSessionID)
+	if err != nil {
+		t.Fatalf("baixar parcela com sessão de caixa: %v", err)
+	}
+
+	fieldsHistory, err := repository.ListTitleSettlements(ctxA, fieldsTitle.ID, 0, 0)
+	if err != nil {
+		t.Fatalf("listar baixas do título com campos do payment: %v", err)
+	}
+	if len(fieldsHistory) != 2 {
+		t.Fatalf("esperava 2 baixas no histórico de campos: %+v", fieldsHistory)
+	}
+	byID := map[uuid.UUID]finance.Settlement{fieldsHistory[0].ID: fieldsHistory[0], fieldsHistory[1].ID: fieldsHistory[1]}
+	electronic, ok := byID[electronicSettlement.ID]
+	if !ok {
+		t.Fatalf("baixa eletrônica ausente do histórico: %+v", fieldsHistory)
+	}
+	if electronic.Method != "pix" || electronic.Reference != "NSU-123" || electronic.BankAccountID != bankAccountID || electronic.CashSessionID != uuid.Nil {
+		t.Fatalf("baixa eletrônica deveria trazer method/reference/bank_account_id do payment: %+v", electronic)
+	}
+	cash, ok := byID[cashSettlement.ID]
+	if !ok {
+		t.Fatalf("baixa em dinheiro ausente do histórico: %+v", fieldsHistory)
+	}
+	if cash.Method != "cash" || cash.Reference != "" || cash.BankAccountID != uuid.Nil || cash.CashSessionID != cashSessionID {
+		t.Fatalf("baixa em dinheiro deveria trazer method/cash_session_id do payment, sem conta: %+v", cash)
+	}
+
+	// Contrato antigo preservado: a composição do settlement continua igual,
+	// independente dos campos novos do payment.
+	if electronic.PaymentAmountCents != 100000 || electronic.PrincipalPaidCents != 100000 {
+		t.Fatalf("contrato antigo da composição não deveria mudar: %+v", electronic)
 	}
 }

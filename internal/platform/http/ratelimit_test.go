@@ -264,6 +264,119 @@ func TestRateLimitDesativadoNuncaBloqueia(t *testing.T) {
 	}
 }
 
+// platformGateByToken autentica /admin/v1/* por token fixo, devolvendo um
+// PlatformPrincipal por usuário — usado para provar que a cota de
+// /admin/v1/* é própria (por usuário de plataforma), nunca a de
+// tenant+usuário.
+type platformGateByToken struct {
+	byToken map[string]auth.PlatformPrincipal
+}
+
+func (g platformGateByToken) Authenticate(_ context.Context, authorization string) (auth.PlatformPrincipal, error) {
+	principal, ok := g.byToken[authorization]
+	if !ok {
+		return auth.PlatformPrincipal{}, auth.ErrInvalidBearer
+	}
+	return principal, nil
+}
+
+func (platformGateByToken) Allows(auth.PlatformPrincipal, auth.Permission) bool { return true }
+
+func platformPrincipalFor(userID uuid.UUID) auth.PlatformPrincipal {
+	return auth.PlatformPrincipal{Issuer: "https://platform.test", Subject: userID.String(), UserID: userID, Roles: []string{auth.RolePlatformAdmin}}
+}
+
+func TestRateLimitAdminV1TemCotaPropriaPorUsuarioDePlataforma(t *testing.T) {
+	userA, userB := uuid.New(), uuid.New()
+	noopHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	srv := New(slog.New(slog.NewJSONHandler(io.Discard, nil)), Options{
+		PlatformAuthenticator: platformGateByToken{byToken: map[string]auth.PlatformPrincipal{
+			"Bearer a": platformPrincipalFor(userA),
+			"Bearer b": platformPrincipalFor(userB),
+		}},
+		PlatformRoutes: []PlatformRoute{{
+			Pattern: "GET /admin/v1/ratelimit-test", Permission: auth.PermissionPlatformRead, Handler: noopHandler,
+		}},
+		RateLimit: RateLimitConfig{
+			Enabled: true, Window: time.Minute,
+			ReadPerPlatformUser: 1, WritePerPlatformUser: 1,
+			ReadPerIP: 100, WritePerIP: 100,
+			// Zerados de propósito: provam que /admin/v1/* não usa a cota de
+			// tenant+usuário, só a de usuário de plataforma.
+			ReadPerTenantUser: 0, WritePerTenantUser: 0,
+		},
+	})
+
+	reqFor := func(token string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/admin/v1/ratelimit-test", nil)
+		req.Header.Set("Authorization", token)
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := reqFor("Bearer a"); rec.Code != http.StatusOK {
+		t.Fatalf("usuário de plataforma A, 1ª = %d, quer 200", rec.Code)
+	}
+	if rec := reqFor("Bearer a"); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("usuário de plataforma A, 2ª = %d, quer 429 (estourou a cota própria)", rec.Code)
+	}
+	// Usuário de plataforma B tem cota independente.
+	if rec := reqFor("Bearer b"); rec.Code != http.StatusOK {
+		t.Fatalf("usuário de plataforma B não deveria ser afetado pelo estouro de A, status = %d", rec.Code)
+	}
+}
+
+func TestRateLimitAdminV1PreAutenticacaoPorIP(t *testing.T) {
+	noopHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	srv := New(slog.New(slog.NewJSONHandler(io.Discard, nil)), Options{
+		PlatformAuthenticator: platformGateByToken{},
+		PlatformRoutes: []PlatformRoute{{
+			Pattern: "GET /admin/v1/ratelimit-test", Permission: auth.PermissionPlatformRead, Handler: noopHandler,
+		}},
+		RateLimit: RateLimitConfig{
+			Enabled: true, Window: time.Minute,
+			// Sem credencial válida nenhuma (gate vazio): a camada
+			// pré-autenticação por IP ainda precisa aplicar antes de a
+			// autenticação de plataforma rejeitar, protegendo o custo de
+			// validar o bearer mesmo sem token válido.
+			ReadPerIP: 1, WritePerIP: 1,
+		},
+	})
+
+	do := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/admin/v1/ratelimit-test", nil)
+		req.Header.Set("Authorization", "Bearer invalido")
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := do(); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("1ª requisição sem credencial válida = %d, quer 401", rec.Code)
+	}
+	if rec := do(); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("2ª requisição deveria ser bloqueada pela cota por IP antes da autenticação, status = %d", rec.Code)
+	}
+}
+
+func TestServerCloseParaVarreduraDeFundoSemVazarGoroutine(t *testing.T) {
+	srv := New(slog.New(slog.NewJSONHandler(io.Discard, nil)), Options{
+		RateLimit: RateLimitConfig{
+			Enabled: true, Window: time.Minute, SweepInterval: time.Millisecond,
+			ReadPerIP: 10, WritePerIP: 10, ReadPerTenantUser: 10, WritePerTenantUser: 10,
+		},
+	})
+	time.Sleep(10 * time.Millisecond)
+	srv.Close()
+	// Chamar Close de novo não deve travar nem panicar.
+	srv.Close()
+}
+
 func TestNewAPIRateLimiterUsaTrustedProxies(t *testing.T) {
 	trusted, err := clientip.NewTrustedProxies([]string{"10.0.0.0/8"})
 	if err != nil {

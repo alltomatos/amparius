@@ -56,21 +56,45 @@ func (tp *TrustedProxies) Trusts(ip net.IP) bool {
 	return false
 }
 
-// From devolve o IP a usar para rate-limit/auditoria: RemoteAddr, ou o
-// primeiro salto de X-Forwarded-For quando RemoteAddr está na allowlist de
-// proxies confiáveis.
+// From devolve o IP a usar para rate-limit/auditoria: RemoteAddr, ou — quando
+// RemoteAddr (o peer TCP imediato) está na allowlist de proxies confiáveis —
+// o IP do cliente derivado de X-Forwarded-For.
+//
+// Um proxy reverso *acrescenta* seu próprio IP observado ao final do
+// cabeçalho em vez de substituí-lo (comportamento padrão de nginx/Caddy com
+// X-Forwarded-For); o início do cabeçalho é o que o cliente mandou e é
+// livremente forjável por ele. Por isso o IP do cliente é o **último
+// elemento não confiável**, lendo da direita para a esquerda e pulando
+// qualquer elemento que já seja, ele próprio, um proxy confiável (cadeia com
+// mais de um salto confiável) — nunca o primeiro elemento. Ver docs/adr/0060
+// (adendo) para a prova por teste desta escolha e o que precisa ser
+// confirmado na configuração do Caddy de hml/produção.
 func From(r *http.Request, trusted *TrustedProxies) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	if trusted.Trusts(net.ParseIP(host)) {
-		if forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); forwarded != "" {
-			if first, _, ok := strings.Cut(forwarded, ","); ok {
-				return strings.TrimSpace(first)
-			}
-			return forwarded
+	if !trusted.Trusts(net.ParseIP(host)) {
+		return host
+	}
+	forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-For"))
+	if forwarded == "" {
+		return host
+	}
+	hops := strings.Split(forwarded, ",")
+	for i := len(hops) - 1; i >= 0; i-- {
+		candidate := strings.TrimSpace(hops[i])
+		if candidate == "" {
+			continue
 		}
+		if ip := net.ParseIP(candidate); ip != nil && trusted.Trusts(ip) {
+			// Salto acrescentado por outro proxy confiável na cadeia
+			// (ex.: dois proxies confiáveis em sequência); continua
+			// procurando o primeiro salto, a partir da direita, que não é
+			// um proxy confiável conhecido.
+			continue
+		}
+		return candidate
 	}
 	return host
 }

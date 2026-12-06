@@ -23,6 +23,9 @@ cliente. Este documento organiza a operação; as regras técnicas permanecem em
   restantes. Sem isso, use “em andamento”, “parcial” ou “bloqueado”.
 - Após uma fatia, registre arquivos, comandos, resultados, commit/PR quando
   houver e o próximo item da fila.
+- Depois da publicação em hml e antes de concluir a fatia, o Testador de
+  Homologação audita o fluxo real no quadro, na lista "Teste em HML
+  (Testador)"; a fatia só fecha com o reteste dos achados críticos.
 
 ## Mapa de papéis
 

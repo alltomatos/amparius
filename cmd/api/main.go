@@ -25,6 +25,7 @@ import (
 	"github.com/alltomatos/amparius/internal/modules/party"
 	"github.com/alltomatos/amparius/internal/platform/audit"
 	platformauth "github.com/alltomatos/amparius/internal/platform/auth"
+	"github.com/alltomatos/amparius/internal/platform/clientip"
 	"github.com/alltomatos/amparius/internal/platform/config"
 	"github.com/alltomatos/amparius/internal/platform/db"
 	httpserver "github.com/alltomatos/amparius/internal/platform/http"
@@ -373,17 +374,21 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 	// loginService continuam nil e /v1/auth/* respondem 503 (fail-closed),
 	// sem impedir o boot do processo.
 	tenantAuthenticator, loginService := buildTenantAuthentication(cfg, identityRepository, logger)
+	// trustedProxies é compartilhado pelo rate-limit de login (ADR 0048 §6) e
+	// pelo rate-limit geral da API (ADR 0060): a mesma allowlist de proxy
+	// reverso decide quando confiar em X-Forwarded-For em qualquer rota.
+	trustedProxies, err := clientip.NewTrustedProxies(cfg.AuthTrustedProxyCIDRs)
+	if err != nil {
+		// config.validate() já rejeita CIDR inválido no boot; chegar aqui
+		// indica um bug de validação, não um AUTH_TRUSTED_PROXY_CIDRS do
+		// operador. Falha fechado para o lado seguro (ignora o cabeçalho).
+		logger.Warn("AUTH_TRUSTED_PROXY_CIDRS inválido após validação do boot, X-Forwarded-For será sempre ignorado no rate-limit", "erro", err)
+		trustedProxies = nil
+	}
+
 	var publicRoutes []httpserver.PublicRoute
 	var selfServiceRoutes []httpserver.AuthenticatedRoute
 	if loginService != nil {
-		trustedProxies, err := identity.NewTrustedProxies(cfg.AuthTrustedProxyCIDRs)
-		if err != nil {
-			// config.validate() já rejeita CIDR inválido no boot; chegar aqui
-			// indica um bug de validação, não um AUTH_TRUSTED_PROXY_CIDRS do
-			// operador. Falha fechado para o lado seguro (ignora o cabeçalho).
-			logger.Warn("AUTH_TRUSTED_PROXY_CIDRS inválido após validação do boot, X-Forwarded-For será sempre ignorado no rate-limit de login", "erro", err)
-			trustedProxies = nil
-		}
 		publicRoutes = identity.PublicLoginRoutes(loginService, trustedProxies)
 		selfServiceRoutes = identity.SelfServiceLoginRoutes(loginService)
 		authenticatedRoutes = append(authenticatedRoutes, identity.InviteRoutes(loginService)...)
@@ -426,7 +431,19 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 		// conectado ao bootstrap: não usar um autenticador sintético aqui,
 		// PlatformAuthenticator fica nil e auth.RequirePlatform devolve 503
 		// em /admin/v1/* até essa configuração (ADR 0040).
-		Authenticator:            tenantAuthenticator,
+		Authenticator: tenantAuthenticator,
+		// RateLimit cobre AuthenticatedRoutes/SelfServiceRoutes (ADR 0060):
+		// /v1/auth/* (PublicRoutes) continua só com o rate-limit de login
+		// próprio (ADR 0048), não duplicado aqui.
+		RateLimit: httpserver.RateLimitConfig{
+			Enabled:            cfg.RateLimitEnabled,
+			Window:             cfg.RateLimitWindow,
+			Trusted:            trustedProxies,
+			ReadPerIP:          cfg.RateLimitReadPerIP,
+			WritePerIP:         cfg.RateLimitWritePerIP,
+			ReadPerTenantUser:  cfg.RateLimitReadPerTenantUser,
+			WritePerTenantUser: cfg.RateLimitWritePerTenantUser,
+		},
 		AuthenticatedRoutes:      authenticatedRoutes,
 		PlatformRoutes:           platformRoutes,
 		PublicRoutes:             publicRoutes,

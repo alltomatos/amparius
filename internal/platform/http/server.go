@@ -37,6 +37,11 @@ type Options struct {
 	PlatformAuthenticator auth.PlatformGate
 	// PlatformRoutes são as rotas `/admin/v1/*`, separadas das rotas de tenant.
 	PlatformRoutes []PlatformRoute
+	// RateLimit configura o rate-limit geral de /v1/* (ADR 0060), aplicado a
+	// AuthenticatedRoutes e SelfServiceRoutes. Zero value (Enabled: false)
+	// nunca bloqueia nada. /v1/auth/* (PublicRoutes) já tem seu próprio
+	// rate-limit de login (ADR 0048) e não é afetado por este campo.
+	RateLimit RateLimitConfig
 	// DevelopmentMode habilita rotas explicitamente marcadas como dev-only.
 	DevelopmentMode bool
 	// DevelopmentOnboarding é o handler de POST /_dev/onboarding.
@@ -129,21 +134,25 @@ func (s *Server) routes(options Options) {
 	// com método (ex.: "POST /v1/auth/login") sempre tem precedência sobre
 	// esta quando registrada.
 	s.mux.HandleFunc("/v1/auth/", s.handleAuthUnavailable)
+	rateLimiter := newAPIRateLimiter(options.RateLimit)
 	for _, route := range options.AuthenticatedRoutes {
 		if route.Pattern == "" || route.Handler == nil {
 			continue
 		}
 		if route.PermissionFunc != nil {
-			s.mux.Handle(route.Pattern, auth.RequireResolved(options.Authenticator, route.PermissionFunc, s.logger)(route.Handler))
+			handler := auth.RequireResolved(options.Authenticator, route.PermissionFunc, s.logger)(rateLimiter.wrapPostAuth(route.Handler))
+			s.mux.Handle(route.Pattern, rateLimiter.wrapPreAuth(handler))
 			continue
 		}
-		s.mux.Handle(route.Pattern, auth.Require(options.Authenticator, route.Permission, s.logger)(route.Handler))
+		handler := auth.Require(options.Authenticator, route.Permission, s.logger)(rateLimiter.wrapPostAuth(route.Handler))
+		s.mux.Handle(route.Pattern, rateLimiter.wrapPreAuth(handler))
 	}
 	for _, route := range options.SelfServiceRoutes {
 		if route.Pattern == "" || route.Handler == nil {
 			continue
 		}
-		s.mux.Handle(route.Pattern, auth.RequireAuthenticated(options.Authenticator, s.logger)(route.Handler))
+		handler := auth.RequireAuthenticated(options.Authenticator, s.logger)(rateLimiter.wrapPostAuth(route.Handler))
+		s.mux.Handle(route.Pattern, rateLimiter.wrapPreAuth(handler))
 	}
 	for _, route := range options.PublicRoutes {
 		if route.Pattern == "" || route.Handler == nil {

@@ -388,3 +388,21 @@ test("login com company_selection_required não cria sessão nem grava refreshTo
   assert.equal(session.getAccessToken(), null);
   assert.equal(storage.getItem(REFRESH_TOKEN_KEY), null);
 });
+test("renovacao preventiva com 429 espera Retry-After sem limpar a sessao", async () => {
+  const scheduler = fakeScheduler();
+  const storage = fakeStorage();
+  const session = createAuthSession({
+    clientAPI: fakeClientAPI({
+      login: async () => ({ accessToken: "active", accessTokenExpiresIn: 600, refreshToken: "refresh", user: { id: "user" } }),
+      refresh: async () => { throw Object.assign(new Error("rate limited"), { status: 429, retryAfter: 45 }); },
+    }),
+    storage, now: () => 0,
+    scheduleTimeout: scheduler.scheduleTimeout,
+    clearScheduledTimeout: scheduler.clearScheduledTimeout,
+  });
+  await session.login({});
+  await scheduler.fireNext();
+  assert.equal(session.getAccessToken(), "active");
+  assert.equal(storage.getItem(REFRESH_TOKEN_KEY), "refresh");
+  assert.equal(scheduler.pending.at(-1).ms, 45000);
+});

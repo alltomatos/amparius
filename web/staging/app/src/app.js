@@ -4,7 +4,7 @@
 // `./AuthenticatedApp.jsx` (ADR 0052, decisão 7, "forma da entrada"). Assim a
 // entrada final — o que o usuário deslogado baixa — é medida como login e não
 // paga AppShell, grade de módulos nem TanStack Query antes de autenticar.
-import { h, render } from "preact";
+import { Fragment, h, render } from "preact";
 import { Suspense, lazy } from "preact/compat";
 import { useEffect, useState } from "preact/hooks";
 import { DEFAULT_LOCALE, Language, normalizeLocale } from "./i18n.js";
@@ -20,6 +20,17 @@ function App() {
   const ctxRef = useBootstrap();
   const [authenticated, setAuthenticated] = useState(false);
   const [userEmail, setUserEmail] = useState("");
+  const [rateLimit, setRateLimit] = useState(null);
+  useEffect(() => {
+    const notify = (event) => setRateLimit({ seconds: event.detail });
+    window.addEventListener("amparius:rate-limit", notify);
+    return () => window.removeEventListener("amparius:rate-limit", notify);
+  }, []);
+  const notice = rateLimit && h("div", { class: "fixed inset-x-4 top-4 z-[100] mx-auto flex max-w-lg items-center gap-3 rounded-md border bg-background p-3 shadow-md" },
+    h("span", { role: "status" }, rateLimit.seconds == null
+      ? "Muitas solicitações. Aguarde e tente novamente."
+      : `Muitas solicitações. Tente novamente em ${rateLimit.seconds} s.`),
+    h("button", { type: "button", class: "underline", onClick: () => setRateLimit(null) }, "Fechar"));
   // Rota pretendida capturada no primeiro render, antes do login (§3 critério 6).
   const [loginDestination] = useState(() => destinationAfterLogin(location.hash));
 
@@ -32,7 +43,7 @@ function App() {
   if (!ctx) return h("div", { class: "cw-skeleton" }, loginMessages["auth.login.boot"]);
 
   if (!authenticated) {
-    return h(AnonymousLogin, {
+    return h(Fragment, null, notice, h(AnonymousLogin, {
       ctx,
       catalog: window.AmpariusAuthCatalog,
       onAuthenticated: (email) => {
@@ -41,10 +52,10 @@ function App() {
         // Volta à rota pretendida (sessão expirada) ou à home.
         location.hash = loginDestination;
       },
-    });
+    }));
   }
 
-  return h(
+  return h(Fragment, null, notice, h(
     Suspense,
     { fallback: h("div", { class: "cw-skeleton", "aria-busy": "true" }, loginMessages["auth.login.boot"]) },
     h(AuthenticatedApp, {
@@ -57,7 +68,7 @@ function App() {
         location.hash = "#/";
       },
     }),
-  );
+  ));
 }
 
 function AnonymousLogin(props) {

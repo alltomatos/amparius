@@ -109,10 +109,10 @@
       scheduleRefresh();
     }
 
-    function scheduleRefresh() {
+    function scheduleRefresh(retryDelay) {
       clearTimer();
       if (!accessToken) return;
-      const delay = Math.max(0, (accessTokenExpiresAt - now()) - refreshLeadMs);
+      const delay = retryDelay ?? Math.max(0, (accessTokenExpiresAt - now()) - refreshLeadMs);
       // Devolve a própria promise (em vez de só disparar e ignorar) para que
       // um scheduler de teste com relógio controlado consiga aguardar o
       // ciclo inteiro de uma renovação preventiva de forma determinística.
@@ -132,7 +132,8 @@
         // Falha de rede (OFFLINE) ou indisponibilidade: não desloga agora.
         // Tenta de novo na próxima janela, mantendo a sessão atual válida
         // até o accessToken expirar de fato.
-        scheduleRefresh();
+        scheduleRefresh(err?.status === 429
+          ? Math.min(2147483647, Math.max(1, err.retryAfter ?? 60) * 1000) : undefined);
       }
     }
 

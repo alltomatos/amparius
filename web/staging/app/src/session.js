@@ -8,7 +8,6 @@
 // recebe um provedor que lê o token vigente a cada requisição. Um clientAPI
 // criado com token fixo ficaria sem Authorization depois do login — toda
 // leitura do Financeiro (títulos, caixa) responderia 401.
-import { cashSessionReads } from "./modules/financeiro/cash-session-reads.js";
 
 export function bootstrapSession(windowRef = window) {
   const config = windowRef.AMPARIUS_CONFIG || {};
@@ -19,7 +18,14 @@ export function bootstrapSession(windowRef = window) {
       "client-api.js e auth-session.js precisam ser carregados (script clássico) antes do bundle da navegação.",
     );
   }
-  const fetchImpl = windowRef.fetch ? windowRef.fetch.bind(windowRef) : undefined;
+  const fetchImpl = windowRef.fetch && (async (...args) => {
+    const response = await windowRef.fetch(...args);
+    if (response.status === 429) {
+      const error = clientAPI.normalizeError(null, 429, response.headers);
+      windowRef.dispatchEvent(new CustomEvent("amparius:rate-limit", { detail: error.retryAfter }));
+    }
+    return response;
+  });
   let readToken = () => "";
   const clientAPI = apiFactory({
     apiBase: config.apiBase,
@@ -33,16 +39,7 @@ export function bootstrapSession(windowRef = window) {
     apiBase: config.apiBase || "",
     fetchImpl: fetchImpl || windowRef.fetch.bind(windowRef),
   };
-  return {
-    ...ctx,
-    clientAPI: {
-      ...clientAPI,
-      ...cashSessionReads(
-        (path, init) => authorizedFetch({ ...ctx, apiBase: clientAPI.apiBase }, path, init),
-        clientAPI.normalizeError,
-      ),
-    },
-  };
+  return { ...ctx, clientAPI };
 }
 
 // Reaproveita o token da sessão já aberta para chamadas HTTP do app.

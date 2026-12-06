@@ -1,4 +1,6 @@
 {
+  "finance.cash.point_company_required": "Este ponto de caixa não está vinculado a uma empresa. Selecione um ponto da empresa ativa.",
+  "finance.cash.already_open_at_point": "Já existe um caixa aberto para este usuário neste ponto.",
   "finance.cash.loading": "Carregando…",
   "finance.cash.title": "Caixa",
   "finance.cash.description": "Abertura, movimentos, reconciliação e fechamento das sessões de caixa.",

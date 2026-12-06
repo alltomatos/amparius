@@ -19,6 +19,7 @@
   "home.modules.count": "{count} módulos liberados para o seu papel nesta empresa.",
   "shell.module.loading": "Carregando módulo…",
   "shell.module.forbidden": "Este módulo não está disponível para seu acesso nesta empresa.",
+  "shell.module.title_forbidden": "Você não tem permissão para ver este título",
   "shell.module.error": "Não foi possível abrir este módulo.",
   "shell.tabs.label": "Abas do módulo",
   "shell.tabs.unavailable": "Esta função ainda não está disponível. Avisaremos quando estiver.",

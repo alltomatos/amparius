@@ -15,7 +15,7 @@ const deferred = () => {
   return { promise, resolve };
 };
 
-function mount({ permissions = [read, write], title = {}, installments = [installment], overrides } = {}) {
+function mount({ permissions = [read, write], tenantId = "tenant", title = {}, installments = [installment], overrides } = {}) {
   const api = {
     getTitle: vi.fn().mockResolvedValue({ ...installment, id: "title", direction: "receivable", party_name: "Cliente fictício", ...title }),
     listTitleInstallments: vi.fn().mockResolvedValue(installments),
@@ -25,11 +25,13 @@ function mount({ permissions = [read, write], title = {}, installments = [instal
     ...overrides,
   };
   const client = new QueryClient();
-  const user = { id: "operator", companyId: "company", tenantId: "tenant", effectivePermissions: permissions };
-  render(<QueryClientProvider client={client}>
-    <TitleDetail titleId="title" user={user} ctx={{ clientAPI: api }} />
+  const user = { id: "operator", companyId: "company", tenantId, effectivePermissions: permissions };
+  const claims = btoa(JSON.stringify({ tenant_id: tenantId, sub: user.id, company_id: user.companyId }));
+  const session = { currentUser: () => user, getAccessToken: () => `header.${claims}.signature` };
+  const view = render(<QueryClientProvider client={client}>
+    <TitleDetail titleId="title" user={user} ctx={{ clientAPI: api, session }} />
   </QueryClientProvider>);
-  return api;
+  return { ...api, unmount: view.unmount };
 }
 
 async function open(method = "pix") {
@@ -43,7 +45,11 @@ function submit(dialog) {
   fireEvent.submit(dialog.getByRole("button", { name: /Confirmar baixa|Registrando baixa/ }).closest("form"));
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  fireEvent(window, new Event("online"));
+  sessionStorage.clear();
+});
 
 it("1 e 15: mostra totais e saldo em reais, e habilita a baixa", async () => {
   mount();
@@ -57,8 +63,13 @@ it.each([
   [[read, write], { ...installment, balance_cents: 0n }, "Parcela sem saldo"],
 ])("2 e 4: desabilita a baixa com a razão correspondente", async (permissions, row, reason) => {
   mount({ permissions, installments: [row] });
-  expect(await screen.findByRole("button", { name: "Baixar parcela" })).toBeDisabled();
-  expect(screen.getByTitle(reason)).toBeVisible();
+  const button = await screen.findByRole("button", { name: "Baixar parcela" });
+  expect(button).toHaveAttribute("aria-disabled", "true");
+  expect(button).toHaveAccessibleDescription(reason);
+  button.focus();
+  expect(button).toHaveFocus();
+  fireEvent.click(button);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
 
 it("3: bloqueia a leitura antes de chamar a API", () => {
@@ -182,4 +193,19 @@ it("valida centavos inteiros e converte o horário de Brasília", () => {
   expect(parseSettlementAmount("12,34")).toBe(1234n);
   for (const value of ["0", "-1", "2,345", "1e2", "90071992547409,92"]) expect(parseSettlementAmount(value)).toBeNull();
   expect(paymentDateUTC("2026-12-06T12:00")).toBe("2026-12-06T15:00:00.000Z");
+});
+
+it("restaura a aprovação ao remontar somente no mesmo tenant", async () => {
+  const first = mount({ overrides: {
+    settleInstallment: vi.fn().mockRejectedValue({ status: 409, code: "APPROVAL_REQUIRED", approvalId: "approval-reload" }),
+  } });
+  submit(await open());
+  expect(await screen.findByText("approval-reload")).toBeVisible();
+  first.unmount();
+  const other = mount({ tenantId: "other" });
+  await screen.findByRole("button", { name: "Baixar parcela" });
+  expect(screen.queryByText("approval-reload")).not.toBeInTheDocument();
+  other.unmount();
+  mount();
+  expect(await screen.findByText("approval-reload")).toBeVisible();
 });

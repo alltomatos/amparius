@@ -40,10 +40,12 @@ export function ModuleShell({ moduleId, allowed, activeTab, onTabChange, ctx, na
   }, [moduleId, allowed]);
 
   if (!allowed) {
+    const titleDenied = moduleId === "financeiro" && activeTab?.startsWith("parcelas?id=") &&
+      !ctx.session.currentUser?.()?.effectivePermissions?.includes("finance:read");
     return h(
       "div",
       { class: "cw-state-panel cw-state-panel--error", role: "alert" },
-      h("p", null, t("shell.module.forbidden")),
+      h("p", null, t(titleDenied ? "shell.module.title_forbidden" : "shell.module.forbidden")),
       h(HelpButton, { screen: "erp.entitlement.blocked" }),
     );
   }

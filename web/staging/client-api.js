@@ -38,14 +38,21 @@
     if (status === 403) return "PERMISSION_DENIED";
     if (status === 404) return "NOT_FOUND";
     if (status === 409) return "CONFLICT";
+    if (status === 429) return "RATE_LIMITED";
     if (status >= 500) return "UNAVAILABLE";
     return "HTTP_ERROR";
   }
 
-  function normalizeError(payload, status) {
+  function normalizeError(payload, status, headers) {
     const err = new Error("Falha na requisição");
     err.status = status;
     err.traceId = null;
+    if (status === 429) {
+      const value = headers?.get?.("Retry-After")?.trim();
+      const seconds = /^\d+$/.test(value || "") ? Number(value)
+        : value ? Math.max(0, Math.ceil((Date.parse(value) - Date.now()) / 1000)) : NaN;
+      err.retryAfter = Number.isSafeInteger(seconds) ? seconds : null;
+    }
     // Envelope de produção: { code, message, details, traceId }.
     if (payload && typeof payload === "object" && typeof payload.code === "string") {
       err.code = payload.code;
@@ -145,7 +152,7 @@
         payload = {};
       }
       if (!response.ok) {
-        throw normalizeError(payload, response.status);
+        throw normalizeError(payload, response.status, response.headers);
       }
       return payload;
     }
@@ -448,7 +455,7 @@
     async function readCentsJSON(response) {
       return JSON.parse(await response.text(), (key, value, context) => {
         if (!/_cents$/.test(key) || typeof value !== "number") return value;
-        if (/^\d+$/.test(context?.source || "")) return BigInt(context.source);
+        if (/^-?\d+$/.test(context?.source || "")) return BigInt(context.source);
         return Number.isSafeInteger(value) ? BigInt(value) : value;
       });
     }
@@ -468,6 +475,8 @@
       return {
         id: raw.id,
         userId: raw.user_id || null,
+        pointId: raw.point_id,
+        openedByName: typeof raw.opened_by_name === "string" ? raw.opened_by_name.trim() || null : null,
         openedAt: raw.opened_at || null,
         closedAt: raw.closed_at || null,
         openingAmountCents: requireCents(raw.opening_amount_cents, "opening_amount_cents"),
@@ -649,7 +658,7 @@
         payload = {};
       }
       if (!response.ok) {
-        throw normalizeError(payload, response.status);
+        throw normalizeError(payload, response.status, response.headers);
       }
       return payload;
     }

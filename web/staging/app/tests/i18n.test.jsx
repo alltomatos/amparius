@@ -47,11 +47,12 @@ it("grava somente locale e atualiza Configurações e o menu sem recarregar", as
   }));
 });
 
-it.each([undefined, "en-US"])("usa pt-BR quando a preferência é %s", async (value) => {
+it.each([undefined, "en-US", "pt-PT"])("usa pt-BR quando a preferência é %s", async (value) => {
   settings(value);
   const select = await screen.findByRole("combobox", { name: "Idioma" });
   await waitFor(() => expect(select).toBeEnabled());
   expect(select).toHaveValue("pt-BR");
+  expect(select.querySelector('option[value="pt-PT"]')).toBeNull();
   expect(screen.getByRole("heading", { name: "Navegação" })).toBeInTheDocument();
 });
 
@@ -59,20 +60,21 @@ it("mantém o idioma atual quando a API recusa a gravação", async () => {
   settings("pt-BR", 403);
   const select = await screen.findByRole("combobox", { name: "Idioma" });
   await waitFor(() => expect(select).toBeEnabled());
-  fireEvent.change(select, { target: { value: "pt-PT" } });
+  fireEvent.change(select, { target: { value: "es-419" } });
   expect(await screen.findByText("Não foi possível salvar o idioma. Tente novamente.")).toBeInTheDocument();
   expect(select).toHaveValue("pt-BR");
+  expect(select.querySelector('option[value="pt-PT"]')).toBeNull();
   expect(select).toBeEnabled();
 });
 
-it.each(["es-419", "pt-PT"])("mantém moeda e data brasileiras com %s", async (locale) => {
+it.each(["es-419", "pt-BR"])("mantém moeda e data brasileiras com %s", async (locale) => {
   function Formatted() {
     const t = useMessages(shell);
     return <p>{t("shell.module.financeiro")} · {formatCents(123456n)} · {formatDueDate("2026-12-01")}</p>;
   }
   const messages = await loadMessages(locale);
   const { container } = render(<Language.Provider value={{ locale, messages }}><Formatted /></Language.Provider>);
-  expect(container.textContent).toBe((locale === "es-419" ? "Finanzas" : "Finanças") + " · R$\u00a01.234,56 · 01/12/2026");
+  expect(container.textContent).toBe((locale === "es-419" ? "Finanzas" : "Financeiro") + " · R$\u00a01.234,56 · 01/12/2026");
 });
 
 const email = "marina@exemplo.test";
@@ -107,4 +109,16 @@ it.each(["desmarcar", "limpar"])("%s apaga o e-mail salvo", (action) => {
   first.unmount();
   login();
   expect(screen.getByLabelText("E-mail")).toHaveValue("");
+});
+
+it("mostra a negativa específica no link direto quando o módulo está oculto", async () => {
+  history.replaceState(null, "", "#/m/financeiro/parcelas?id=title");
+  const fetchImpl = vi.fn(async () => ({ ok: true, json: async () => ({ modules: [] }) }));
+  const ctx = {
+    apiBase: "", fetchImpl,
+    session: { getAccessToken: () => "token", currentUser: () => ({ id: "user", companyId: "company", effectivePermissions: [] }) },
+  };
+  render(<AuthenticatedApp ctx={ctx} />);
+  expect(await screen.findByText("Você não tem permissão para ver este título")).toBeVisible();
+  expect(fetchImpl.mock.calls.every(([url]) => !url.includes("/finance/"))).toBe(true);
 });

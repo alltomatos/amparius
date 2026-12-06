@@ -4,7 +4,6 @@ import { useContext } from "preact/hooks";
 export const DEFAULT_LOCALE = "pt-BR";
 export const locales = {
   "pt-BR": "Português (Brasil)",
-  "pt-PT": "Português (Portugal)",
   "es-419": "Español (Latinoamérica)",
 };
 

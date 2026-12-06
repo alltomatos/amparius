@@ -5,11 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
 	"strings"
 
 	platformauth "github.com/alltomatos/amparius/internal/platform/auth"
+	"github.com/alltomatos/amparius/internal/platform/clientip"
 	httpserver "github.com/alltomatos/amparius/internal/platform/http"
 	"github.com/alltomatos/amparius/internal/platform/observability"
 	"github.com/google/uuid"
@@ -19,7 +19,7 @@ const maxAuthBodyBytes = 4 << 10
 
 type loginHandler struct {
 	service *LoginService
-	trusted *TrustedProxies
+	trusted *clientip.TrustedProxies
 }
 
 // PublicLoginRoutes monta as rotas de /v1/auth que não exigem autenticação
@@ -27,7 +27,7 @@ type loginHandler struct {
 // aqui aceita tenant/escopo vindo de header. trusted restringe quando o IP
 // usado no rate-limit de login (clientIPFrom) pode vir de X-Forwarded-For em
 // vez de RemoteAddr; nil/vazio ignora sempre o cabeçalho.
-func PublicLoginRoutes(service *LoginService, trusted *TrustedProxies) []httpserver.PublicRoute {
+func PublicLoginRoutes(service *LoginService, trusted *clientip.TrustedProxies) []httpserver.PublicRoute {
 	h := loginHandler{service: service, trusted: trusted}
 	return []httpserver.PublicRoute{
 		{Pattern: "POST /v1/auth/login", Handler: h.available(h.login)},
@@ -372,26 +372,9 @@ func decodeAuthBody[T any](w http.ResponseWriter, r *http.Request) (T, error) {
 	return result, nil
 }
 
-// clientIPFrom devolve o IP usado só para o rate-limit em memória do login
-// (identity.rateLimiter), nunca para decisão de negócio. Por padrão
-// (trusted nil/vazio) ignora X-Forwarded-For e usa sempre RemoteAddr: o
-// cabeçalho é informado pelo próprio chamador HTTP, e sem uma allowlist de
-// proxies confiáveis um cliente poderia forjar qualquer IP para escapar do
-// limite por IP+e-mail (correção #2 do parecer do Analista sobre AUTH-01B).
-// Só quando o peer imediato está na allowlist o primeiro valor do cabeçalho
-// (o salto mais próximo do cliente) é usado.
-func clientIPFrom(r *http.Request, trusted *TrustedProxies) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	if trusted.trusts(net.ParseIP(host)) {
-		if forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); forwarded != "" {
-			if first, _, ok := strings.Cut(forwarded, ","); ok {
-				return strings.TrimSpace(first)
-			}
-			return forwarded
-		}
-	}
-	return host
+// clientIPFrom foi extraído para internal/platform/clientip (ADR 0059),
+// compartilhado com o rate-limit geral da API. Mantido como alias fino para
+// não reescrever todos os chamadores deste arquivo.
+func clientIPFrom(r *http.Request, trusted *clientip.TrustedProxies) string {
+	return clientip.From(r, trusted)
 }

@@ -135,6 +135,7 @@ function CaixaView({ user, api }) {
         open={openDialog}
         onOpenChange={setOpenDialog}
         api={api}
+        user={user}
         returnFocusRef={openTriggerRef}
         onOpened={handleOpened}
         onViewOpenSessions={() => {

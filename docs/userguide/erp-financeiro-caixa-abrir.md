@@ -2,13 +2,13 @@
 help_id: erp-financeiro-caixa-abrir
 title: Abrir sessão de caixa
 locale: pt-BR
-version: 1
+version: 2
 app: erp-web
 module: finance
 screen_id: erp.finance.cash.open
 kind: modal
 status: published
-updated_at: 2026-12-04
+updated_at: 2026-12-06
 keywords: [abrir caixa, fundo de troco, valor de abertura, sessão]
 related: [caixa-sessoes-e-conciliacao, erp-financeiro-caixa-movimento, erp-financeiro-caixa-fechar]
 ---
@@ -23,21 +23,24 @@ naquele momento. Só pode existir uma sessão aberta por usuário.
 No começo do turno, antes de receber pagamentos ou registrar movimentos. Não use
 para "corrigir" uma sessão existente: se já houver caixa aberto, feche-o antes.
 
-Pré-requisitos: `finance:write`, nenhuma sessão aberta do mesmo usuário e o
-valor de abertura conferido na gaveta.
+Pré-requisitos: `finance:write`, ponto ativo da empresa selecionada e valor de
+abertura conferido na gaveta. O formulário bloqueia pontos em que você já
+tem uma sessão aberta. Escolher outro ponto encerra a sessão anterior
+automaticamente, conforme o contrato de caixa v2.
 
 ## Campos
 
 | Campo | Obrigatório | Formato | Exemplo fictício |
 |---|---|---|---|
+| Ponto de caixa | sim | selecione um ponto ativo da empresa | Loja 01 |
 | Valor de abertura (R$) | sim | valor em reais; aceita `780,50`, `780.50`, `1.234,56` ou `R$ 780,50` | 150,00 |
 
-Zero é aceito. O valor é convertido para centavos antes do envio; não há
-arredondamento silencioso.
+O valor de abertura pode ser zero. Valores negativos são rejeitados. O formulário
+converte o valor para centavos sem arredondamento silencioso.
 
 ## Ações
 
-- **Abrir sessão** — envia o valor de abertura com `Idempotency-Key`. Enquanto
+- **Abrir sessão** — envia o ponto e o valor de abertura com `Idempotency-Key`. Enquanto
   envia, o botão fica desabilitado e mostra "Abrindo…".
 - **Cancelar** — fecha o modal sem abrir nada.
 - **Ver sessões abertas** — aparece somente quando a API responde que já existe
@@ -59,7 +62,8 @@ sessões.
 
 | Código | Quando aparece | O que o modal diz |
 |---|---|---|
-| `CASH_SESSION_ALREADY_OPEN` | usuário já tem caixa aberto | feche o caixa atual antes de abrir outro; oferece "Ver sessões abertas" |
+| `CASH_SESSION_ALREADY_OPEN` | você já tem caixa aberto neste ponto | use "Ver sessões abertas" para encontrar a sessão |
+| `CASH_POINT_COMPANY_REQUIRED` | ponto sem empresa vinculada | escolha um ponto ativo da empresa selecionada |
 | `VALIDATION_ERROR` | valor inválido no servidor | revise o valor e tente novamente |
 | `PERMISSION_DENIED` | falta `finance:write` | perfil sem permissão para alterar o caixa |
 | `AUTHENTICATION_REQUIRED` | sessão expirada | entre novamente |

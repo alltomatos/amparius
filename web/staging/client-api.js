@@ -545,10 +545,18 @@
       return payload.items.map(cashMovementFrom);
     }
 
-    async function openCashSession({ openingAmountCents, idempotencyKey } = {}) {
+    async function listCashPoints() {
+      const payload = await privateRead("/v1/finance/cash-points");
+      if (!Array.isArray(payload?.items)) throw invalidReadResponse();
+      return payload.items;
+    }
+
+    async function openCashSession({ pointId, openingAmountCents, idempotencyKey } = {}) {
+      const id = String(pointId || "").trim();
+      requireId(id, "Ponto de caixa");
       const payload = await privateWrite(
         "/v1/finance/cash-sessions",
-        { opening_amount_cents: wireCents(openingAmountCents, "opening_amount_cents") },
+        { point_id: id, opening_amount_cents: wireCents(openingAmountCents, "opening_amount_cents") },
         idempotencyHeaders(idempotencyKey),
       );
       return cashSessionFrom(payload);
@@ -679,6 +687,7 @@
       listCashSessions,
       getCashSession,
       listCashMovements,
+      listCashPoints,
       openCashSession,
       closeCashSession,
       recordCashMovement,

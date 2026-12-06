@@ -18,6 +18,7 @@ function cashSession(raw) {
   return {
     id: raw.id,
     userId: raw.user_id ?? null,
+    pointId: raw.point_id,
     openedByName: typeof raw.opened_by_name === "string" ? raw.opened_by_name.trim() || null : null,
     openedAt: raw.opened_at ?? null,
     closedAt: raw.closed_at ?? null,
@@ -65,7 +66,7 @@ export function cashSessionReads(fetchAuthorized, normalizeError) {
 
     async getCashSession(id) {
       const sessionId = String(id || "").trim();
-      if (!sessionId) throw normalizeError({ code: "VALIDATION_ERROR", message: "Sessão de caixa é obrigatória." }, 400);
+      if (!sessionId) throw normalizeError({ code: "VALIDATION_ERROR" }, 400);
       const raw = await read(`${PATH}/${encodeURIComponent(sessionId)}`);
       const payments = raw.payments_by_method_cents;
       return {

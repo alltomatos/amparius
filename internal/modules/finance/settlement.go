@@ -74,15 +74,6 @@ type SettlementResult struct {
 	PrincipalAfter      int64
 }
 
-func civilDate(t time.Time) time.Time {
-	loc, err := time.LoadLocation("America/Sao_Paulo")
-	if err != nil {
-		loc = time.UTC
-	}
-	local := t.In(loc)
-	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
-}
-
 func daysBetween(from, to time.Time) int {
 	d := civilDate(to).Sub(civilDate(from))
 	days := int(d.Hours() / 24)

@@ -159,8 +159,15 @@ func TestCashFlowProjectionHTTP(t *testing.T) {
 		AuthenticatedRoutes: finance.AuthenticatedRoutes(repo),
 	}).Handler()
 
-	today := time.Now().UTC()
-	today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
+	// O horizonte do fluxo começa no dia civil de America/Sao_Paulo
+	// (ADR 0058 §2.2). O fixture usa a mesma régua; com time.Now().UTC() o
+	// teste divergiria da projeção entre 21:00 e 24:00 BRT.
+	saoPaulo, locErr := time.LoadLocation("America/Sao_Paulo")
+	if locErr != nil {
+		t.Fatal(locErr)
+	}
+	localToday := time.Now().In(saoPaulo)
+	today := time.Date(localToday.Year(), localToday.Month(), localToday.Day(), 0, 0, 0, 0, time.UTC)
 	dateStr := func(d time.Time) string { return d.Format("2006-01-02") }
 
 	createTitle := func(token, direction string, amountCents int64, dueDate time.Time) string {

@@ -137,7 +137,7 @@ func (c *Checker) CheckCompany(ctx context.Context, moduleCode string, companyID
 		}
 
 		var assigned bool
-		date := at.UTC().Format("2006-01-02")
+		date := licenseDate(at)
 		err = tx.QueryRow(ctx, `
 			SELECT EXISTS (
 				SELECT 1

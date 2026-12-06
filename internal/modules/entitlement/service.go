@@ -77,9 +77,10 @@ type Assignment struct {
 // ActivateInput descreve uma ativacao ou reativacao.
 //
 // ValidFrom e ValidTo sao opcionais: na ativacao de uma licenca nova, a ausencia
-// de ValidFrom usa a data corrente em UTC e a ausencia de ValidTo deixa a
-// vigencia aberta. Na reativacao de uma licenca existente, campos nulos
-// preservam as datas originais -- reativar nunca apaga a vigencia contratada.
+// de ValidFrom usa o dia civil corrente em America/Sao_Paulo (ADR 0058 §2.2) e
+// a ausencia de ValidTo deixa a vigencia aberta. Na reativacao de uma licenca
+// existente, campos nulos preservam as datas originais -- reativar nunca apaga
+// a vigencia contratada.
 // ClearValidTo remove explicitamente o fim de vigencia de uma licenca existente.
 type ActivateInput struct {
 	ModuleCode      string
@@ -422,7 +423,7 @@ func (s *Service) ModuleQuota(ctx context.Context, moduleCode string, at time.Ti
 		default:
 			result.Configured = true
 		}
-		date := dateOnly(at)
+		date := licenseDay(at)
 		return tx.QueryRow(ctx, `
 			SELECT count(*)
 			  FROM entitlement.license_assignment
@@ -738,7 +739,7 @@ func resolveDates(in ActivateInput, existing Assignment, found bool) (time.Time,
 	if found {
 		from, to = existing.ValidFrom, existing.ValidTo
 	} else {
-		from = todayUTC()
+		from = todaySaoPaulo()
 	}
 	if in.ValidFrom != nil {
 		from = dateOnly(*in.ValidFrom)
@@ -868,7 +869,7 @@ func dateOnly(t time.Time) time.Time {
 	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
 }
 
-func todayUTC() time.Time { return dateOnly(time.Now()) }
+func todaySaoPaulo() time.Time { return civilDateSp(time.Now()) }
 
 // classifyServiceError preserva os sentinels do contrato e trata qualquer falha
 // de banco nao classificada como indisponibilidade (fail-closed).

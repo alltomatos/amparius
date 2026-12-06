@@ -342,8 +342,27 @@ func TestFinancePaymentsHTTP_PayableApprovalGate(t *testing.T) {
 		t.Fatalf("payment deveria registrar approval_id consumido: %v", body)
 	}
 
-	// Reutilizar o mesmo approval_id numa segunda tentativa (mesma parcela, já
-	// liquidada) é rejeitado por consumo único.
+	// AC-06 via HTTP: repetir o POST com a MESMA Idempotency-Key devolve 201
+	// com o mesmo payment.id, sem duplicar o pagamento nem rejeitar a
+	// aprovação como já usada (o replay é idempotente antes dessa checagem).
+	approvedPaymentID, _ := body["id"].(string)
+	if approvedPaymentID == "" {
+		t.Fatalf("baixa aprovada deveria retornar payment.id: %v", body)
+	}
+	code, body = post("http-approved", `{"installment_id":"`+above.String()+`","amount_cents":200000,"method":"pix","approval_id":"`+approvalID.String()+`"}`)
+	if code != 201 {
+		t.Fatalf("replay da baixa aprovada deveria ser 201: status=%d body=%v", code, body)
+	}
+	if got, _ := body["id"].(string); got != approvedPaymentID {
+		t.Fatalf("replay deveria devolver o mesmo payment.id: got=%q want=%q body=%v", got, approvedPaymentID, body)
+	}
+	if paymentCount("http-approved") != 1 {
+		t.Fatalf("replay não deveria duplicar payment; count=%d", paymentCount("http-approved"))
+	}
+
+	// Reutilizar o mesmo approval_id numa segunda tentativa com uma
+	// Idempotency-Key NOVA (mesma parcela, já liquidada) continua sendo
+	// rejeitado por consumo único.
 	code, body = post("http-reuse", `{"installment_id":"`+above.String()+`","amount_cents":200000,"method":"pix","approval_id":"`+approvalID.String()+`"}`)
 	if code != 409 || body["code"] != "APPROVAL_ALREADY_USED" {
 		t.Fatalf("reaproveitar approval_id deveria ser rejeitado: status=%d body=%v", code, body)

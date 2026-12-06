@@ -300,6 +300,58 @@ func TestApproval_FIN03C(t *testing.T) {
 	if approvedSettlement.ID == uuid.Nil {
 		t.Fatal("AC-09 settlement deveria ter sido criado")
 	}
+
+	// AC-06 (baixa aprovada): repetir a baixa com a MESMA Idempotency-Key e o
+	// mesmo corpo devolve exatamente o mesmo payment e settlement, sem consumir
+	// a aprovação de novo nem duplicar o pagamento.
+	replayPayment, replaySettlement, replayApproval, err := repository.SettlePayableInstallment(ctxA, "settle-ac09-approved",
+		overThreshold.ID, companyA, requester, 200000, time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC),
+		"pix", "", uuid.Nil, uuid.Nil, approvalOver.ID)
+	if err != nil {
+		t.Fatalf("AC-06 replay da baixa aprovada: %v", err)
+	}
+	if replayPayment.ID != approvedPayment.ID || replaySettlement.ID != approvedSettlement.ID {
+		t.Fatalf("AC-06 replay deveria devolver o mesmo payment/settlement: payment=%s/%s settlement=%s/%s",
+			replayPayment.ID, approvedPayment.ID, replaySettlement.ID, approvedSettlement.ID)
+	}
+	if replayApproval.ID != approvalOver.ID {
+		t.Fatalf("AC-06 replay deveria devolver a aprovação consumida: %s, want %s", replayApproval.ID, approvalOver.ID)
+	}
+	var paymentsPerApproval int
+	if err := database.WithTenantTx(ctxA, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM finance.payment WHERE tenant_id=$1 AND approval_id=$2`, tenantA, approvalOver.ID).Scan(&paymentsPerApproval)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if paymentsPerApproval != 1 {
+		t.Fatalf("AC-06 replay da baixa aprovada não deveria duplicar payment; count=%d", paymentsPerApproval)
+	}
+
+	// AC-06: a mesma chave com valor diferente é conflito e não grava nada.
+	if _, _, _, err := repository.SettlePayableInstallment(ctxA, "settle-ac09-approved",
+		overThreshold.ID, companyA, requester, 150000, time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC),
+		"pix", "", uuid.Nil, uuid.Nil, approvalOver.ID); !errors.Is(err, finance.ErrIdempotencyConflict) {
+		t.Fatalf("AC-06 mesma chave com valor diferente deveria ser ErrIdempotencyConflict, recebido %v", err)
+	}
+
+	// AC-06: a mesma chave com parcela diferente (mesmo valor) também é
+	// conflito, mesmo que a aprovação corresponda à outra parcela.
+	otherApprovedInstallment := newPayable(200000)
+	if _, _, _, err := repository.SettlePayableInstallment(ctxA, "settle-ac09-approved",
+		otherApprovedInstallment.ID, companyA, requester, 200000, time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC),
+		"pix", "", uuid.Nil, uuid.Nil, approvalOver.ID); !errors.Is(err, finance.ErrIdempotencyConflict) {
+		t.Fatalf("AC-06 mesma chave com parcela diferente deveria ser ErrIdempotencyConflict, recebido %v", err)
+	}
+	var approvedKeyPayments int
+	if err := database.WithTenantTx(ctxA, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM finance.payment WHERE tenant_id=$1 AND idempotency_key=$2`, tenantA, "settle-ac09-approved").Scan(&approvedKeyPayments)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if approvedKeyPayments != 1 {
+		t.Fatalf("AC-06 corpo divergente não deveria gravar payment adicional; count=%d", approvedKeyPayments)
+	}
+
 	if _, _, _, err := repository.SettlePayableInstallment(ctxA, "settle-ac09-reuse",
 		overThreshold.ID, companyA, requester, 200000, time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC),
 		"pix", "", uuid.Nil, uuid.Nil, approvalOver.ID); !errors.Is(err, finance.ErrApprovalAlreadyUsed) {

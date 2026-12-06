@@ -2,7 +2,7 @@
 help_id: erp-financeiro-parcelas
 title: Parcelas e títulos
 locale: pt-BR
-version: 2
+version: 3
 app: erp-web
 module: finance
 screen_id: erp.finance.titles
@@ -36,7 +36,7 @@ A ação de baixar exige `finance:write`.
 | Vencimento | não (exibição) | data | 10/12/2026 |
 | Descrição | não (exibição) | texto; é o link para o detalhe | Serviço de velório |
 | Contraparte | não (exibição) | nome; se não vier, "Contraparte não resolvida" | Funerária Exemplo |
-| Situação | não (exibição) | Em aberto, Parcialmente pago, Pago ou Cancelado | Em aberto |
+| Situação | não (exibição) | Em aberto, Parcialmente pago, Baixado ou Cancelado | Em aberto |
 | Valor | não (exibição) | reais, alinhado à direita | R$ 1.250,00 |
 | Tipo do título | não (exibição, detalhe) | "A receber" ou "A pagar" | A receber |
 | Total, pago e saldo | não (exibição, detalhe) | reais | R$ 1.200,00 / R$ 300,00 / R$ 900,00 |
@@ -53,13 +53,18 @@ mostrar "Contraparte não resolvida". Isso é contrato, não erro de tela.
 - **Carregar mais** — o histórico pagina de 20 em 20 sem duplicar linhas.
 - **Baixar parcela** — informe valor, forma de pagamento e, opcionalmente,
   referência e data. Em dinheiro, se houver sessão de caixa aberta do usuário,
-  a tela oferece vinculá-la. O botão fica desabilitado quando a parcela não tem
-  saldo.
+  a tela oferece vinculá-la. Quando a parcela não tem saldo, o botão fica
+  desabilitado e mostra o tooltip "Parcela sem saldo" ao passar o mouse ou
+  focar pelo teclado.
 - **Acima do teto de aprovação** — a tela avisa que outro usuário precisa
   aprovar, mostra o identificador do pedido e permite repetir a baixa depois
-  da decisão. O identificador não persiste ao recarregar a página.
+  da decisão. O identificador persiste ao recarregar na mesma aba; recarregar
+  ainda desloga, e o aviso volta após entrar de novo.
 - **Conflito de saldo** — a mensagem informa o saldo atual e mantém o
   formulário aberto para correção.
+- **Muitas solicitações (429)** — a tela mostra "Muitas solicitações. Tente
+  novamente em N s." com o prazo do `Retry-After`, mantém a sessão e libera a
+  nova tentativa depois do prazo.
 
 ## Estados
 
@@ -68,6 +73,8 @@ mostrar "Contraparte não resolvida". Isso é contrato, não erro de tela.
 - `empty`: "Nenhum título para os filtros escolhidos." ou histórico vazio.
 - `error`: "Não foi possível carregar os títulos." com nova tentativa.
 - `atualizando`: rodapé "· atualizando…" sem apagar as linhas atuais.
+- `muitas solicitações`: aviso com o prazo de `Retry-After`; a sessão continua
+  ativa e a tela permite tentar de novo depois do prazo.
 - `offline`: a ação de baixa fica desabilitada e um aviso explica que é
   preciso reconectar.
 - `sem permissão`: mensagem do módulo ou da tela quando o acesso não cobre a
@@ -82,6 +89,7 @@ mostrar "Contraparte não resolvida". Isso é contrato, não erro de tela.
 | `FINANCE_REFERENCE_NOT_FOUND` | título inexistente | "Título não encontrado" com voltar para a lista |
 | `FINANCE_CONFLICT` | sobrepagamento ou parcela sem saldo | mensagem com o saldo atual, sem fechar o formulário |
 | `APPROVAL_REQUIRED` | baixa acima do teto | aviso de aprovação com o identificador do pedido |
+| `RATE_LIMITED` (429) | muitas solicitações em pouco tempo | "Muitas solicitações. Tente novamente em N s." com o prazo do `Retry-After` |
 | `UNAVAILABLE` / `FINANCE_UNAVAILABLE` | financeiro indisponível | tentar novamente |
 
 ## Permissões

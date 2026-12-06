@@ -4,7 +4,7 @@
 // acessibilidade da tabela.
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/preact-query";
-import { render, screen, waitFor, within } from "@testing-library/preact";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
 import userEvent from "@testing-library/user-event";
 
 import { CashSessionsTable } from "@/modules/financeiro/CashSessionsTable";
@@ -68,6 +68,11 @@ function fakeApi(overrides = {}) {
     listCashSessions: vi.fn().mockResolvedValue(page([])),
     getCashSession: vi.fn().mockResolvedValue(detailOf(session())),
     listCashMovements: vi.fn().mockResolvedValue([]),
+    listCashPoints: vi.fn().mockResolvedValue([
+      { id: "p1", company_id: TENANT_ID, name: "Loja 1", code: "01", status: "active" },
+      { id: "p2", company_id: TENANT_ID, name: "Loja 2", code: "02", status: "active" },
+      { id: "legacy", company_id: null, name: "Legado", status: "active" },
+    ]),
     openCashSession: vi.fn().mockResolvedValue(session({ id: "s-new" })),
     closeCashSession: vi.fn().mockResolvedValue(closedSession()),
     recordCashMovement: vi.fn().mockResolvedValue({
@@ -218,6 +223,29 @@ describe("CashSessionsTable", () => {
 });
 
 describe("CaixaPanel — abrir sessão", () => {
+  it("bloqueia ponto já aberto e duplo envio para outro ponto", async () => {
+    const user = userEvent.setup();
+    let finish;
+    const api = fakeApi({
+      listCashSessions: vi.fn().mockResolvedValue(page([session({ pointId: "p1" })])),
+      openCashSession: vi.fn(() => new Promise((resolve) => { finish = resolve; })),
+    });
+    render(<CaixaPanel ctx={ctxFor(api)} />);
+    await user.click(screen.getByRole("button", { name: "Abrir caixa" }));
+    expect(await within(dialog()).findByRole("option", { name: /Loja 1.*caixa já aberto/ })).toBeDisabled();
+    expect(within(dialog()).queryByRole("option", { name: /Legado/ })).toBeNull();
+    expect(within(dialog()).getByRole("button", { name: "Abrir sessão" })).toBeDisabled();
+    await user.selectOptions(screen.getByLabelText("Ponto de caixa"), "p2");
+    await user.type(screen.getByLabelText("Valor de abertura (R$)"), "0");
+    const form = within(dialog()).getByRole("button", { name: "Abrir sessão" }).closest("form");
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(api.openCashSession).toHaveBeenCalledTimes(1);
+    expect(api.openCashSession).toHaveBeenCalledWith(expect.objectContaining({ pointId: "p2", openingAmountCents: 0n }));
+    finish(null);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("abre sessão com o valor digitado e a chave de idempotência, e mostra o detalhe criado", async () => {
     const user = userEvent.setup();
     const created = session({ id: "s-new" });
@@ -230,11 +258,14 @@ describe("CaixaPanel — abrir sessão", () => {
 
     await screen.findByText("Nenhuma sessão de caixa para os filtros escolhidos.");
     await user.click(screen.getByRole("button", { name: "Abrir caixa" }));
+    await within(dialog()).findByRole("option", { name: "Loja 1 (01)" });
+    await user.selectOptions(screen.getByLabelText("Ponto de caixa"), "p1");
     await user.type(screen.getByLabelText("Valor de abertura (R$)"), "780,50");
     await user.click(within(dialog()).getByRole("button", { name: "Abrir sessão" }));
 
     await waitFor(() =>
       expect(api.openCashSession).toHaveBeenCalledWith({
+        pointId: "p1",
         openingAmountCents: 78050n,
         idempotencyKey: expect.any(String),
       }),
@@ -260,6 +291,8 @@ describe("CaixaPanel — abrir sessão", () => {
 
     await screen.findByText("Nenhuma sessão de caixa para os filtros escolhidos.");
     await user.click(screen.getByRole("button", { name: "Abrir caixa" }));
+    await within(dialog()).findByRole("option", { name: "Loja 1 (01)" });
+    await user.selectOptions(screen.getByLabelText("Ponto de caixa"), "p1");
     await user.type(screen.getByLabelText("Valor de abertura (R$)"), "100,00");
     await user.click(within(dialog()).getByRole("button", { name: "Abrir sessão" }));
 

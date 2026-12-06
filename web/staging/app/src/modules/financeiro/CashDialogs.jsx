@@ -12,6 +12,7 @@ import { HelpButton } from "../../help.js";
 //   é todo classe externa do Tailwind/shadcn.
 import { useMessages } from "../../i18n.js";
 import messages from "../../locales/finance.pt-BR.json";
+import { useQuery } from "@tanstack/preact-query";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { Button } from "../../components/ui/button.jsx";
@@ -45,15 +46,49 @@ function FormError({ error, id }) {
 }
 
 /** Abrir sessão de caixa: POST /v1/finance/cash-sessions. */
-export function OpenCashDialog({ open, onOpenChange, api, onOpened, onViewOpenSessions, returnFocusRef }) {
+export function OpenCashDialog({ open, onOpenChange, api, user, onOpened, onViewOpenSessions, returnFocusRef }) {
   const t = useMessages(messages);
   const [amount, setAmount] = useState("");
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState(() => newIdempotencyKey());
 
+  const [pointId, setPointId] = useState("");
+  const submitting = useRef(false);
+  const availability = useQuery({
+    queryKey: ["finance", "cash-sessions", "opening", user.companyId, user.id],
+    enabled: open,
+    staleTime: 0,
+    queryFn: async ({ signal }) => {
+      const points = await api.listCashPoints();
+      const occupied = new Set();
+      let cursor = null;
+      do {
+        signal.throwIfAborted();
+        const page = await api.listCashSessions({ status: "open", cursor });
+        for (const session of page.items) {
+          if (session.userId === user.id) occupied.add(session.pointId);
+        }
+        cursor = page.nextCursor;
+      } while (cursor);
+      return {
+        occupied,
+        points: points.filter((point) => point.company_id === user.companyId && point.status === "active"),
+      };
+    },
+  });
+  const points = availability.data?.points ?? [];
+  const canSubmit = !availability.isFetching && !availability.isError &&
+    points.some((point) => point.id === pointId) && !availability.data?.occupied.has(pointId) &&
+    error?.code !== "CASH_SESSION_ALREADY_OPEN";
+
+  function changeOpen(next) {
+    if (!submitting.current) onOpenChange(next);
+  }
+
   useEffect(() => {
     if (!open) return;
+    setPointId("");
     setAmount("");
     setError(null);
     setSaving(false);
@@ -62,15 +97,18 @@ export function OpenCashDialog({ open, onOpenChange, api, onOpened, onViewOpenSe
 
   async function submit(event) {
     event.preventDefault();
+    if (submitting.current || !canSubmit) return;
     const parsed = parseAmountToCents(amount, { t });
     if (parsed.error) {
       setError({ message: parsed.error });
       return;
     }
+    submitting.current = true;
     setSaving(true);
     setError(null);
     try {
       const session = await api.openCashSession({
+        pointId,
         openingAmountCents: parsed.cents,
         idempotencyKey,
       });
@@ -81,12 +119,13 @@ export function OpenCashDialog({ open, onOpenChange, api, onOpened, onViewOpenSe
       setError({ code, message: writeErrorMessage(err, t) });
       if (code === "IDEMPOTENCY_CONFLICT") setIdempotencyKey(newIdempotencyKey());
     } finally {
+      submitting.current = false;
       setSaving(false);
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={changeOpen}>
       <DialogContent
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -100,6 +139,31 @@ export function OpenCashDialog({ open, onOpenChange, api, onOpened, onViewOpenSe
               {t("finance.dialog.open_hint")}
             </DialogDescription>
           </DialogHeader>
+
+          <div class="grid gap-2">
+            <Label for="cash-opening-point">Ponto de caixa</Label>
+            <select
+              id="cash-opening-point"
+              class="border-input bg-background min-h-9 rounded-md border px-3 text-sm"
+              value={pointId}
+              disabled={saving || !points.length || availability.isFetching || availability.isError}
+              onChange={(event) => {
+                setPointId(event.currentTarget.value);
+                setError(null);
+              }}
+            >
+              <option value="">Selecione um ponto</option>
+              {points.map((point) => {
+                const occupied = availability.data.occupied.has(point.id);
+                return <option key={point.id} value={point.id} disabled={occupied}>
+                  {point.name} ({point.code}){occupied ? " — caixa já aberto" : ""}
+                </option>;
+              })}
+            </select>
+            {availability.isFetching ? <p role="status">Consultando pontos de caixa…</p> : null}
+            {availability.isError ? <p role="alert">Não foi possível consultar os pontos e as sessões. Reabra o formulário para tentar novamente.</p> : null}
+            {availability.isSuccess && !points.length ? <p>Nenhum ponto de caixa ativo nesta empresa.</p> : null}
+          </div>
 
           <div class="grid gap-2">
             <Label for="cash-opening-amount">{t("finance.dialog.opening_amount")}</Label>
@@ -136,7 +200,7 @@ export function OpenCashDialog({ open, onOpenChange, api, onOpened, onViewOpenSe
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
               {t("finance.dialog.cancel")}
             </Button>
-            <Button type="submit" disabled={saving}>
+            <Button type="submit" disabled={saving || !canSubmit}>
               {saving ? t("finance.dialog.opening") : t("finance.dialog.open_session")}
             </Button>
           </DialogFooter>

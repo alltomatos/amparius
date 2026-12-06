@@ -98,6 +98,7 @@ describe("permissão de escrita", () => {
 describe("erros de domínio", () => {
   it("traduz os códigos do backend e nunca mostra só o número do status", () => {
     expect(writeErrorMessage({ code: "CASH_SESSION_ALREADY_OPEN" })).toMatch(/Já existe um caixa aberto/);
+    expect(writeErrorMessage({ code: "CASH_POINT_COMPANY_REQUIRED" })).toMatch(/vinculado a uma empresa/);
     expect(writeErrorMessage({ code: "CASH_SESSION_ALREADY_CLOSED" })).toMatch(/já foi fechada/);
     expect(writeErrorMessage({ code: "IDEMPOTENCY_CONFLICT" })).toMatch(/Recarregue/);
     expect(writeErrorMessage({ code: "PERMISSION_DENIED" })).toMatch(/finance:write/);

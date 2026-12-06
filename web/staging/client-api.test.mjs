@@ -817,11 +817,11 @@ test("caixa: getCashSession devolve reconciliação com entradas, saídas e baix
 test("caixa: openCashSession envia Idempotency-Key e centavos inteiros", async () => {
   const fetch = captureFetch([mockResponse(201, cashSessionPayload({ id: "s-new", opening_amount_cents: 78050 }))]);
   const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
-  const created = await api.openCashSession({ openingAmountCents: 78050n, idempotencyKey: "chave-1" });
+  const created = await api.openCashSession({ pointId: "01900000-0000-7000-8000-000000000001", openingAmountCents: 78050n, idempotencyKey: "chave-1" });
   assert.equal(fetch.calls[0].url, "http://api/v1/finance/cash-sessions");
   assert.equal(fetch.calls[0].init.method, "POST");
   assert.equal(fetch.calls[0].init.headers["Idempotency-Key"], "chave-1");
-  assert.deepEqual(JSON.parse(fetch.calls[0].init.body), { opening_amount_cents: 78050 });
+  assert.deepEqual(JSON.parse(fetch.calls[0].init.body), { point_id: "01900000-0000-7000-8000-000000000001", opening_amount_cents: 78050 });
   assert.equal(created.id, "s-new");
   assert.equal(created.openingAmountCents, 78050n);
 });
@@ -832,7 +832,7 @@ test("caixa: openCashSession propaga o código de domínio do 409", async () => 
   ]);
   const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
   await assert.rejects(
-    api.openCashSession({ openingAmountCents: 1000n, idempotencyKey: "chave" }),
+    api.openCashSession({ pointId: "01900000-0000-7000-8000-000000000001", openingAmountCents: 1000n, idempotencyKey: "chave" }),
     (err) => err.code === "CASH_SESSION_ALREADY_OPEN" && err.status === 409,
   );
 });
@@ -895,7 +895,7 @@ test("caixa: escrita sem sessão bearer é recusada antes da rede", async () => 
   const fetch = captureFetch([]);
   const api = createClientAPI({ apiBase: "http://api", fetch });
   await assert.rejects(
-    api.openCashSession({ openingAmountCents: 100n, idempotencyKey: "k" }),
+    api.openCashSession({ pointId: "01900000-0000-7000-8000-000000000001", openingAmountCents: 100n, idempotencyKey: "k" }),
     (err) => err.code === "AUTHENTICATION_REQUIRED",
   );
   assert.equal(fetch.calls.length, 0);

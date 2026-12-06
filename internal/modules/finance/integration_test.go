@@ -451,11 +451,13 @@ func TestRepositoryFinanceTitlePartyNameTenantIsolation(t *testing.T) {
 			t.Errorf("cleanup administrativo de party_name: %v", cleanupErr)
 		}
 	})
+	// identity.tenant só aceita INSERT da conexão administrativa/dona do
+	// schema (amparius_app não tem esse grant, por desenho): a preparação do
+	// teste usa adminPool aqui, como os testes de identidade já fazem; as
+	// asserções continuam rodando como amparius_app para preservar a prova
+	// de RLS.
 	createTenant := func(tenantID uuid.UUID) {
-		err := database.WithTenantTx(db.WithTenant(ctx, tenantID), func(ctx context.Context, tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, `INSERT INTO identity.tenant (id,name,document,regime,status) VALUES ($1,$2,$3,$4,$5)`, tenantID, "Finance Party "+tenantID.String(), "doc-party-"+tenantID.String(), "economic_group", "active")
-			return err
-		})
+		_, err := adminPool.Exec(ctx, `INSERT INTO identity.tenant (id,name,document,regime,status) VALUES ($1,$2,$3,$4,$5)`, tenantID, "Finance Party "+tenantID.String(), "doc-party-"+tenantID.String(), "economic_group", "active")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -586,11 +588,13 @@ func TestRepositoryFinanceGetTitleByIDPartyNameTenantIsolation(t *testing.T) {
 			t.Errorf("cleanup administrativo de party_name (detalhe): %v", cleanupErr)
 		}
 	})
+	// identity.tenant só aceita INSERT da conexão administrativa/dona do
+	// schema (amparius_app não tem esse grant, por desenho): a preparação do
+	// teste usa adminPool aqui, como os testes de identidade já fazem; as
+	// asserções continuam rodando como amparius_app para preservar a prova
+	// de RLS.
 	createTenant := func(tenantID uuid.UUID) {
-		err := database.WithTenantTx(db.WithTenant(ctx, tenantID), func(ctx context.Context, tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, `INSERT INTO identity.tenant (id,name,document,regime,status) VALUES ($1,$2,$3,$4,$5)`, tenantID, "Finance Party Detail "+tenantID.String(), "doc-party-detail-"+tenantID.String(), "economic_group", "active")
-			return err
-		})
+		_, err := adminPool.Exec(ctx, `INSERT INTO identity.tenant (id,name,document,regime,status) VALUES ($1,$2,$3,$4,$5)`, tenantID, "Finance Party Detail "+tenantID.String(), "doc-party-detail-"+tenantID.String(), "economic_group", "active")
 		if err != nil {
 			t.Fatal(err)
 		}

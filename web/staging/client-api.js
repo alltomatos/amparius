@@ -52,6 +52,7 @@
       err.message = payload.message || payload.code;
       err.traceId = payload.traceId || null;
       err.details = payload.details || {};
+      if (err.code === "APPROVAL_REQUIRED") err.approvalId = payload.approval_id;
       return err;
     }
     // Envelope dev do middleware de escopo: { error: { code, message } }.
@@ -405,6 +406,27 @@
       return { items: pickItems(payload, ["items"]).map(companyFrom), nextCursor: payload.nextCursor || null };
     }
 
+    async function getTitle(id) {
+      const payload = await privateRead("/v1/finance/titles/" + requireId(id, "Título"), undefined, readCentsJSON);
+      if (!payload?.id) throw invalidReadResponse();
+      return payload;
+    }
+
+    async function listTitleItems(id, collection, query) {
+      const path = "/v1/finance/titles/" + requireId(id, "Título") + "/" + collection;
+      const payload = await privateRead(path, query, readCentsJSON);
+      if (!Array.isArray(payload?.items)) throw invalidReadResponse();
+      return payload.items;
+    }
+
+    function settleInstallment(fields, key) {
+      const { installment_id, amount_cents, method, reference, cash_session_id, paid_at, approval_id } = fields;
+      return privateWrite("/v1/finance/payments", {
+        installment_id, amount_cents: wireCents(amount_cents, "amount_cents", { positive: true }),
+        method, reference, cash_session_id, paid_at, approval_id,
+      }, idempotencyHeaders(key));
+    }
+
     async function listTitles({ status, direction, dueFrom, dueTo, cursor, limit } = {}) {
       const payload = await privateRead("/v1/finance/titles", {
         status, direction, due_from: dueFrom, due_to: dueTo, cursor, limit: limit || 50,
@@ -683,6 +705,10 @@
       searchPriceLists,
       listAgenda,
       listTitles,
+      getTitle,
+      listTitleInstallments: (id) => listTitleItems(id, "installments"),
+      listTitleSettlements: (id, query) => listTitleItems(id, "settlements", query),
+      settleInstallment,
       listCompanies,
       listCashSessions,
       getCashSession,

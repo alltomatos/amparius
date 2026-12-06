@@ -15,10 +15,11 @@ import { QueryClientProvider } from "@tanstack/preact-query";
 import { TabBar, ComingSoonPanel } from "../../TabBar.js";
 import { getQueryClient } from "../../tenant/query.js";
 import { CaixaPanel } from "./CaixaPanel.jsx";
+import { TitleDetail } from "./TitleDetail.jsx";
 import { TitlesTable } from "./TitlesTable.jsx";
 import { FINANCEIRO_TABS, defaultTabId, recordVisited } from "./tabs.js";
 
-function ParcelasPanel({ ctx }) {
+function ParcelasPanel({ ctx, titleId }) {
   const t = useMessages(messages);
   const user = ctx.session.currentUser ? ctx.session.currentUser() : null;
   if (!user || !user.id || !user.companyId) {
@@ -29,7 +30,9 @@ function ParcelasPanel({ ctx }) {
   return h(
     QueryClientProvider,
     { client: getQueryClient() },
-    h(TitlesTable, {
+    titleId ? h(TitleDetail, {
+      key: `${user.companyId}:${user.id}:${titleId}`, user, titleId, ctx,
+    }) : h(TitlesTable, {
       // Remonta ao trocar empresa/usuário: nenhum estado de paginação, filtro
       // ou cursor do tenant anterior sobrevive (P1 da fatia 5).
       key: `${user.companyId}:${user.id}`,
@@ -37,16 +40,17 @@ function ParcelasPanel({ ctx }) {
       userId: user.id,
       api: ctx.clientAPI,
       status: "all",
+      linkDetails: user.effectivePermissions?.includes("finance:read"),
     }),
   );
 }
 
-function panelFor(tabId, ctx) {
+function panelFor(tabId, ctx, detailId) {
   switch (tabId) {
     case "caixa":
-      return h(CaixaPanel, { ctx });
+      return h(CaixaPanel, { ctx, detailId });
     case "parcelas":
-      return h(ParcelasPanel, { ctx });
+      return h(ParcelasPanel, { ctx, titleId: detailId });
     default:
       return h(ComingSoonPanel, null);
   }
@@ -67,7 +71,7 @@ export default function FinanceiroModule({ ctx, activeTab, onTabChange }) {
     ? { ...language, messages: { ...language.messages, ...localized.translations } }
     : language;
   const t = translator(messages, financeLanguage.messages);
-  const tab = activeTab || defaultTabId();
+  const [tab, detailId] = (activeTab || defaultTabId()).split("?id=");
   // Só monta painel de aba já visitada; nunca desmonta o que já foi aberto.
   const [visited, setVisited] = useState(() => [tab]);
   useEffect(() => {
@@ -82,7 +86,7 @@ export default function FinanceiroModule({ ctx, activeTab, onTabChange }) {
       "div",
       { class: "cw-module-content" },
       FINANCEIRO_TABS.filter((t) => visited.includes(t.id)).map((t) =>
-        h("div", { key: t.id, hidden: t.id !== tab }, panelFor(t.id, ctx)),
+        h("div", { key: t.id, hidden: t.id !== tab }, panelFor(t.id, ctx, t.id === tab ? detailId : undefined)),
       ),
     ),
   ));

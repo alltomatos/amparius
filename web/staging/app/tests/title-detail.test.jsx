@@ -1,0 +1,185 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/preact-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
+import { TitleDetail } from "@/modules/financeiro/TitleDetail";
+import { paymentDateUTC, parseSettlementAmount } from "@/modules/financeiro/title-settlement";
+
+import { formatCents } from "@/modules/financeiro/format";
+
+const read = "finance:read";
+const write = "finance:write";
+const installment = { id: "i1", number: 1, status: "open", amount_cents: 150000n, paid_cents: 0n, balance_cents: 150000n };
+const deferred = () => {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+};
+
+function mount({ permissions = [read, write], title = {}, installments = [installment], overrides } = {}) {
+  const api = {
+    getTitle: vi.fn().mockResolvedValue({ ...installment, id: "title", direction: "receivable", party_name: "Cliente fictício", ...title }),
+    listTitleInstallments: vi.fn().mockResolvedValue(installments),
+    listTitleSettlements: vi.fn().mockResolvedValue([]),
+    listCashSessions: vi.fn().mockResolvedValue({ items: [] }),
+    settleInstallment: vi.fn().mockResolvedValue({ id: "payment" }),
+    ...overrides,
+  };
+  const client = new QueryClient();
+  const user = { id: "operator", companyId: "company", tenantId: "tenant", effectivePermissions: permissions };
+  render(<QueryClientProvider client={client}>
+    <TitleDetail titleId="title" user={user} ctx={{ clientAPI: api }} />
+  </QueryClientProvider>);
+  return api;
+}
+
+async function open(method = "pix") {
+  fireEvent.click(await screen.findByRole("button", { name: "Baixar parcela" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("Forma de pagamento"), { target: { value: method } });
+  return within(dialog);
+}
+
+function submit(dialog) {
+  fireEvent.submit(dialog.getByRole("button", { name: /Confirmar baixa|Registrando baixa/ }).closest("form"));
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+it("1 e 15: mostra totais e saldo em reais, e habilita a baixa", async () => {
+  mount();
+  expect(await screen.findByText("Cliente: Cliente fictício")).toBeVisible();
+  expect(screen.getAllByText(/R\$\s1\.500,00/)).toHaveLength(4);
+  expect(screen.getByRole("button", { name: "Baixar parcela" })).toBeEnabled();
+});
+
+it.each([
+  [[read], installment, "Você não tem permissão para baixar parcelas"],
+  [[read, write], { ...installment, balance_cents: 0n }, "Parcela sem saldo"],
+])("2 e 4: desabilita a baixa com a razão correspondente", async (permissions, row, reason) => {
+  mount({ permissions, installments: [row] });
+  expect(await screen.findByRole("button", { name: "Baixar parcela" })).toBeDisabled();
+  expect(screen.getByTitle(reason)).toBeVisible();
+});
+
+it("3: bloqueia a leitura antes de chamar a API", () => {
+  const api = mount({ permissions: [] });
+  expect(screen.getByRole("alert")).toHaveTextContent("Você não tem permissão");
+  expect(api.getTitle).not.toHaveBeenCalled();
+});
+
+it("5 e 7: envia os centavos do saldo e uma única requisição durante o envio", async () => {
+  const pending = deferred();
+  const api = mount({ overrides: { settleInstallment: vi.fn(() => pending.promise) } });
+  const dialog = await open();
+  expect(dialog.getByLabelText("Valor a baixar (R$)")).toHaveValue("1500,00");
+  submit(dialog);
+  submit(dialog);
+  expect(api.settleInstallment).toHaveBeenCalledTimes(1);
+  expect(api.settleInstallment).toHaveBeenCalledWith(expect.objectContaining({
+    amount_cents: 150000n, installment_id: "i1", method: "pix",
+  }), expect.stringMatching(/^[0-9a-f-]{36}$/));
+  pending.resolve({ id: "payment" });
+  expect(await screen.findByText("Baixa registrada")).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => {
+    for (const load of [api.getTitle, api.listTitleInstallments, api.listTitleSettlements]) expect(load).toHaveBeenCalledTimes(2);
+  });
+});
+
+it("6: envia acima do saldo e atualiza o saldo depois do conflito", async () => {
+  const api = mount({ overrides: {
+    settleInstallment: vi.fn().mockRejectedValue({ status: 409, code: "FINANCE_CONFLICT" }),
+    listTitleInstallments: vi.fn().mockResolvedValueOnce([installment]).mockResolvedValue([{ ...installment, balance_cents: 2525n }]),
+  } });
+  const dialog = await open();
+  fireEvent.input(dialog.getByLabelText("Valor a baixar (R$)"), { target: { value: "1600,00" } });
+  submit(dialog);
+  expect(await dialog.findByRole("alert")).toHaveTextContent(/Saldo atual: R\$\s25,25/);
+  expect(api.settleInstallment.mock.calls[0][0].amount_cents).toBe(160000n);
+});
+
+it("8: repete o mesmo corpo e chave após uma resposta perdida", async () => {
+  const api = mount({ overrides: {
+    settleInstallment: vi.fn().mockRejectedValueOnce({ status: 0 }).mockResolvedValue({ id: "payment" }),
+  } });
+  const dialog = await open();
+  submit(dialog);
+  expect(await dialog.findByRole("alert")).toHaveTextContent("repetir a mesma solicitação");
+  expect(dialog.getByLabelText("Valor a baixar (R$)")).toBeDisabled();
+  submit(dialog);
+  await screen.findByText("Baixa registrada");
+  expect(api.settleInstallment.mock.calls[1]).toEqual(api.settleInstallment.mock.calls[0]);
+});
+
+it("9: aprovação mantém o saldo e retoma manualmente com o id recebido", async () => {
+  const api = mount({ title: { direction: "payable" }, overrides: {
+    settleInstallment: vi.fn().mockRejectedValueOnce({ status: 409, code: "APPROVAL_REQUIRED", approvalId: "approval-1" }).mockResolvedValue({ id: "payment" }),
+  } });
+  submit(await open());
+  expect(await screen.findByText("approval-1")).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(api.getTitle).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Repetir baixa" }));
+  submit(within(await screen.findByRole("dialog")));
+  await screen.findByText("Baixa registrada");
+  const [initial, resumed] = api.settleInstallment.mock.calls;
+  expect(resumed[0]).toEqual({ ...initial[0], approval_id: "approval-1" });
+  expect(resumed[1]).not.toBe(initial[1]);
+});
+
+it.each([true, false])("10: a sessão do usuário vem marcada e pode ser desmarcada (%s)", async (link) => {
+  const listCashSessions = vi.fn()
+    .mockResolvedValueOnce({ items: [{ id: "other", userId: "someone" }], nextCursor: "next" })
+    .mockResolvedValueOnce({ items: [{ id: "mine", userId: "operator" }] });
+  const api = mount({ overrides: { listCashSessions } });
+  const dialog = await open("cash");
+  const checkbox = await dialog.findByRole("checkbox");
+  expect(checkbox).toBeChecked();
+  if (!link) fireEvent.click(checkbox);
+  submit(dialog);
+  await screen.findByText("Baixa registrada");
+  expect(api.settleInstallment.mock.calls[0][0].cash_session_id).toBe(link ? "mine" : undefined);
+  expect(listCashSessions.mock.calls).toEqual([[{ status: "open", cursor: undefined }], [{ status: "open", cursor: "next" }]]);
+});
+
+it("11: forma não monetária em espécie não consulta sessões; caixa alheio não exibe vínculo", async () => {
+  const api = mount({ overrides: { listCashSessions: vi.fn().mockResolvedValue({ items: [{ id: "other", userId: "someone" }] }) } });
+  const dialog = await open();
+  expect(api.listCashSessions).not.toHaveBeenCalled();
+  fireEvent.change(dialog.getByLabelText("Forma de pagamento"), { target: { value: "cash" } });
+  await waitFor(() => expect(api.listCashSessions).toHaveBeenCalled());
+  expect(dialog.queryByRole("checkbox")).toBeNull();
+});
+
+it.each([[404, "Título não encontrado"], [403, "Você não tem permissão para ver este título"]])(
+  "12 e 403: falha do título esconde os outros blocos (%s)", async (status, message) => {
+    mount({ overrides: { getTitle: vi.fn().mockRejectedValue({ status }) } });
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.queryByRole("table")).toBeNull();
+  },
+);
+
+it("13: recupera o histórico após 503 sem esconder o restante", async () => {
+  mount({ overrides: { listTitleSettlements: vi.fn().mockRejectedValueOnce({ status: 503 }).mockResolvedValue([]) } });
+  expect(await screen.findByText("Cliente: Cliente fictício")).toBeVisible();
+  expect(await screen.findByRole("table", { name: "Parcelas" })).toBeVisible();
+  fireEvent.click(await screen.findByRole("button", { name: "Tentar novamente" }));
+  expect(await screen.findByText("Nenhuma baixa registrada ainda")).toBeVisible();
+});
+
+it("14: ficar offline com o modal aberto bloqueia o envio", async () => {
+  const api = mount();
+  const dialog = await open();
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  fireEvent(window, new Event("offline"));
+  expect(dialog.getByRole("button", { name: "Confirmar baixa" })).toBeDisabled();
+  submit(dialog);
+  expect(api.settleInstallment).not.toHaveBeenCalled();
+});
+
+it("valida centavos inteiros e converte o horário de Brasília", () => {
+  expect(formatCents(9223372036854775807n)).toMatch(/92\.233\.720\.368\.547\.758,07/);
+  expect(parseSettlementAmount("12,34")).toBe(1234n);
+  for (const value of ["0", "-1", "2,345", "1e2", "90071992547409,92"]) expect(parseSettlementAmount(value)).toBeNull();
+  expect(paymentDateUTC("2026-12-06T12:00")).toBe("2026-12-06T15:00:00.000Z");
+});

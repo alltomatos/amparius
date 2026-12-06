@@ -68,6 +68,8 @@ preservada.
 
 ## 5. Pontos abertos para o Líder
 
-1. **Varredura/limpeza de chaves ociosas do contador** — crescimento de
-   memória sob rotação de IPs; não implementado nesta fatia.
-2. **`/admin/v1/*` fora do rate limit** — intenção a confirmar.
+1. **Varredura/limpeza de chaves ociosas do contador** — tratada na fatia
+   seguinte com `RATE_LIMIT_MAX_KEYS=50000` e `RATE_LIMIT_SWEEP_INTERVAL=5m`
+   (ADR 0060); ver [hml-deploy-9d36186.md](hml-deploy-9d36186.md).
+2. **`/admin/v1/*` fora do rate limit** — resolvido: ganhou cota própria na
+   fatia API-RATELIMIT-2; ver [hml-deploy-9d36186.md](hml-deploy-9d36186.md).

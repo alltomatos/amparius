@@ -1,0 +1,214 @@
+import { clearTenantCache } from "../../tenant/query.js";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/preact-query";
+import { Badge } from "../../components/ui/badge.jsx";
+import { Button } from "../../components/ui/button.jsx";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table.jsx";
+import { formatCents, formatDueDate } from "./format.js";
+import { TITLE_LIST, METHODS, formatPaymentDate } from "./title-settlement.js";
+import { SettlementDialog } from "./SettlementDialog.jsx";
+import messages from "./title-detail.pt-BR.json";
+
+const PAGE_SIZE = 20;
+const t = (key) => Object.hasOwn(messages, key) ? messages[key] : undefined;
+const variants = { open: "secondary", partially_paid: "outline", paid: "default", cancelled: "secondary" };
+
+function Status({ value }) {
+  return <Badge variant={variants[value] || "outline"}>{t(value) || value}</Badge>;
+}
+
+function ReadState({ query, children }) {
+  if (query.isPending) return <p class="animate-pulse rounded bg-muted p-3" aria-busy="true">{t("loading")}</p>;
+  if (query.isError && !query.data) return <ReadError query={query} />;
+  return children;
+}
+
+function ReadError({ query, retry = () => query.refetch() }) {
+  return <div role="alert" class="flex flex-wrap items-center gap-2">
+    <span>{t("readError")}</span><Button variant="outline" onClick={retry}>{t("retry")}</Button>
+  </div>;
+}
+
+function useOnline() {
+  const [online, setOnline] = useState(() => navigator.onLine);
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
+  return online;
+}
+
+export function TitleDetail(props) {
+  if (!props.user.effectivePermissions?.includes("finance:read")) {
+    return <p role="alert">{t("denied")}</p>;
+  }
+  return <TitleDetailView {...props} />;
+}
+
+function TitleDetailView({ titleId, user, ctx }) {
+  const { clientAPI: api, session } = ctx;
+  const client = useQueryClient();
+  const online = useOnline();
+  const [selected, setSelected] = useState(null);
+  const [approvals, setApprovals] = useState({});
+  const [success, setSuccess] = useState(false);
+  const trigger = useRef(null);
+  const expired = useRef(false);
+  const scope = ["finance-title-detail", user.tenantId, user.companyId, user.id, titleId];
+  const title = useQuery({ queryKey: [...scope, "title"], queryFn: () => api.getTitle(titleId), retry: false });
+  const installments = useQuery({
+    queryKey: [...scope, "installments"], queryFn: () => api.listTitleInstallments(titleId), retry: false,
+  });
+  const history = useInfiniteQuery({
+    queryKey: [...scope, "settlements"],
+    queryFn: ({ pageParam }) => api.listTitleSettlements(titleId, { limit: PAGE_SIZE, offset: pageParam }),
+    initialPageParam: 0,
+    getNextPageParam: (page, _pages, offset) => page.length === PAGE_SIZE ? offset + PAGE_SIZE : undefined,
+    retry: false,
+  });
+  const rows = installments.data || [];
+  const settlements = history.data?.pages.flat() || [];
+  const canWrite = user.effectivePermissions.includes("finance:write");
+  const status = title.error?.status;
+  const unauthorized = [title, installments, history].some((query) => query.error?.status === 401);
+
+  function sameSession() {
+    const current = session?.currentUser();
+    return !session || (current?.id === user.id && current.companyId === user.companyId &&
+      current.tenantId === user.tenantId);
+  }
+
+  async function expire() {
+    if (expired.current || !sameSession()) return;
+    expired.current = true;
+    await clearTenantCache(client);
+    try {
+      await session.logout();
+    } finally {
+      location.reload();
+    }
+  }
+
+  useEffect(() => { if (unauthorized) void expire(); }, [unauthorized]);
+  useEffect(() => {
+    if (installments.data && !installments.data.length) console.warn("Título financeiro sem parcelas.");
+    for (const row of installments.data || []) {
+      if (!["open", "partially_paid", "paid"].includes(row.status)) console.warn("Status de parcela fora do contrato.");
+    }
+  }, [installments.data]);
+
+  function close() {
+    setSelected(null);
+    requestAnimationFrame(() => trigger.current?.focus());
+  }
+
+  async function refreshConflict(id) {
+    const result = await installments.refetch();
+    const fresh = result.data?.find((row) => row.id === id);
+    const balance = !result.isError && fresh
+      ? `${t("currentBalance")}: ${formatCents(fresh.balance_cents)}.`
+      : t("balanceUnavailable");
+    return `${t("conflict")} ${balance}`;
+  }
+
+  function settled(id) {
+    setApprovals((previous) => {
+      const next = { ...previous };
+      delete next[id];
+      return next;
+    });
+    close();
+    setSuccess(true);
+    void client.invalidateQueries({ queryKey: scope });
+    void client.invalidateQueries({ queryKey: ["finance", "titles", user.companyId, user.id] });
+  }
+
+  const back = <a class="underline" href={TITLE_LIST}>{t("back")}</a>;
+  if (status === 403 || status === 404 || unauthorized) {
+    return <div class="grid gap-3">{back}<p role="alert">{t(unauthorized ? "loading" : status === 403 ? "denied" : "missing")}</p></div>;
+  }
+
+  return (
+    <div class="grid min-w-0 gap-5">
+      {back}
+      {!online && <p role="status">{t("offline")}</p>}
+      {success && <p role="status">{t("success")}</p>}
+      <ReadState query={title}>
+        {title.data && <header class="grid gap-2 rounded-lg border p-4">
+          <div class="flex flex-wrap items-center gap-2">
+            <h2 class="text-lg font-semibold">{t("title")}{titleId.slice(0, 8)}</h2>
+            <Badge variant="outline">{t(title.data.direction)}</Badge>
+            <Status value={title.data.status} />
+          </div>
+          <p>{title.data.party_name ? `${t(title.data.direction === "receivable" ? "customer" : "supplier")}: ${title.data.party_name}` : t("noParty")}</p>
+          <p>{t("due")}: {formatDueDate(title.data.due_date)}</p>
+          {title.data.cost_center_name && <p>{t("costCenter")}: {title.data.cost_center_name}</p>}
+          <dl class="flex flex-wrap gap-6">
+            {[["total", "amount_cents"], ["paidAmount", "paid_cents"], ["balance", "balance_cents"]].map(([label, key]) =>
+              <div key={key}><dt>{t(label)}</dt><dd class="font-semibold tabular-nums">{formatCents(title.data[key])}</dd></div>)}
+          </dl>
+        </header>}
+      </ReadState>
+      <section class="grid gap-2">
+        <h3 class="font-semibold">{t("installments")}</h3>
+        <ReadState query={installments}>
+          {!rows.length ? <p>{t("noInstallments")}</p> : <Table aria-label={t("installments")}>
+            <TableHeader><TableRow>{["installment", "due", "amount", "paidAmount", "balance", "status", "actions"].map((key) =>
+              <TableHead key={key}>{t(key)}</TableHead>)}</TableRow></TableHeader>
+            <TableBody>{rows.map((row) => {
+              const reason = !canWrite ? "writeDenied" : row.balance_cents <= 0 ? "noBalance" : !online ? "offline" : null;
+              return <TableRow key={row.id}>
+                <TableCell>{row.number}</TableCell><TableCell>{formatDueDate(row.due_date)}</TableCell>
+                {[row.amount_cents, row.paid_cents, row.balance_cents].map((value, i) => <TableCell key={i}>{formatCents(value)}</TableCell>)}
+                <TableCell><Status value={row.status} /></TableCell>
+                <TableCell>{title.data?.status !== "cancelled" && <span title={reason ? t(reason) : undefined}>
+                  <Button size="sm" disabled={Boolean(reason) || !title.data || title.isError}
+                    aria-description={reason ? t(reason) : undefined}
+                    onClick={(event) => {
+                      trigger.current = event.currentTarget;
+                      setSuccess(false);
+                      setSelected(row);
+                    }}>{t(approvals[row.id] ? "resume" : "settle")}</Button>
+                </span>}</TableCell>
+              </TableRow>;
+            })}</TableBody>
+          </Table>}
+        </ReadState>
+        {Object.values(approvals).map(({ id }) => <div key={id} role="status" class="rounded-lg border p-3">
+          <p>{t("approval")}</p><p>{t("approvalId")}: <code>{id}</code></p><p>{t("queue")}</p>
+        </div>)}
+      </section>
+      <section class="grid gap-2">
+        <h3 class="font-semibold">{t("history")}</h3>
+        <ReadState query={history}>
+          {!settlements.length ? <p>{t("noHistory")}</p> : <Table aria-label={t("history")}>
+            <TableHeader><TableRow>{["paidAt", "installment", "amount", "method", "reference", "account", "cashSession"].map((key) =>
+              <TableHead key={key}>{t(key)}</TableHead>)}</TableRow></TableHeader>
+            <TableBody>{settlements.map((entry) => <TableRow key={entry.id}>
+              <TableCell>{formatPaymentDate(entry.paid_at)}</TableCell>
+              <TableCell>{rows.find((row) => row.id === entry.installment_id)?.number ?? "—"}</TableCell>
+              <TableCell>{formatCents(entry.payment_amount_cents)}</TableCell>
+              <TableCell>{METHODS.includes(entry.method) ? t(entry.method) : "—"}</TableCell>
+              <TableCell>{entry.reference || "—"}</TableCell>
+              <TableCell>{entry.bank_account_id?.slice(0, 8) || "—"}</TableCell>
+              <TableCell>{entry.cash_session_id ? <a class="underline" href={`#/m/financeiro/caixa?id=${encodeURIComponent(entry.cash_session_id)}`}>{entry.cash_session_id.slice(0, 8)}</a> : "—"}</TableCell>
+            </TableRow>)}</TableBody>
+          </Table>}
+          {history.isFetchNextPageError ? <ReadError query={history} retry={() => history.fetchNextPage()} /> :
+            history.hasNextPage && <Button variant="outline" disabled={history.isFetching} onClick={() => history.fetchNextPage()}>{t("more")}</Button>}
+        </ReadState>
+      </section>
+      {selected && <SettlementDialog api={api} user={user} installment={selected} approval={approvals[selected.id]}
+        online={online} sameSession={sameSession} t={t} onClose={close} onSuccess={() => settled(selected.id)}
+        onApproval={(approval) => {
+          setApprovals((previous) => ({ ...previous, [selected.id]: approval }));
+          close();
+        }} onConflict={refreshConflict} onExpired={expire} />}
+    </div>
+  );
+}

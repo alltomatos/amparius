@@ -3,9 +3,6 @@
 // (adapter oficial @tanstack/preact-query), paginação por cursor do servidor.
 // Referência: D:\dev\amparius-spike\src\screens\titles-panel.jsx.
 //
-// Só leitura: a borda não expõe POST nem detalhe de título nesta fatia, então
-// não há ação de abrir/editar linha — cada linha mostra o dado, sem navegação.
-//
 // A queryKey leva tenant_id E user_id (financeTitlesKey, ADR 0052 decisão 5):
 // trocar de empresa sem logout não pode herdar nem repopular cache do tenant
 // anterior. A troca em si é tratada fora deste componente, no ponto único
@@ -39,7 +36,7 @@ const STATUS_VARIANT = {
 };
 
 const helper = createColumnHelper();
-const createColumns = (t) => helper.columns([
+const createColumns = (t, linkDetails) => helper.columns([
   helper.accessor("due_date", {
     header: t("finance.titles.due_date"),
     cell: (ctx) => <span class="tabular-nums">{formatDueDate(ctx.getValue())}</span>,
@@ -48,7 +45,11 @@ const createColumns = (t) => helper.columns([
     header: t("finance.titles.description"),
     cell: (ctx) => (
       <span class="block max-w-[22rem] truncate" title={ctx.getValue() || ""}>
-        {ctx.getValue() || "—"}
+        {linkDetails ? (
+          <a class="underline" href={`#/m/financeiro/parcelas?id=${encodeURIComponent(ctx.row.original.id)}`}>
+            {ctx.getValue() || t("finance.titles.row", { id: ctx.row.original.id.slice(0, 8) })}
+          </a>
+        ) : ctx.getValue() || "—"}
       </span>
     ),
   }),
@@ -82,9 +83,9 @@ const EMPTY = [];
  * @param api clientAPI (listTitles).
  * @param direction/status filtros; "all" em status desliga o filtro.
  */
-export function TitlesTable({ tenantId, userId, api, direction, status = "all" }) {
+export function TitlesTable({ tenantId, userId, api, direction, linkDetails, status = "all" }) {
   const t = useMessages(messages);
-  const columns = createColumns(t);
+  const columns = createColumns(t, linkDetails);
   const pageSizeDefault = 10;
   // Escopo = empresa + usuário + filtros. A tabela não remonta na troca de
   // empresa; sem escopar pageIndex/cursors, a página 2 da empresa B saía com o

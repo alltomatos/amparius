@@ -20,7 +20,7 @@ import { CashSessionsTable } from "./CashSessionsTable.jsx";
 import { CashSessionDetail } from "./CashSessionDetail.jsx";
 import { OpenCashDialog } from "./CashDialogs.jsx";
 
-export function CaixaPanel({ ctx }) {
+export function CaixaPanel({ ctx, detailId }) {
   const t = useMessages(messages);
   const user = ctx.session.currentUser ? ctx.session.currentUser() : null;
   if (!user || !user.id || !user.companyId) {
@@ -33,16 +33,16 @@ export function CaixaPanel({ ctx }) {
   }
   return (
     <QueryClientProvider client={getQueryClient()}>
-      <CaixaView key={`${user.companyId}:${user.id}`} user={user} api={ctx.clientAPI} />
+      <CaixaView key={`${user.companyId}:${user.id}:${detailId || ""}`} detailId={detailId} user={user} api={ctx.clientAPI} />
     </QueryClientProvider>
   );
 }
 
-function CaixaView({ user, api }) {
+function CaixaView({ user, api, detailId }) {
   const t = useMessages(messages);
   const client = useQueryClient();
   const [status, setStatus] = useState("all");
-  const [selectedId, setSelectedId] = useState(null);
+  const [selectedId, setSelectedId] = useState(detailId || null);
   const [openDialog, setOpenDialog] = useState(false);
   const [notice, setNotice] = useState(null);
   const openTriggerRef = useRef(null);

@@ -922,3 +922,41 @@ test("token vigente: sem token o cabeçalho Authorization não é inventado", as
   await api.listCashSessions({});
   assert.equal(fetch.calls[0].init.headers.Authorization, undefined);
 });
+
+test("detalhe, parcelas e histórico usam leitura autenticada e centavos inteiros", async () => {
+  const fetch = captureFetch([
+    mockResponse(200, { id: "t1", balance_cents: 1500 }),
+    mockResponse(200, { items: [{ id: "i1", paid_cents: 500 }] }),
+    mockResponse(200, { items: [{ id: "s1", payment_amount_cents: 500 }] }),
+  ]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  assert.equal((await api.getTitle("t1")).balance_cents, 1500n);
+  assert.equal((await api.listTitleInstallments("t1"))[0].paid_cents, 500n);
+  assert.equal((await api.listTitleSettlements("t1", { limit: 20, offset: 20 }))[0].payment_amount_cents, 500n);
+  assert.deepEqual(fetch.calls.map(({ url }) => url), [
+    "http://api/v1/finance/titles/t1",
+    "http://api/v1/finance/titles/t1/installments",
+    "http://api/v1/finance/titles/t1/settlements?limit=20&offset=20",
+  ]);
+  for (const { init } of fetch.calls) {
+    assert.equal(init.headers.Authorization, "Bearer tok");
+    assert.equal(init.cache, "no-store");
+  }
+});
+
+test("baixa envia Idempotency-Key e preserva approval_id do conflito", async () => {
+  const fetch = captureFetch([
+    mockResponse(409, { code: "APPROVAL_REQUIRED", approval_id: "a1" }),
+    mockResponse(201, { id: "payment" }),
+  ]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  const body = { installment_id: "i1", amount_cents: 1500n, method: "cash", cash_session_id: "s1" };
+  await assert.rejects(() => api.settleInstallment(body, "request-1"),
+    { status: 409, code: "APPROVAL_REQUIRED", approvalId: "a1" });
+  assert.equal((await api.settleInstallment({ ...body, approval_id: "a1" }, "request-2")).id, "payment");
+  const { url, init } = fetch.calls[1];
+  assert.equal(url, "http://api/v1/finance/payments");
+  assert.equal(init.method, "POST");
+  assert.equal(init.headers["Idempotency-Key"], "request-2");
+  assert.deepEqual(JSON.parse(init.body), { ...body, amount_cents: 1500, approval_id: "a1" });
+});

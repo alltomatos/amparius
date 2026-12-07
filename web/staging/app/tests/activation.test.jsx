@@ -40,7 +40,7 @@ it.each([
   [410, "TOKEN_EXPIRED", "", "Este link expirou"],
   [409, "TOKEN_ALREADY_USED", "", "Esta conta já foi ativada"],
   [400, "VALIDATION_ERROR", "dados inválidos", "Link inválido"],
-  [400, "VALIDATION_ERROR", "corpo inválido", "corpo inválido"],
+  [400, "PASSWORD_POLICY", "mensagem da API", "Informe uma senha com pelo menos 6 caracteres, contendo letras e números"],
   [403, "COMPANY_NOT_ALLOWED", "", "Empresa indisponível"],
   [429, "", "", "Muitas tentativas"],
   [503, "", "", "Ativação indisponível"],

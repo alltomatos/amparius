@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/preact";
+import { render, screen, waitFor, within } from "@testing-library/preact";
 import userEvent from "@testing-library/user-event";
 import AccessAdmin from "@/modules/configuracoes/AccessAdmin.jsx";
 import Configuracoes from "@/modules/configuracoes/index.jsx";
@@ -43,34 +43,34 @@ it("abre a criação de grupo pelo teclado e mantém o contrato de grupos", asyn
 });
 
 it("convida na empresa ativa pelo teclado e trata falha e sucesso", async () => {
-  const ctx = context(["identity.group:read", "identity.user:read", "identity:write"]);
+  const ctx = context(["identity.group:read", "identity.user:read", "identity.user:write"]);
   const fetch = ctx.fetchImpl.getMockImplementation();
   let finishInvite;
-  ctx.fetchImpl.mockImplementation((url, init) => url === "/v1/auth/invite"
+  ctx.fetchImpl.mockImplementation((url, init) => url === "/v1/identity/users"
     ? new Promise((resolve) => { finishInvite = resolve; })
     : fetch(url, init));
   render(<AccessAdmin ctx={ctx} activeTab="usuarios" />);
   const user = userEvent.setup();
-  const trigger = screen.getByRole("button", { name: "Novo usuário" });
+  const trigger = screen.getByRole("button", { name: "Criar usuário" });
   trigger.focus();
   await user.keyboard("{Enter}");
-  expect(screen.getByRole("dialog", { name: "Convidar usuário" })).toBeVisible();
+  expect(screen.getByRole("dialog", { name: "Criar usuário" })).toBeVisible();
   expect(screen.getByLabelText("Nome")).toHaveFocus();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(trigger).toHaveFocus());
   await user.keyboard(" ");
   await user.type(screen.getByLabelText("Nome"), "Pessoa Exemplo");
   await user.type(screen.getByLabelText("E-mail"), "pessoa@example.test");
-  await user.type(screen.getByLabelText("Código do papel"), "operator");
-  const submit = screen.getByRole("button", { name: "Gerar convite" });
+  await user.click(await screen.findByRole("checkbox", { name: "Recepção" }));
+  const submit = within(screen.getByRole("dialog")).getByRole("button", { name: "Criar usuário" });
   await user.click(submit);
   expect(submit).toBeDisabled();
   expect(screen.getByText("Salvando…")).toHaveAttribute("role", "status");
-  const [, init] = ctx.fetchImpl.mock.calls.find(([url]) => url === "/v1/auth/invite");
+  const [, init] = ctx.fetchImpl.mock.calls.find(([url]) => url === "/v1/identity/users");
   expect(init.method).toBe("POST");
   expect(init.headers["Idempotency-Key"]).toBeTruthy();
   expect(JSON.parse(init.body)).toEqual({
-    name: "Pessoa Exemplo", email: "pessoa@example.test", roleCodes: ["operator"], companyIds: ["company"],
+    name: "Pessoa Exemplo", email: "pessoa@example.test", groups: [{ groupId: "group", companyId: "company" }],
   });
   finishInvite({ ok: false, status: 403 });
   expect(await screen.findByRole("alert")).toHaveTextContent("Acesso negado");
@@ -83,13 +83,13 @@ it("convida na empresa ativa pelo teclado e trata falha e sucesso", async () => 
 
 it("omite o convite para quem só pode consultar usuários", () => {
   render(<AccessAdmin ctx={context(["identity.group:read", "identity.user:read"])} activeTab="usuarios" />);
-  expect(screen.queryByRole("button", { name: "Novo usuário" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Criar usuário" })).toBeNull();
 });
 
-it.each(["owner", "admin"])("omite o convite para %s sem identity:write", (role) => {
+it.each(["owner", "admin"])("omite o convite para %s sem identity.user:write", (role) => {
   const ctx = context(["identity.group:read", "identity.user:read"], 0, [role]);
   render(<AccessAdmin ctx={ctx} activeTab="usuarios" />);
-  expect(screen.queryByRole("button", { name: "Novo usuário" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Criar usuário" })).toBeNull();
 });
 
 it("oculta o item sem concessão e bloqueia o deep link sem consultar dados", () => {
@@ -285,4 +285,34 @@ it("restringe o filtro por departamento à página e omite usuários com víncul
   await user.click(screen.getByRole("button", { name: "Próxima" }));
   expect(await screen.findByText("Pessoa 13")).toBeVisible();
   expect(screen.getByText("Página 2 de 2")).toBeVisible();
+});
+
+it.each([
+  ["PASSWORD_POLICY", 400, "Informe uma senha com pelo menos 6 caracteres"],
+  ["USER_PENDING_ACTIVATION", 409, "O usuário ainda aguarda ativação"],
+])("redefine com versão e trata %s", async (code, status, message) => {
+  const ctx = context(["identity.group:read", "identity.user:read", "identity.user:write"]);
+  const originalFetch = ctx.fetchImpl.getMockImplementation();
+  ctx.fetchImpl.mockImplementation(async (url, init) => {
+    if (url.endsWith("/reset-password")) return { ok: false, status, json: async () => ({ code }) };
+    if (url.includes("/users?")) return { ok: true, json: async () => ({
+      items: [{ id: "account", name: "Pessoa Exemplo", status: "active", version: 7 }],
+    }) };
+    return originalFetch(url, init);
+  });
+  render(<AccessAdmin ctx={ctx} activeTab="usuarios" />);
+  const user = userEvent.setup();
+  const trigger = await screen.findByRole("button", { name: "Redefinir senha" });
+  await user.click(trigger);
+  const password = screen.getByLabelText("Nova senha");
+  expect(password).toHaveFocus();
+  await user.type(password, "teste123");
+  await user.click(screen.getByRole("button", { name: "Salvar nova senha" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  const [, request] = ctx.fetchImpl.mock.calls.find(([url]) => url === "/v1/identity/users/account/reset-password");
+  expect(request.method).toBe("POST");
+  expect(request.headers["Idempotency-Key"]).toBeTruthy();
+  expect(JSON.parse(request.body)).toEqual({ password: "teste123", version: 7 });
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(trigger).toHaveFocus());
 });

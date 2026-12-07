@@ -1,4 +1,6 @@
 {
+  "access.error.PASSWORD_POLICY": "Informe uma senha com pelo menos 6 caracteres, contendo letras e números",
+  "access.error.USER_PENDING_ACTIVATION": "O usuário ainda aguarda ativação. Reenvie o código de ativação.",
   "access.create": "Criar usuário",
   "access.name": "Nome",
   "access.email": "E-mail",

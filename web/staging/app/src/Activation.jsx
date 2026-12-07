@@ -61,9 +61,8 @@ export default function Activation({ token, session, onAuthenticated }) {
         setCompanies([]);
         setPassword("");
         setConfirmation("");
-        // O contrato atual usa o mesmo código para corpo inválido e token inexistente.
-        if (failure.code === "VALIDATION_ERROR" && failure.status === 400 && failure.message !== "dados inválidos") {
-          setError({ field: "password", message: failure.message || copy.unavailable[1] });
+        if (failure.code === "PASSWORD_POLICY") {
+          setError({ field: "password", message: copy.passwordPolicy });
         } else {
           const terminal = { VALIDATION_ERROR: "invalid", TOKEN_EXPIRED: "expired", TOKEN_ALREADY_USED: "used", TOKEN_INVALID: "invalid", INVALID_TOKEN: "invalid", COMPANY_NOT_ALLOWED: "companyDenied" };
           setError(null);

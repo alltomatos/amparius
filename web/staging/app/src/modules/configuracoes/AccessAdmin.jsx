@@ -10,7 +10,7 @@ import { Button } from "../../components/ui/button.jsx";
 import { Input } from "../../components/ui/input.jsx";
 import { Card, CardContent } from "../../components/ui/card.jsx";
 import { getQueryClient } from "../../tenant/query.js";
-import { accessError, accessRequest, accessScope, invitePath } from "./access-api.js";
+import { accessError, accessRequest, accessScope } from "./access-api.js";
 import { canAccess } from "./access-route.js";
 
 const groupsPath = "/groups";
@@ -35,14 +35,10 @@ export default function AccessAdmin({ ctx, activeTab }) {
   );
 }
 
-function canInvite(user) {
-  return canAccess(user, "identity:write");
-}
-
 function requestInScope(model, path, permission, options) {
   const current = accessScope(model.ctx);
   const user = model.ctx.session.currentUser?.();
-  if (!current || !canAccess(user) || !(path === invitePath ? canInvite(user) : canAccess(user, "identity." + permission)) ||
+  if (!current || !canAccess(user) || !canAccess(user, "identity." + permission) ||
       Object.keys(model.scope).some((key) => model.scope[key] !== current[key])) {
     throw Object.assign(new Error("Escopo ou concessão alterados"), { status: 403 });
   }
@@ -86,7 +82,8 @@ function WriteForm({ model, path, method, payload, children, label, onSaved, loc
   async function submit(event) {
     event.preventDefault();
     if (active.current || (state.error?.status === 409 || (state.saved && localized && !children))) return;
-    const body = payload(new FormData(event.currentTarget));
+    const form = event.currentTarget;
+    const body = payload(new FormData(form));
     const requestMethod = method;
     const fingerprint = JSON.stringify([path, requestMethod, body]);
     if (retry.current?.fingerprint !== fingerprint) {
@@ -104,6 +101,7 @@ function WriteForm({ model, path, method, payload, children, label, onSaved, loc
       });
       if (controller.signal.aborted) return;
       retry.current = null;
+      if (form.elements.namedItem("password")) form.reset();
       onSaved?.(result);
       setState({ saved: true });
       await client.invalidateQueries({ queryKey: model.key });
@@ -309,41 +307,11 @@ function UserDirectory({ model }) {
       {model.can("user:write") && <Modal screen="erp.access.user.invite" label={t("access.create")} title={t("access.create")}>
         <CreateUser model={model} groups={groups} />
       </Modal>}
-      {canInvite(model.ctx.session.currentUser?.()) &&
-      <Modal screen="erp.access.user.invite" label="Novo usuário" title="Convidar usuário" icon="user-plus">
-        <InviteUser model={model} />
-      </Modal>}
     </div>
     {canList
       ? <ReadState query={users}>{({ items }) => <UserList model={model} users={items} groups={groups} />}</ReadState>
       : <p role="status">A listagem de usuários exige permissão de leitura de usuários.</p>}
   </CardContent></Card>;
-}
-
-function InviteUser({ model }) {
-  const [invitation, setInvitation] = useState(null);
-  const code = useRef(null);
-  useEffect(() => code.current?.focus(), [invitation]);
-  if (invitation) return <div class="grid gap-2">
-    <p role="status">Convite criado. Copie o código antes de fechar e entregue-o ao convidado por um canal seguro.</p>
-    <label>Código de ativação
-      <Input ref={code} readOnly value={invitation.bootstrapToken} />
-    </label>
-  </div>;
-  return <>
-    <p class="text-sm text-muted-foreground">Crie um convite para a empresa ativa. A entrega do código de ativação é manual.</p>
-    <WriteForm model={model} path={invitePath} method="POST" label="Gerar convite"
-      onSaved={setInvitation} payload={(data) => ({
-        name: data.get("name").trim(),
-        email: data.get("email").trim(),
-        roleCodes: [data.get("role").trim()],
-        companyIds: [model.scope.companyId],
-      })}>
-      <label>Nome<Input name="name" required /></label>
-      <label>E-mail<Input name="email" type="email" required /></label>
-      <label>Código do papel<Input name="role" required pattern={".*\\S.*"} /></label>
-    </WriteForm>
-  </>;
 }
 
 const pageSize = 12;
@@ -472,7 +440,7 @@ function UserLinks({ model, groups, userId }) {
 
 function lifecycleError(t, error) {
   const known = ["EMAIL_TAKEN", "GROUP_ARCHIVED", "VERSION_CONFLICT", "INVITE_NOT_PENDING",
-    "GROUP_IN_USE", "PERMISSION_ESCALATION", "GROUP_PROTECTED"];
+    "GROUP_IN_USE", "PERMISSION_ESCALATION", "GROUP_PROTECTED", "PASSWORD_POLICY", "USER_PENDING_ACTIVATION"];
   const key = known.includes(error.code) ? error.code : [401, 403, 409].includes(error.status) ? error.status : "generic";
   return t("access.error." + key);
 }
@@ -539,6 +507,21 @@ function ActionForm({ model, action, path, method, version, destructive }) {
 function UserActions({ model, user }) {
   const path = "/users/" + part(user.id);
   return <div class="flex flex-wrap gap-2">
+    {Number.isInteger(user.version) && <Modal label="Editar usuário" title={"Editar " + (user.name || user.email)}>
+      <WriteForm model={model} path={path} method="PATCH" label="Salvar nome" localized
+        payload={data => ({ name: data.get("name").trim(), version: user.version })}>
+        <label>Nome<Input key={user.version} name="name" defaultValue={user.name} required pattern={".*\\S.*"} /></label>
+      </WriteForm>
+    </Modal>}
+    {Number.isInteger(user.version) && user.status !== "pending_auth" &&
+      <Modal label="Redefinir senha" title={"Redefinir senha de " + (user.name || user.email)}>
+        <p>As sessões do usuário serão encerradas após a redefinição.</p>
+        <WriteForm model={model} path={path + "/reset-password"} method="POST" label="Salvar nova senha" localized
+          payload={data => ({ password: data.get("password"), version: user.version })}>
+          <label>Nova senha<Input name="password" type="password" autocomplete="new-password" required /></label>
+        </WriteForm>
+        <DialogClose asChild><Button type="button" variant="outline">Fechar</Button></DialogClose>
+      </Modal>}
     {Number.isInteger(user.version) && (user.status === "active" || user.status === "disabled") &&
       <ConfirmAction model={model} action={user.status === "disabled" ? "reactivate" : "deactivate"}
         path={path + (user.status === "disabled" ? "/reactivate" : "/deactivate")} version={user.version}

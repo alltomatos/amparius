@@ -1,4 +1,5 @@
 ﻿{
+  "passwordPolicy": "Informe uma senha com pelo menos 6 caracteres, contendo letras e números",
   "title": "Defina sua senha para ativar a conta",
   "password": "Nova senha",
   "confirmation": "Confirmar senha",

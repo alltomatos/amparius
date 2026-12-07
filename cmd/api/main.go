@@ -420,7 +420,15 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 	// RequireAuthenticated devolve quando o control plane existe mas o emissor
 	// de tenant ainda não está montado.
 	if entitlementService != nil {
-		selfServiceRoutes = append(selfServiceRoutes, controlplane.SelfServiceVisibleModulesRoutes(entitlementService, tenantAuthenticator)...)
+		// tenantAuthenticator é platformauth.Gate (interface mínima do
+		// middleware); o gate de módulos visíveis exige AllowsEffective
+		// (ADR 0056, permissão por grupo). A implementação real (*auth.Service)
+		// sempre satisfaz as duas; só um Gate de teste/duplo poderia não
+		// satisfazer — nesse caso a rota não é montada (404), nunca aberta sem
+		// checagem (fail-closed).
+		if moduleGate, ok := tenantAuthenticator.(controlplane.ModuleAccessGate); ok {
+			selfServiceRoutes = append(selfServiceRoutes, controlplane.SelfServiceVisibleModulesRoutes(entitlementService, moduleGate)...)
+		}
 	}
 
 	options := httpserver.Options{

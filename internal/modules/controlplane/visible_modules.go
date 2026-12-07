@@ -2,6 +2,7 @@ package controlplane
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -39,21 +40,26 @@ type VisibleModulesReader interface {
 	ListForCompany(ctx context.Context, companyID uuid.UUID, at time.Time, cursor string, limit int) (entitlement.EntitlementPage, error)
 }
 
-// ModuleAccessGate é satisfeito por *platformauth.Service e aplica a mesma
-// RolePolicy usada pelo middleware — a visibilidade nunca é decidida por uma
-// cópia da política.
+// ModuleAccessGate é satisfeito por *platformauth.Service e usa a mesma
+// permissão efetiva do middleware (ADR 0056: união de grupos quando há
+// resolver configurado, RolePolicy estática quando não há) — a visibilidade
+// nunca é decidida por uma cópia da política nem só por principal.Roles.
 type ModuleAccessGate interface {
-	Allows(platformauth.Principal, platformauth.Permission) bool
+	AllowsEffective(ctx context.Context, principal platformauth.Principal, permission platformauth.Permission) (platformauth.EffectivePermission, error)
 }
 
-// VisibleModules cruza a fotografia de licenças da empresa com as permissões
-// de leitura do papel do principal. Só entra módulo com licença `active` e
-// com permissão de leitura; a ausência é o próprio ocultamento (nunca um
-// módulo "desabilitado"). Gate nil não libera nada (fail-closed).
-func VisibleModules(items []entitlement.Entitlement, principal platformauth.Principal, gate ModuleAccessGate) []string {
+// VisibleModules cruza a fotografia de licenças da empresa com a permissão de
+// leitura efetiva do principal (grupo+empresa, ou papel estático sem
+// resolver). Só entra módulo com licença `active` e com permissão de leitura
+// efetiva; a ausência é o próprio ocultamento (nunca um módulo
+// "desabilitado"). Gate nil não libera nada (fail-closed). Erro de resolução
+// de grupo (ErrGroupResolutionFailed) ou escopo "own" sem suporte
+// (ErrRecordScopeUnsupported) interrompe e sobe para o chamador bloquear
+// fail-closed, nunca é tratado como "módulo oculto".
+func VisibleModules(ctx context.Context, items []entitlement.Entitlement, principal platformauth.Principal, gate ModuleAccessGate) ([]string, error) {
 	modules := make([]string, 0, len(items))
 	if gate == nil {
-		return modules
+		return modules, nil
 	}
 	for _, item := range items {
 		if item.Status != entitlement.StatusActive {
@@ -63,12 +69,16 @@ func VisibleModules(items []entitlement.Entitlement, principal platformauth.Prin
 		if !ok {
 			continue
 		}
-		if !gate.Allows(principal, permission) {
+		eff, err := gate.AllowsEffective(ctx, principal, permission)
+		if err != nil {
+			return nil, err
+		}
+		if !eff.Allowed {
 			continue
 		}
 		modules = append(modules, item.ModuleCode)
 	}
-	return modules
+	return modules, nil
 }
 
 type visibleModulesHandler struct {
@@ -107,8 +117,17 @@ func (h visibleModulesHandler) get(w http.ResponseWriter, r *http.Request) {
 		writeVisibleModulesError(w, r, http.StatusServiceUnavailable, "ENTITLEMENT_UNAVAILABLE", "entitlement indisponível")
 		return
 	}
+	modules, err := VisibleModules(r.Context(), page.Items, principal, h.gate)
+	if err != nil {
+		if errors.Is(err, platformauth.ErrRecordScopeUnsupported) {
+			writeVisibleModulesError(w, r, http.StatusForbidden, "RECORD_SCOPE_UNSUPPORTED", "escopo de registro não suportado nesta versão")
+			return
+		}
+		writeVisibleModulesError(w, r, http.StatusServiceUnavailable, "PERMISSION_RESOLUTION_FAILED", "falha ao resolver permissão")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"modules": VisibleModules(page.Items, principal, h.gate),
+		"modules": modules,
 	})
 }
 

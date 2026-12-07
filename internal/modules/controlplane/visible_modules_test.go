@@ -373,6 +373,28 @@ func (g fixedGate) AllowsEffective(_ context.Context, principal platformauth.Pri
 	return platformauth.EffectivePermission{Allowed: true, RecordScope: platformauth.RecordScopeAll}, nil
 }
 
+// fixedScopeUnsupportedGate autentica normalmente mas devolve
+// ErrRecordScopeUnsupported em AllowsEffective, simulando um grupo que só
+// concede o módulo em escopo "own" (sem consumidor de filtro, ADR 0056).
+type fixedScopeUnsupportedGate struct {
+	principal platformauth.Principal
+}
+
+func (g fixedScopeUnsupportedGate) Authenticate(_ context.Context, authorization string) (platformauth.Principal, error) {
+	if authorization == "" {
+		return platformauth.Principal{}, platformauth.ErrInvalidBearer
+	}
+	return g.principal, nil
+}
+
+func (g fixedScopeUnsupportedGate) Allows(platformauth.Principal, platformauth.Permission) bool {
+	return true
+}
+
+func (g fixedScopeUnsupportedGate) AllowsEffective(context.Context, platformauth.Principal, platformauth.Permission) (platformauth.EffectivePermission, error) {
+	return platformauth.EffectivePermission{}, platformauth.ErrRecordScopeUnsupported
+}
+
 func visibleModulesMux(t *testing.T, reader VisibleModulesReader, gate interface {
 	platformauth.Gate
 	ModuleAccessGate
@@ -450,6 +472,31 @@ func TestVisibleModulesHTTP(t *testing.T) {
 			ServeHTTP(rec, req)
 		if rec.Code != http.StatusServiceUnavailable {
 			t.Fatalf("status %d, esperado 503: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("403 RECORD_SCOPE_UNSUPPORTED quando o grupo só concede escopo own", func(t *testing.T) {
+		// D2 (reteste do PR #206, Líder 07/12): prova no handler HTTP, não só
+		// na função pura, que ErrRecordScopeUnsupported (ADR 0056: escopo
+		// "own" sem consumidor que filtre) vira 403 RECORD_SCOPE_UNSUPPORTED,
+		// nunca módulo oculto nem 200 com lista vazia.
+		ownScopeGate := fixedScopeUnsupportedGate{principal: principal}
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/v1/users/me/visible-modules", nil)
+		req.Header.Set("Authorization", "Bearer token")
+		visibleModulesMux(t, fakeVisibleModulesReader{items: contractItems(t)}, ownScopeGate).
+			ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status %d, esperado 403: %s", rec.Code, rec.Body.String())
+		}
+		var payload struct {
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.Code != "RECORD_SCOPE_UNSUPPORTED" {
+			t.Fatalf("code = %q, esperado RECORD_SCOPE_UNSUPPORTED: %s", payload.Code, rec.Body.String())
 		}
 	})
 

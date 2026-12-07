@@ -814,6 +814,17 @@ func (r *Repository) AssignUserGroup(ctx context.Context, userID, groupID uuid.U
 		value := *companyID
 		company = &value
 	}
+	// Fatia 1 da fila RBAC/Financeiro (decisão do Ronaldo, 07/12/2026): o
+	// vínculo aceita qualquer empresa do mesmo tenant (não só a empresa ativa
+	// do contexto), mas empresa de outro tenant precisa falhar com o mesmo
+	// ErrCompanyNotAllowed do login (403), não com o 400 genérico da FK —
+	// validado aqui, antes de chamar a função SECURITY DEFINER, porque RLS já
+	// garante que a consulta abaixo só vê empresa do tenant do contexto.
+	if company != nil {
+		if err := r.ensureCompanyInTenant(ctx, tenantID, *company); err != nil {
+			return err
+		}
+	}
 	// identity.assign_user_group (migration 0057) grava identity.user_group E
 	// identity.user_company na mesma transação SECURITY DEFINER: um INSERT
 	// direto aqui só alcançava user_group (amparius_app tem apenas GRANT
@@ -861,6 +872,27 @@ func (r *Repository) RemoveUserGroup(ctx context.Context, userID, groupID uuid.U
 	})
 	if err != nil {
 		return fmt.Errorf("remover vínculo usuário→grupo: %w", err)
+	}
+	return nil
+}
+
+// ensureCompanyInTenant confirma, sob RLS, que companyID pertence ao tenant
+// do contexto. Empresa de outro tenant (ou inexistente) devolve
+// ErrCompanyNotAllowed, igual ao erro que o login já usa para o mesmo tipo de
+// violação (fatia 1 da fila RBAC/Financeiro, 07/12/2026).
+func (r *Repository) ensureCompanyInTenant(ctx context.Context, tenantID, companyID uuid.UUID) error {
+	var exists bool
+	err := r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM identity.company WHERE tenant_id = $1 AND id = $2
+			)`, tenantID, companyID).Scan(&exists)
+	})
+	if err != nil {
+		return fmt.Errorf("verificar empresa do tenant: %w", err)
+	}
+	if !exists {
+		return ErrCompanyNotAllowed
 	}
 	return nil
 }

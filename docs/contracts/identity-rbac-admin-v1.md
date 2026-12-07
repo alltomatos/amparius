@@ -21,7 +21,12 @@ legado (ADR 0056 §2).
   que traga `tenantId` é recusado (campo desconhecido → `400`), e o RLS
   (`app.tenant_id`) é a primeira barreira.
 - `companyId` em uma permissão ou em um vínculo é um **recurso** dentro do
-  tenant; empresa de outro tenant viola a FK e responde `400`.
+  tenant: qualquer empresa do tenant do contexto é aceita (não só a empresa
+  ativa da sessão) em `POST /v1/identity/users` (`groups[].companyId`) e em
+  `PUT /v1/identity/users/{userId}/groups/{groupId}` (`companyId`). Empresa de
+  outro tenant (ou inexistente) responde `403 COMPANY_NOT_ALLOWED` — validado
+  antes de qualquer escrita, sem vínculo parcial (fatia 1 da fila
+  RBAC/Financeiro, decisão do Ronaldo, 07/12/2026).
 - O alcance efetivo é a **interseção vínculo×permissão**: permissão global em
   vínculo restrito à empresa A vale só em A; permissão da empresa A em vínculo
   global vale só em A; os dois globais valem em todo o tenant; empresas
@@ -263,6 +268,7 @@ de login).
 | 403 | `PERMISSION_ESCALATION` | administrador tentou conceder/atribuir acima do próprio acesso |
 | 403 | `GROUP_PROTECTED` | tentativa de editar grupo-semente |
 | 403 | `RESERVED_GROUP` | tentativa de criar grupo com código de grupo-semente |
+| 403 | `COMPANY_NOT_ALLOWED` | `companyId` do vínculo/grupo pertence a outro tenant (ou não existe) |
 | 403 | `RECORD_SCOPE_UNSUPPORTED` | permissão herdada com `record_scope: "own"` (sem filtro por dono nesta versão) |
 | 403 | `PERMISSION_VERSION_MISMATCH` | `pver` divergente (sessão revogada) |
 | 403 | `NO_PERMISSION` | login/refresh/bootstrap sem permissão efetiva na empresa (mensagem fixa) |

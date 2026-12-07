@@ -3,6 +3,7 @@ package controlplane
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -176,6 +177,13 @@ func (g rolePolicyGate) Allows(principal platformauth.Principal, permission plat
 	return g.policy.Allows(principal.Roles, permission)
 }
 
+func (g rolePolicyGate) AllowsEffective(_ context.Context, principal platformauth.Principal, permission platformauth.Permission) (platformauth.EffectivePermission, error) {
+	if !g.policy.Allows(principal.Roles, permission) {
+		return platformauth.EffectivePermission{}, nil
+	}
+	return platformauth.EffectivePermission{Allowed: true, RecordScope: platformauth.RecordScopeAll}, nil
+}
+
 func defaultPolicyGate(t *testing.T) rolePolicyGate {
 	t.Helper()
 	policy, err := platformauth.DefaultRolePolicy()
@@ -209,7 +217,10 @@ func TestVisibleModulesPerRoleWithContractPayload(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			got := VisibleModules(items, principalWithRoles(tc.roles...), gate)
+			got, err := VisibleModules(context.Background(), items, principalWithRoles(tc.roles...), gate)
+			if err != nil {
+				t.Fatalf("papel %s: erro inesperado: %v", name, err)
+			}
 			if len(got) != len(tc.want) {
 				t.Fatalf("papel %s: módulos %v, esperado %v", name, got, tc.want)
 			}
@@ -225,7 +236,10 @@ func TestVisibleModulesPerRoleWithContractPayload(t *testing.T) {
 func TestVisibleModulesNeverExposesModulesWithoutReadPermission(t *testing.T) {
 	items := contractItems(t)
 	gate := defaultPolicyGate(t)
-	got := VisibleModules(items, principalWithRoles("owner"), gate)
+	got, err := VisibleModules(context.Background(), items, principalWithRoles("owner"), gate)
+	if err != nil {
+		t.Fatalf("erro inesperado: %v", err)
+	}
 	for _, forbidden := range []string{entitlement.ModuleInventory, entitlement.ModuleFiscal, entitlement.ModuleCemetery} {
 		for _, module := range got {
 			if module == forbidden {
@@ -237,8 +251,62 @@ func TestVisibleModulesNeverExposesModulesWithoutReadPermission(t *testing.T) {
 
 func TestVisibleModulesFailsClosedWithoutGate(t *testing.T) {
 	items := contractItems(t)
-	if got := VisibleModules(items, principalWithRoles("owner"), nil); len(got) != 0 {
+	got, err := VisibleModules(context.Background(), items, principalWithRoles("owner"), nil)
+	if err != nil {
+		t.Fatalf("erro inesperado: %v", err)
+	}
+	if len(got) != 0 {
 		t.Fatalf("gate nil deve ocultar tudo (fail-closed), obtido %v", got)
+	}
+}
+
+// groupOnlyGate simula um usuário sem papel estático (roles vazio), cuja
+// permissão vem só de um grupo (ADR 0056) — o cenário real do aprovador em
+// hml (finance:read efetivo por grupo, sem roles).
+type groupOnlyGate struct {
+	allowed map[platformauth.Permission]bool
+}
+
+func (g groupOnlyGate) AllowsEffective(_ context.Context, _ platformauth.Principal, permission platformauth.Permission) (platformauth.EffectivePermission, error) {
+	if g.allowed[permission] {
+		return platformauth.EffectivePermission{Allowed: true, RecordScope: platformauth.RecordScopeAll}, nil
+	}
+	return platformauth.EffectivePermission{}, nil
+}
+
+// TestVisibleModulesConsidersGroupPermissionsNotJustRoles reproduz o achado
+// do Testador em hml (docs/qa/hml-reteste-fila-aprovacoes-2026-12-07.md,
+// item 1): usuário sem role estático, com finance:read só por grupo, tinha
+// visible-modules devolvendo [] porque o gate antigo (Service.Allows) só
+// consultava principal.Roles. Com AllowsEffective, o grupo é suficiente.
+func TestVisibleModulesConsidersGroupPermissionsNotJustRoles(t *testing.T) {
+	items := contractItems(t)
+	principal := principalWithRoles() // nenhum papel estático
+	gate := groupOnlyGate{allowed: map[platformauth.Permission]bool{platformauth.PermissionFinanceRead: true}}
+	got, err := VisibleModules(context.Background(), items, principal, gate)
+	if err != nil {
+		t.Fatalf("erro inesperado: %v", err)
+	}
+	if len(got) != 1 || got[0] != entitlement.ModuleFinance {
+		t.Fatalf("usuário sem papel mas com finance:read por grupo deveria ver só finance, obtido %v", got)
+	}
+}
+
+// errGate simula falha de leitura de grupo (banco indisponível): deve subir
+// como erro, nunca como módulo oculto (fail-closed, ADR 0056).
+type errGate struct {
+	err error
+}
+
+func (g errGate) AllowsEffective(context.Context, platformauth.Principal, platformauth.Permission) (platformauth.EffectivePermission, error) {
+	return platformauth.EffectivePermission{}, g.err
+}
+
+func TestVisibleModulesPropagatesGroupResolutionFailure(t *testing.T) {
+	items := contractItems(t)
+	gate := errGate{err: platformauth.ErrGroupResolutionFailed}
+	if _, err := VisibleModules(context.Background(), items, principalWithRoles("owner"), gate); !errors.Is(err, platformauth.ErrGroupResolutionFailed) {
+		t.Fatalf("esperado ErrGroupResolutionFailed, obtido %v", err)
 	}
 }
 
@@ -295,7 +363,42 @@ func (g fixedGate) Allows(principal platformauth.Principal, permission platforma
 	return g.policy.Allows(principal.Roles, permission)
 }
 
-func visibleModulesMux(t *testing.T, reader VisibleModulesReader, gate platformauth.Gate) http.Handler {
+func (g fixedGate) AllowsEffective(_ context.Context, principal platformauth.Principal, permission platformauth.Permission) (platformauth.EffectivePermission, error) {
+	if g.policy == nil {
+		return platformauth.EffectivePermission{Allowed: true, RecordScope: platformauth.RecordScopeAll}, nil
+	}
+	if !g.policy.Allows(principal.Roles, permission) {
+		return platformauth.EffectivePermission{}, nil
+	}
+	return platformauth.EffectivePermission{Allowed: true, RecordScope: platformauth.RecordScopeAll}, nil
+}
+
+// fixedScopeUnsupportedGate autentica normalmente mas devolve
+// ErrRecordScopeUnsupported em AllowsEffective, simulando um grupo que só
+// concede o módulo em escopo "own" (sem consumidor de filtro, ADR 0056).
+type fixedScopeUnsupportedGate struct {
+	principal platformauth.Principal
+}
+
+func (g fixedScopeUnsupportedGate) Authenticate(_ context.Context, authorization string) (platformauth.Principal, error) {
+	if authorization == "" {
+		return platformauth.Principal{}, platformauth.ErrInvalidBearer
+	}
+	return g.principal, nil
+}
+
+func (g fixedScopeUnsupportedGate) Allows(platformauth.Principal, platformauth.Permission) bool {
+	return true
+}
+
+func (g fixedScopeUnsupportedGate) AllowsEffective(context.Context, platformauth.Principal, platformauth.Permission) (platformauth.EffectivePermission, error) {
+	return platformauth.EffectivePermission{}, platformauth.ErrRecordScopeUnsupported
+}
+
+func visibleModulesMux(t *testing.T, reader VisibleModulesReader, gate interface {
+	platformauth.Gate
+	ModuleAccessGate
+}) http.Handler {
 	t.Helper()
 	mux := http.NewServeMux()
 	for _, route := range SelfServiceVisibleModulesRoutes(reader, gate) {
@@ -369,6 +472,31 @@ func TestVisibleModulesHTTP(t *testing.T) {
 			ServeHTTP(rec, req)
 		if rec.Code != http.StatusServiceUnavailable {
 			t.Fatalf("status %d, esperado 503: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("403 RECORD_SCOPE_UNSUPPORTED quando o grupo só concede escopo own", func(t *testing.T) {
+		// D2 (reteste do PR #206, Líder 07/12): prova no handler HTTP, não só
+		// na função pura, que ErrRecordScopeUnsupported (ADR 0056: escopo
+		// "own" sem consumidor que filtre) vira 403 RECORD_SCOPE_UNSUPPORTED,
+		// nunca módulo oculto nem 200 com lista vazia.
+		ownScopeGate := fixedScopeUnsupportedGate{principal: principal}
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/v1/users/me/visible-modules", nil)
+		req.Header.Set("Authorization", "Bearer token")
+		visibleModulesMux(t, fakeVisibleModulesReader{items: contractItems(t)}, ownScopeGate).
+			ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status %d, esperado 403: %s", rec.Code, rec.Body.String())
+		}
+		var payload struct {
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.Code != "RECORD_SCOPE_UNSUPPORTED" {
+			t.Fatalf("code = %q, esperado RECORD_SCOPE_UNSUPPORTED: %s", payload.Code, rec.Body.String())
 		}
 	})
 

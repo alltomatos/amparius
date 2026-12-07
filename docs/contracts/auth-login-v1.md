@@ -210,28 +210,36 @@ login, para a `companyId` final). O mesmo vale para
 `/v1/auth/recovery/complete`, que reutiliza o mesmo corpo de sessão e a mesma
 semântica de `companyId` opcional/seleção.
 
-**Política de senha (real, extraída do código do servidor — não há regra
-mínima de tamanho ou complexidade implementada nesta fatia):** a única
-validação é que a senha não pode ser vazia (`400 VALIDATION_ERROR`); não há
-comprimento mínimo, exigência de caractere especial/número/maiúscula nem
-lista de senhas proibidas no servidor hoje. Qualquer dica de regra exibida na
-tela de ativação (`docs/design/rbac-03-ativacao-usuario-tela.md` §3) deve
-refletir isto — "defina uma senha" sem prometer uma regra que o servidor não
-aplica.
+**Política de senha D-PWD1 (decisão do Ronaldo, 07/12/2026 — substitui a
+versão anterior desta seção, que não fixava comprimento mínimo):** toda senha
+definida em `bootstrap/complete`, `recovery/complete` ou na redefinição por
+administrador (`docs/contracts/identity-rbac-admin-v1.md`) precisa ter ao
+menos 6 caracteres, com pelo menos uma letra e um número. Senha vazia cai na
+mesma regra — `400 PASSWORD_POLICY` com a mensagem "Informe uma senha com
+pelo menos 6 caracteres, contendo letras e números.", não mais
+`VALIDATION_ERROR`/"corpo inválido". Não há exigência de caractere especial,
+maiúscula nem lista de senhas proibidas. A tela de ativação
+(`docs/design/rbac-03-ativacao-usuario-tela.md` §3) deve exibir esta regra
+literalmente, não uma versão mais forte ou mais fraca.
 
 Erros: `410 TOKEN_EXPIRED`, `409 TOKEN_ALREADY_USED`, `403
 COMPANY_NOT_ALLOWED` (`companyId` informado não vinculado, ou ausente sem
-nenhuma empresa vinculada), `400 VALIDATION_ERROR` (corpo malformado, senha
-vazia ou `companyId` presente mas não é um UUID válido).
+nenhuma empresa vinculada), `400 PASSWORD_POLICY` (ver acima), `400
+VALIDATION_ERROR` (demais casos de corpo malformado, incluindo `companyId`
+presente mas que não é um UUID válido).
 
-### `POST /v1/auth/invite`
+### `POST /v1/auth/invite` (removido na fatia 3)
 
-Autenticado, exige `identity:write` e `Idempotency-Key`. Corpo:
-`{"email":"...","name":"...","roleCodes":["manager"],"companyIds":["uuid"]}`.
-Cria o `identity.app_user` em `pending_auth` com os papéis e empresas dados e
-devolve o token de bootstrap cru **uma única vez** na resposta
-(`{"bootstrapToken":"..."}`) para o chamador copiar/enviar manualmente — não
-há envio de e-mail nesta fatia (ADR 0048 §12, Lacuna 2).
+Este endpoint existiu nas fatias AUTH-01B/RBAC-01B e foi removido na fatia 3
+da fila RBAC/Acessos (decisão já registrada em
+`docs/design/rbac-03-ativacao-usuario-tela.md`: "remover o convite legado é
+fatia 3"). A criação de usuário com convite passou a ser
+`POST /v1/identity/users` (`docs/contracts/identity-rbac-admin-v1.md`), que
+já aplica a regra de subconjunto de permissões do ADR 0056 §2 — o endpoint
+legado não aplicava essa regra. O client web ainda não foi migrado para o
+novo endpoint nesta fatia (só API Go; a tela é responsabilidade do
+Frontend) — o modal "Convidar usuário" existente deixa de funcionar até essa
+migração.
 
 ### `POST /v1/auth/recovery/request`
 

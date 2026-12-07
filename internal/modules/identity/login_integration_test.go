@@ -434,7 +434,16 @@ func TestAUTH01BInviteBootstrapTokenSingleUseExpiryAndUnknownToken(t *testing.T)
 	owner := f.onboard(t, "auth01b-invite-"+uuid.NewString())
 	ctxTenant := db.WithTenant(f.ctx, owner.TenantID)
 
-	inviteeID, bootstrapToken, err := f.service.Invite(ctxTenant, "convidado@amparius.invalid", "Convidado Teste", []string{"owner"}, []uuid.UUID{owner.CompanyID})
+	// POST /v1/auth/invite (LoginService.Invite) foi removido nesta fatia
+	// (fatia 3 da fila RBAC/Acessos, decisão do Ronaldo, 07/12/2026): o teste
+	// passa a exercitar diretamente os primitivos de repositório que o
+	// endpoint legado usava, para continuar cobrindo o ciclo de vida do
+	// token de bootstrap/recovery sem depender da rota removida.
+	inviteeID, err := f.repo.CreateInvite(ctxTenant, "convidado@amparius.invalid", "Convidado Teste", []string{"owner"}, []uuid.UUID{owner.CompanyID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bootstrapToken, _, err := f.repo.IssueCredentialToken(ctxTenant, inviteeID, "bootstrap", 72*time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -470,7 +479,7 @@ func TestAUTH01BInviteBootstrapTokenSingleUseExpiryAndUnknownToken(t *testing.T)
 	}
 
 	// Papel desconhecido no convite é rejeitado antes de criar qualquer linha.
-	if _, _, err := f.service.Invite(ctxTenant, "outro@amparius.invalid", "Outro", []string{"papel-inexistente"}, []uuid.UUID{owner.CompanyID}); !errors.Is(err, identity.ErrInviteRoleUnknown) {
+	if _, err := f.repo.CreateInvite(ctxTenant, "outro@amparius.invalid", "Outro", []string{"papel-inexistente"}, []uuid.UUID{owner.CompanyID}); !errors.Is(err, identity.ErrInviteRoleUnknown) {
 		t.Fatalf("papel desconhecido deveria devolver ErrInviteRoleUnknown, obtido %v", err)
 	}
 }

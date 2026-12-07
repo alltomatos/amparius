@@ -20,9 +20,12 @@ import (
 //   POST /v1/identity/users/{userId}/reactivate           identity.user:write
 //   POST /v1/identity/users/{userId}/resend-invite        identity.user:write
 //   POST /v1/identity/users/{userId}/revoke-sessions      identity.user:write
+//   POST /v1/identity/users/{userId}/reset-password       identity.user:write
 //
-// Toda mutação exige Idempotency-Key; PATCH/deactivate/reactivate exigem
-// version (concorrência otimista, migration 0056).
+// Toda mutação exige Idempotency-Key; PATCH/deactivate/reactivate/
+// reset-password exigem version (concorrência otimista, migration 0056).
+// reset-password aplica D-PWD1 (decisão do Ronaldo, 07/12/2026) antes de
+// gerar o hash — fatia 3 da fila RBAC/Acessos.
 
 // UserAdminRoutes monta as rotas de ciclo de vida administrativo de usuário.
 func UserAdminRoutes(repository *Repository) []httpserver.AuthenticatedRoute {
@@ -34,6 +37,7 @@ func UserAdminRoutes(repository *Repository) []httpserver.AuthenticatedRoute {
 		{Pattern: "POST /v1/identity/users/{userId}/reactivate", Permission: platformauth.PermissionIdentityUserWrite, Handler: h.available(h.reactivateUser)},
 		{Pattern: "POST /v1/identity/users/{userId}/resend-invite", Permission: platformauth.PermissionIdentityUserWrite, Handler: h.available(h.resendInvite)},
 		{Pattern: "POST /v1/identity/users/{userId}/revoke-sessions", Permission: platformauth.PermissionIdentityUserWrite, Handler: h.available(h.revokeSessions)},
+		{Pattern: "POST /v1/identity/users/{userId}/reset-password", Permission: platformauth.PermissionIdentityUserWrite, Handler: h.available(h.resetPassword)},
 	}
 }
 
@@ -203,6 +207,46 @@ func (h rbacAdminHandler) revokeSessions(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	user, err := h.repository.RevokeUserSessions(r.Context(), userID)
+	if err != nil {
+		writeRBACAdminError(w, r, err)
+		return
+	}
+	writeAuthJSON(w, http.StatusOK, accessUserResponse(user))
+}
+
+type resetPasswordRequest struct {
+	Password string `json:"password"`
+	Version  int    `json:"version"`
+}
+
+// resetPassword (fatia 3 da fila RBAC/Acessos, decisão do Ronaldo,
+// 07/12/2026) redefine a senha de um usuário sem o token de bootstrap/
+// recuperação. validatePassword (D-PWD1) roda antes de qualquer hash ou
+// escrita; o erro usa o mesmo writeAuthServiceError do bootstrap/recovery,
+// que já trata ErrPasswordPolicy → 400 PASSWORD_POLICY.
+func (h rbacAdminHandler) resetPassword(w http.ResponseWriter, r *http.Request) {
+	if !requireIdempotencyKey(w, r) {
+		return
+	}
+	userID, ok := rbacUserID(w, r)
+	if !ok {
+		return
+	}
+	request, err := decodeAuthBody[resetPasswordRequest](w, r)
+	if err != nil {
+		writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "corpo inválido")
+		return
+	}
+	if err := validatePassword(request.Password); err != nil {
+		writeAuthServiceError(w, r, err)
+		return
+	}
+	hash, algo, err := platformauth.HashPassword(request.Password)
+	if err != nil {
+		writeAuthServiceError(w, r, err)
+		return
+	}
+	user, err := h.repository.AdminResetPassword(r.Context(), userID, request.Version, hash, algo)
 	if err != nil {
 		writeRBACAdminError(w, r, err)
 		return

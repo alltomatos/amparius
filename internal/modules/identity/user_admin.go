@@ -42,6 +42,11 @@ var (
 	// ErrInviteNotPending: reenvio de convite só vale para usuário ainda
 	// pending_auth — usuário já ativo não tem convite a reenviar.
 	ErrInviteNotPending = errors.New("usuário não está com convite pendente")
+	// ErrAccessUserPendingActivation: redefinição de senha por administrador
+	// (fatia 3, decisão do Ronaldo, 07/12/2026) só vale para usuário que já
+	// completou o bootstrap — pending_auth não tem senha a redefinir, o
+	// caminho correto é reenviar o convite.
+	ErrAccessUserPendingActivation = errors.New("usuário pendente de ativação não pode ter senha redefinida pelo administrador")
 )
 
 // AccessUserGroupInput é um vínculo pedido na criação administrativa de
@@ -463,6 +468,68 @@ func (r *Repository) DeactivateUser(ctx context.Context, userID uuid.UUID, expec
 // novo convite: a senha já definida continua válida.
 func (r *Repository) ReactivateUser(ctx context.Context, userID uuid.UUID, expectedVersion int) (AccessUser, error) {
 	return r.PatchAccessUser(ctx, userID, nil, "active", expectedVersion)
+}
+
+// AdminResetPassword (fatia 3 da fila RBAC/Acessos, decisão do Ronaldo,
+// 07/12/2026) redefine a senha de um usuário sem o token de bootstrap/
+// recuperação, exigindo a versão vigente (mesma concorrência otimista do
+// PATCH). passwordHash/passwordAlgo já vêm calculados pelo chamador HTTP
+// (validatePassword + platformauth.HashPassword) — este método só persiste.
+// A função SECURITY DEFINER (migration 0067) recusa usuário pending_auth com
+// ERRCODE P0002 e bumpa permission_version; o chamador ainda revoga as
+// famílias de refresh explicitamente, mesmo padrão de DeactivateUser, para
+// encerrar a sessão antiga de imediato.
+func (r *Repository) AdminResetPassword(ctx context.Context, userID uuid.UUID, expectedVersion int, passwordHash, passwordAlgo string) (AccessUser, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return AccessUser{}, err
+	}
+	if expectedVersion < 1 {
+		return AccessUser{}, fmt.Errorf("%w: version obrigatória", ErrAccessUserInvalid)
+	}
+
+	var user AccessUser
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var id uuid.UUID
+		var email, returnedName, returnedStatus string
+		var version, permissionVersion int
+		scanErr := tx.QueryRow(ctx, `
+			SELECT id, email, name, status, version, permission_version
+			  FROM identity.admin_reset_password($1, $2, $3, $4, $5)`,
+			tenantID, userID, expectedVersion, passwordHash, passwordAlgo).
+			Scan(&id, &email, &returnedName, &returnedStatus, &version, &permissionVersion)
+		if scanErr != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(scanErr, &pgErr) && pgErr.Code == "P0002" {
+				return ErrAccessUserPendingActivation
+			}
+			if errors.Is(scanErr, pgx.ErrNoRows) {
+				return errUserUpdateNoRows
+			}
+			return fmt.Errorf("redefinir senha: %w", scanErr)
+		}
+		user = AccessUser{ID: id, Email: email, Name: returnedName, Status: returnedStatus,
+			Version: version, PermissionVersion: permissionVersion}
+		links, err := r.listUserGroupsTx(ctx, tx, tenantID, id)
+		if err != nil {
+			return err
+		}
+		user.Groups = links
+		return nil
+	})
+	if errors.Is(err, errUserUpdateNoRows) {
+		if _, getErr := r.ensureUserExistsErr(ctx, tenantID, userID); getErr != nil {
+			return AccessUser{}, getErr
+		}
+		return AccessUser{}, ErrAccessUserVersionConflict
+	}
+	if err != nil {
+		return AccessUser{}, err
+	}
+	if err := r.RevokeAllRefreshTokens(ctx, userID, "admin_password_reset"); err != nil {
+		return AccessUser{}, fmt.Errorf("revogar sessões após redefinir senha: %w", err)
+	}
+	return user, nil
 }
 
 // GetAccessUser carrega um usuário do tenant do contexto para resposta HTTP

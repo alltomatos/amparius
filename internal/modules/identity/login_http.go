@@ -48,15 +48,6 @@ func SelfServiceLoginRoutes(service *LoginService) []httpserver.AuthenticatedRou
 	}
 }
 
-// InviteRoutes exige identity:write, igual a qualquer outra rota de escrita
-// de identidade — convite não é autosserviço de sessão.
-func InviteRoutes(service *LoginService) []httpserver.AuthenticatedRoute {
-	h := loginHandler{service: service}
-	return []httpserver.AuthenticatedRoute{
-		{Pattern: "POST /v1/auth/invite", Permission: platformauth.PermissionIdentityWrite, Handler: h.available(h.invite)},
-	}
-}
-
 func (h loginHandler) available(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -204,10 +195,13 @@ func (h loginHandler) recoveryComplete(w http.ResponseWriter, r *http.Request) {
 // VALIDATION_ERROR.
 func (h loginHandler) complete(w http.ResponseWriter, r *http.Request, do func(ctx context.Context, token, password string, companyID uuid.UUID) (SessionResult, error)) {
 	payload, err := decodeAuthBody[completePayload](w, r)
-	if err != nil || strings.TrimSpace(payload.Token) == "" || payload.Password == "" {
+	if err != nil || strings.TrimSpace(payload.Token) == "" {
 		writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "corpo inválido")
 		return
 	}
+	// Senha vazia cai em D-PWD1 (ErrPasswordPolicy → 400 PASSWORD_POLICY),
+	// não mais aqui como "corpo inválido" (decisão do Ronaldo, 07/12/2026):
+	// validado dentro de do(...), que valida antes de tocar o token.
 	var companyID uuid.UUID
 	if payload.CompanyID != nil && strings.TrimSpace(*payload.CompanyID) != "" {
 		parsed, err := uuid.Parse(strings.TrimSpace(*payload.CompanyID))
@@ -236,41 +230,6 @@ func (h loginHandler) complete(w http.ResponseWriter, r *http.Request, do func(c
 func (h loginHandler) recoveryRequest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeAuthProductionError(w, r, http.StatusServiceUnavailable, "RECOVERY_UNAVAILABLE", "recuperação de senha indisponível nesta fatia")
-}
-
-type invitePayload struct {
-	Email      string   `json:"email"`
-	Name       string   `json:"name"`
-	RoleCodes  []string `json:"roleCodes"`
-	CompanyIDs []string `json:"companyIds"`
-}
-
-func (h loginHandler) invite(w http.ResponseWriter, r *http.Request) {
-	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
-	if key == "" || len([]rune(key)) > 200 {
-		writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "Idempotency-Key inválida")
-		return
-	}
-	payload, err := decodeAuthBody[invitePayload](w, r)
-	if err != nil || strings.TrimSpace(payload.Email) == "" || len(payload.RoleCodes) == 0 || len(payload.CompanyIDs) == 0 {
-		writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "corpo inválido")
-		return
-	}
-	companyIDs := make([]uuid.UUID, 0, len(payload.CompanyIDs))
-	for _, raw := range payload.CompanyIDs {
-		parsed, err := uuid.Parse(strings.TrimSpace(raw))
-		if err != nil || parsed == uuid.Nil {
-			writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "companyIds inválido")
-			return
-		}
-		companyIDs = append(companyIDs, parsed)
-	}
-	_, bootstrapToken, err := h.service.Invite(r.Context(), payload.Email, payload.Name, payload.RoleCodes, companyIDs)
-	if err != nil {
-		writeAuthServiceError(w, r, err)
-		return
-	}
-	writeAuthJSON(w, http.StatusCreated, map[string]any{"bootstrapToken": bootstrapToken})
 }
 
 // companySelectionResponse é a resposta 200 de AUTH-01D.0 quando a senha
@@ -319,6 +278,8 @@ func sessionResponse(result SessionResult) map[string]any {
 
 func writeAuthServiceError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, ErrPasswordPolicy):
+		writeAuthProductionError(w, r, http.StatusBadRequest, "PASSWORD_POLICY", "Informe uma senha com pelo menos 6 caracteres, contendo letras e números.")
 	case errors.Is(err, ErrInvalidCredentials):
 		writeAuthProductionError(w, r, http.StatusUnauthorized, "INVALID_CREDENTIALS", "credenciais inválidas")
 	case errors.Is(err, ErrAccountLocked):

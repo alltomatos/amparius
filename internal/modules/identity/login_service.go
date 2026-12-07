@@ -490,6 +490,12 @@ func (s *LoginService) CompleteRecovery(ctx context.Context, rawToken, password 
 // uma, sem gravar senha nem marcar o token como consumido (a pessoa reenvia o
 // mesmo POST com companyId escolhido, usando o mesmo token ainda válido).
 func (s *LoginService) completeCredential(ctx context.Context, rawToken, purpose, password string, companyID uuid.UUID) (SessionResult, error) {
+	// D-PWD1 (decisão do Ronaldo, 07/12/2026): validado antes de qualquer
+	// I/O com o token — não depende do estado do token nem o consome.
+	if err := validatePassword(password); err != nil {
+		return SessionResult{}, err
+	}
+
 	info, err := s.repo.PeekCredentialToken(ctx, rawToken)
 	if err != nil {
 		return SessionResult{}, err
@@ -570,17 +576,3 @@ func (s *LoginService) completeCredential(ctx context.Context, rawToken, purpose
 	return s.issueSession(ctxTenant, tenantID, userID, companyID, subject.Roles)
 }
 
-// Invite cria o usuário convidado e emite o token de bootstrap cru, devolvido
-// uma única vez ao chamador (POST /v1/auth/invite). ctx precisa carregar o
-// tenant do convidante.
-func (s *LoginService) Invite(ctx context.Context, email, name string, roleCodes []string, companyIDs []uuid.UUID) (userID uuid.UUID, bootstrapToken string, err error) {
-	userID, err = s.repo.CreateInvite(ctx, email, name, roleCodes, companyIDs)
-	if err != nil {
-		return uuid.Nil, "", err
-	}
-	bootstrapToken, _, err = s.repo.IssueCredentialToken(ctx, userID, "bootstrap", bootstrapTokenTTL)
-	if err != nil {
-		return uuid.Nil, "", err
-	}
-	return userID, bootstrapToken, nil
-}

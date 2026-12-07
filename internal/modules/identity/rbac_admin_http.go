@@ -101,6 +101,10 @@ func writeRBACAdminError(w http.ResponseWriter, r *http.Request, err error) {
 		writeAuthProductionError(w, r, http.StatusConflict, "INVITE_NOT_PENDING", "usuário não está com convite pendente")
 	case errors.Is(err, ErrCompanyNotAllowed):
 		writeAuthProductionError(w, r, http.StatusForbidden, "COMPANY_NOT_ALLOWED", "empresa não pertence ao tenant")
+	case errors.Is(err, ErrPasswordPolicy):
+		writeAuthProductionError(w, r, http.StatusBadRequest, "PASSWORD_POLICY", "Informe uma senha com pelo menos 6 caracteres, contendo letras e números.")
+	case errors.Is(err, ErrAccessUserPendingActivation):
+		writeAuthProductionError(w, r, http.StatusConflict, "USER_PENDING_ACTIVATION", "usuário pendente de ativação não pode ter senha redefinida pelo administrador")
 	default:
 		writeAuthProductionError(w, r, http.StatusServiceUnavailable, "IDENTITY_UNAVAILABLE", "identidade indisponível")
 	}

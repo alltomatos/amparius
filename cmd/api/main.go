@@ -391,7 +391,6 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 	if loginService != nil {
 		publicRoutes = identity.PublicLoginRoutes(loginService, trustedProxies)
 		selfServiceRoutes = identity.SelfServiceLoginRoutes(loginService)
-		authenticatedRoutes = append(authenticatedRoutes, identity.InviteRoutes(loginService)...)
 	}
 	// AUTH-01D §10.1 (docs/design/ux-navegacao-modulos-client-web.md): a
 	// preferência de navegação é dado pessoal do usuário, não depende do

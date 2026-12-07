@@ -103,6 +103,11 @@ atribui **e remove** aquilo que ele próprio possui:
 | `POST /v1/identity/users/{userId}/reactivate` | `identity.user:write` |
 | `POST /v1/identity/users/{userId}/resend-invite` | `identity.user:write` |
 | `POST /v1/identity/users/{userId}/revoke-sessions` | `identity.user:write` |
+| `POST /v1/identity/users/{userId}/reset-password` | `identity.user:write` |
+
+`reset-password` é da fatia 3 da fila RBAC/Acessos (decisão do Ronaldo,
+07/12/2026). Mesma permissão das demais rotas de ciclo de vida — não há
+permissão própria para redefinir senha.
 
 Quem recebe essas permissões (migrations 0049 e 0051/0052): grupo
 `access_manager` (as oito, **sem nenhuma `finance.*`**), `owner` e `admin`
@@ -250,6 +255,20 @@ tomada nesta fatia):
   para o caso de suspeita de token comprometido mantendo o usuário ativo. O
   access token de curta duração em uso permanece válido até expirar — só o
   refresh é invalidado.
+- `POST /v1/identity/users/{userId}/reset-password` (fatia 3 da fila
+  RBAC/Acessos, decisão do Ronaldo, 07/12/2026) redefine a senha de um
+  usuário sem o token de bootstrap/recuperação. Corpo:
+  `{"password":"...","version":1}`. Exige `version` vigente (mesma
+  concorrência otimista do PATCH; divergência → `409 VERSION_CONFLICT`).
+  `password` passa pela política D-PWD1 (mínimo 6 caracteres, letra e
+  número; vazia inclusa) antes de qualquer hash — violação →
+  `400 PASSWORD_POLICY`. Usuário ainda `pending_auth` (sem bootstrap
+  concluído) não tem senha a redefinir — `409 USER_PENDING_ACTIVATION`; o
+  caminho correto continua sendo `resend-invite`. Sucesso **revoga
+  imediatamente todas as sessões** do usuário (`RevokeAllRefreshTokens`,
+  razão `admin_password_reset`), mesmo padrão de `deactivate`. Resposta: o
+  mesmo formato de usuário das demais rotas de ciclo de vida, sem o
+  `password_hash`.
 - Todas as mutações desta seção exigem `Idempotency-Key` como as demais.
 
 ### Correção de segurança preservada: usuário `disabled` não autentica
@@ -300,6 +319,8 @@ de login).
 | 409 | `GROUP_ARCHIVED` | nova matriz ou novo vínculo em grupo arquivado |
 | 409 | `EMAIL_TAKEN` | `POST /v1/identity/users` com e-mail já cadastrado no tenant, sob outra chave |
 | 409 | `INVITE_NOT_PENDING` | `resend-invite` para usuário que não está `pending_auth` |
+| 400 | `PASSWORD_POLICY` | senha fora de D-PWD1 (bootstrap/complete, recovery/complete ou `reset-password`): menos de 6 caracteres, sem letra, sem número, ou vazia |
+| 409 | `USER_PENDING_ACTIVATION` | `reset-password` para usuário ainda `pending_auth` (sem senha a redefinir) |
 | 403 | `ACCOUNT_DISABLED` | `POST /v1/auth/login` com usuário `status = disabled`, mesmo com senha correta |
 | 503 | `PERMISSION_VERSION_CHECK_FAILED` | falha ao conferir a versão de permissão (fail-closed) |
 | 503 | `PERMISSION_RESOLUTION_FAILED` | falha de leitura da permissão efetiva (fail-closed) |

@@ -51,7 +51,7 @@ func TestRBAC01CBackfillUserCompany(t *testing.T) {
 
 	ctx := context.Background()
 	ctxTenant := db.WithTenant(ctx, h.tenant)
-	if _, err := h.fixture.service.CompleteBootstrap(ctxTenant, bootstrapToken, "Senha-Forte-Backfill!", h.company); err != nil {
+	if _, err := h.fixture.service.CompleteBootstrap(ctxTenant, bootstrapToken, "Senha-Forte-Backfill1!", h.company); err != nil {
 		t.Fatalf("ativar usuário: %v", err)
 	}
 
@@ -63,7 +63,7 @@ func TestRBAC01CBackfillUserCompany(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := h.fixture.service.Login(ctxTenant, email, "Senha-Forte-Backfill!", h.company, "198.51.100.11"); err == nil {
+	if _, err := h.fixture.service.Login(ctxTenant, email, "Senha-Forte-Backfill1!", h.company, "198.51.100.11"); err == nil {
 		t.Fatal("login deveria falhar com o vínculo apagado (estado legado simulado)")
 	} else if !isCompanyNotAllowed(err) {
 		t.Fatalf("erro = %v, esperava ErrCompanyNotAllowed", err)
@@ -82,7 +82,7 @@ func TestRBAC01CBackfillUserCompany(t *testing.T) {
 
 	runBackfill()
 
-	if _, err := h.fixture.service.Login(ctxTenant, email, "Senha-Forte-Backfill!", h.company, "198.51.100.11"); err != nil {
+	if _, err := h.fixture.service.Login(ctxTenant, email, "Senha-Forte-Backfill1!", h.company, "198.51.100.11"); err != nil {
 		t.Fatalf("login deveria funcionar após o backfill: %v", err)
 	}
 

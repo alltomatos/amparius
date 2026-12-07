@@ -2,13 +2,13 @@
 help_id: erp-acessos-usuario-vinculos
 title: Gerenciar vínculos do usuário
 locale: pt-BR
-version: 2
+version: 3
 app: erp-web
 module: identity
 screen_id: erp.access.user.links
 kind: modal
 status: published
-updated_at: 2026-12-05
+updated_at: 2026-12-07
 keywords: [vínculo, grupo, departamento, empresa, remover vínculo]
 related: [erp-acessos-usuarios, administracao-acessos-rbac, erp-acessos-grupo-editar]
 ---
@@ -40,6 +40,13 @@ usuários.
 **Empresa ativa** restringe o vínculo à empresa em uso. **Todo o tenant** vale
 para todas as empresas do tenant, sujeito às permissões do grupo.
 
+A tela ainda oferece apenas **Empresa ativa** e **Todo o tenant**. Pela API, o
+`companyId` do vínculo aceita **qualquer empresa do tenant** — não só a empresa
+ativa da sessão —, mas essa escolha não tem seletor na tela: para vincular a
+outra empresa é preciso ativar essa empresa antes, ou usar a API. Empresa que
+não pertence ao tenant é recusada com `403 COMPANY_NOT_ALLOWED`, sem gravar
+vínculo parcial.
+
 ## Ações
 
 - **Salvar vínculo** — cria ou atualiza o vínculo do departamento escolhido com
@@ -53,6 +60,14 @@ para todas as empresas do tenant, sujeito às permissões do grupo.
 A remoção incrementa a versão de permissão do usuário: a sessão aberta dele
 deixa de valer no próximo clique e ele precisará entrar de novo. Avise antes de
 confirmar.
+
+Mover o **último vínculo global** de um `owner` (o único vínculo que o deixa
+operar em todas as empresas) para uma empresa específica faz o vínculo global
+ser **movido**, não copiado: o usuário fica sem empresa para entrar e recebe
+`403 NO_PERMISSION` no próximo acesso. A tela não bloqueia nem avisa hoje; a
+recuperação exige administração de banco. Por isso, antes de restringir o
+vínculo de um `owner`, acrescente outro vínculo global a ele em vez de editar o
+existente.
 
 ## Estados
 
@@ -69,6 +84,7 @@ confirmar.
 | Código | Quando aparece | O que o modal diz |
 |---|---|---|
 | `400` | identificador malformado ou chave ausente | mensagem de validação |
+| `403 COMPANY_NOT_ALLOWED` | empresa do vínculo é de outro tenant ou não existe | "Empresa não pertence ao tenant." (mensagem da API; a tela ainda não tem texto próprio) |
 | `403` | falta permissão ou vínculo acima do próprio acesso | "403 — Acesso negado." |
 | `404` | usuário ou grupo inexistente / de outro tenant | "Não foi possível concluir a operação." |
 | `409` | conflito de versão | "409 — Conflito…" |
@@ -78,7 +94,9 @@ confirmar.
 `identity.user_group:read` para consultar; `identity.user_group:write` para
 salvar e remover. A API exige que o administrador cubra as permissões do grupo;
 para remover, a checagem é conservadora e avalia o grupo como se valesse para
-todas as empresas (`403 PERMISSION_ESCALATION`).
+todas as empresas (`403 PERMISSION_ESCALATION`). A checagem de cobertura roda
+antes da checagem de empresa: quem não cobre o grupo recebe
+`PERMISSION_ESCALATION` mesmo que a empresa também seja inválida.
 
 ## Telas relacionadas
 

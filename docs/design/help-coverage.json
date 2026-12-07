@@ -295,6 +295,15 @@
     {
       "app": "erp-web",
       "screenId": null,
+      "helpId": "erp-acessos-ativacao-conta",
+      "kind": "flow",
+      "status": "published",
+      "specRef": "RBAC-03",
+      "note": "Jornada da tela pública de ativação (#/ativar-conta): link, senha, escolha de empresa e estados."
+    },
+    {
+      "app": "erp-web",
+      "screenId": null,
       "helpId": "reclassificacao-centro-custo-titulo",
       "kind": "flow",
       "status": "published",

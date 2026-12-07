@@ -2,15 +2,15 @@
 help_id: administracao-acessos-rbac
 title: Administração de acessos: grupos
 locale: pt-BR
-version: 3
+version: 5
 app: erp-web
 module: identity
 screen_id: erp.access.groups
 kind: screen
 status: published
-updated_at: 2026-12-05
+updated_at: 2026-12-07
 keywords: [grupos, permissões, departamentos, acesso, rbac, vínculo]
-related: [erp-acessos-grupo-criar, erp-acessos-grupo-editar, erp-acessos-usuarios, erp-acessos-usuario-vinculos]
+related: [erp-acessos-grupo-criar, erp-acessos-grupo-editar, erp-acessos-usuarios, erp-acessos-usuario-vinculos, erp-acessos-ativacao-conta]
 ---
 
 ## Propósito
@@ -51,12 +51,12 @@ Termos usados nas telas:
 
 ## Ações
 
-- **Criar usuário:** informe nome e e-mail. Selecione os grupos iniciais e a empresa do vínculo quando necessário. Copie o código de ativação antes de fechar e entregue-o por um canal seguro.
+- **Criar usuário:** informe nome e e-mail. Selecione os grupos iniciais e a empresa do vínculo quando necessário. Copie o código de ativação antes de fechar e entregue-o por um canal seguro. A pessoa ativa a conta na tela `#/ativar-conta`, define a senha e entra (ver [erp-acessos-ativacao-conta](erp-acessos-ativacao-conta.md)); o usuário permanece no catálogo como aguardando ativação até concluir.
 - **Convidar usuário:** o convite legado continua disponível para quem pode administrar convites na empresa ativa, mas só atribui o papel `owner`. Para auditor ou aprovador, crie o usuário com grupos (`POST /v1/identity/users` e `groups: [{groupId, companyId}]`): o vínculo com a empresa vem do grupo.
 - **Desativar ou reativar usuário:** confirme a mudança. Desativar bloqueia novos acessos e revoga as sessões. Se a versão mudou, atualize os dados e confirme novamente.
 - **Reenviar convite:** disponível enquanto o usuário aguarda ativação. Copie o novo código antes de fechar. O convite anterior é invalidado.
 - **Revogar sessões:** confirme a ação. A renovação das sessões é bloqueada e os acessos de curta duração expiram normalmente.
-- **Gerenciar vínculos:** consulte os grupos atuais, escolha o grupo e o escopo para adicionar um vínculo ou confirme a remoção de um vínculo listado. Você só pode administrar grupos dentro do próprio acesso.
+- **Gerenciar vínculos:** consulte os grupos atuais, escolha o grupo e o escopo para adicionar um vínculo ou confirme a remoção de um vínculo listado. Você só pode administrar grupos dentro do próprio acesso. A tela oferece "Empresa ativa" ou "Todo o tenant"; a API aceita qualquer empresa do tenant, mas ainda não há seletor explícito.
 - **Arquivar ou excluir grupo:** confirme a ação. Grupos arquivados mantêm o histórico e deixam de aceitar novos vínculos ou permissões. A exclusão exige um grupo sem vínculos nem permissões. Grupos de sistema são protegidos.
 - **Pela API:** a edição administrativa do nome de um usuário continua disponível pelo contrato HTTP.
 

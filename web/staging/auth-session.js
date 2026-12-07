@@ -203,7 +203,14 @@
     }
 
     async function login(email, password, companyId) {
-      const payload = await api.login(email, password, companyId);
+      return finishAuthentication(await api.login(email, password, companyId));
+    }
+
+    async function completeActivation(token, password, companyId) {
+      return finishAuthentication(await api.completeActivation(token, password, companyId));
+    }
+
+    function finishAuthentication(payload) {
       if (payload && payload.status === "company_selection_required") {
         return { status: "company_selection_required", companies: payload.companies || [] };
       }
@@ -251,6 +258,7 @@
 
     return {
       login,
+      completeActivation,
       logout,
       refreshNow,
       switchCompany,

@@ -14,6 +14,12 @@
       "includeDynamic": true,
       "maxJsGzipBytes": 40000
     },
+    "ativacao": {
+      "entry": "src/Activation.jsx",
+      "source": "production",
+      "withAppEntry": true,
+      "maxJsGzipBytes": 33000
+    },
     "ajuda": {
       "entry": "src/help-panel.js",
       "source": "production",

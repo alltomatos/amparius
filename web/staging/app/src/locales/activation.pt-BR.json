@@ -1,0 +1,22 @@
+﻿{
+  "title": "Defina sua senha para ativar a conta",
+  "password": "Nova senha",
+  "confirmation": "Confirmar senha",
+  "auth.activate.password_hint": "",
+  "show": "Mostrar senha",
+  "hide": "Ocultar senha",
+  "sending": "Ativando…",
+  "submit": "Ativar conta",
+  "mismatch": "As senhas digitadas não são iguais.",
+  "choose": "Sua conta tem acesso a mais de uma empresa. Escolha uma:",
+  "company": "Esta empresa não está disponível para sua conta. Escolha outra empresa.",
+  "companyDenied": ["Empresa indisponível", "Peça a quem administra o sistema para verificar seu acesso e abra o link novamente."],
+  "missing": ["Link incompleto", "Este link está incompleto. Peça um novo convite a quem administra o sistema."],
+  "expired": ["Este link expirou", "Peça a quem administra o sistema para reenviar o convite."],
+  "invalid": ["Link inválido", "Peça a quem administra o sistema para reenviar o convite."],
+  "used": ["Esta conta já foi ativada", "Este link de ativação já foi usado. Se você já definiu sua senha, entre normalmente."],
+  "limited": ["Muitas tentativas", "Aguarde um pouco antes de tentar de novo."],
+  "unavailable": ["Ativação indisponível", "Não foi possível ativar sua conta agora. Tente novamente em alguns minutos."],
+  "login": "Ir para o login",
+  "retry": "Tentar novamente"
+}

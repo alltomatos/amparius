@@ -183,7 +183,9 @@ function closure(metaOutputs, entryPath, { includeDynamic = false } = {}) {
       else if (allowDynamic && imported.kind === "dynamic-import") {
         // Ajuda só baixa após interação ou deep link, fora da abertura da home.
         const helpEntry = findEntryOutput(metaOutputs, "src/help-panel.js");
-        if (!helpEntry || absKey(imported.path) !== absKey(helpEntry)) walk(imported.path, false);
+        const activationEntry = findEntryOutput(metaOutputs, "src/Activation.jsx");
+        const separateFlows = [helpEntry, activationEntry].filter(Boolean).map(absKey);
+        if (!separateFlows.includes(absKey(imported.path))) walk(imported.path, false);
       }
     }
   };
@@ -226,6 +228,12 @@ for (const [name, flow] of flows) {
     process.exit(1);
   }
   const files = closure(metaOutputs, entry, { includeDynamic: !!flow.includeDynamic });
+  if (flow.withAppEntry) {
+    const shared = new Set(files.map(absKey));
+    for (const file of closure(metaOutputs, entryJs)) {
+      if (!shared.has(absKey(file))) files.push(file);
+    }
+  }
   // Guarda do fluxo pós-login: se o shell autenticado voltar a ser estático em
   // app.js, a medição "home-app" não pode medir um arquivo só e fingir folga.
   if (flow.includeDynamic && files.length < 2) {

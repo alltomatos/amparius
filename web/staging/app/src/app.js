@@ -14,9 +14,17 @@ import { Login } from "./Login.jsx";
 import { destinationAfterLogin } from "./login-redirect.js";
 import { createSwitchController } from "./tenant/switch-controller.js";
 
+const Activation = lazy(() => import("./Activation.jsx"));
 const AuthenticatedApp = lazy(() => import("./AuthenticatedApp.jsx"));
 
 function App() {
+  const [activation, setActivation] = useState(() => {
+    const [route, query] = location.hash.split("?");
+    if (route !== "#/ativar-conta") return null;
+    const token = new URLSearchParams(query).get("token")?.trim() || "";
+    history.replaceState(history.state, "", "#/ativar-conta");
+    return { token };
+  });
   const ctxRef = useBootstrap();
   const [authenticated, setAuthenticated] = useState(false);
   const [userEmail, setUserEmail] = useState("");
@@ -41,6 +49,16 @@ function App() {
 
   const ctx = ctxRef.current;
   if (!ctx) return h("div", { class: "cw-skeleton" }, loginMessages["auth.login.boot"]);
+
+  if (activation) {
+    return h(Suspense, { fallback: h("div", { class: "cw-skeleton", role: "status" }, loginMessages["auth.login.boot"]) },
+      h(Activation, { token: activation.token, session: ctx.session, onAuthenticated: (user) => {
+        history.replaceState(history.state, "", "#/");
+        setUserEmail(user?.email || "");
+        setAuthenticated(true);
+        setActivation(null);
+      } }));
+  }
 
   if (!authenticated) {
     return h(Fragment, null, notice, h(AnonymousLogin, {

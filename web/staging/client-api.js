@@ -682,6 +682,12 @@
       return authRequest("/v1/auth/login", { body });
     }
 
+    function completeActivation(token, password, companyId) {
+      const body = { token, password };
+      if (companyId) body.companyId = companyId;
+      return authRequest("/v1/auth/bootstrap/complete", { body });
+    }
+
     // refresh sempre roda os dois tokens (contrato). idempotencyKey evita que
     // uma nova tentativa com o mesmo refreshToken dispare
     // REFRESH_REUSE_DETECTED por engano (retry de rede).
@@ -708,6 +714,7 @@
       isOfflineError,
       normalizeError,
       login,
+      completeActivation,
       refresh,
       logout,
       searchParties,

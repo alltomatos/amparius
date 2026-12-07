@@ -2,7 +2,10 @@
 
 Status: vigente desde 02/12/2026 (RBAC-01B / #146); revisão de 04/12/2026
 (RBAC-01C / #148, ADR 0056 §6) acrescenta ciclo de vida administrativo de
-usuário e arquivamento de grupo · Implementação:
+usuário e arquivamento de grupo · Revisão de 07/12/2026 (fatia 1 da fila
+RBAC/Financeiro, commit `e50bc68`): empresa do vínculo como recurso do tenant,
+exemplo de `COMPANY_NOT_ALLOWED`, ordem de checagem (D-FE2) e lacuna D-FE1 ·
+Implementação:
 `internal/modules/identity/rbac_admin.go`, `rbac_admin_http.go`,
 `user_admin.go` e `user_admin_http.go` · Rotas montadas em `cmd/api` via
 `identity.RBACAdminRoutes` e `identity.UserAdminRoutes` · Guia do usuário:
@@ -33,6 +36,22 @@ legado (ADR 0056 §2).
   diferentes não concedem nada. Vínculo global não amplia permissão de empresa.
 - Não existe negação explícita de permissão: grupos somente somam acesso, e
   `record_scope = "all"` vence `"own"`.
+
+### Lacunas conhecidas para o frontend
+
+- **D-FE1 — não há endpoint dedicado para listar todas as empresas do tenant.**
+  Para popular um seletor de `companyId` no vínculo, este contrato não expõe
+  `GET /v1/identity/companies` nem equivalente. `GET /v1/companies`
+  (`control-plane-context-v1`) devolve as empresas **vinculadas ao usuário
+  autenticado** (`identity.user_company`), não todas as empresas do tenant:
+  não serve para escolher a empresa de *outro* usuário. Até a rota existir, o
+  ID da empresa precisa vir de outra fonte autorizada.
+- **D-FE2 — ordem de checagem do `403`.** O `PUT` de vínculo e o `POST` de
+  usuário validam a regra de subconjunto **antes** de validar a empresa. Quem
+  não cobre as permissões do grupo recebe `403 PERMISSION_ESCALATION` mesmo que
+  o `companyId` também seja inválido. Os dois códigos têm o mesmo status e o
+  mesmo efeito (nada é gravado); a ordem não é contrato estável — o cliente
+  exibe a mensagem do `code` recebido e não infere qual checagem falhou.
 
 ## Regra de subconjunto (anti-escalada)
 
@@ -285,6 +304,22 @@ de login).
 | 503 | `PERMISSION_VERSION_CHECK_FAILED` | falha ao conferir a versão de permissão (fail-closed) |
 | 503 | `PERMISSION_RESOLUTION_FAILED` | falha de leitura da permissão efetiva (fail-closed) |
 | 503 | `IDENTITY_UNAVAILABLE` | falha de banco/identidade |
+
+### Exemplo — 403 `COMPANY_NOT_ALLOWED`
+
+`PUT /v1/identity/users/{userId}/groups/{groupId}` com `companyId` de outro
+tenant (ou inexistente). Nenhum vínculo é gravado.
+
+```http
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+
+{"code":"COMPANY_NOT_ALLOWED","message":"empresa não pertence ao tenant"}
+```
+
+A mensagem é a mesma para empresa de outro tenant e empresa inexistente: a
+resposta não revela qual dos dois casos ocorreu. A mensagem do login
+(`empresa não vinculada ao usuário`) é outra e pertence a outro contexto.
 
 ## Fora de escopo
 

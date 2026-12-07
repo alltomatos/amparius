@@ -2,15 +2,15 @@
 help_id: erp-acessos-usuario-convidar
 title: Convidar usuário
 locale: pt-BR
-version: 2
+version: 4
 app: erp-web
 module: identity
 screen_id: erp.access.user.invite
 kind: modal
 status: published
-updated_at: 2026-12-05
+updated_at: 2026-12-07
 keywords: [convite, convidar usuário, código de ativação, papel, e-mail]
-related: [erp-acessos-usuarios, erp-acessos-usuario-vinculos, administracao-acessos-rbac]
+related: [erp-acessos-usuarios, erp-acessos-usuario-vinculos, erp-acessos-ativacao-conta, administracao-acessos-rbac]
 ---
 
 ## Propósito
@@ -35,6 +35,12 @@ empresa ativa; não é possível convidar para outra empresa por este modal.
 > `groups: [{groupId, companyId}]` — os grupos RBAC. O mesmo vale para quem
 > administra pela API sem tela: o vínculo com a empresa nasce do grupo, não do
 > papel legado.
+
+A tela dedicada de **ativação/definição de senha** existe desde 07/12/2026. O
+usuário criado por `POST /v1/identity/users` permanece no catálogo como
+aguardando ativação; a pessoa abre o link `#/ativar-conta?token=…`, define a
+senha e entra. O passo a passo está em
+[erp-acessos-ativacao-conta](erp-acessos-ativacao-conta.md).
 
 ## Campos
 

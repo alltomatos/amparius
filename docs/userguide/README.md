@@ -58,6 +58,7 @@ Telas planejadas sem página: `cp.login`, `cp.ai`, `cp.users`.
 | [erp-acessos-usuarios](erp-acessos-usuarios.md) | `erp.access.users` | published |
 | [erp-acessos-usuario-convidar](erp-acessos-usuario-convidar.md) | `erp.access.user.invite` | published |
 | [erp-acessos-usuario-vinculos](erp-acessos-usuario-vinculos.md) | `erp.access.user.links` | published |
+| [erp-acessos-ativacao-conta](erp-acessos-ativacao-conta.md) | — (flow) | published |
 | [entitlement-modulo-bloqueado](entitlement-modulo-bloqueado.md) | `erp.entitlement.blocked` | published |
 | [reclassificacao-centro-custo-titulo](reclassificacao-centro-custo-titulo.md) | — (flow) | published |
 

@@ -248,8 +248,31 @@ func TestApproval_FIN03C(t *testing.T) {
 		t.Fatalf("AC-32 corpo diferente deveria ser ErrIdempotencyConflict, recebido %v", err)
 	}
 
+	// SEC-APPROVAL-COMPANY: decisor com empresa ativa diferente da empresa do
+	// pedido é recusado, mesmo dentro do mesmo tenant (ADR 0056 §1, decisão do
+	// Ronaldo 06/12/2026, Q1 do desenho da fila de aprovação).
+	var companyOther uuid.UUID
+	if err := adminPool.QueryRow(ctx, `
+		INSERT INTO identity.company (tenant_id, document, name, kind, status)
+		VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+		tenantA, "cnpj-fin03c-other-"+tenantA.String(), "FIN03C Outra Empresa", "funeral", "active").Scan(&companyOther); err != nil {
+		t.Fatalf("criar outra empresa do tenant A: %v", err)
+	}
+	if _, _, err := repository.DecideApproval(ctxA, approvalOver.ID, decider, companyOther, "approved", ""); !errors.Is(err, finance.ErrCompanyNotAllowed) {
+		t.Fatalf("SEC-APPROVAL-COMPANY decisor de outra empresa deveria ser ErrCompanyNotAllowed, recebido %v", err)
+	}
+	var decisionCountAfterCompanyMismatch int
+	if err := database.WithTenantTx(ctxA, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM finance.approval_decision WHERE tenant_id=$1 AND approval_id=$2`, tenantA, approvalOver.ID).Scan(&decisionCountAfterCompanyMismatch)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if decisionCountAfterCompanyMismatch != 0 {
+		t.Fatalf("SEC-APPROVAL-COMPANY decisão recusada por empresa não deveria gravar approval_decision; count=%d", decisionCountAfterCompanyMismatch)
+	}
+
 	// AC-08: segregação de funções — quem pediu não pode decidir.
-	if _, _, err := repository.DecideApproval(ctxA, approvalOver.ID, requester, "approved", ""); !errors.Is(err, finance.ErrSelfApprovalNotAllowed) {
+	if _, _, err := repository.DecideApproval(ctxA, approvalOver.ID, requester, companyA, "approved", ""); !errors.Is(err, finance.ErrSelfApprovalNotAllowed) {
 		t.Fatalf("AC-08 autoaprovação deveria ser ErrSelfApprovalNotAllowed, recebido %v", err)
 	}
 	// Backstop no banco: ignorando a checagem da aplicação, o gatilho
@@ -262,7 +285,7 @@ func TestApproval_FIN03C(t *testing.T) {
 		t.Fatal("AC-08 gatilho approval_decision_reject_self deveria recusar a autoaprovação direta via SQL")
 	}
 
-	decidedApproval, decision, err := repository.DecideApproval(ctxA, approvalOver.ID, decider, "approved", "ok")
+	decidedApproval, decision, err := repository.DecideApproval(ctxA, approvalOver.ID, decider, companyA, "approved", "ok")
 	if err != nil {
 		t.Fatalf("AC-08 decisão por outro usuário: %v", err)
 	}
@@ -270,7 +293,7 @@ func TestApproval_FIN03C(t *testing.T) {
 		t.Fatalf("AC-08 decisão: %+v / aprovação: %+v", decision, decidedApproval)
 	}
 	// Segunda decisão sobre o mesmo pedido é recusada.
-	if _, _, err := repository.DecideApproval(ctxA, approvalOver.ID, decider, "rejected", ""); !errors.Is(err, finance.ErrApprovalAlreadyDecided) {
+	if _, _, err := repository.DecideApproval(ctxA, approvalOver.ID, decider, companyA, "rejected", ""); !errors.Is(err, finance.ErrApprovalAlreadyDecided) {
 		t.Fatalf("AC-08 segunda decisão deveria ser ErrApprovalAlreadyDecided, recebido %v", err)
 	}
 	// finance.approval.decided v1 publicado via outbox na mesma transação.
@@ -435,7 +458,7 @@ func TestApproval_FIN03C(t *testing.T) {
 			t.Fatalf("RLS vazou %d linha(s) de finance.%s para tenant B", count, table)
 		}
 	}
-	if _, _, err := repository.DecideApproval(ctxB, approvalNoThreshold.ID, uuid.New(), "approved", ""); !errors.Is(err, finance.ErrNotFound) {
+	if _, _, err := repository.DecideApproval(ctxB, approvalNoThreshold.ID, uuid.New(), uuid.New(), "approved", ""); !errors.Is(err, finance.ErrNotFound) {
 		t.Fatalf("decidir aprovação cross-tenant deveria ser ErrNotFound, recebido %v", err)
 	}
 

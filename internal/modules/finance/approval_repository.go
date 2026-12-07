@@ -41,6 +41,12 @@ var (
 	// ainda sem approval_id (ADR 0058 §6.1). Sessão aberta, já aprovada ou
 	// fechada sem pendência não entra por este caminho.
 	ErrCashSessionApprovalNotPending = errors.New("sessão de caixa não está pendente de aprovação")
+	// ErrCompanyNotAllowed é a decisão de um pedido cuja company_id difere da
+	// empresa ativa do decisor (ADR 0056 §1, decisão do Ronaldo 06/12/2026,
+	// Q1 de docs/design/fin-approval-queue-screen.md): o aprovador só decide
+	// pedidos da empresa em que tem a permissão de decisão. Checado em código
+	// (não há gatilho de banco para isto, diferente de ErrSelfApprovalNotAllowed).
+	ErrCompanyNotAllowed = errors.New("aprovador não tem permissão para decidir pedido de outra empresa")
 )
 
 // PaymentThreshold é o teto vigente de baixa a pagar sem aprovação (ADR 0058
@@ -311,16 +317,19 @@ func centsToNumericMust(cents int64) string {
 // DecideApproval registra a decisão (aprovar/rejeitar) de um pedido (ADR
 // 0058 §3, AC-08). Segregação de funções: decidedBy == approval.requested_by
 // é recusado em código (ErrSelfApprovalNotAllowed) e, como backstop, pelo
-// gatilho approval_decision_reject_self. Uma segunda decisão sobre o mesmo
-// pedido é ErrApprovalAlreadyDecided. Publica finance.approval.decided v1
-// via outbox na mesma transação (ADR §9); nota de decisão nunca entra no
-// payload nem no audit.log.
-func (r *Repository) DecideApproval(ctx context.Context, approvalID, decidedBy uuid.UUID, decision, note string) (Approval, ApprovalDecision, error) {
+// gatilho approval_decision_reject_self. decidedByCompanyID é a empresa ativa
+// do decisor (ADR 0056 §1); approval.CompanyID diferente é ErrCompanyNotAllowed
+// (decisão do Ronaldo 06/12/2026, Q1 do desenho da fila de aprovação): o
+// aprovador só decide pedidos da empresa onde tem a permissão. Uma segunda
+// decisão sobre o mesmo pedido é ErrApprovalAlreadyDecided. Publica
+// finance.approval.decided v1 via outbox na mesma transação (ADR §9); nota de
+// decisão nunca entra no payload nem no audit.log.
+func (r *Repository) DecideApproval(ctx context.Context, approvalID, decidedBy, decidedByCompanyID uuid.UUID, decision, note string) (Approval, ApprovalDecision, error) {
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {
 		return Approval{}, ApprovalDecision{}, err
 	}
-	if approvalID == uuid.Nil || decidedBy == uuid.Nil {
+	if approvalID == uuid.Nil || decidedBy == uuid.Nil || decidedByCompanyID == uuid.Nil {
 		return Approval{}, ApprovalDecision{}, ErrNotFound
 	}
 	if decision != "approved" && decision != "rejected" {
@@ -339,6 +348,9 @@ func (r *Repository) DecideApproval(ctx context.Context, approvalID, decidedBy u
 				return ErrNotFound
 			}
 			return err
+		}
+		if approval.CompanyID != decidedByCompanyID {
+			return ErrCompanyNotAllowed
 		}
 		if approval.RequestedBy == decidedBy {
 			return ErrSelfApprovalNotAllowed

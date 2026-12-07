@@ -184,9 +184,9 @@ func (h loginHandler) revoke(w http.ResponseWriter, r *http.Request) {
 }
 
 type completePayload struct {
-	Token     string `json:"token"`
-	Password  string `json:"password"`
-	CompanyID string `json:"companyId"`
+	Token     string  `json:"token"`
+	Password  string  `json:"password"`
+	CompanyID *string `json:"companyId"`
 }
 
 func (h loginHandler) bootstrapComplete(w http.ResponseWriter, r *http.Request) {
@@ -197,19 +197,33 @@ func (h loginHandler) recoveryComplete(w http.ResponseWriter, r *http.Request) {
 	h.complete(w, r, h.service.CompleteRecovery)
 }
 
+// complete aceita companyId opcional (fatia 2 da fila RBAC/Acessos, decisão do
+// Ronaldo, 07/12/2026), espelhando POST /v1/auth/login (AUTH-01D.0): omitido
+// ou vazio é uuid.Nil ("não informado", o serviço resolve sozinho ou devolve
+// company_selection_required); presente mas malformado continua
+// VALIDATION_ERROR.
 func (h loginHandler) complete(w http.ResponseWriter, r *http.Request, do func(ctx context.Context, token, password string, companyID uuid.UUID) (SessionResult, error)) {
 	payload, err := decodeAuthBody[completePayload](w, r)
-	if err != nil {
+	if err != nil || strings.TrimSpace(payload.Token) == "" || payload.Password == "" {
 		writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "corpo inválido")
 		return
 	}
-	companyID, err := uuid.Parse(strings.TrimSpace(payload.CompanyID))
-	if err != nil || companyID == uuid.Nil || strings.TrimSpace(payload.Token) == "" || payload.Password == "" {
-		writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "corpo inválido")
-		return
+	var companyID uuid.UUID
+	if payload.CompanyID != nil && strings.TrimSpace(*payload.CompanyID) != "" {
+		parsed, err := uuid.Parse(strings.TrimSpace(*payload.CompanyID))
+		if err != nil || parsed == uuid.Nil {
+			writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "corpo inválido")
+			return
+		}
+		companyID = parsed
 	}
 	result, err := do(r.Context(), payload.Token, payload.Password, companyID)
 	if err != nil {
+		var selection *CompanySelectionRequiredError
+		if errors.As(err, &selection) {
+			writeAuthJSON(w, http.StatusOK, companySelectionResponse(selection.Companies))
+			return
+		}
 		writeAuthServiceError(w, r, err)
 		return
 	}

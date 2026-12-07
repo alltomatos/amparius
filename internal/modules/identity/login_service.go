@@ -483,23 +483,76 @@ func (s *LoginService) CompleteRecovery(ctx context.Context, rawToken, password 
 	return s.completeCredential(ctx, rawToken, "recovery", password, companyID)
 }
 
+// completeCredential resolve companyID antes de consumir o token (fatia 2 da
+// fila RBAC/Acessos, decisão do Ronaldo, 07/12/2026): companyID == uuid.Nil
+// espelha AUTH-01D.0 — resolve sozinho com uma única empresa vinculada, ou
+// devolve *CompanySelectionRequiredError com a lista real quando há mais de
+// uma, sem gravar senha nem marcar o token como consumido (a pessoa reenvia o
+// mesmo POST com companyId escolhido, usando o mesmo token ainda válido).
 func (s *LoginService) completeCredential(ctx context.Context, rawToken, purpose, password string, companyID uuid.UUID) (SessionResult, error) {
+	info, err := s.repo.PeekCredentialToken(ctx, rawToken)
+	if err != nil {
+		return SessionResult{}, err
+	}
+	if info.Purpose != purpose {
+		return SessionResult{}, ErrCredentialTokenNotFound
+	}
+	if info.ConsumedAt != nil {
+		return SessionResult{}, ErrCredentialTokenConsumed
+	}
+	if !info.ExpiresAt.After(time.Now().UTC()) {
+		return SessionResult{}, ErrCredentialTokenExpired
+	}
+
+	// ResolveSubject exige status 'active' e auth_subject gravado — nenhum dos
+	// dois existe ainda num pending_auth (só são gravados em
+	// identity.complete_credential). LinkedCompanyIDs lê identity.user_company
+	// diretamente, sem essas exigências, para poder resolver/validar companyId
+	// antes de consumir o token.
+	ctxTenant := db.WithTenant(ctx, info.TenantID)
+	linkedCompanyIDs, err := s.repo.LinkedCompanyIDs(ctxTenant, info.UserID)
+	if err != nil {
+		return SessionResult{}, err
+	}
+
+	if companyID == uuid.Nil {
+		switch len(linkedCompanyIDs) {
+		case 0:
+			return SessionResult{}, ErrCompanyNotAllowed
+		case 1:
+			companyID = linkedCompanyIDs[0]
+		default:
+			page, err := s.repo.ListUserCompanies(ctxTenant, info.UserID, "", maxCompanySelectionItems)
+			if err != nil {
+				return SessionResult{}, err
+			}
+			return SessionResult{}, &CompanySelectionRequiredError{Companies: page.Items}
+		}
+	}
+	if !companyAllowed(linkedCompanyIDs, companyID) {
+		return SessionResult{}, ErrCompanyNotAllowed
+	}
+
 	hash, algo, err := platformauth.HashPassword(password)
 	if err != nil {
 		return SessionResult{}, err
 	}
+	// CompleteCredential (identity.complete_credential) revalida consumed_at/
+	// expires_at sob FOR UPDATE: a corrida contra outra ativação concorrente do
+	// mesmo token continua coberta mesmo após o peek acima.
 	tenantID, userID, err := s.repo.CompleteCredential(ctx, rawToken, purpose, hash, algo)
 	if err != nil {
 		return SessionResult{}, err
 	}
-	ctxTenant := db.WithTenant(ctx, tenantID)
+	ctxTenant = db.WithTenant(ctx, tenantID)
+
+	// Só agora (status já 'active', auth_subject já gravado) ResolveSubject
+	// enxerga o usuário — é dele que vem Roles para o token emitido.
 	subject, err := s.repo.ResolveSubject(ctxTenant, tenantID, userID.String())
 	if err != nil {
 		return SessionResult{}, err
 	}
-	if !companyAllowed(subject.CompanyIDs, companyID) {
-		return SessionResult{}, ErrCompanyNotAllowed
-	}
+
 	// Bootstrap/recovery também passa pela permissão efetiva da empresa que
 	// será gravada no token: ninguém ativa senha para sair com sessão sem
 	// acesso (ADR 0056 §4, rework #146).

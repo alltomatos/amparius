@@ -60,7 +60,7 @@ func (s *cashBatchStub) ApprovalKind(context.Context, uuid.UUID) (string, error)
 	return s.kind, nil
 }
 
-func (s *cashBatchStub) DecideApproval(context.Context, uuid.UUID, uuid.UUID, string, string) (finance.Approval, finance.ApprovalDecision, error) {
+func (s *cashBatchStub) DecideApproval(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, string) (finance.Approval, finance.ApprovalDecision, error) {
 	s.closed++
 	return s.approval, finance.ApprovalDecision{ID: uuid.New(), ApprovalID: s.approval.ID,
 		Decision: "approved", DecidedBy: uuid.New(), DecidedAt: time.Now()}, nil

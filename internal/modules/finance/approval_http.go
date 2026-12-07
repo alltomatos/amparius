@@ -17,7 +17,7 @@ import (
 type ApprovalOperationalService interface {
 	RequestPaymentApproval(ctx context.Context, idempotencyKey string, installmentID, companyID, requestedBy uuid.UUID, amountCents int64) (Approval, error)
 	RequestCashCloseApproval(ctx context.Context, idempotencyKey string, sessionID, requestedBy uuid.UUID) (Approval, error)
-	DecideApproval(ctx context.Context, approvalID, decidedBy uuid.UUID, decision, note string) (Approval, ApprovalDecision, error)
+	DecideApproval(ctx context.Context, approvalID, decidedBy, decidedByCompanyID uuid.UUID, decision, note string) (Approval, ApprovalDecision, error)
 	ListApprovals(ctx context.Context, status string) ([]ApprovalWithDecision, error)
 	ApprovalKind(ctx context.Context, id uuid.UUID) (string, error)
 }
@@ -173,7 +173,7 @@ func (h approvalHandler) decideApproval(w http.ResponseWriter, r *http.Request) 
 	if payload.Note != nil {
 		note = *payload.Note
 	}
-	approval, decision, err := h.service.DecideApproval(r.Context(), id, principal.UserID, strings.TrimSpace(*payload.Decision), note)
+	approval, decision, err := h.service.DecideApproval(r.Context(), id, principal.UserID, principal.CompanyID, strings.TrimSpace(*payload.Decision), note)
 	if err != nil {
 		writeApprovalServiceError(w, r, err)
 		return
@@ -238,6 +238,8 @@ func writeApprovalServiceError(w http.ResponseWriter, r *http.Request, err error
 		writeFinanceProductionError(w, r, http.StatusConflict, "APPROVAL_ALREADY_DECIDED", "aprovação já decidida")
 	case errors.Is(err, ErrSelfApprovalNotAllowed):
 		writeFinanceProductionError(w, r, http.StatusForbidden, "SELF_APPROVAL_NOT_ALLOWED", "quem solicitou a aprovação não pode decidi-la")
+	case errors.Is(err, ErrCompanyNotAllowed):
+		writeFinanceProductionError(w, r, http.StatusForbidden, "COMPANY_NOT_ALLOWED", "aprovador não tem permissão para decidir pedido de outra empresa")
 	case errors.Is(err, ErrInvalidApprovalDecision):
 		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "decisão inválida")
 	case errors.Is(err, ErrOutboxRequired):

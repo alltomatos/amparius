@@ -347,10 +347,10 @@ func TestCashBatch_CAIXA02(t *testing.T) {
 		t.Fatalf("snapshot da aprovação incorreto: %+v / %+v", pending, approval)
 	}
 	requesterID, deciderID := uuid.New(), uuid.New()
-	if _, _, err := repository.DecideApproval(ctxA, approval.ID, approval.RequestedBy, "approved", ""); err == nil {
+	if _, _, err := repository.DecideApproval(ctxA, approval.ID, approval.RequestedBy, companyA, "approved", ""); err == nil {
 		t.Fatal("segregação: requisitante não decide a própria aprovação")
 	}
-	if _, _, err := repository.DecideApproval(ctxA, approval.ID, deciderID, "approved", ""); err != nil {
+	if _, _, err := repository.DecideApproval(ctxA, approval.ID, deciderID, companyA, "approved", ""); err != nil {
 		t.Fatalf("aprovação por outro usuário: %v", err)
 	}
 	approvedBatch, err := repository.GetCashBatch(ctxA, diffBatch.ID)
@@ -380,7 +380,7 @@ func TestCashBatch_CAIXA02(t *testing.T) {
 	if !errors.Is(err, finance.ErrCashToleranceExceeded) {
 		t.Fatalf("diferença deveria exigir aprovação: %v", err)
 	}
-	if _, _, err := repository.DecideApproval(ctxA, rejectApproval.ID, deciderID, "rejected", "contagem errada"); err != nil {
+	if _, _, err := repository.DecideApproval(ctxA, rejectApproval.ID, deciderID, companyA, "rejected", "contagem errada"); err != nil {
 		t.Fatalf("rejeitar lote: %v", err)
 	}
 	rejected, err := repository.GetCashBatch(ctxA, rejectBatch.ID)
@@ -617,7 +617,7 @@ func TestCashBatch_CAIXA02(t *testing.T) {
 		offlineApproval.DifferenceAmountCents == nil || *offlineApproval.DifferenceAmountCents != -20000 {
 		t.Fatalf("pedido cash_close divergente do estado persistido: %+v", offlineApproval)
 	}
-	if _, _, err := repository.DecideApproval(ctxA, offlineApproval.ID, offlineDecider, "approved", ""); err != nil {
+	if _, _, err := repository.DecideApproval(ctxA, offlineApproval.ID, offlineDecider, companyA, "approved", ""); err != nil {
 		t.Fatalf("aprovar pedido cash_close após o sync: %v", err)
 	}
 	linked, err := repository.GetCashSessionByID(ctxA, offlineSession.ID)
@@ -783,7 +783,7 @@ func TestCashBatch_CAIXA02(t *testing.T) {
 		CountedCents: 9100, UserID: toleranceUser, ApprovalID: pendingSession.ApprovalID}); !errors.Is(err, finance.ErrApprovalNotGranted) {
 		t.Fatalf("contagem diferente do snapshot deveria invalidar a aprovação, veio %v", err)
 	}
-	if _, _, err := repository.DecideApproval(ctxA, pendingSession.ApprovalID, deciderID, "approved", ""); err != nil {
+	if _, _, err := repository.DecideApproval(ctxA, pendingSession.ApprovalID, deciderID, companyA, "approved", ""); err != nil {
 		t.Fatalf("aprovar fechamento de sessão: %v", err)
 	}
 	closedWithApproval, _, err := repository.CloseCashSession(ctxA, toleranceCash.ID, "s-close-tol-3", finance.CashClosure{

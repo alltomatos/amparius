@@ -142,3 +142,34 @@ da92c77acb41bc5460ba8bac8cc89188733ce78a4506d5e4021087b9a39aebf6 6655 /company-s
 9d75dffbee6c6ff42ecf8ff30b7da13baf626d090448cf0c1dac9d755b95bf40 3248 /staging.css
 0bb331fd2ec4112c67e423ba339fb9cc04c22fdafbf9e92ce24b39408389c558 6825 /styles.css
 ~~~
+
+## Correção RBAC03C em homologação
+
+Main avançou por fast-forward de 5069e91 para b73b3ac4ba9422eba2ab58b07058d33cd9682ba7. O build da API usou o código desse commit e o guia corrigido em 3c377be. HELP_OK gerou 31 páginas.
+
+- Imagem ativa amparius-api:staging-b73b3ac, ID sha256:8644dac23ea044dc668289e122f22c5b0b5a6422a7f40deb561c22e4a71e7e11, linux/amd64, 9707235 bytes.
+- Dumps das duas bases em /opt/amparius-staging-backups/rbac3-b73b3ac. A conferência SHA-256 e a restauração isolada passaram. A 0068 foi aplicada primeiro na cópia restaurada e depois em homologação, com Goose 67 → 68.
+- Após a troca exclusiva da API, /healthz e /readyz responderam 200 por HTTPS. Os 82 arquivos públicos do manifesto anterior coincidiram em tamanho e SHA-256.
+- go vet ./internal/... passou. go test ./internal/modules/identity -count=1 retornou ok em 0.310s, sem DSN de integração configurado para a execução local. O ensaio de migração usou PostgreSQL 16.
+- O smoke autenticado de GET /v1/identity/users retornou 403 com as sessões de teste disponíveis. A prova pública de version >= 1 está pendente.
+
+Rollback da API:
+
+~~~sh
+bash /opt/amparius-staging-releases/rbac3-b73b3ac/cutover.sh rollback
+~~~
+
+O script para o contêiner candidato, inicia amparius-staging-api-live-3ba0d7e-guide e verifica healthz/readyz por HTTPS. A troca aciona o mesmo procedimento automaticamente em caso de falha após a migração. Goose permanece em 68. O rollback não precisou ser acionado neste corte.
+
+Para a prova de expiração, foi gerado localmente um valor hexadecimal aleatório de 32 bytes, com apenas o SHA-256 persistido via psql -v ON_ERROR_STOP=1. Forma parametrizada do comando:
+
+~~~sql
+INSERT INTO identity.credential_token (tenant_id,user_id,token_hash,purpose,expires_at)
+SELECT tenant_id,id,:'token_hash','bootstrap',now()-interval '1 day'
+FROM identity.app_user
+WHERE tenant_id=:'tenant_id' AND id=:'user_id' AND status='pending_auth'
+  AND (name ILIKE '%ficticio%' OR name ILIKE 'teste%')
+RETURNING expires_at < now();
+~~~
+
+A inserção retornou true. O valor de teste foi registrado no arquivo privado combinado.

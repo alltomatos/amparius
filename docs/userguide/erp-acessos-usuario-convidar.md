@@ -2,7 +2,7 @@
 help_id: erp-acessos-usuario-convidar
 title: Convidar usuário
 locale: pt-BR
-version: 4
+version: 5
 app: erp-web
 module: identity
 screen_id: erp.access.user.invite
@@ -13,88 +13,38 @@ keywords: [convite, convidar usuário, código de ativação, papel, e-mail]
 related: [erp-acessos-usuarios, erp-acessos-usuario-vinculos, erp-acessos-ativacao-conta, administracao-acessos-rbac]
 ---
 
-## Propósito
+## Prop?sito
 
-Cria um convite para uma pessoa entrar na **empresa ativa** e mostra, uma única
-vez, o código de ativação que ela deve usar. O convite usa o fluxo legado
-`POST /v1/auth/invite`; a entrega do código é manual.
+Cadastre uma pessoa no cat?logo de usu?rios e entregue o link de ativa??o por
+um canal seguro. O cadastro usa `POST /v1/identity/users` e deixa a conta
+aguardando ativa??o.
 
-## Quando usar
+## Cadastro e ativa??o
 
-Quando uma pessoa precisa de acesso e ainda não tem usuário na empresa. Depois
-de criado, o código deve ser entregue por um canal seguro; ele não é reenviado
-pela tela.
+1. No cat?logo, selecione **Novo usu?rio** e informe nome e e-mail.
+2. Atribua os grupos e as empresas necess?rios. Pela API, use
+   `groups: [{groupId, companyId}]`. Um grupo sem `companyId` vale no tenant.
+3. Salve e copie o link de ativa??o exibido. Envie-o por um canal seguro.
+4. A pessoa abre o link e define uma senha com pelo menos **6 caracteres**,
+   incluindo letras e n?meros. Veja [Ativar conta](erp-acessos-ativacao-conta.md).
 
-Pré-requisitos: `identity:write` na empresa ativa. O convite fica restrito à
-empresa ativa; não é possível convidar para outra empresa por este modal.
+## Redefini??o de senha pelo administrador
 
-> **Atenção:** este modal usa o convite legado e **não serve** para convidar um
-> auditor ou um aprovador. O legado grava papéis de `identity.role`, e a
-> instalação só tem o papel `owner`; por isso pedir `auditor` retorna `400`.
-> Para esses perfis, use `POST /v1/identity/users` com
-> `groups: [{groupId, companyId}]` — os grupos RBAC. O mesmo vale para quem
-> administra pela API sem tela: o vínculo com a empresa nasce do grupo, não do
-> papel legado.
+No cat?logo, abra o usu?rio ativo, selecione **Redefinir senha** e defina uma
+senha com pelo menos **6 caracteres**, incluindo letras e n?meros. A opera??o
+revoga as sess?es anteriores. Pela API, use
+`POST /v1/identity/users/{userId}/reset-password`.
 
-A tela dedicada de **ativação/definição de senha** existe desde 07/12/2026. O
-usuário criado por `POST /v1/identity/users` permanece no catálogo como
-aguardando ativação; a pessoa abre o link `#/ativar-conta?token=…`, define a
-senha e entra. O passo a passo está em
-[erp-acessos-ativacao-conta](erp-acessos-ativacao-conta.md).
+Para uma conta aguardando ativa??o, use a a??o de reenvio da ativa??o no
+cat?logo.
 
-## Campos
+## Permiss?es
 
-| Campo | Obrigatório | Formato | Exemplo fictício |
-|---|---|---|---|
-| Nome | sim | texto | Usuário Exemplo |
-| E-mail | sim | e-mail | e-mail do convidado |
-| Código do papel | sim | código do papel-semente, sem espaços | operator |
-
-O convite legado **não** aplica a regra de subconjunto do fluxo administrativo
-novo. Para convites sujeitos à anti-escalada, use a API `POST /v1/identity/users`
-(ainda sem tela nesta versão), informando `groups: [{groupId, companyId}]`.
-
-## Ações
-
-- **Gerar convite** — cria o convite e troca o formulário pelo bloco do código
-  de ativação.
-- **Copiar o código** — o campo é somente leitura e recebe foco automático para
-  facilitar a cópia; a tela não copia sozinha.
-- **Fechar** — encerra o modal. O código não pode ser consultado de novo por
-  esta tela.
-
-- **Convidar pela API (auditor ou aprovador):** use `POST /v1/identity/users`
-  com `groups: [{groupId, companyId}]`. A empresa do grupo vira o vínculo do
-  usuário; sem `companyId`, o grupo vale para todo o tenant.
-- **Atribuir outro grupo depois:** `PUT /v1/identity/users/{id}/groups/{groupId}`
-  também grava o vínculo com a empresa, além de atualizar o grupo.
-
-Repetir o mesmo envio com a mesma chave devolve o mesmo convite; não cria dois.
-
-## Estados
-
-- `idle`: formulário com nome, e-mail e papel.
-- `salvando`: campos desabilitados; "Salvando…".
-- `sucesso`: "Convite criado. Copie o código antes de fechar e entregue-o ao
-  convidado por um canal seguro." e o campo do código.
-- `erro`: mensagem do erro; o formulário continua disponível para correção.
-
-## Erros
-
-| Código | Quando aparece | O que o modal diz |
-|---|---|---|
-| `400` | e-mail, nome ou papel inválidos; papel que não existe em `identity.role` (ex.: `auditor`) | mensagem de validação |
-| `403` | falta `identity:write` | "403 — Acesso negado." |
-| `409` | e-mail já cadastrado ou conflito | "409 — Conflito…" |
-| `401` | sessão expirada | entrar novamente |
-
-## Permissões
-
-Exige `identity:write`. Sem ela, o botão **Novo usuário** não aparece no
-diretório. A API revalida a permissão e o tenant da sessão.
+O cadastro e a redefini??o exigem `identity.user:write`. A API valida o tenant,
+as permiss?es e os grupos que o administrador pode atribuir.
 
 ## Telas relacionadas
 
-- [erp-acessos-usuarios](erp-acessos-usuarios.md)
-- [erp-acessos-usuario-vinculos](erp-acessos-usuario-vinculos.md)
-- [administracao-acessos-rbac](administracao-acessos-rbac.md)
+- [Cat?logo de usu?rios](erp-acessos-usuarios.md)
+- [V?nculos do usu?rio](erp-acessos-usuario-vinculos.md)
+- [Administra??o de acessos](administracao-acessos-rbac.md)

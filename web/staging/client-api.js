@@ -426,6 +426,16 @@
       return payload.items;
     }
 
+    async function listApprovals({ status } = {}) {
+      const payload = await privateRead("/v1/finance/approvals", { status }, readCentsJSON);
+      if (!Array.isArray(payload?.items)) throw invalidReadResponse();
+      return payload.items;
+    }
+
+    function decideApproval(id, { decision, note }) {
+      return privateWrite("/v1/finance/approvals/" + requireId(id, "Pedido de aprovação") + "/decision", { decision, note });
+    }
+
     function settleInstallment(fields, key) {
       const { installment_id, amount_cents, method, reference, cash_session_id, paid_at, approval_id } = fields;
       return privateWrite("/v1/finance/payments", {
@@ -717,6 +727,8 @@
       getTitle,
       listTitleInstallments: (id) => listTitleItems(id, "installments"),
       listTitleSettlements: (id, query) => listTitleItems(id, "settlements", query),
+      listApprovals,
+      decideApproval,
       settleInstallment,
       listCompanies,
       listCashSessions,

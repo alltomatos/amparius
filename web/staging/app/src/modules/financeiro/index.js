@@ -1,7 +1,5 @@
-// Módulo Financeiro (CW-03 §5): duas abas habilitadas (Caixa/sessões,
-// Parcelas) e três "em breve" (Pagamentos, Contas a pagar/receber), sem
-// nenhuma chamada de rede para as últimas. Pagamentos não tem GET no backend
-// nesta fatia (B5), então nunca chama /v1/finance/payments.
+// Módulo Financeiro (CW-03 §5): Caixa, Parcelas e Aprovações usam as rotas
+// existentes. As abas "em breve" não fazem chamadas de rede.
 //
 // N4: cada aba visitada continua montada (wrapper `hidden`), então trocar de
 // aba e voltar preserva o estado do painel (critério CW-03 #1). A montagem é
@@ -14,6 +12,7 @@ import { useContext, useEffect, useState } from "preact/hooks";
 import { QueryClientProvider } from "@tanstack/preact-query";
 import { TabBar, ComingSoonPanel } from "../../TabBar.js";
 import { getQueryClient } from "../../tenant/query.js";
+import { ApprovalQueue } from "./ApprovalQueue.jsx";
 import { CaixaPanel } from "./CaixaPanel.jsx";
 import { TitleDetail } from "./TitleDetail.jsx";
 import { TitlesTable } from "./TitlesTable.jsx";
@@ -49,6 +48,8 @@ function panelFor(tabId, ctx, detailId) {
   switch (tabId) {
     case "caixa":
       return h(CaixaPanel, { ctx, detailId });
+    case "aprovacoes":
+      return h(QueryClientProvider, { client: getQueryClient() }, h(ApprovalQueue, { ctx, detailId }));
     case "parcelas":
       return h(ParcelasPanel, { ctx, titleId: detailId });
     default:
@@ -72,7 +73,8 @@ export default function FinanceiroModule({ ctx, activeTab, onTabChange }) {
     : language;
   const t = translator(messages, financeLanguage.messages);
   const [tab, detailId] = (activeTab || defaultTabId()).split("?id=");
-  // Só monta painel de aba já visitada; nunca desmonta o que já foi aberto.
+  // Preserva as abas visitadas. A fila desmonta ao sair para fechar qualquer
+  // confirmação e descartar o motivo digitado.
   const [visited, setVisited] = useState(() => [tab]);
   useEffect(() => {
     setVisited((current) => recordVisited(current, tab));
@@ -81,11 +83,11 @@ export default function FinanceiroModule({ ctx, activeTab, onTabChange }) {
   return h(Language.Provider, { value: financeLanguage }, h(
     "section",
     { class: "cw-module", "aria-label": t("finance.tabs.title") },
-    h(TabBar, { tabs: FINANCEIRO_TABS.map((item) => ({ ...item, label: t("finance.tabs." + item.id.replaceAll("-", "_")) })), activeTab: tab, onSelect: onTabChange }),
+    h(TabBar, { tabs: FINANCEIRO_TABS.filter((item) => item.id !== "aprovacoes" || ctx.session.currentUser?.()?.effectivePermissions?.includes("finance:read")).map((item) => ({ ...item, label: t("finance.tabs." + item.id.replaceAll("-", "_")) })), activeTab: tab, onSelect: onTabChange }),
     h(
       "div",
       { class: "cw-module-content" },
-      FINANCEIRO_TABS.filter((t) => visited.includes(t.id)).map((t) =>
+      FINANCEIRO_TABS.filter((t) => (t.id === "aprovacoes" ? t.id === tab : visited.includes(t.id))).map((t) =>
         h("div", { key: t.id, hidden: t.id !== tab }, panelFor(t.id, ctx, t.id === tab ? detailId : undefined)),
       ),
     ),

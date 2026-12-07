@@ -960,3 +960,26 @@ test("baixa envia Idempotency-Key e preserva approval_id do conflito", async () 
   assert.equal(init.headers["Idempotency-Key"], "request-2");
   assert.deepEqual(JSON.parse(init.body), { ...body, amount_cents: 1500, approval_id: "a1" });
 });
+
+test("fila usa somente status no GET e envia decisão autenticada sem cabeçalho de idempotência", async () => {
+  const fetch = captureFetch([
+    mockResponse(200, { items: [{ approval_id: "a1", difference_amount_cents: -1250 }] }),
+    mockResponse(200, { items: [] }),
+    mockResponse(403, { code: "COMPANY_NOT_ALLOWED" }),
+  ]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  assert.equal((await api.listApprovals({ status: "pending" }))[0].difference_amount_cents, -1250n);
+  await api.listApprovals();
+  await assert.rejects(() => api.decideApproval("a1", { decision: "rejected", note: "Motivo" }),
+    { status: 403, code: "COMPANY_NOT_ALLOWED" });
+  assert.deepEqual(fetch.calls.map(({ url }) => url), [
+    "http://api/v1/finance/approvals?status=pending",
+    "http://api/v1/finance/approvals",
+    "http://api/v1/finance/approvals/a1/decision",
+  ]);
+  const { init } = fetch.calls[2];
+  assert.equal(init.method, "POST");
+  assert.equal(init.headers.Authorization, "Bearer tok");
+  assert.equal(init.headers["Idempotency-Key"], undefined);
+  assert.deepEqual(JSON.parse(init.body), { decision: "rejected", note: "Motivo" });
+});

@@ -137,6 +137,15 @@ func (r *Repository) CreateAccessUserIdempotent(ctx context.Context, idempotency
 		if err := actorGrants.CoversPermissions(permissions, g.CompanyID); err != nil {
 			return CreateAccessUserResult{}, err
 		}
+		// Fatia 1 da fila RBAC/Financeiro (decisão do Ronaldo, 07/12/2026):
+		// empresa de outro tenant falha com o mesmo ErrCompanyNotAllowed do
+		// login (403), validado antes de qualquer escrita — não o 400
+		// genérico que a FK de identity.create_invite devolveria.
+		if g.CompanyID != nil && *g.CompanyID != uuid.Nil {
+			if err := r.ensureCompanyInTenant(ctx, tenantID, *g.CompanyID); err != nil {
+				return CreateAccessUserResult{}, err
+			}
+		}
 		planned = append(planned, plannedGroup{input: g, permissions: permissions})
 	}
 

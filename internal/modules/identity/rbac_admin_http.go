@@ -99,6 +99,8 @@ func writeRBACAdminError(w http.ResponseWriter, r *http.Request, err error) {
 		writeAuthProductionError(w, r, http.StatusConflict, "VERSION_CONFLICT", "usuário alterado por outra sessão")
 	case errors.Is(err, ErrInviteNotPending):
 		writeAuthProductionError(w, r, http.StatusConflict, "INVITE_NOT_PENDING", "usuário não está com convite pendente")
+	case errors.Is(err, ErrCompanyNotAllowed):
+		writeAuthProductionError(w, r, http.StatusForbidden, "COMPANY_NOT_ALLOWED", "empresa não pertence ao tenant")
 	default:
 		writeAuthProductionError(w, r, http.StatusServiceUnavailable, "IDENTITY_UNAVAILABLE", "identidade indisponível")
 	}

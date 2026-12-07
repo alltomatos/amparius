@@ -238,8 +238,14 @@ tomada nesta fatia):
   `409 EMAIL_TAKEN`.
 - `PATCH /v1/identity/users/{userId}` altera `name` e/ou `status`
   (`active`/`disabled`; nunca `pending_auth`, que só é alcançado pelo convite).
-  Exige `version` vigente (concorrência otimista, `identity.app_user.version`,
-  migration 0056); divergência → `409 VERSION_CONFLICT`.
+  Pelo menos um dos dois é obrigatório (`400 VALIDATION_ERROR` se nenhum vier);
+  o campo ausente não é alterado (correção pós-reteste de 07/12/2026 —
+  migration 0068 substitui `identity.update_user_admin` para não exigir
+  `status` só para renomear). Exige `version` vigente (concorrência otimista,
+  `identity.app_user.version`, migration 0056); divergência →
+  `409 VERSION_CONFLICT`. `GET /v1/identity/users` e o detalhe do usuário
+  devolvem a `version` real da linha (nunca `0`) — era um defeito do reteste
+  de 07/12/2026, corrigido na mesma correção.
 - `POST /v1/identity/users/{userId}/deactivate` e `.../reactivate` são atalhos
   do mesmo PATCH para `disabled`/`active`, também exigindo `version`.
   Desativar **revoga imediatamente todas as sessões** do usuário

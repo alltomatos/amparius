@@ -705,7 +705,7 @@ func (r *Repository) ListAccessUsers(ctx context.Context, limit int) ([]AccessUs
 	var users []AccessUser
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT u.id, u.email, u.name, u.status, u.permission_version,
+			SELECT u.id, u.email, u.name, u.status, u.permission_version, u.version,
 			       g.id, g.code, g.name, ug.company_id
 			  FROM identity.app_user AS u
 			  LEFT JOIN identity.user_group AS ug
@@ -729,7 +729,7 @@ func (r *Repository) ListAccessUsers(ctx context.Context, limit int) ([]AccessUs
 				companyID *uuid.UUID
 			)
 			if err := rows.Scan(&user.ID, &user.Email, &user.Name, &user.Status,
-				&user.PermissionVersion, &groupID, &groupCode, &groupName, &companyID); err != nil {
+				&user.PermissionVersion, &user.Version, &groupID, &groupCode, &groupName, &companyID); err != nil {
 				return err
 			}
 			position, ok := index[user.ID]

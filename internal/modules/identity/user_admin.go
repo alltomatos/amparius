@@ -307,8 +307,11 @@ func (r *Repository) loadAccessUserTx(ctx context.Context, tx pgx.Tx, tenantID, 
 
 // PatchAccessUser altera name e/ou status (active/disabled) de um usuário do
 // tenant, exigindo a versão vigente (concorrência otimista, migration 0056).
-// status != "" precisa ser "active" ou "disabled": pending_auth só é
-// alcançado pelo convite, nunca por este endpoint. Desativar incrementa
+// Pelo menos um dos dois precisa ser informado — renomear sem mudar status é
+// válido (contrato identity-rbac-admin-v1: "name e/ou status"; migration
+// 0068 corrige identity.update_user_admin para não exigir status quando
+// ausente). status != "" precisa ser "active" ou "disabled": pending_auth só
+// é alcançado pelo convite, nunca por este endpoint. Desativar incrementa
 // permission_version na mesma transação (o próximo clique com o token antigo
 // vira 403 PERMISSION_VERSION_MISMATCH e a família de refresh é revogada,
 // ADR 0056 §3); o chamador HTTP ainda chama RevokeAllRefreshTokens para
@@ -329,11 +332,15 @@ func (r *Repository) PatchAccessUser(ctx context.Context, userID uuid.UUID, name
 		}
 		namePtr = &trimmed
 	}
-	if status == "" {
-		return AccessUser{}, fmt.Errorf("%w: status obrigatório", ErrAccessUserInvalid)
-	}
-	if status != "active" && status != "disabled" {
+	if status != "" && status != "active" && status != "disabled" {
 		return AccessUser{}, ErrAccessUserStatusInvalid
+	}
+	if namePtr == nil && status == "" {
+		return AccessUser{}, fmt.Errorf("%w: informe name e/ou status", ErrAccessUserInvalid)
+	}
+	var statusPtr *string
+	if status != "" {
+		statusPtr = &status
 	}
 
 	var user AccessUser
@@ -344,7 +351,7 @@ func (r *Repository) PatchAccessUser(ctx context.Context, userID uuid.UUID, name
 		scanErr := tx.QueryRow(ctx, `
 			SELECT id, email, name, status, version, permission_version
 			  FROM identity.update_user_admin($1, $2, $3, $4, $5)`,
-			tenantID, userID, namePtr, status, expectedVersion).
+			tenantID, userID, namePtr, statusPtr, expectedVersion).
 			Scan(&id, &email, &returnedName, &returnedStatus, &version, &permissionVersion)
 		if scanErr != nil {
 			if errors.Is(scanErr, pgx.ErrNoRows) {

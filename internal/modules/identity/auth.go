@@ -57,3 +57,28 @@ func (r *Repository) ResolveSubject(ctx context.Context, tenantID uuid.UUID, sub
 	}
 	return record, nil
 }
+
+// LinkedCompanyIDs lê identity.user_company para um usuário sem exigir
+// status 'active' nem auth_subject gravado — ResolveSubject não serve para
+// isto porque um usuário pending_auth ainda não tem nenhum dos dois (só é
+// gravado em identity.complete_credential). Usado para resolver companyId
+// opcional em bootstrap/complete (fatia 2 da fila RBAC/Acessos, decisão do
+// Ronaldo, 07/12/2026) antes de consumir o token. ctx precisa carregar o
+// tenant (db.WithTenant) — RLS filtra para o tenant certo.
+func (r *Repository) LinkedCompanyIDs(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var ids []uuid.UUID
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT COALESCE(array_agg(company_id ORDER BY company_id), ARRAY[]::uuid[])
+			  FROM identity.user_company
+			 WHERE tenant_id = $1 AND user_id = $2`, tenantID, userID).Scan(&ids)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("ler empresas vinculadas: %w", err)
+	}
+	return ids, nil
+}

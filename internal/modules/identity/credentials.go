@@ -208,6 +208,43 @@ func (r *Repository) CompleteCredential(ctx context.Context, rawToken, purpose, 
 	return tenantID, userID, nil
 }
 
+// CredentialTokenInfo descreve o estado de um token de bootstrap/recovery sem
+// consumi-lo. Usado para resolver a seleção de empresa (AUTH-01D.0,
+// company_selection_required) antes de gravar a senha — fatia 2 da fila
+// RBAC/Acessos (decisão do Ronaldo, 07/12/2026): o convite multi-empresa
+// precisa da lista de empresas para montar a resposta de seleção, mas sem
+// consumir o token enquanto o cliente não escolher.
+type CredentialTokenInfo struct {
+	TenantID   uuid.UUID
+	UserID     uuid.UUID
+	Purpose    string
+	ExpiresAt  time.Time
+	ConsumedAt *time.Time
+}
+
+// PeekCredentialToken lê o token pelo hash (identity.resolve_credential_token,
+// SECURITY DEFINER) sem marcá-lo como consumido. ErrCredentialTokenNotFound
+// quando o hash não existe; expiração/consumo já registrados são decididos
+// pelo chamador a partir de ExpiresAt/ConsumedAt, para poder resolver a
+// empresa antes de decidir se o token ainda é válido.
+func (r *Repository) PeekCredentialToken(ctx context.Context, rawToken string) (CredentialTokenInfo, error) {
+	tokenHash := hashOpaqueToken(rawToken)
+	var info CredentialTokenInfo
+	err := r.database.WithSystemTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT tenant_id, user_id, purpose, expires_at, consumed_at
+			  FROM identity.resolve_credential_token($1)`, tokenHash).
+			Scan(&info.TenantID, &info.UserID, &info.Purpose, &info.ExpiresAt, &info.ConsumedAt)
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return CredentialTokenInfo{}, ErrCredentialTokenNotFound
+		}
+		return CredentialTokenInfo{}, fmt.Errorf("resolver token de credencial: %w", err)
+	}
+	return info, nil
+}
+
 func classifyCredentialTokenError(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {

@@ -182,20 +182,47 @@ próprio tenant sem senha.
 
 ### `POST /v1/auth/bootstrap/complete`
 
-Corpo: `{"token":"...","password":"...","companyId":"uuid"}`. `token` é o valor cru devolvido
-uma única vez na resposta de onboarding ou de convite (ADR 0048 §12) — o
-servidor só guarda o hash. Define `password_hash`, muda `status` de
-`pending_auth` para `active`, consome o token (`consumed_at`) e devolve o
-mesmo corpo de `/v1/auth/login` (login automático), exigindo `companyId`
-também aqui (o usuário recém-ativado escolhe a empresa, mesmo tendo só uma
-vinculada no onboarding inicial).
+Corpo: `{"token":"...","password":"...","companyId":"uuid-opcional"}`. `token`
+é o valor cru devolvido uma única vez na resposta de onboarding ou de convite
+(ADR 0048 §12) — o servidor só guarda o hash. Define `password_hash`, muda
+`status` de `pending_auth` para `active`, consome o token (`consumed_at`) e
+devolve o mesmo corpo de `/v1/auth/login` (login automático).
+
+`companyId` é **opcional** desde a fatia 2 da fila RBAC/Acessos (decisão do
+Ronaldo, 07/12/2026, `docs/design/rbac-03-ativacao-usuario-tela.md` §1.1/§6.2),
+espelhando `/v1/auth/login` (AUTH-01D.0): o token ainda não é consumido
+enquanto a empresa não estiver resolvida.
+
+- **Convite com uma única empresa:** `companyId` omitido resolve sozinho; o
+  servidor grava a senha, consome o token e devolve a sessão normalmente.
+- **Convite com mais de uma empresa:** `companyId` omitido devolve `200
+  company_selection_required` (mesmo formato de `/v1/auth/login`, ver acima) —
+  **a senha não é gravada e o token não é consumido**; o cliente reenvia o
+  mesmo `POST` com `{token, password, companyId}`, usando o `id` escolhido da
+  lista. Só a segunda chamada (com `companyId`) grava a senha e consome o
+  token.
+- `companyId` presente mas não vinculado ao usuário (ou usuário sem nenhuma
+  empresa vinculada) → `403 COMPANY_NOT_ALLOWED`, sem consumir o token nem
+  gravar a senha — a pessoa pode tentar de novo com o mesmo link.
 
 O corpo devolvido inclui `user.effectivePermissions` (mesma semântica do
-login, para a `companyId` informada). O mesmo vale para
-`/v1/auth/recovery/complete`, que reutiliza o mesmo corpo de sessão.
+login, para a `companyId` final). O mesmo vale para
+`/v1/auth/recovery/complete`, que reutiliza o mesmo corpo de sessão e a mesma
+semântica de `companyId` opcional/seleção.
 
-Erros: `410 TOKEN_EXPIRED`, `409 TOKEN_ALREADY_USED`,
-`400 VALIDATION_ERROR` (senha fora da política mínima).
+**Política de senha (real, extraída do código do servidor — não há regra
+mínima de tamanho ou complexidade implementada nesta fatia):** a única
+validação é que a senha não pode ser vazia (`400 VALIDATION_ERROR`); não há
+comprimento mínimo, exigência de caractere especial/número/maiúscula nem
+lista de senhas proibidas no servidor hoje. Qualquer dica de regra exibida na
+tela de ativação (`docs/design/rbac-03-ativacao-usuario-tela.md` §3) deve
+refletir isto — "defina uma senha" sem prometer uma regra que o servidor não
+aplica.
+
+Erros: `410 TOKEN_EXPIRED`, `409 TOKEN_ALREADY_USED`, `403
+COMPANY_NOT_ALLOWED` (`companyId` informado não vinculado, ou ausente sem
+nenhuma empresa vinculada), `400 VALIDATION_ERROR` (corpo malformado, senha
+vazia ou `companyId` presente mas não é um UUID válido).
 
 ### `POST /v1/auth/invite`
 
@@ -217,7 +244,8 @@ permitir enumeração), com o token gerado e entregue de forma assíncrona.
 ### `POST /v1/auth/recovery/complete`
 
 Mesma semântica de `bootstrap/complete`, mas com `purpose='recovery'` e sem
-mudar `status` (o usuário já era `active`). Mesmos erros de token.
+mudar `status` (o usuário já era `active`). Mesmos erros de token e mesma
+semântica de `companyId` opcional/`company_selection_required`.
 
 ## Plataforma — `/admin/v1/auth`
 
@@ -299,6 +327,21 @@ bloquear login legítimo quando o Redis está fora do ar.
   verificador de plataforma e vice-versa (chaves/`iss` disjuntos).
 - Nenhuma linha de auditoria com e-mail, senha ou token em nenhum caminho,
   inclusive de erro — teste que varre colunas persistidas.
+
+## Testes de contrato mínimos (fatia 2 RBAC/Acessos, `bootstrap/complete`
+`companyId` opcional)
+
+- Convite com uma única empresa, `companyId` omitido: `200` com sessão, igual
+  a informar o único `companyId`.
+- Convite com mais de uma empresa, `companyId` omitido: `200
+  company_selection_required` com a lista real; token permanece não consumido
+  (`consumed_at IS NULL`) e `password_hash` do usuário permanece inalterado.
+- Reenvio do mesmo token com `companyId` escolhido da lista: `200` com sessão;
+  token passa a `consumed_at` preenchido.
+- `companyId` de empresa não vinculada (ou de outro tenant): `403
+  COMPANY_NOT_ALLOWED`, token continua não consumido.
+- Token já consumido/expirado: `409 TOKEN_ALREADY_USED`/`410 TOKEN_EXPIRED`
+  independentemente de `companyId` ter sido informado.
 
 ## Testes de contrato mínimos (AUTH-01D.0, `companyId` opcional)
 

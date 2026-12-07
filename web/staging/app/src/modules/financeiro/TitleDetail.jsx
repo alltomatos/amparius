@@ -209,7 +209,8 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey }) {
           </Table>}
         </ReadState>
         {Object.values(approvals).map(({ id }) => <div key={id} role="status" class="rounded-lg border p-3">
-          <p>{t("approval")}</p><p>{t("approvalId")}: <code>{id}</code></p><p>{t("queue")}</p>
+          <p>{t("approval")}</p><p>{t("approvalId")}: <code>{id}</code></p>
+          <p><a class="underline" href={"#/m/financeiro/aprovacoes?id=" + encodeURIComponent(id) + "&titulo=" + encodeURIComponent(titleId)}>{t("queue")}</a></p>
         </div>)}
       </section>
       <section class="grid gap-2">

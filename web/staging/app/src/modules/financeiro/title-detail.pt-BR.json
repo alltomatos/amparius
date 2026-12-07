@@ -60,5 +60,5 @@
   "approvalPending": "A aprovação ainda não foi concedida para esta baixa.",
   "approvalId": "Pedido de aprovação",
   "resume": "Repetir baixa",
-  "queue": "A fila de aprovações ainda não está disponível no client web."
+  "queue": "Ver pedido de aprovação"
 }

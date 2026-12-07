@@ -119,8 +119,5 @@ O backend de decisão funciona: as aprovações A e B foram decididas por API co
 
 ## 8. Capturas
 
-- Fila de aprovações como ronaldo (pendências, filtro de empresa): captura inline desta conversa.
-- Detalhe com autoaprovação bloqueada: captura inline.
-- Detalhe aprovado com `approval_id` e “Decidido por/em”: captura inline.
-- Detalhe rejeitado: captura inline.
-- Aprovador sem módulo (“Este módulo não está disponível…”): captura inline.
+- Fila de aprovações com autoaprovação bloqueada (ronaldo): `C:\Users\ronaldo\.agent-browser\tmp\screenshots\screenshot-1796612122335.png` (exibida inline nesta conversa).
+- Demais evidências (detalhe aprovado/rejeitado, aprovador sem módulo, retry da baixa) foram registradas como respostas e transcrição nesta conversa; a conexão do navegador caiu antes das capturas adicionais.

@@ -334,7 +334,15 @@ function UserDetailModal({ model, user }) {
 function UserDetail({ model, user }) {
   const t = useLifecycleMessages();
   const client = useQueryClient();
-  const query = useRead(model, "/users/" + part(user.id));
+  // Reabrir o detalhe sempre revalida (cartão pAUy6SPQ): o cache por tenant usa
+  // staleTime de 30 s, e outro administrador pode ter mudado nome, status ou
+  // grupos. Com dado em cache, a tela aparece na hora e a resposta nova entra
+  // em seguida, sem passar por "Carregando…".
+  const query = useQuery({
+    ...readOptions(model, "/users/" + part(user.id)),
+    staleTime: 0,
+    refetchOnMount: "always",
+  });
   if (query.isPending) return <p role="status">{t("access.detail.loading")}</p>;
   if (query.isError) {
     const notFound = query.error?.status === 404 || query.error?.code === "USER_NOT_FOUND";

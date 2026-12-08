@@ -495,3 +495,37 @@ it("traduz status e o fechar do modal no es-419", async () => {
   expect(dialog.getByRole("button", { name: "Cerrar" })).toBeVisible();
   expect(dialog.queryByRole("button", { name: "Fechar" })).toBeNull();
 });
+
+it("revalida ao reabrir, mantém o cache na tela e aplica a resposta nova", async () => {
+  const ctx = context(["identity.group:read", "identity.user:read", "identity.user_group:read"]);
+  const originalFetch = ctx.fetchImpl.getMockImplementation();
+  const person = { id: "account", name: "Pessoa Exemplo", email: "pessoa@example.test", status: "active", version: 7 };
+  let detailCalls = 0;
+  let release;
+  const pending = new Promise((resolve) => { release = resolve; });
+  ctx.fetchImpl.mockImplementation(async (url, init) => {
+    if (url === "/v1/identity/users?limit=200") return { ok: true, json: async () => ({ items: [person] }) };
+    if (url === "/v1/identity/users/account") {
+      detailCalls += 1;
+      if (detailCalls === 1) return { ok: true, json: async () => ({ ...person, groups: [] }) };
+      return pending;
+    }
+    return originalFetch(url, init);
+  });
+  render(<AccessAdmin ctx={ctx} activeTab="usuarios" />);
+  const user = userEvent.setup();
+  const trigger = await screen.findByRole("button", { name: "Ver detalhes de Pessoa Exemplo" });
+  await user.click(trigger);
+  expect(await within(await screen.findByRole("dialog")).findByText("pessoa@example.test")).toBeVisible();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(trigger).toHaveFocus();
+  await user.click(trigger);
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText("Pessoa Exemplo")).toBeVisible();
+  expect(dialog.queryByText("Carregando detalhes…")).toBeNull();
+  await waitFor(() => expect(detailCalls).toBe(2));
+  release({ ok: true, json: async () => ({ ...person, name: "Pessoa Atualizada", groups: [] }) });
+  expect(await dialog.findByText("Pessoa Atualizada")).toBeVisible();
+  expect(dialog.queryByText("Pessoa Exemplo")).toBeNull();
+});

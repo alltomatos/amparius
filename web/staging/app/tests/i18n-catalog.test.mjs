@@ -19,6 +19,19 @@ for (const [base, prefix] of [["login", "login."], ["shell", ""], ["finance", "f
   });
 }
 
+test("os catálogos do RBAC (access-lifecycle) têm as mesmas chaves e parâmetros", () => {
+  const read = (name) => JSON.parse(readFileSync(new URL(
+    `../src/modules/configuracoes/access-lifecycle.${name}.json`, import.meta.url), "utf8"));
+  const fallback = read("pt-BR");
+  const messages = read("es-419");
+  assert.deepEqual(Object.keys(messages).sort(), Object.keys(fallback).sort());
+  const parameters = (text) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
+  for (const [key, value] of Object.entries(fallback)) {
+    assert.ok(messages[key].trim(), `es-419: ${key}`);
+    assert.deepEqual(parameters(messages[key]), parameters(value), `es-419: ${key}`);
+  }
+});
+
 test("o client web não publica catálogos nem textos de interface em pt-PT", () => {
   const source = new URL("../src/", import.meta.url);
   const legacy = /pt-PT|Prestações|Terminar sessão|Registar movimento|utilizador|palavra-passe/iu;

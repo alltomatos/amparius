@@ -71,7 +71,7 @@ function ReadState({ query, children }) {
   return children(query.data);
 }
 
-function WriteForm({ model, path, method, payload, children, label, onSaved, localized = false, destructive = false }) {
+function WriteForm({ model, path, method, payload, children, label, onSaved, validate, localized = false, destructive = false }) {
   const t = useLifecycleMessages();
   const client = useQueryClient();
   const active = useRef(null);
@@ -83,7 +83,14 @@ function WriteForm({ model, path, method, payload, children, label, onSaved, loc
     event.preventDefault();
     if (active.current || (state.error?.status === 409 || (state.saved && localized && !children))) return;
     const form = event.currentTarget;
-    const body = payload(new FormData(form));
+    const data = new FormData(form);
+    const invalid = validate?.(data);
+    if (invalid) {
+      setState({ validation: invalid });
+      form.elements.namedItem(invalid.field)?.focus();
+      return;
+    }
+    const body = payload(data);
     const requestMethod = method;
     const fingerprint = JSON.stringify([path, requestMethod, body]);
     if (retry.current?.fingerprint !== fingerprint) {
@@ -116,11 +123,12 @@ function WriteForm({ model, path, method, payload, children, label, onSaved, loc
   }
 
   return (
-    <form class="grid gap-2" onSubmit={submit}>
+    <form class="grid gap-2" onSubmit={submit} onInput={state.validation ? () => setState({}) : undefined}>
       <fieldset class="grid gap-2" disabled={state.pending || state.error?.status === 409}>
         {children}
         <Button type="submit" variant={destructive ? "destructive" : "default"} disabled={localized && state.saved && !children}>{label}</Button>
       </fieldset>
+      {state.validation && <p role="alert">{state.validation.message}</p>}
       {state.pending && <p role="status">{localized ? t("access.saving") : "Salvando…"}</p>}
       {state.saved && <p role="status">{localized ? t("access.saved") : "Alteração salva."}</p>}
       {state.error && <p role="alert">{localized ? lifecycleError(t, state.error) : accessError(state.error)}</p>}
@@ -138,10 +146,10 @@ const tabs = [
   { id: "usuarios", label: "Usuários", icon: "user" },
 ];
 
-function Modal({ label, title, icon, screen, children }) {
+function Modal({ label, title, icon, screen, ariaLabel, children }) {
   return <Dialog>
     <DialogTrigger asChild>
-      <Button type="button" variant={icon ? "default" : "outline"}
+      <Button type="button" variant={icon ? "default" : "outline"} aria-label={ariaLabel}
         className={icon ? "min-h-11 active:bg-primary/80" : "h-auto min-h-9 max-w-full whitespace-normal break-words text-left"}>
         {icon && <Icon name={icon} />}{label}
       </Button>
@@ -296,6 +304,72 @@ function companyLabel(model, companyId) {
   return companyId === model.scope.companyId ? "Empresa ativa" : "Outra empresa";
 }
 
+// Nome da empresa vem da lista já carregada pelo seletor de empresa (cache em
+// memória de company-switch.js), sem nova chamada: a fatia do detalhe só
+// recebe companyId no vínculo.
+function companyName(model, companyId) {
+  if (!companyId) return null;
+  const companies = model.ctx.switcher?.listCompanies?.() ?? [];
+  const company = companies.find((item) => item.id === companyId);
+  return company ? company.legalName || company.name || null : null;
+}
+
+function linkCompanyLabel(model, companyId, t) {
+  if (!companyId) return t("access.detail.all_companies");
+  return companyName(model, companyId) ??
+    (companyId === model.scope.companyId ? t("access.detail.company_active") : t("access.detail.company_other"));
+}
+
+function UserDetailModal({ model, user }) {
+  const t = useLifecycleMessages();
+  const name = user.name || user.email;
+  return <Modal label={t("access.detail.action")} ariaLabel={t("access.detail.action_for", { name })}
+    title={t("access.detail.title", { name })}>
+    <UserDetail model={model} user={user} />
+  </Modal>;
+}
+
+function UserDetail({ model, user }) {
+  const t = useLifecycleMessages();
+  const client = useQueryClient();
+  const query = useRead(model, "/users/" + part(user.id));
+  if (query.isPending) return <p role="status">{t("access.detail.loading")}</p>;
+  if (query.isError) {
+    const notFound = query.error?.status === 404 || query.error?.code === "USER_NOT_FOUND";
+    return <div class="grid gap-2">
+      <p role="alert">{notFound ? t("access.error.USER_NOT_FOUND") : accessError(query.error)}</p>
+      <div class="flex flex-wrap gap-2">
+        {notFound && <Button type="button" variant="outline"
+          onClick={() => client.invalidateQueries({ queryKey: model.key })}>{t("access.detail.reload_list")}</Button>}
+        <Button type="button" variant="outline" onClick={() => query.refetch()}>{t("access.detail.retry")}</Button>
+      </div>
+    </div>;
+  }
+  const detail = query.data;
+  const name = detail.name || detail.email || user.name || user.email;
+  const links = Array.isArray(detail.groups) ? detail.groups : [];
+  return <div class="grid gap-3 text-sm">
+    <dl class="grid gap-2">
+      <div class="grid gap-0.5"><dt class="text-muted-foreground">{t("access.detail.name")}</dt>
+        <dd class="break-words">{name}</dd></div>
+      <div class="grid gap-0.5"><dt class="text-muted-foreground">{t("access.detail.email")}</dt>
+        <dd class="break-words">{detail.email || "—"}</dd></div>
+      <div class="grid gap-0.5"><dt class="text-muted-foreground">{t("access.detail.status")}</dt>
+        <dd>{statusLabel(detail.status, t)}</dd></div>
+      <div class="grid gap-0.5"><dt class="text-muted-foreground">{t("access.detail.version")}</dt>
+        <dd>{detail.version ?? "—"}</dd></div>
+    </dl>
+    <section class="grid gap-2" aria-label={t("access.detail.groups")}>
+      <h2 class="text-base font-semibold">{t("access.detail.groups")}</h2>
+      {links.length ? <ul class="grid gap-1">{links.map((item) => <li key={item.groupId}
+        class="rounded-md border px-3 py-2">
+        <strong class="break-words">{item.groupName || item.groupCode}</strong>
+        <span class="text-muted-foreground"> · {linkCompanyLabel(model, item.companyId, t)}</span>
+      </li>)}</ul> : <p role="status">{t("access.detail.no_groups")}</p>}
+    </section>
+  </div>;
+}
+
 function UserDirectory({ model }) {
   const t = useLifecycleMessages();
   const canList = model.can("user:read");
@@ -385,6 +459,7 @@ function UserList({ model, users, groups }) {
           </ul> : <p class="text-xs text-muted-foreground">Sem departamentos</p>}</ReadState>}
         </div>
         <span class="rounded-full border px-2 py-1 text-xs">{statusLabel(user.status, t)}</span>
+        {model.can("user:read") && <UserDetailModal model={model} user={user} />}
         {model.can("user:write") && <UserActions model={model} user={user} />}
         {canReadLinks && <Modal screen="erp.access.user.links" label={"Gerenciar vínculos de " + name} title={name}>
           <ReadState query={groups}>{({ items }) => <UserLinks model={model} groups={items} userId={user.id} />}</ReadState>
@@ -504,6 +579,24 @@ function ActionForm({ model, action, path, method, version, destructive }) {
   </>;
 }
 
+function passwordPolicyViolated(password) {
+  return typeof password !== "string" || password.length < 6 || !/\p{L}/u.test(password) || !/\d/.test(password);
+}
+
+function ResetPassword({ model, user, path }) {
+  const t = useLifecycleMessages();
+  return <WriteForm model={model} path={path + "/reset-password"} method="POST" label="Salvar nova senha" localized
+    validate={data => passwordPolicyViolated(data.get("password"))
+      ? { field: "password", message: t("access.error.PASSWORD_POLICY") }
+      : data.get("password") !== data.get("password_confirmation")
+        ? { field: "password_confirmation", message: t("access.error.PASSWORD_MISMATCH") }
+        : undefined}
+    payload={data => ({ password: data.get("password"), version: user.version })}>
+    <label>Nova senha<Input name="password" type="password" autocomplete="new-password" required /></label>
+    <label>Confirmar nova senha<Input name="password_confirmation" type="password" autocomplete="new-password" required /></label>
+  </WriteForm>;
+}
+
 function UserActions({ model, user }) {
   const path = "/users/" + part(user.id);
   return <div class="flex flex-wrap gap-2">
@@ -516,10 +609,7 @@ function UserActions({ model, user }) {
     {Number.isInteger(user.version) && user.status !== "pending_auth" &&
       <Modal label="Redefinir senha" title={"Redefinir senha de " + (user.name || user.email)}>
         <p>As sessões do usuário serão encerradas após a redefinição.</p>
-        <WriteForm model={model} path={path + "/reset-password"} method="POST" label="Salvar nova senha" localized
-          payload={data => ({ password: data.get("password"), version: user.version })}>
-          <label>Nova senha<Input name="password" type="password" autocomplete="new-password" required /></label>
-        </WriteForm>
+        <ResetPassword model={model} user={user} path={path} />
         <DialogClose asChild><Button type="button" variant="outline">Fechar</Button></DialogClose>
       </Modal>}
     {Number.isInteger(user.version) && (user.status === "active" || user.status === "disabled") &&

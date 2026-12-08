@@ -114,6 +114,9 @@ function useBootstrap() {
     try {
       window.__cwCtx = bootstrapSession(window);
       window.__cwSwitcher = createSwitchController(window, window.__cwCtx);
+      // O detalhe de usuário resolve o nome da empresa pela lista já carregada
+      // pelo seletor (cache em memória de company-switch.js), sem nova chamada.
+      window.__cwCtx.switcher = window.__cwSwitcher;
     } catch {
       window.__cwCtx = null;
     }

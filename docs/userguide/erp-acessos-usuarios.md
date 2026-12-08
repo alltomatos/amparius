@@ -2,7 +2,7 @@
 help_id: erp-acessos-usuarios
 title: Usuários e departamentos
 locale: pt-BR
-version: 4
+version: 5
 app: erp-web
 module: identity
 screen_id: erp.access.users
@@ -63,9 +63,9 @@ atual, não do diretório inteiro. A tela avisa isso ao lado do filtro.
   **Status**, **Versão** e **Grupos**, mostrando a empresa de cada vínculo:
   vínculo sem empresa aparece como **Todas as empresas**; usuário sem grupos
   mostra "Sem grupos vinculados.". O foco entra no modal e `Esc` fecha
-  devolvendo o foco ao botão **Ver detalhes de …**. A primeira abertura
-  consulta o detalhe; reabrir sem alteração local reaproveita o cache e pode
-  mostrar dado antigo se outra sessão alterou o usuário. Em `404`, a tela
+  devolvendo o foco ao botão **Ver detalhes de …**. Cada abertura consulta o
+  detalhe de novo e mostra o dado atual, mesmo que outra sessão tenha alterado
+  o usuário. Em `404`, a tela
   mostra "Usuário não encontrado. A lista pode estar desatualizada;
   recarregue-a." com **Recarregar a lista**, **Tentar novamente** e **Fechar**.
 - **Redefinir senha** — disponível para usuário ativo ou inativo, nunca para

@@ -447,6 +447,7 @@ it("mostra carregamento e o estado vazio de grupos", async () => {
   expect(within(screen.getByRole("dialog")).getByText("Carregando detalhes…")).toHaveAttribute("role", "status");
   finish({ ok: true, json: async () => ({ ...detailBase, groups: [] }) });
   expect(await screen.findByText("Sem grupos vinculados.")).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("trata 404 USER_NOT_FOUND e recarrega a lista", async () => {
@@ -528,4 +529,34 @@ it("revalida ao reabrir, mantém o cache na tela e aplica a resposta nova", asyn
   release({ ok: true, json: async () => ({ ...person, name: "Pessoa Atualizada", groups: [] }) });
   expect(await dialog.findByText("Pessoa Atualizada")).toBeVisible();
   expect(dialog.queryByText("Pessoa Exemplo")).toBeNull();
+});
+
+it("bloqueia a criação sem grupo, avisa e foca o primeiro grupo", async () => {
+  const ctx = context(["identity.group:read", "identity.user:read", "identity.user:write"]);
+  render(<AccessAdmin ctx={ctx} activeTab="usuarios" />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Criar usuário" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Criar usuário" }));
+  await user.type(dialog.getByLabelText("Nome"), "Pessoa Sem Grupo");
+  await user.type(dialog.getByLabelText("E-mail"), "semgrupo@example.test");
+  await user.click(dialog.getByRole("button", { name: "Criar usuário" }));
+  expect(await dialog.findByRole("alert"))
+    .toHaveTextContent("Sem grupo, o usuário não conseguirá ativar o acesso. Selecione ao menos um grupo.");
+  expect(dialog.getByRole("checkbox", { name: "Recepção" })).toHaveFocus();
+  expect(ctx.fetchImpl.mock.calls.some(([url, init]) => url === "/v1/identity/users" && init?.method === "POST")).toBe(false);
+  await user.click(dialog.getByRole("checkbox", { name: "Recepção" }));
+  expect(dialog.queryByRole("alert")).toBeNull();
+  await user.click(dialog.getByRole("button", { name: "Criar usuário" }));
+  await waitFor(() => {
+    const post = ctx.fetchImpl.mock.calls.find(([url, init]) => url === "/v1/identity/users" && init?.method === "POST");
+    expect(JSON.parse(post[1].body).groups).toEqual([{ groupId: "group", companyId: "company" }]);
+  });
+});
+
+it("avisa no detalhe quando o usuário pendente não tem grupo", async () => {
+  const user = userEvent.setup();
+  await openDetail(user, { ...detailBase, status: "pending_auth", groups: [] });
+  const dialog = within(await screen.findByRole("dialog", { name: "Detalhes de Pessoa Exemplo" }));
+  expect(await dialog.findByRole("alert"))
+    .toHaveTextContent("Usuário aguardando ativação sem grupo. A ativação falhará até vincular ao menos um grupo.");
 });

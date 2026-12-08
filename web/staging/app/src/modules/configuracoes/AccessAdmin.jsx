@@ -87,7 +87,8 @@ function WriteForm({ model, path, method, payload, children, label, onSaved, val
     const invalid = validate?.(data);
     if (invalid) {
       setState({ validation: invalid });
-      form.elements.namedItem(invalid.field)?.focus();
+      if (typeof invalid.focus === "function") invalid.focus();
+      else form.elements.namedItem(invalid.field)?.focus();
       return;
     }
     const body = payload(data);
@@ -369,6 +370,8 @@ function UserDetail({ model, user }) {
       <div class="grid gap-0.5"><dt class="text-muted-foreground">{t("access.detail.version")}</dt>
         <dd>{detail.version ?? "—"}</dd></div>
     </dl>
+    {detail.status === "pending_auth" && !links.length &&
+      <p role="alert" class="rounded-md border px-3 py-2">{t("access.detail.pending_no_groups")}</p>}
     <section class="grid gap-2" aria-label={t("access.detail.groups")}>
       <h2 class="text-base font-semibold">{t("access.detail.groups")}</h2>
       {links.length ? <ul class="grid gap-1">{links.map((item) => <li key={item.groupId}
@@ -549,9 +552,17 @@ function ActivationToken({ token }) {
 function CreateUser({ model, groups }) {
   const t = useLifecycleMessages();
   const [token, setToken] = useState("");
+  const groupFieldset = useRef(null);
   if (token) return <ActivationToken token={token} />;
   return <WriteForm model={model} path="/users" method="POST" label={t("access.create")}
     localized onSaved={result => setToken(result.bootstrapToken)}
+    // ADR 0056 §5: usuário sem grupo/permissão não loga. O convite sempre é
+    // emitido, então criar sem vínculo geraria um código que não ativa — o
+    // envio é bloqueado até escolher ao menos um grupo.
+    validate={data => data.getAll("group").length ? undefined : {
+      message: t("access.groups_required"),
+      focus: () => (groupFieldset.current?.querySelector("input[name=group]") || groupFieldset.current)?.focus(),
+    }}
     payload={data => ({
       name: data.get("name").trim(),
       email: data.get("email").trim(),
@@ -561,7 +572,7 @@ function CreateUser({ model, groups }) {
     })}>
     <label>{t("access.name")}<Input name="name" required /></label>
     <label>{t("access.email")}<Input name="email" type="email" required /></label>
-    <ReadState query={groups}>{({ items }) => <fieldset class="grid gap-2">
+    <ReadState query={groups}>{({ items }) => <fieldset ref={groupFieldset} tabIndex={-1} class="grid gap-2">
       <legend>{t("access.groups")}</legend>
       {items.filter(group => !group.archivedAt).map(group => <fieldset key={group.id} class="grid gap-1 rounded-md border p-2">
         <label><input type="checkbox" name="group" value={group.id} /> {group.name}</label>

@@ -143,6 +143,7 @@ it.each([
   const dialog = within(screen.getByRole("dialog", { name: "Criar usuário" }));
   await user.type(dialog.getByLabelText("Nome"), "Pessoa Nova");
   await user.type(dialog.getByLabelText("E-mail"), "nova@example.test");
+  await user.click(await dialog.findByRole("checkbox", { name: "Atendimento" }));
   await user.click(dialog.getByRole("button", { name: "Criar usuário" }));
   expect(await dialog.findByRole("alert")).toHaveTextContent(message);
   expect(dialog.queryByLabelText("Código de ativação")).toBeNull();

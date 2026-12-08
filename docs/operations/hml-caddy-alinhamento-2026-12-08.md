@@ -1,0 +1,54 @@
+# Alinhamento do Caddyfile versionado ao ativo em hml (08/12/2026)
+
+Branch `ops/caddy-align-hml`, a partir de `origin/main` (054062c). Somente
+repositório: **a VPS não foi alterada e nada foi publicado.**
+
+## Estado lido na VPS (somente leitura)
+
+- O contêiner `amparius-staging-https` monta como `/etc/caddy/Caddyfile` o
+  arquivo `/opt/amparius-staging-releases/prep-9ecde70.tJ2o2I/src/deploy/staging/Caddyfile`
+  (SHA-256 `f22367842e7d79da4d07a97cbe6f01b96e9085c2a515f5993cf4aba23b6a7ee4`).
+  Não é o arquivo do checkout `/opt/amparius-staging` (`9c2b0a5`).
+- O hash do arquivo ativo era `239b535a…1bdc` até a fatia 3; a mudança de
+  `bootstrap/complete` foi aplicada à mão no arquivo ativo (registro em
+  `hml-rbac-fatia3-3ba0d7e-5069e91.md`). Nenhuma revisão de `main` tem esses hashes.
+- Identidade com o checkout da VPS: **não comprovada** (o SSH passou a resetar
+  a conexão antes dessa leitura). Pendência registrada.
+
+## Diferenças fechadas nesta branch
+
+| Matcher | Antes (`main`) | Agora |
+|---|---|---|
+| `@auth_post` | `login\|refresh\|logout` | `+ bootstrap/complete` |
+| `@finance_list` | sem `payment-thresholds` | `+ /v1/finance/payment-thresholds` |
+| `@rbac_admin` (usuários) | até `revoke-sessions` | `+ reset-password` |
+
+`recovery/*` **não** entra (fica em `ops/caddy-recovery-allowlist`, sem merge
+até haver tela, canal de envio e validação do Testador).
+
+## Decisão da porta do upstream: mantida em 18080 (divergência = risco)
+
+Leitura da VPS (`ss -ltn`, `docker ps -a`):
+
+- `127.0.0.1:18082` -> `amparius-staging-api-live-b73b3ac` (API atual, Up).
+- `127.0.0.1:18081` -> `amparius-staging-api-455811c` (Up, 2 dias).
+- `127.0.0.1:18080` -> `staging-api-1` (compose, imagem `15e4dd8`, Up, 2 dias).
+- Há dezenas de contêineres `amparius-staging-api-live-<sha>` parados: cada
+  publicação sobe uma API nova com porta própria.
+
+Conclusão: 18082 é a porta **atual**, não permanente; não há blue/green formal,
+e sim troca por publicação. Por isso o arquivo versionado **não** foi alterado
+para 18082. Risco: aplicar este Caddyfile na VPS sem ajustar o upstream desviaria
+o tráfego para a API antiga em 18080. O corte deve substituir o upstream pela
+porta vigente (ou, melhor, uma decisão futura de porta estável via ADR).
+
+## Branch `fix/hml-bootstrap-complete` (4206237)
+
+Decisão: **descartada** (nada apagado). Está 76 commits atrás de `main` e
+reverteria `/settlements`; a única mudança útil (`bootstrap/complete`) está
+incorporada acima.
+
+## Validação
+
+`caddy validate` com `caddy@sha256:003a9780…6836f0` (a imagem pinada da borda):
+`Valid configuration`.

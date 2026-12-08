@@ -48,7 +48,7 @@
 
 	@auth_post {
 		method POST
-		path_regexp ^/v1/auth/(login|refresh|logout)$
+		path_regexp ^/v1/auth/(login|refresh|logout|bootstrap/complete)$
 	}
 	handle @auth_post {
 		request_body {
@@ -145,7 +145,7 @@
 	# FIN-03 e CAIXA-02: rotas autenticadas e cadastro de contrapartes.
 	@finance_list {
 		method GET
-		path /v1/finance/titles /v1/finance/approvals /v1/finance/cash-flow /v1/finance/cash-points /v1/finance/cash-batches /v1/parties
+		path /v1/finance/payment-thresholds /v1/finance/titles /v1/finance/approvals /v1/finance/cash-flow /v1/finance/cash-points /v1/finance/cash-batches /v1/parties
 	}
 	handle @finance_list {
 		reverse_proxy 127.0.0.1:18080 {
@@ -210,7 +210,7 @@ hml.amparius.com {
 	# revogar sessoes, arquivar/excluir grupo). Qualquer outro /v1/identity/*
 	# segue 404 na borda; corpo maximo de 64 KB.
 	@rbac_admin expression `(
-		({http.request.method} + " " + {http.request.uri.path}).matches("^(GET /v1/identity/(groups(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(/permissions)?)?|users(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/groups)?)|POST /v1/identity/(groups(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/archive)?|users(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/(deactivate|reactivate|resend-invite|revoke-sessions))?)|PATCH /v1/identity/(groups|users)/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|PUT /v1/identity/(groups/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/permissions|users/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/groups/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})|DELETE /v1/identity/(groups/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|users/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/groups/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}))$")
+		({http.request.method} + " " + {http.request.uri.path}).matches("^(GET /v1/identity/(groups(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(/permissions)?)?|users(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/groups)?)|POST /v1/identity/(groups(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/archive)?|users(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/(deactivate|reactivate|resend-invite|revoke-sessions|reset-password))?)|PATCH /v1/identity/(groups|users)/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|PUT /v1/identity/(groups/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/permissions|users/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/groups/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})|DELETE /v1/identity/(groups/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|users/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/groups/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}))$")
 	)`
 	handle @rbac_admin {
 		request_body {

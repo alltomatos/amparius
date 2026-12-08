@@ -2,7 +2,9 @@
 
 Estado: pacote para revisão do Analista. **Nada foi aplicado na VPS.** Só o Líder ordena o corte.
 
-Branch `ops/caddy-align-hml`. Caddyfile versionado: SHA-256 `02c7b3e1b6e1b82afbabe921c9dd6ab0628dfed5f634510cf700e2dbfe67625c` (upstream `127.0.0.1:18082`).
+Branch `ops/caddy-align-hml`. Caddyfile versionado: SHA-256 do blob no git `dae2a93f199dcbe915df50763f0fe997f4365e5dca0f9f5cfc6103f4274f63c0` (upstream `127.0.0.1:18082`).
+
+Nota de CRLF: no Windows o checkout local vira CRLF e `sha256sum deploy/staging/Caddyfile` dá `02c7b3e1…625c`; esse NÃO é o hash que vai para a VPS. O hash válido é o do blob (LF): `git show HEAD:deploy/staging/Caddyfile | sha256sum`. Todos os hashes deste plano são sobre o blob.
 
 ## O que mudou no Caddyfile
 
@@ -19,8 +21,14 @@ Branch `ops/caddy-align-hml`. Caddyfile versionado: SHA-256 `02c7b3e1b6e1b82afba
 
 Cada publicação sobe uma API com porta própria. A nova (detalhe de usuário) usa a próxima livre; hoje 18080, 18081 e 18082 estão ocupadas, logo **18083** (conferir com `ss -ltn` no momento). O Caddyfile versionado fica em 18082; o corte renderiza a porta com `sed` e compara dois hashes:
 
-- repo: `02c7b3e1…625c`
-- renderizado com 18083: `15488042b2f5838e4be764aa6a745cef1ee8e1f37db4384ac50d3be52f56df59`
+- repo (blob): `dae2a93f…63c0`
+- renderizado com 18083: `15488042b2f5838e4be764aa6a745cef1ee8e1f37db4384ac50d3be52f56df59`, calculado sobre o blob. Prova (saída real em 08/12/2026):
+  ```
+  $ git show HEAD:deploy/staging/Caddyfile | sha256sum
+  dae2a93f199dcbe915df50763f0fe997f4365e5dca0f9f5cfc6103f4274f63c0
+  $ git show HEAD:deploy/staging/Caddyfile | sed 's/127.0.0.1:18082/127.0.0.1:18083/g' | sha256sum
+  15488042b2f5838e4be764aa6a745cef1ee8e1f37db4384ac50d3be52f56df59
+  ```
 
 Se a porta mudar, recalcular o segundo hash antes do corte. ADR de porta estável: `docs/adr/0061-rascunho-porta-estavel-upstream-api.md`.
 
@@ -30,10 +38,12 @@ Diretório `/opt/amparius-staging-releases/detalhe-usuario-3525462/` com `Caddyf
 
 1. **Pré-checagens (BLOQUEANTE):** reconfirmar na VPS, na hora do corte, com `ss -ltn`, a porta vigente (18082 escutando, igual à do Caddyfile ativo) e a nova (18083 livre). Se divergir, PARAR sem tocar no Caddy e recalcular o hash renderizado. O `caddy-cutover.sh` (`deploy/staging/scripts/caddy-cutover.sh`, modos `check|apply|rollback`) aborta com saída 2 e sem reiniciar a borda se: 18083 ocupada, 18082 não escuta, hash do ativo ≠ `f2236784…7ee4` ou hash renderizado ≠ esperado (teste local: `web/control-plane/tests/caddy-cutover-guards.test.mjs`). Demais itens: `sha256sum` do Caddyfile ativo = `f2236784…7ee4`; `readyz` 200; Goose = 68 (sem migração nesta fatia); backup dos dois bancos com `sha256sum -c`; `caddy validate` de `previous` e `next` com a imagem pinada.
 2. **Sondas antes:** `/healthz`, `/readyz` 200; `GET /v1/identity/users` 401; `GET /v1/identity/users/{uuid}` **404** (ainda fechado); `/_dev/` 404; `POST /v1/auth/login` sem corpo 400.
-3. **API:** carregar `api.tar`, subir `amparius-staging-api-live-3525462` em `127.0.0.1:18083`, `readyz` interno 200. A API antiga continua em pé.
-4. **Caddy:** renderizar a porta, gravar em `prep-9ecde70…/Caddyfile`, conferir o hash renderizado, `docker restart amparius-staging-https` (admin off: não há reload). O mesmo contêiner serve o manager, que fica fora do ar por alguns segundos. Sondar com retry depois do HTTPS (lição do corte da fatia 3).
-5. **Web:** trocar `preview/app` como no `web-b49c176` (`app.previous` para rollback).
-6. **Sondas depois:** `/healthz`, `/readyz` 200; `GET /users` 401; `GET /users/{uuid}` **401** (antes 404); `GET /users/{uuid}/groups` 401; `/_dev/` 404; `POST /v1/auth/invite` 404; `POST` em `recovery/request` 404; login 400; manager 200; hashes públicos dos arquivos do web = manifesto; bundle `AccessAdmin` contém "Ver detalhes".
+3. **API nova (porta 18083):** carregar `api.tar`, subir `amparius-staging-api-live-3525462` em `127.0.0.1:18083`, `readyz` interno 200. A 18082 (API vigente) continua em pé e é quem atende o tráfego público. **Ponto de rollback A:** parar a API nova; nada mais mudou.
+4. **Caddy etapa 4a — abrir a rota, upstream AINDA 18082:** `cutover.sh apply` com `CUR_PORT=18082 NEW_PORT=18082`, `EXPECTED_ACTIVE_SHA=f2236784…7ee4`, `EXPECTED_RENDERED_SHA=dae2a93f…63c0` (Caddyfile do blob sem sed); um `docker restart amparius-staging-https` (admin off; o contêiner serve hml e manager, queda de ~2 s). Sondas após 4a (API antiga ainda atende): `/healthz`, `/readyz`, manager 200; `GET /users` 401; `GET /users/{uuid}` **405** (antes 404: a borda abriu, a API antiga não tem o GET); `PUT`/`DELETE` em `users/{id}`, `recovery/*`, `/_dev/` 404. **Ponto de rollback B:** `cutover.sh rollback` (previous = `f2236784…7ee4`).
+5. **Caddy etapa 4b — upstream passa a 18083 (único passo em que o tráfego vai para a API nova):** reconferir `ss -ltn` (18083 escutando a API nova), `cutover.sh apply` com `CUR_PORT=18082 NEW_PORT=18083`, `EXPECTED_ACTIVE_SHA=dae2a93f…63c0` (estado após 4a), `EXPECTED_RENDERED_SHA=15488042…df59`; novo restart. O `apply` guarda o ativo anterior em `Caddyfile.previous`, então copie antes o original `f2236784…` para `Caddyfile.original` e, no rollback final, restaure este. Sondas após 4b (API nova atende): `/healthz`, `/readyz`, manager 200; `GET /users` 401; `GET /users/{uuid}` **401** (antes 405); `GET /users/{uuid}/groups` 401; `PUT`/`DELETE` em `users/{id}`, `recovery/*`, `/_dev/` 404; `POST /v1/auth/login` sem corpo 400. **Ponto de rollback C:** voltar a 4a (`previous` de 4b) ou ao original `f2236784…`, e parar a API nova.
+6. **Web:** trocar `preview/app` como no `web-b49c176` (`app.previous` para rollback). Sondas: hashes públicos dos arquivos do web = manifesto; bundle `AccessAdmin` contém "Ver detalhes"; manager 200.
+
+Se o Líder preferir um único restart, pular 4a e ir direto a 4b com `EXPECTED_ACTIVE_SHA=f2236784…7ee4`; perde-se o ponto de rollback B e a sonda 405.
 
 ## As 4 condições do parecer ops-caddy-align-hml-549e5c6
 
@@ -50,7 +60,19 @@ Falha em qualquer sonda dispara automático: restaurar `Caddyfile.previous` no a
 
 Descrição: com o Caddyfile ativo ainda intacto, rodar `caddy validate` do `Caddyfile.previous` com a imagem pinada e `cutover.sh rollback` em modo de ensaio: restaurar `previous` sobre o ativo (conteúdo idêntico), `docker restart amparius-staging-https` e sondar hml e manager. Isso causa uma queda curta do edge que serve hml e manager; avisar antes.
 
-Critério de aceite: após o restart, `hml /healthz` e `/readyz` 200, `manager` 200, `sha256sum` do ativo = `f2236784…7ee4` e tempo de queda registrado. Sem esse resultado registrado, o `apply` NÃO pode rodar. Ainda NÃO ensaiado (nada executado na VPS).
+Critério de aceite: após o restart, `hml /healthz` e `/readyz` 200, `manager` 200, `sha256sum` do ativo = `f2236784…7ee4` e tempo de queda registrado. Sem esse resultado registrado, o `apply` NÃO pode rodar. **Feito em 08/12/2026** (ver evidência abaixo).
+
+## Evidência do ensaio real apply→rollback (VPS hml, 08/12/2026, API vigente, sem API nova)
+
+Executado com `cutover.sh` (SHA-256 `71749574…62057`, do commit `0d6cdd7`), `CUR_PORT=NEW_PORT=18082`. `check` = "guardas OK"; `caddy validate` do `next` = "Valid configuration".
+
+- Hashes do Caddyfile ativo: antes `f2236784…7ee4`; após apply `dae2a93f…63c0`; após rollback `f2236784…7ee4` (iguais ao de antes). Estado final da borda = original.
+- Tempos até `/healthz` voltar a 200: apply **1,73 s**; rollback **1,75 s**.
+- Sondas (healthz / readyz / manager / GET users / GET users/{id} / PUT / DELETE / recovery / _dev):
+  - antes: 200 / 200 / 200 / 401 / **404** / 404 / 404 / 404 / 404
+  - após apply: 200 / 200 / 200 / 401 / **405** / 404 / 404 / 404 / 404
+  - após rollback: 200 / 200 / 200 / 401 / **404** / 404 / 404 / 404 / 404
+- Não provado: o 401 de `GET users/{id}` (exige a API nova), o modo com troca para 18083 na VPS e queda sob carga real.
 
 ## Riscos
 

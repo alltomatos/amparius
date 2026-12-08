@@ -2,13 +2,13 @@
 help_id: erp-acessos-usuarios
 title: Usuários e departamentos
 locale: pt-BR
-version: 2
+version: 3
 app: erp-web
 module: identity
 screen_id: erp.access.users
 kind: screen
 status: published
-updated_at: 2026-12-07
+updated_at: 2026-12-08
 keywords: [usuários, departamentos, status, criar usuário, editar, redefinir senha, vínculos, busca]
 related: [erp-acessos-usuario-convidar, erp-acessos-usuario-vinculos, erp-acessos-ativacao-conta, administracao-acessos-rbac]
 ---
@@ -61,8 +61,13 @@ atual, não do diretório inteiro. A tela avisa isso ao lado do filtro.
   responde "Os dados mudaram…" e oferece **Atualizar dados**.
 - **Redefinir senha** — disponível para usuário ativo ou inativo, nunca para
   quem está **Aguardando ativação**. A tela avisa que as sessões do usuário
-  serão encerradas; informe a nova senha e confirme. A senha precisa ter no
-  mínimo 6 caracteres, com letras e números.
+  serão encerradas. Preencha **Nova senha** e **Confirmar nova senha** com a
+  mesma senha; a regra é ter no mínimo 6 caracteres, com letras e números.
+  Se as duas não coincidirem, a tela bloqueia o envio e mostra "As senhas não
+  conferem. Digite a mesma senha nos dois campos."; se a senha não atender à
+  regra, mostra "Informe uma senha com pelo menos 6 caracteres, contendo letras
+  e números". Depois de salvar, aparece "Alteração salva." e o modal continua
+  aberto para você fechar por **Fechar** ou `Esc`.
 - **Gerenciar vínculos** — abre o modal do usuário (só com
   `identity.user_group:read`).
 - **Anterior / Próxima** — paginação local de 12 em 12.

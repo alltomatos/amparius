@@ -1,5 +1,6 @@
 {
   "access.error.PASSWORD_POLICY": "Ingresa una contraseña de al menos 6 caracteres que contenga letras y números",
+  "access.error.PASSWORD_MISMATCH": "Las contraseñas no coinciden. Escribe la misma contraseña en ambos campos.",
   "access.error.USER_PENDING_ACTIVATION": "El usuario aún está pendiente de activación. Reenvía el código de activación.",
   "access.create": "Crear usuario",
   "access.name": "Nombre",

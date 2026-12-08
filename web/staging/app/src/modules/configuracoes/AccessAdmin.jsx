@@ -71,7 +71,7 @@ function ReadState({ query, children }) {
   return children(query.data);
 }
 
-function WriteForm({ model, path, method, payload, children, label, onSaved, localized = false, destructive = false }) {
+function WriteForm({ model, path, method, payload, children, label, onSaved, validate, localized = false, destructive = false }) {
   const t = useLifecycleMessages();
   const client = useQueryClient();
   const active = useRef(null);
@@ -83,7 +83,14 @@ function WriteForm({ model, path, method, payload, children, label, onSaved, loc
     event.preventDefault();
     if (active.current || (state.error?.status === 409 || (state.saved && localized && !children))) return;
     const form = event.currentTarget;
-    const body = payload(new FormData(form));
+    const data = new FormData(form);
+    const invalid = validate?.(data);
+    if (invalid) {
+      setState({ validation: invalid });
+      form.elements.namedItem(invalid.field)?.focus();
+      return;
+    }
+    const body = payload(data);
     const requestMethod = method;
     const fingerprint = JSON.stringify([path, requestMethod, body]);
     if (retry.current?.fingerprint !== fingerprint) {
@@ -116,11 +123,12 @@ function WriteForm({ model, path, method, payload, children, label, onSaved, loc
   }
 
   return (
-    <form class="grid gap-2" onSubmit={submit}>
+    <form class="grid gap-2" onSubmit={submit} onInput={state.validation ? () => setState({}) : undefined}>
       <fieldset class="grid gap-2" disabled={state.pending || state.error?.status === 409}>
         {children}
         <Button type="submit" variant={destructive ? "destructive" : "default"} disabled={localized && state.saved && !children}>{label}</Button>
       </fieldset>
+      {state.validation && <p role="alert">{state.validation.message}</p>}
       {state.pending && <p role="status">{localized ? t("access.saving") : "Salvando…"}</p>}
       {state.saved && <p role="status">{localized ? t("access.saved") : "Alteração salva."}</p>}
       {state.error && <p role="alert">{localized ? lifecycleError(t, state.error) : accessError(state.error)}</p>}
@@ -504,6 +512,24 @@ function ActionForm({ model, action, path, method, version, destructive }) {
   </>;
 }
 
+function passwordPolicyViolated(password) {
+  return typeof password !== "string" || password.length < 6 || !/\p{L}/u.test(password) || !/\d/.test(password);
+}
+
+function ResetPassword({ model, user, path }) {
+  const t = useLifecycleMessages();
+  return <WriteForm model={model} path={path + "/reset-password"} method="POST" label="Salvar nova senha" localized
+    validate={data => passwordPolicyViolated(data.get("password"))
+      ? { field: "password", message: t("access.error.PASSWORD_POLICY") }
+      : data.get("password") !== data.get("password_confirmation")
+        ? { field: "password_confirmation", message: t("access.error.PASSWORD_MISMATCH") }
+        : undefined}
+    payload={data => ({ password: data.get("password"), version: user.version })}>
+    <label>Nova senha<Input name="password" type="password" autocomplete="new-password" required /></label>
+    <label>Confirmar nova senha<Input name="password_confirmation" type="password" autocomplete="new-password" required /></label>
+  </WriteForm>;
+}
+
 function UserActions({ model, user }) {
   const path = "/users/" + part(user.id);
   return <div class="flex flex-wrap gap-2">
@@ -516,10 +542,7 @@ function UserActions({ model, user }) {
     {Number.isInteger(user.version) && user.status !== "pending_auth" &&
       <Modal label="Redefinir senha" title={"Redefinir senha de " + (user.name || user.email)}>
         <p>As sessões do usuário serão encerradas após a redefinição.</p>
-        <WriteForm model={model} path={path + "/reset-password"} method="POST" label="Salvar nova senha" localized
-          payload={data => ({ password: data.get("password"), version: user.version })}>
-          <label>Nova senha<Input name="password" type="password" autocomplete="new-password" required /></label>
-        </WriteForm>
+        <ResetPassword model={model} user={user} path={path} />
         <DialogClose asChild><Button type="button" variant="outline">Fechar</Button></DialogClose>
       </Modal>}
     {Number.isInteger(user.version) && (user.status === "active" || user.status === "disabled") &&

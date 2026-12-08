@@ -307,6 +307,7 @@ it.each([
   const password = screen.getByLabelText("Nova senha");
   expect(password).toHaveFocus();
   await user.type(password, "teste123");
+  await user.type(screen.getByLabelText("Confirmar nova senha"), "teste123");
   await user.click(screen.getByRole("button", { name: "Salvar nova senha" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(message);
   const [, request] = ctx.fetchImpl.mock.calls.find(([url]) => url === "/v1/identity/users/account/reset-password");
@@ -315,4 +316,84 @@ it.each([
   expect(JSON.parse(request.body)).toEqual({ password: "teste123", version: 7 });
   await user.keyboard("{Escape}");
   await waitFor(() => expect(trigger).toHaveFocus());
+});
+
+async function openReset(user, respond) {
+  const ctx = context(["identity.group:read", "identity.user:read", "identity.user:write"]);
+  const originalFetch = ctx.fetchImpl.getMockImplementation();
+  ctx.fetchImpl.mockImplementation(async (url, init) => {
+    const custom = await respond?.(url, init);
+    if (custom) return custom;
+    if (url.includes("/users?")) return { ok: true, json: async () => ({
+      items: [{ id: "account", name: "Pessoa Exemplo", status: "active", version: 7 }],
+    }) };
+    return originalFetch(url, init);
+  });
+  render(<AccessAdmin ctx={ctx} activeTab="usuarios" />);
+  await user.click(await screen.findByRole("button", { name: "Redefinir senha" }));
+  return ctx;
+}
+
+const resetCalls = (ctx) => ctx.fetchImpl.mock.calls.filter(([url, init]) =>
+  url.endsWith("/reset-password") && init?.method === "POST");
+
+it("bloqueia a redefinição com senhas diferentes, foca a confirmação e não chama a API", async () => {
+  const user = userEvent.setup();
+  const ctx = await openReset(user);
+  const password = screen.getByLabelText("Nova senha");
+  const confirmation = screen.getByLabelText("Confirmar nova senha");
+  await user.type(password, "teste123");
+  await user.type(confirmation, "teste124");
+  await user.click(screen.getByRole("button", { name: "Salvar nova senha" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("As senhas não conferem. Digite a mesma senha nos dois campos.");
+  expect(confirmation).toHaveFocus();
+  expect(resetCalls(ctx)).toHaveLength(0);
+  await user.clear(confirmation);
+  expect(screen.queryByText(/As senhas não conferem/)).toBeNull();
+  await user.type(confirmation, "teste123");
+  await user.click(screen.getByRole("button", { name: "Salvar nova senha" }));
+  await waitFor(() => expect(resetCalls(ctx)).toHaveLength(1));
+  const [, request] = resetCalls(ctx)[0];
+  expect(request.headers["Idempotency-Key"]).toBeTruthy();
+  expect(JSON.parse(request.body)).toEqual({ password: "teste123", version: 7 });
+});
+
+it.each([
+  ["menos de 6 caracteres", "abc12"],
+  ["sem número", "abcdef"],
+  ["sem letra", "123456"],
+])("bloqueia a redefinição fora da D-PWD1 (%s) e foca a nova senha", async (_case, password) => {
+  const user = userEvent.setup();
+  const ctx = await openReset(user);
+  const field = screen.getByLabelText("Nova senha");
+  await user.type(field, password);
+  await user.type(screen.getByLabelText("Confirmar nova senha"), password);
+  await user.click(screen.getByRole("button", { name: "Salvar nova senha" }));
+  expect(await screen.findByRole("alert"))
+    .toHaveTextContent("Informe uma senha com pelo menos 6 caracteres, contendo letras e números");
+  expect(field).toHaveFocus();
+  expect(resetCalls(ctx)).toHaveLength(0);
+});
+
+it("envia uma única vez no duplo clique, limpa as senhas e restaura o foco no Escape", async () => {
+  const user = userEvent.setup();
+  let finish;
+  const pending = new Promise((resolve) => { finish = resolve; });
+  const ctx = await openReset(user);
+  const originalFetch = ctx.fetchImpl.getMockImplementation();
+  ctx.fetchImpl.mockImplementation((url, init) =>
+    url.endsWith("/reset-password") && init?.method === "POST" ? pending : originalFetch(url, init));
+  await user.type(screen.getByLabelText("Nova senha"), "teste123");
+  await user.type(screen.getByLabelText("Confirmar nova senha"), "teste123");
+  const submit = screen.getByRole("button", { name: "Salvar nova senha" });
+  await user.click(submit);
+  await user.click(submit);
+  expect(screen.getByText("Salvando…")).toHaveAttribute("role", "status");
+  expect(resetCalls(ctx)).toHaveLength(1);
+  finish({ ok: true, json: async () => ({}) });
+  expect(await screen.findByText("Alteração salva.")).toBeVisible();
+  expect(screen.getByLabelText("Nova senha")).toHaveValue("");
+  expect(screen.getByLabelText("Confirmar nova senha")).toHaveValue("");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Redefinir senha" })).toHaveFocus());
 });

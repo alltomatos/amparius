@@ -397,3 +397,71 @@ it("envia uma única vez no duplo clique, limpa as senhas e restaura o foco no E
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.getByRole("button", { name: "Redefinir senha" })).toHaveFocus());
 });
+
+async function openDetail(user, detail, detailResponse) {
+  const ctx = context(["identity.group:read", "identity.user:read", "identity.user_group:read"]);
+  ctx.switcher = { listCompanies: () => [{ id: "company", legalName: "Original Ltda" }] };
+  const originalFetch = ctx.fetchImpl.getMockImplementation();
+  ctx.fetchImpl.mockImplementation(async (url, init) => {
+    if (url === "/v1/identity/users?limit=200") return { ok: true, json: async () => ({ items: [
+      { id: "account", name: "Pessoa Exemplo", email: "pessoa@example.test", status: "active", version: 7 },
+    ] }) };
+    if (url === "/v1/identity/users/account") {
+      return detailResponse ?? { ok: true, json: async () => detail };
+    }
+    return originalFetch(url, init);
+  });
+  render(<AccessAdmin ctx={ctx} activeTab="usuarios" />);
+  await user.click(await screen.findByRole("button", { name: "Ver detalhes de Pessoa Exemplo" }));
+  return ctx;
+}
+
+const detailBase = { id: "account", name: "Pessoa Exemplo", email: "pessoa@example.test", status: "active", version: 7, permissionVersion: 4 };
+
+it("abre o detalhe com nome, grupos, empresa do vínculo e vínculo global", async () => {
+  const user = userEvent.setup();
+  await openDetail(user, { ...detailBase, groups: [
+    { groupId: "g1", groupCode: "recepcao", groupName: "Recepção", companyId: "company" },
+    { groupId: "g2", groupCode: "ti", groupName: "TI", companyId: null },
+    { groupId: "g3", groupCode: "adm", groupName: "Administração", companyId: "outra" },
+  ] });
+  const dialogElement = await screen.findByRole("dialog", { name: "Detalhes de Pessoa Exemplo" });
+  const dialog = within(dialogElement);
+  expect(await dialog.findByText("pessoa@example.test")).toBeVisible();
+  expect(dialog.getByText("Ativo")).toBeVisible();
+  expect(dialog.getByText("Recepção")).toBeVisible();
+  expect(dialog.getByText(/Original Ltda/)).toBeVisible();
+  expect(dialog.getByText(/Todas as empresas/)).toBeVisible();
+  expect(dialog.getByText(/Outra empresa/)).toBeVisible();
+  expect(dialogElement.contains(document.activeElement)).toBe(true);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Ver detalhes de Pessoa Exemplo" })).toHaveFocus());
+});
+
+it("mostra carregamento e o estado vazio de grupos", async () => {
+  let finish;
+  const pending = new Promise((resolve) => { finish = resolve; });
+  const user = userEvent.setup();
+  await openDetail(user, null, pending);
+  expect(within(screen.getByRole("dialog")).getByText("Carregando detalhes…")).toHaveAttribute("role", "status");
+  finish({ ok: true, json: async () => ({ ...detailBase, groups: [] }) });
+  expect(await screen.findByText("Sem grupos vinculados.")).toBeVisible();
+});
+
+it("trata 404 USER_NOT_FOUND e recarrega a lista", async () => {
+  const user = userEvent.setup();
+  const ctx = await openDetail(user, null, { ok: false, status: 404, json: async () => ({ code: "USER_NOT_FOUND" }) });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Usuário não encontrado. A lista pode estar desatualizada");
+  const listCalls = () => ctx.fetchImpl.mock.calls.filter(([url]) => url === "/v1/identity/users?limit=200").length;
+  expect(listCalls()).toBe(1);
+  await user.click(screen.getByRole("button", { name: "Recarregar a lista" }));
+  await waitFor(() => expect(listCalls()).toBe(2));
+});
+
+it("distingue 403 e oferece nova tentativa sem recarregar a lista", async () => {
+  const user = userEvent.setup();
+  await openDetail(user, null, { ok: false, status: 403, json: async () => ({ code: "PERMISSION_DENIED" }) });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Acesso negado");
+  expect(screen.queryByRole("button", { name: "Recarregar a lista" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Tentar novamente" })).toBeVisible();
+});

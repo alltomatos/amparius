@@ -26,7 +26,7 @@ Cada publicação sobe uma API com porta própria. A nova (detalhe de usuário) 
   ```
   $ git show HEAD:deploy/staging/Caddyfile | sha256sum
   dae2a93f199dcbe915df50763f0fe997f4365e5dca0f9f5cfc6103f4274f63c0
-  $ git show HEAD:deploy/staging/Caddyfile | sed 's/127.0.0.1:18082/127.0.0.1:18083/g' | sha256sum
+  $ git show HEAD:deploy/staging/Caddyfile | sed 's/127\.0\.0\.1:18082/127.0.0.1:18083/g' | sha256sum
   15488042b2f5838e4be764aa6a745cef1ee8e1f37db4384ac50d3be52f56df59
   ```
 

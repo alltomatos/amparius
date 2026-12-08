@@ -74,6 +74,42 @@ Executado com `cutover.sh` (SHA-256 `71749574…62057`, do commit `0d6cdd7`), `C
   - após rollback: 200 / 200 / 200 / 401 / **404** / 404 / 404 / 404 / 404
 - Não provado: o 401 de `GET users/{id}` (exige a API nova), o modo com troca para 18083 na VPS e queda sob carga real.
 
+## Execução de 08/12/2026 — parada no 4b (guarda do script × plano)
+
+Janela autorizada pelo Líder após parecer final do Analista. Executado até o 4a com
+sucesso; **parada no 4b** e borda restaurada ao original `f2236784…7ee4`.
+
+- Doc corrigido antes do corte (commit `f6b86f3`, push em `ops/caddy-align-hml`):
+  alinhamento passa a dizer upstream 18082 (repositório continua 18082; o 4b
+  renderiza 18083 só no ativo) e o passo 6 aponta o web `3525462`.
+- Artefatos no release `detalhe-usuario-3525462`: `api.tar` (imagem
+  `amparius-api:staging-c92bf2d`, `sha256:9a1fb64f…`, linux/amd64, 9.709.109 bytes,
+  tar `95dec7e8…`), `web.tar` (`9b40e074…`, 645.120 bytes, entry `app-VZKYIBZQ.js`,
+  `AccessAdmin-PKBTZAGF.js` com "Ver detalhes").
+- C1: `18082` escutando, `18083` livre; ativo `f2236784…7ee4`; Goose 68.
+- 3: API nova no ar em `127.0.0.1:18083` (`readyz` interno 200); antiga
+  `api-live-b73b3ac` intocada em `18082`.
+- 4a: `check` = guardas OK; `apply` com `CUR=NEW=18082`; ativo `dae2a93f…63c0`;
+  `/healthz` voltou em **0,77 s**. Sondas: `GET users/{id}` **405**, `GET
+  users/{id}/groups` 401, `PUT`/`DELETE`, `recovery`, `/_dev/` 404, manager 200.
+- C3: `Caddyfile.original` = `f2236784…7ee4`.
+- C2: **`cutover.sh check` saiu 2 — "porta nova 18083 ocupada"**. Não é divergência
+  de estado: a guarda 1 exige que `NEW_PORT` esteja livre, mas o plano (passo 5)
+  manda subir a API nova em 18083 **antes** do `apply` do 4b. O teste
+  `caddy-cutover-guards.test.mjs` fixa esse comportamento ("aborta se 18083
+  ocupada", e o caso de sucesso usa `ss` só com 18082). Com o script atual, o 4b é
+  inexecutável por construção.
+- Parada no ponto: `cutover.sh rollback` restaurou `f2236784…7ee4` (`/healthz` em
+  **0,75 s**); `amparius-staging-api-live-c92bf2d` parado (fica criado para a
+  retomada); 18083 livre; sondas de volta a `GET users/{id}` **404**.
+- Nada mais na VPS foi tocado: demais contêineres, redes, volumes e o web atual
+  (b49c176) intactos; backups em `/opt/amparius-staging-backups/detalhe-usuario-3525462`
+  com `sha256sum -c` OK.
+- Correção necessária (Analista): trocar a guarda "porta nova livre" por "a porta
+  nova é do contêiner novo e de mais ninguém" (ex.: `docker port <novo>` =
+  `127.0.0.1:NEW_PORT` e um único listener), ajustando o teste de guardas; depois
+  repetir a janela a partir do C1.
+
 ## Riscos
 
 - Restart do Caddy derruba hml e manager por alguns segundos.

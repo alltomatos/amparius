@@ -2,7 +2,7 @@
 help_id: erp-acessos-usuario-convidar
 title: Criar usuário e entregar a ativação
 locale: pt-BR
-version: 5
+version: 6
 app: erp-web
 module: identity
 screen_id: erp.access.user.invite
@@ -39,14 +39,21 @@ também precisa ler a lista de grupos.
 |---|---|---|---|
 | Nome | sim | texto | Usuário Exemplo |
 | E-mail | sim | e-mail | e-mail do usuário |
-| Grupos iniciais | não | caixas de seleção com os grupos ativos | Recepção |
+| Grupos iniciais | sim (ao menos um) | caixas de seleção com os grupos ativos | Recepção |
 | Empresa do vínculo | não, por grupo | Empresa ativa ou Todo o tenant | Empresa ativa |
 | Código de ativação | não (exibição após salvar) | código mostrado uma única vez | — |
 
-Sem grupo marcado, o usuário é criado sem departamento e sem permissão até que
-alguém gerencie os vínculos. A empresa do vínculo vale por grupo escolhido:
-**Empresa ativa** restringe à empresa em uso; **Todo o tenant** vale para todas
-as empresas do tenant.
+O rótulo do campo indica "(ao menos um)". Sem grupo marcado, o envio é
+bloqueado com "Sem grupo, o usuário não conseguirá ativar o acesso. Selecione
+ao menos um grupo." e o foco vai para o primeiro grupo; nada é enviado. A
+empresa do vínculo vale por grupo escolhido: **Empresa ativa** restringe à
+empresa em uso; **Todo o tenant** vale para todas as empresas do tenant.
+
+Ter ao menos um grupo **não garante** a ativação: o grupo precisa de empresa e
+de permissão efetiva. Grupo só com "Todo o tenant" falha na ativação com `403
+COMPANY_NOT_ALLOWED` (o token não é consumido); grupo sem permissão efetiva
+falha com `403 NO_PERMISSION` e consome o token (a repetição dá `409
+TOKEN_ALREADY_USED`), exigindo novo convite.
 
 ## Ações
 

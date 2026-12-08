@@ -2,7 +2,7 @@
 help_id: erp-acessos-usuarios
 title: Usuários e departamentos
 locale: pt-BR
-version: 5
+version: 6
 app: erp-web
 module: identity
 screen_id: erp.access.users
@@ -51,10 +51,15 @@ atual, não do diretório inteiro. A tela avisa isso ao lado do filtro.
   página**; se algum vínculo não puder ser verificado, a tela avisa e mostra
   apenas os confirmados.
 - **Criar usuário** — abre o modal de criação (só com `identity.user:write`):
-  nome, e-mail, grupos iniciais opcionais e a empresa do vínculo de cada grupo
-  (**Empresa ativa** ou **Todo o tenant**). Ao salvar, a tela mostra o **Código
-  de ativação** uma única vez; copie e entregue por um canal seguro. O usuário
-  fica como **Aguardando ativação** até concluir em `#/ativar-conta`.
+  nome, e-mail, **grupos iniciais obrigatórios (ao menos um)** e a empresa do
+  vínculo de cada grupo (**Empresa ativa** ou **Todo o tenant**). Sem grupo, o
+  envio é bloqueado com "Sem grupo, o usuário não conseguirá ativar o acesso.
+  Selecione ao menos um grupo." e o foco vai para o primeiro grupo. Ao salvar,
+  a tela mostra o **Código de ativação** uma única vez; copie e entregue por um
+  canal seguro. O usuário fica como **Aguardando ativação** até concluir em
+  `#/ativar-conta`. Ter ao menos um grupo **não garante** a ativação: o grupo
+  precisa de empresa e de permissão efetiva; "Todo o tenant" sem empresa gera
+  `403 COMPANY_NOT_ALLOWED` e grupo sem permissão gera `403 NO_PERMISSION`.
 - **Editar usuário** — altera o **nome** e salva com a versão lida na lista.
   O status não muda por esta ação; para bloquear ou liberar acesso use
   **Desativar** ou **Reativar**. Se outra sessão já alterou o usuário, a tela
@@ -62,7 +67,9 @@ atual, não do diretório inteiro. A tela avisa isso ao lado do filtro.
 - **Ver detalhes** — abre um modal somente leitura com **Nome**, **E-mail**,
   **Status**, **Versão** e **Grupos**, mostrando a empresa de cada vínculo:
   vínculo sem empresa aparece como **Todas as empresas**; usuário sem grupos
-  mostra "Sem grupos vinculados.". O foco entra no modal e `Esc` fecha
+  mostra "Sem grupos vinculados." e, se estiver **Aguardando ativação**, também
+  "Usuário aguardando ativação sem grupo. A ativação falhará até vincular ao
+  menos um grupo.". O foco entra no modal e `Esc` fecha
   devolvendo o foco ao botão **Ver detalhes de …**. Cada abertura consulta o
   detalhe de novo e mostra o dado atual, mesmo que outra sessão tenha alterado
   o usuário. Em `404`, a tela
@@ -94,6 +101,9 @@ atual, não do diretório inteiro. A tela avisa isso ao lado do filtro.
 - `vínculos parciais`: aviso de que alguns vínculos não puderam ser verificados.
 - `carregando detalhes`: "Carregando detalhes…" ao abrir o modal.
 - `detalhe sem grupos`: "Sem grupos vinculados.".
+- `detalhe de pendente sem grupo`: além do vazio, "Usuário aguardando ativação
+  sem grupo. A ativação falhará até vincular ao menos um grupo."; ativo sem
+  grupo mostra só o vazio, e pendente com grupo não mostra o aviso.
 - `detalhe com vínculo global`: a empresa do grupo aparece como "Todas as empresas".
 - `detalhe não encontrado`: "Usuário não encontrado. A lista pode estar
   desatualizada; recarregue-a." com **Recarregar a lista**, **Tentar novamente**

@@ -59,5 +59,11 @@
   "access.error.GROUP_IN_USE": "O grupo ainda tem permissões ou vínculos. Você pode arquivá-lo.",
   "access.error.PERMISSION_ESCALATION": "Você só pode conceder acessos que já possui.",
   "access.error.GROUP_PROTECTED": "Grupos de sistema são protegidos.",
-  "access.disabled": "Desativado"
+  "access.disabled": "Desativado",
+  "access.close": "Fechar",
+  "access.status.active": "Ativo",
+  "access.status.inactive": "Inativo",
+  "access.status.suspended": "Suspenso",
+  "access.status.pending_auth": "Aguardando ativação",
+  "access.status.unknown": "Indisponível"
 }

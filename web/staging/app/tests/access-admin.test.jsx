@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import AccessAdmin from "@/modules/configuracoes/AccessAdmin.jsx";
 import Configuracoes from "@/modules/configuracoes/index.jsx";
 import { AuthenticatedApp, parseRoute } from "@/AuthenticatedApp.jsx";
+import { Language } from "@/i18n.js";
 import { resetQueryClientForTests } from "@/tenant/query.js";
 
 const group = { id: "group", name: "Recepção", code: "recepcao", version: 3 };
@@ -464,4 +465,33 @@ it("distingue 403 e oferece nova tentativa sem recarregar a lista", async () => 
   expect(await screen.findByRole("alert")).toHaveTextContent("Acesso negado");
   expect(screen.queryByRole("button", { name: "Recarregar a lista" })).toBeNull();
   expect(screen.getByRole("button", { name: "Tentar novamente" })).toBeVisible();
+});
+
+it("traduz status e o fechar do modal no es-419", async () => {
+  const ctx = context(["identity.group:read", "identity.user:read", "identity.user_group:read"]);
+  const originalFetch = ctx.fetchImpl.getMockImplementation();
+  const people = [
+    { id: "u-active", name: "Ana Activa", email: "ana@example.test", status: "active", version: 2 },
+    { id: "u-pending", name: "Pablo Pendiente", email: "pablo@example.test", status: "pending_auth", version: 1 },
+    { id: "u-inactive", name: "Inés Inactiva", email: "ines@example.test", status: "inactive", version: 3 },
+  ];
+  ctx.fetchImpl.mockImplementation(async (url, init) => {
+    if (url === "/v1/identity/users?limit=200") return { ok: true, json: async () => ({ items: people }) };
+    if (url === "/v1/identity/users/u-active") return { ok: true, json: async () => ({ ...people[0], groups: [] }) };
+    return originalFetch(url, init);
+  });
+  render(<Language.Provider value={{ locale: "es-419", messages: {} }}>
+    <AccessAdmin ctx={ctx} activeTab="usuarios" />
+  </Language.Provider>);
+  const user = userEvent.setup();
+  expect((await screen.findAllByText("Activo")).length).toBeGreaterThan(0);
+  expect(screen.getAllByText("Pendiente de activación").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("Inactivo").length).toBeGreaterThan(0);
+  expect(screen.queryByText("Ativo")).toBeNull();
+  expect(screen.queryByText("Aguardando ativação")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Ver detalles de Ana Activa" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Detalles de Ana Activa" }));
+  expect(await dialog.findByText("Activo")).toBeVisible();
+  expect(dialog.getByRole("button", { name: "Cerrar" })).toBeVisible();
+  expect(dialog.queryByRole("button", { name: "Fechar" })).toBeNull();
 });

@@ -147,6 +147,7 @@ const tabs = [
 ];
 
 function Modal({ label, title, icon, screen, ariaLabel, children }) {
+  const t = useLifecycleMessages();
   return <Dialog>
     <DialogTrigger asChild>
       <Button type="button" variant={icon ? "default" : "outline"} aria-label={ariaLabel}
@@ -154,7 +155,8 @@ function Modal({ label, title, icon, screen, ariaLabel, children }) {
         {icon && <Icon name={icon} />}{label}
       </Button>
     </DialogTrigger>
-    <DialogContent aria-describedby={undefined} className="max-h-[85dvh] overflow-y-auto"
+    <DialogContent aria-describedby={undefined} closeLabel={t("access.close")}
+      className="max-h-[85dvh] overflow-y-auto"
       onOpenAutoFocus={event => {
         const field = event.target.querySelector("[data-cancel]") ||
           event.target.querySelector("input:not([disabled]):not([type=hidden])");
@@ -475,7 +477,13 @@ function UserList({ model, users, groups }) {
 }
 
 function statusLabel(status, t) {
-  return ({ active: "Ativo", disabled: t("access.disabled"), inactive: "Inativo", suspended: "Suspenso", pending_auth: "Aguardando ativação" })[status] ?? status ?? "Indisponível";
+  return ({
+    active: t("access.status.active"),
+    disabled: t("access.disabled"),
+    inactive: t("access.status.inactive"),
+    suspended: t("access.status.suspended"),
+    pending_auth: t("access.status.pending_auth"),
+  })[status] ?? status ?? t("access.status.unknown");
 }
 
 function UserLinks({ model, groups, userId }) {

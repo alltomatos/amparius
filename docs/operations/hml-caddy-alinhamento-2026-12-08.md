@@ -52,3 +52,18 @@ incorporada acima.
 
 `caddy validate` com `caddy@sha256:003a9780…6836f0` (a imagem pinada da borda):
 `Valid configuration`.
+
+## Complemento (08/12/2026, retomada)
+
+- `caddy validate` de 549e5c6 com `caddy:2-alpine` (Docker 28.3.3, `--adapter caddyfile`):
+  `Valid configuration`.
+- Nova leitura da VPS para comprovar a identidade do `prep-9ecde70` com o checkout
+  e o papel da 18082: **não executada**. O alias SSH `omniroute` não resolve nesta
+  máquina ("Could not resolve hostname"). Nada foi alterado na VPS.
+- Referência local: o `deploy/staging/Caddyfile` de `9ecde70` tem SHA-256
+  `e437be9b…ed15` e o de `9c2b0a5` tem `ab163f7b…6336`; nenhum coincide com o
+  `f2236784…7ee4` ativo, o que confirma que o arquivo ativo foi editado à mão.
+- **Decisão da porta (mantida):** o upstream versionado continua em 18080. A
+  18082 só está comprovada como a porta da API vigente na leitura anterior. Como a
+  identidade não ficou provada, fica como **risco aberto**: antes de aplicar este
+  Caddyfile na VPS, o corte deve ajustar o upstream para a porta vigente da API.

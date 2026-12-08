@@ -67,3 +67,9 @@ incorporada acima.
   18082 só está comprovada como a porta da API vigente na leitura anterior. Como a
   identidade não ficou provada, fica como **risco aberto**: antes de aplicar este
   Caddyfile na VPS, o corte deve ajustar o upstream para a porta vigente da API.
+
+## Recuperação de senha por e-mail (decisão de 08/12/2026)
+
+O Ronaldo adiou a recuperação de senha por e-mail: será configurada depois, no
+portal de controle SaaS. `recovery/*` segue fechada na borda e a branch
+`ops/caddy-recovery-allowlist` (parecer incluído) fica sem merge.

@@ -92,6 +92,7 @@ atribui **e remove** aquilo que ele próprio possui:
 | `GET /v1/identity/groups/{groupId}/permissions` | `identity.group_permission:read` |
 | `PUT /v1/identity/groups/{groupId}/permissions` | `identity.group_permission:write` |
 | `GET /v1/identity/users` | `identity.user:read` |
+| `GET /v1/identity/users/{userId}` | `identity.user:read` |
 | `GET /v1/identity/users/{userId}/groups` | `identity.user_group:read` |
 | `PUT /v1/identity/users/{userId}/groups/{groupId}` | `identity.user_group:write` |
 | `DELETE /v1/identity/users/{userId}/groups/{groupId}` | `identity.user_group:write` |
@@ -179,6 +180,22 @@ armazenamento; sem o campo o cliente não tinha como montar o próximo PATCH.
 `POST /v1/identity/users` e `.../resend-invite` devolvem o mesmo formato mais
 `bootstrapToken` (token de bootstrap em claro, só nesta chamada e no replay
 idempotente dela — nunca em `GET`).
+
+### `GET /v1/identity/users/{userId}` (detalhe)
+
+Rota nova (cartões Trello H9LmIIHA e KicFpqpU): devolve o mesmo formato acima
+para um único usuário — mesmos campos (`id`, `email`, `name`, `status`,
+`version`, `permissionVersion`, `groups`), sem hash de senha nem token.
+`groups[].companyId` é a única informação de empresa vinculada nesta fatia
+(não há lista de "empresas" separada do vínculo de grupo); `null` é vínculo em
+todo o tenant.
+
+- Requer `identity.user:read`, igual à listagem.
+- `userId` inexistente **ou de outro tenant** (RLS: a consulta já filtra por
+  `tenant_id` da sessão) → `404 USER_NOT_FOUND`, sem distinguir os dois casos
+  (não vaza existência de usuário de outro tenant).
+- Sem sessão → `401 UNAUTHENTICATED`; sem a permissão → `403` padrão do
+  middleware de autorização.
 
 ## Controle de versão (concorrência otimista)
 

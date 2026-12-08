@@ -22,6 +22,7 @@ import (
 //   GET    /v1/identity/groups/{groupId}/permissions            identity.group_permission:read
 //   PUT    /v1/identity/groups/{groupId}/permissions            identity.group_permission:write
 //   GET    /v1/identity/users                                   identity.user:read
+//   GET    /v1/identity/users/{userId}                           identity.user:read
 //   GET    /v1/identity/users/{userId}/groups                   identity.user_group:read
 //   PUT    /v1/identity/users/{userId}/groups/{groupId}         identity.user_group:write
 //   DELETE /v1/identity/users/{userId}/groups/{groupId}         identity.user_group:write
@@ -47,6 +48,7 @@ func RBACAdminRoutes(repository *Repository) []httpserver.AuthenticatedRoute {
 		{Pattern: "GET /v1/identity/groups/{groupId}/permissions", Permission: platformauth.PermissionIdentityGroupPermissionRead, Handler: h.available(h.listPermissions)},
 		{Pattern: "PUT /v1/identity/groups/{groupId}/permissions", Permission: platformauth.PermissionIdentityGroupPermissionWrite, Handler: h.available(h.putPermissions)},
 		{Pattern: "GET /v1/identity/users", Permission: platformauth.PermissionIdentityUserRead, Handler: h.available(h.listUsers)},
+		{Pattern: "GET /v1/identity/users/{userId}", Permission: platformauth.PermissionIdentityUserRead, Handler: h.available(h.getUser)},
 		{Pattern: "GET /v1/identity/users/{userId}/groups", Permission: platformauth.PermissionIdentityUserGroupRead, Handler: h.available(h.listUserGroups)},
 		{Pattern: "PUT /v1/identity/users/{userId}/groups/{groupId}", Permission: platformauth.PermissionIdentityUserGroupWrite, Handler: h.available(h.assignUserGroup)},
 		{Pattern: "DELETE /v1/identity/users/{userId}/groups/{groupId}", Permission: platformauth.PermissionIdentityUserGroupWrite, Handler: h.available(h.removeUserGroup)},
@@ -447,6 +449,19 @@ func (h rbacAdminHandler) listUsers(w http.ResponseWriter, r *http.Request) {
 		items = append(items, accessUserResponse(user))
 	}
 	writeAuthJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h rbacAdminHandler) getUser(w http.ResponseWriter, r *http.Request) {
+	userID, ok := rbacUserID(w, r)
+	if !ok {
+		return
+	}
+	user, err := h.repository.GetAccessUser(r.Context(), userID)
+	if err != nil {
+		writeRBACAdminError(w, r, err)
+		return
+	}
+	writeAuthJSON(w, http.StatusOK, accessUserResponse(user))
 }
 
 func parsePositiveInt(raw string) (int, error) {

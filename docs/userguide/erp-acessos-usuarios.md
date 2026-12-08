@@ -2,31 +2,34 @@
 help_id: erp-acessos-usuarios
 title: Usuários e departamentos
 locale: pt-BR
-version: 1
+version: 2
 app: erp-web
 module: identity
 screen_id: erp.access.users
 kind: screen
 status: published
-updated_at: 2026-12-04
-keywords: [usuários, departamentos, status, convite, vínculos, busca]
-related: [erp-acessos-usuario-convidar, erp-acessos-usuario-vinculos, administracao-acessos-rbac]
+updated_at: 2026-12-07
+keywords: [usuários, departamentos, status, criar usuário, editar, redefinir senha, vínculos, busca]
+related: [erp-acessos-usuario-convidar, erp-acessos-usuario-vinculos, erp-acessos-ativacao-conta, administracao-acessos-rbac]
 ---
 
 ## Propósito
 
 Diretório de usuários da empresa ativa: nome, e-mail, situação da conta,
 departamentos visíveis e acesso aos vínculos de cada pessoa. É o ponto de
-entrada para convidar um usuário e para ver a que grupos ele pertence.
+entrada para criar um usuário, editar o nome, redefinir a senha e ver a que
+grupos ele pertence.
 
 ## Quando usar
 
-Para localizar um usuário, conferir a situação da conta ou revisar os
-departamentos antes de conceder ou retirar acesso. Abra **Cadastros → Usuários**
+Para localizar um usuário, conferir a situação da conta, corrigir o nome,
+redefinir a senha de quem esqueceu ou revisar os departamentos antes de
+conceder ou retirar acesso. Abra **Cadastros → Usuários**
 (`#/cadastros/usuarios`).
 
 Pré-requisitos: `identity.user:read` para listar; `identity.user_group:read`
-para ver vínculos e filtrar por departamento; `identity:write` para convidar.
+para ver vínculos e filtrar por departamento; `identity.user:write` para criar,
+editar, redefinir senha e demais ações administrativas.
 
 ## Campos
 
@@ -47,7 +50,19 @@ atual, não do diretório inteiro. A tela avisa isso ao lado do filtro.
 - **Filtrar por departamento** — mostra só quem tem aquele vínculo **nesta
   página**; se algum vínculo não puder ser verificado, a tela avisa e mostra
   apenas os confirmados.
-- **Novo usuário** — abre o convite (só com `identity:write`).
+- **Criar usuário** — abre o modal de criação (só com `identity.user:write`):
+  nome, e-mail, grupos iniciais opcionais e a empresa do vínculo de cada grupo
+  (**Empresa ativa** ou **Todo o tenant**). Ao salvar, a tela mostra o **Código
+  de ativação** uma única vez; copie e entregue por um canal seguro. O usuário
+  fica como **Aguardando ativação** até concluir em `#/ativar-conta`.
+- **Editar usuário** — altera o **nome** e salva com a versão lida na lista.
+  O status não muda por esta ação; para bloquear ou liberar acesso use
+  **Desativar** ou **Reativar**. Se outra sessão já alterou o usuário, a tela
+  responde "Os dados mudaram…" e oferece **Atualizar dados**.
+- **Redefinir senha** — disponível para usuário ativo ou inativo, nunca para
+  quem está **Aguardando ativação**. A tela avisa que as sessões do usuário
+  serão encerradas; informe a nova senha e confirme. A senha precisa ter no
+  mínimo 6 caracteres, com letras e números.
 - **Gerenciar vínculos** — abre o modal do usuário (só com
   `identity.user_group:read`).
 - **Anterior / Próxima** — paginação local de 12 em 12.
@@ -63,6 +78,11 @@ atual, não do diretório inteiro. A tela avisa isso ao lado do filtro.
 - `sem vínculos`: "Sem departamentos" no cartão do usuário.
 - `verificando vínculos`: "Verificando vínculos nesta página…".
 - `vínculos parciais`: aviso de que alguns vínculos não puderam ser verificados.
+- `aguardando ativação`: o cartão não oferece **Redefinir senha**; use
+  **Reenviar convite** para emitir um novo código.
+- `salvando`: "Salvando…"; depois "Alteração salva.".
+- `conflito`: "Os dados mudaram. Confira a versão atual e confirme novamente."
+  com **Atualizar dados**.
 
 Quando a lista atinge 200 usuários (limite da consulta), a tela avisa que a
 busca abrange esses 200, não o diretório inteiro.
@@ -72,14 +92,19 @@ busca abrange esses 200, não o diretório inteiro.
 | Código | Quando aparece | O que a tela diz |
 |---|---|---|
 | `401` | sessão expirada | "401 — Sessão inválida ou expirada. Entre novamente." |
-| `403` | falta permissão de leitura | "403 — Acesso negado." |
-| `409` | conflito em escrita | "409 — Conflito…" |
+| `403` | falta permissão | "403 — Acesso negado." |
+| `400 PASSWORD_POLICY` | nova senha com menos de 6 caracteres ou sem letra/número | "Informe uma senha com pelo menos 6 caracteres, contendo letras e números" |
+| `409 USER_PENDING_ACTIVATION` | tentativa de redefinir senha de usuário aguardando ativação | "O usuário ainda aguarda ativação. Reenvie o código de ativação." |
+| `409 EMAIL_TAKEN` | e-mail já cadastrado ao criar usuário | "Já existe um usuário com esse e-mail." |
+| `409 VERSION_CONFLICT` | usuário alterado por outra sessão | "Os dados mudaram…" com **Atualizar dados** |
+| `409` | outro conflito em escrita | "409 — Conflito…" |
 | outro | falha não mapeada | "Não foi possível concluir a operação." |
 
 ## Permissões
 
 `identity.user:read` para listar; `identity.user_group:read` para vínculos;
-`identity:write` para convidar. `auditor` lê; `owner`, `admin` e
+`identity.user:write` para criar, editar nome, redefinir senha, desativar,
+reativar, reenviar convite e revogar sessões. `auditor` lê; `owner`, `admin` e
 `access_manager` administram conforme o subconjunto de permissões.
 
 ## Telas relacionadas

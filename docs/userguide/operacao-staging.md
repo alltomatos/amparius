@@ -25,6 +25,23 @@ mas permanece `not_ready` de forma explícita.
 O corpo de readiness informa apenas `status`, `latency_ms` e o estado de cada
 check. DSNs, senhas e erros crus nunca aparecem na resposta.
 
+## Tenants de teste em hml
+
+A célula de homologação mantém dois tenants sintéticos para os testes de
+isolamento:
+
+- **Tenant A** — "Amparius Funerária Homologação", com a empresa matriz e a
+  empresa "Amparius Filial Homologação"; é o tenant da conta owner de
+  homologação.
+- **Tenant B** — "Empresa Tenant B Teste", com 1 empresa e 2 usuários fictícios
+  (administrador e operador), criados e mantidos pelo CI/CD.
+
+O tenant B existe para provar que listagem, edição, reset de senha, vínculo com
+empresa, aprovações, caixa e contexto de empresa não vazam entre tenants.
+Nenhuma credencial, token ou identificador interno é registrado aqui: os dados
+de acesso ficam no arquivo operacional fora do repositório. Não use esses
+tenants para dados reais.
+
 ## Backup e restore de teste
 
 1. Configure `AMPA_BACKUP_TEST_ADMIN_DSN` para uma conexão administrativa de

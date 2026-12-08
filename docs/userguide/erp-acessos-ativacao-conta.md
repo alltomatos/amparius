@@ -2,7 +2,7 @@
 help_id: erp-acessos-ativacao-conta
 title: Ativar a conta e definir a senha
 locale: pt-BR
-version: 3
+version: 4
 app: erp-web
 module: identity
 screen_id: null
@@ -43,11 +43,9 @@ Na tela de ativação:
 | Confirmar senha | sim | deve ser igual à nova senha | — |
 
 Não há campo de e-mail, nome ou empresa digitável: esses dados vêm do link e
-da resposta do servidor. A regra de senha **mínimo de 6 caracteres, com
-letras e números** (pelo menos uma letra e um número) está definida desde
-07/12/2026, mas entra na próxima entrega (editar usuário e redefinir senha).
-Nesta versão a tela **ainda não impõe política**: o servidor só recusa senha
-vazia e a mensagem de erro vem do servidor.
+da resposta do servidor. A senha precisa ter no mínimo 6 caracteres, com pelo
+menos uma letra e um número; o servidor valida a regra e a tela mostra a
+mensagem de erro quando ela não é atendida.
 
 ## Ações
 
@@ -75,14 +73,13 @@ vazia e a mensagem de erro vem do servidor.
 - `link incompleto`: a página foi aberta sem token; a tela orienta pedir um
   novo convite e não chama a API.
 - `link já usado`: a conta já foi ativada; a tela oferece **Ir para o login**.
-- `link expirado`: a tela informa que o link não vale mais e orienta pedir o
-  reenvio a quem administra. Estado previsto; não foi exercitado em
-  homologação.
+- `link expirado`: a tela informa "Este link expirou" e orienta pedir o reenvio
+  a quem administra; nenhuma sessão é criada.
 - `senha divergente`: a confirmação não bate com a nova senha; o erro aparece
   no campo antes de qualquer chamada à API.
-- `erro de validação`: o servidor recusou os dados; a mensagem aparece junto ao
-  campo de senha. Hoje, com os campos vazios, a mensagem é a técnica "corpo
-  inválido" (correção em D-PWD1).
+- `senha fora da regra`: o servidor recusa com `400 PASSWORD_POLICY` e a tela
+  mostra "Informe uma senha com pelo menos 6 caracteres, contendo letras e
+  números".
 - `indisponível`: falha temporária do serviço; a pessoa pode tentar de novo em
   alguns minutos. Estado previsto; não exercitado em homologação.
 
@@ -90,17 +87,13 @@ vazia e a mensagem de erro vem do servidor.
 
 | Código | Quando aparece | O que a tela diz |
 |---|---|---|
-| `400 VALIDATION_ERROR` | senha ausente ou dados inválidos | mensagem junto ao campo; hoje "corpo inválido" quando a senha está vazia |
+| `400 PASSWORD_POLICY` | senha com menos de 6 caracteres, sem letra ou sem número | "Informe uma senha com pelo menos 6 caracteres, contendo letras e números" |
+| `400 VALIDATION_ERROR` | corpo malformado ou dados inválidos que não são de senha | mensagem junto ao campo |
 | `403 COMPANY_NOT_ALLOWED` | empresa escolhida não pertence ao usuário ou ao tenant | "Empresa não pertence ao tenant."; o link não é consumido |
 | `409 TOKEN_ALREADY_USED` | o link já foi usado | "Esta conta já foi ativada" e **Ir para o login** |
-| `410 TOKEN_EXPIRED` | o link passou do prazo | "Este link expirou"; pedir reenvio a quem administra (previsto, não exercitado em homologação) |
+| `410 TOKEN_EXPIRED` | o link passou do prazo | "Este link expirou"; pedir reenvio a quem administra |
 | `429` | tentativas acima do limite | "Muitas tentativas"; aguardar antes de tentar de novo (reserva, ainda não implementado) |
 | `503` | serviço indisponível | "Não foi possível ativar agora. Tente novamente em alguns minutos." (previsto, não exercitado em homologação) |
-
-Quando a regra de senha entrar, a senha abaixo do mínimo deve ser recusada
-com código de erro próprio no contrato e a mensagem "Informe uma senha com
-pelo menos 6 caracteres, contendo letras e números", no lugar de "corpo
-inválido". Hoje isso ainda não acontece.
 
 ## Permissões
 

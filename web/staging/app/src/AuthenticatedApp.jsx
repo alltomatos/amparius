@@ -113,6 +113,10 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut }) {
     setDataVersion((v) => v + 1);
   }
   async function handleLogout() {
+    // Fim da sessão: a lista de empresas do seletor vive em memória
+    // (company-switch.js) e não pode sobreviver para o próximo login na mesma
+    // aba (cartão QugfqMz2). reset() também invalida loadCompanies em voo.
+    switcher?.reset?.();
     await resetTenantSession();
     await ctx.session.logout();
     if (typeof onLoggedOut === "function") onLoggedOut();

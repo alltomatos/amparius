@@ -154,3 +154,36 @@ test("(g) refresh que devolve a empresa antiga Ã© recusado com TENANT_MISMATCH e
   assert.equal(switchedCalls, 0, "nunca ativa a empresa nova com a sessÃ£o na antiga");
   assert.equal(blockedWith.code, "TENANT_MISMATCH");
 });
+
+// QugfqMz2: troca de sessão (logout/login sem reload) não pode herdar a lista
+// de empresas da sessão anterior. reset() limpa e invalida carga em voo.
+test("reset descarta a lista da sessão anterior", async () => {
+  let items = [{ id: "c1", legalName: "Empresa 1" }];
+  const switcher = createCompanySwitch({
+    session: fakeSession(),
+    clientAPI: fakeClientAPI({ listCompanies: async () => ({ items }) }),
+  });
+
+  await switcher.loadCompanies();
+  assert.deepEqual(switcher.listCompanies().map((c) => c.id), ["c1"]);
+
+  items = [{ id: "c2", legalName: "Empresa 2" }];
+  switcher.reset();
+  assert.deepEqual(switcher.listCompanies(), []);
+});
+
+test("resposta de load iniciada antes do reset não repovoa o cache", async () => {
+  let resolveLoad;
+  const pending = new Promise((resolve) => { resolveLoad = resolve; });
+  const switcher = createCompanySwitch({
+    session: fakeSession(),
+    clientAPI: fakeClientAPI({ listCompanies: () => pending }),
+  });
+
+  const loading = switcher.loadCompanies();
+  switcher.reset();
+  resolveLoad({ items: [{ id: "antiga", legalName: "Empresa antiga" }] });
+  await loading;
+
+  assert.deepEqual(switcher.listCompanies(), []);
+});

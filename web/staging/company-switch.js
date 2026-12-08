@@ -51,15 +51,27 @@
     const onBlocked = options.onBlocked || function () {};
 
     let companies = []; // só em memória (critério de aceite (e)).
+    // Geração do cache: reset() no logout avança e uma resposta de
+    // loadCompanies iniciada na sessão anterior não pode repovoar a lista.
+    let generation = 0;
 
     async function loadCompanies() {
+      const current = generation;
       const page = await clientAPI.listCompanies();
+      if (current !== generation) return companies.slice();
       companies = page.items || [];
-      return companies;
+      return companies.slice();
     }
 
     function listCompanies() {
       return companies.slice();
+    }
+
+    // Troca de sessão (logout/login sem reload): esquece a lista da empresa
+    // anterior e invalida qualquer carregamento em voo.
+    function reset() {
+      generation += 1;
+      companies = [];
     }
 
     // Empresa ativa segundo a sessão. Usa currentUser() quando existe (sessão
@@ -100,7 +112,7 @@
       }
     }
 
-    return { loadCompanies, listCompanies, switchTo };
+    return { loadCompanies, listCompanies, switchTo, reset };
   }
 
   return { createCompanySwitch };

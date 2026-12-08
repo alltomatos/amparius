@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -60,6 +61,37 @@ func TestRBAC04AGetUserDetail(t *testing.T) {
 		body := decodeLifecycleBody(t, rec)
 		if body["code"] != "USER_NOT_FOUND" {
 			t.Fatalf("code = %v, esperava USER_NOT_FOUND", body["code"])
+		}
+	})
+
+	// Parecer do Analista (docs/qa/identity-user-detail-1598634-parecer.md):
+	// usuário sem nenhum vínculo de grupo/empresa precisa devolver
+	// groups: [] (array vazio), nunca null — um cliente que faz
+	// JSON.parse e itera direto quebraria com null.
+	t.Run("usuário sem vínculo de grupo devolve groups: [] (não null)", func(t *testing.T) {
+		email := "sem-grupo-" + uuid.NewString() + "@rbac04a.invalid"
+		createRec := h.do(http.MethodPost, "/v1/identity/users",
+			map[string]any{"email": email, "name": "Sem Grupo"}, "create-sem-grupo-"+uuid.NewString())
+		if createRec.Code != http.StatusCreated {
+			t.Fatalf("criar usuário sem grupo: status = %d body=%s", createRec.Code, createRec.Body.String())
+		}
+		created := decodeLifecycleBody(t, createRec)
+		userID := created["id"].(string)
+
+		rec := h.do(http.MethodGet, "/v1/identity/users/"+userID, nil, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, esperava 200: %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), `"groups":[]`) {
+			t.Fatalf("corpo deveria conter groups:[] literal (array vazio, não null): %s", rec.Body.String())
+		}
+		body := decodeLifecycleBody(t, rec)
+		groups, ok := body["groups"].([]any)
+		if !ok {
+			t.Fatalf("groups ausente ou não é lista: %v", body["groups"])
+		}
+		if len(groups) != 0 {
+			t.Fatalf("groups deveria ser vazio, obtido %v", groups)
 		}
 	})
 }

@@ -59,6 +59,22 @@
 		}
 	}
 
+	# Recuperacao de senha (auth-login-v1): pares exatos metodo/caminho, sem
+	# curinga sob /v1/auth/recovery. Corpo maximo de 4 KB; rate-limit e
+	# anti-enumeracao vivem no handler da API.
+	@auth_recovery {
+		method POST
+		path_regexp ^/v1/auth/recovery/(request|complete)$
+	}
+	handle @auth_recovery {
+		request_body {
+			max_size 4KB
+		}
+		reverse_proxy 127.0.0.1:18080 {
+			header_down Cache-Control "no-store"
+		}
+	}
+
 	@companies {
 		method GET
 		path_regexp ^/v1/companies$

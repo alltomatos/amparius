@@ -2,6 +2,8 @@
 
 Status: rascunho · 08/12/2026 · decisão pendente do Líder e do Analista
 
+Numeração: o último ADR é o 0060 e o 0059 está vago; o 0061 está livre. Não existe reserva do 0061 para outro tema no repositório (qualquer menção a reserva veio só de conversa e não vale).
+
 ## Contexto
 
 Cada publicação em hml sobe um contêiner `amparius-staging-api-live-<sha>` com porta própria (18080, 18081, 18082…), e o Caddyfile precisa apontar para a vigente. O arquivo ativo foi editado à mão várias vezes e divergiu do repositório. Trocar a porta exige reiniciar a borda (admin off), que também serve o manager.

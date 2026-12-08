@@ -28,7 +28,7 @@ Se a porta mudar, recalcular o segundo hash antes do corte. ADR de porta estáve
 
 Diretório `/opt/amparius-staging-releases/detalhe-usuario-3525462/` com `Caddyfile.previous` (cópia do arquivo ativo `f2236784…7ee4`), `Caddyfile.next`, `web.tar`, `api.tar`, `cutover.sh`.
 
-1. **Pré-checagens:** `sha256sum` do Caddyfile ativo = `f2236784…7ee4`; `readyz` 200; Goose = 68 (sem migração nesta fatia); backup dos dois bancos com `sha256sum -c`; `caddy validate` de `previous` e `next` com a imagem pinada.
+1. **Pré-checagens (BLOQUEANTE):** reconfirmar na VPS, na hora do corte, com `ss -ltn`, a porta vigente (18082 escutando, igual à do Caddyfile ativo) e a nova (18083 livre). Se divergir, PARAR sem tocar no Caddy e recalcular o hash renderizado. O `caddy-cutover.sh` (`deploy/staging/scripts/caddy-cutover.sh`, modos `check|apply|rollback`) aborta com saída 2 e sem reiniciar a borda se: 18083 ocupada, 18082 não escuta, hash do ativo ≠ `f2236784…7ee4` ou hash renderizado ≠ esperado (teste local: `web/control-plane/tests/caddy-cutover-guards.test.mjs`). Demais itens: `sha256sum` do Caddyfile ativo = `f2236784…7ee4`; `readyz` 200; Goose = 68 (sem migração nesta fatia); backup dos dois bancos com `sha256sum -c`; `caddy validate` de `previous` e `next` com a imagem pinada.
 2. **Sondas antes:** `/healthz`, `/readyz` 200; `GET /v1/identity/users` 401; `GET /v1/identity/users/{uuid}` **404** (ainda fechado); `/_dev/` 404; `POST /v1/auth/login` sem corpo 400.
 3. **API:** carregar `api.tar`, subir `amparius-staging-api-live-3525462` em `127.0.0.1:18083`, `readyz` interno 200. A API antiga continua em pé.
 4. **Caddy:** renderizar a porta, gravar em `prep-9ecde70…/Caddyfile`, conferir o hash renderizado, `docker restart amparius-staging-https` (admin off: não há reload). O mesmo contêiner serve o manager, que fica fora do ar por alguns segundos. Sondar com retry depois do HTTPS (lição do corte da fatia 3).
@@ -44,7 +44,13 @@ Diretório `/opt/amparius-staging-releases/detalhe-usuario-3525462/` com `Caddyf
 
 ## Rollback
 
-Falha em qualquer sonda dispara automático: restaurar `Caddyfile.previous` no arquivo ativo, `docker restart amparius-staging-https`, parar a API nova, manter a antiga, restaurar `app.previous`, conferir `readyz` com retry. Manual: `bash /opt/amparius-staging-releases/detalhe-usuario-3525462/cutover.sh rollback`. Sem migração: nada a desfazer no banco. O ensaio do rollback (restart com o `previous` validado) fica para a janela, com manutenção curta do manager.
+Falha em qualquer sonda dispara automático: restaurar `Caddyfile.previous` no arquivo ativo, `docker restart amparius-staging-https`, parar a API nova, manter a antiga, restaurar `app.previous`, conferir `readyz` com retry. Manual: `bash /opt/amparius-staging-releases/detalhe-usuario-3525462/cutover.sh rollback`. Sem migração: nada a desfazer no banco. 
+
+### Ensaio do rollback (BLOQUEANTE antes do `apply`)
+
+Descrição: com o Caddyfile ativo ainda intacto, rodar `caddy validate` do `Caddyfile.previous` com a imagem pinada e `cutover.sh rollback` em modo de ensaio: restaurar `previous` sobre o ativo (conteúdo idêntico), `docker restart amparius-staging-https` e sondar hml e manager. Isso causa uma queda curta do edge que serve hml e manager; avisar antes.
+
+Critério de aceite: após o restart, `hml /healthz` e `/readyz` 200, `manager` 200, `sha256sum` do ativo = `f2236784…7ee4` e tempo de queda registrado. Sem esse resultado registrado, o `apply` NÃO pode rodar. Ainda NÃO ensaiado (nada executado na VPS).
 
 ## Riscos
 

@@ -2,7 +2,7 @@
 help_id: erp-acessos-usuarios
 title: Usuários e departamentos
 locale: pt-BR
-version: 3
+version: 4
 app: erp-web
 module: identity
 screen_id: erp.access.users
@@ -17,8 +17,8 @@ related: [erp-acessos-usuario-convidar, erp-acessos-usuario-vinculos, erp-acesso
 
 Diretório de usuários da empresa ativa: nome, e-mail, situação da conta,
 departamentos visíveis e acesso aos vínculos de cada pessoa. É o ponto de
-entrada para criar um usuário, editar o nome, redefinir a senha e ver a que
-grupos ele pertence.
+entrada para criar um usuário, ver os detalhes, editar o nome, redefinir a
+senha e ver a que grupos ele pertence.
 
 ## Quando usar
 
@@ -59,6 +59,15 @@ atual, não do diretório inteiro. A tela avisa isso ao lado do filtro.
   O status não muda por esta ação; para bloquear ou liberar acesso use
   **Desativar** ou **Reativar**. Se outra sessão já alterou o usuário, a tela
   responde "Os dados mudaram…" e oferece **Atualizar dados**.
+- **Ver detalhes** — abre um modal somente leitura com **Nome**, **E-mail**,
+  **Status**, **Versão** e **Grupos**, mostrando a empresa de cada vínculo:
+  vínculo sem empresa aparece como **Todas as empresas**; usuário sem grupos
+  mostra "Sem grupos vinculados.". O foco entra no modal e `Esc` fecha
+  devolvendo o foco ao botão **Ver detalhes de …**. A primeira abertura
+  consulta o detalhe; reabrir sem alteração local reaproveita o cache e pode
+  mostrar dado antigo se outra sessão alterou o usuário. Em `404`, a tela
+  mostra "Usuário não encontrado. A lista pode estar desatualizada;
+  recarregue-a." com **Recarregar a lista**, **Tentar novamente** e **Fechar**.
 - **Redefinir senha** — disponível para usuário ativo ou inativo, nunca para
   quem está **Aguardando ativação**. A tela avisa que as sessões do usuário
   serão encerradas. Preencha **Nova senha** e **Confirmar nova senha** com a
@@ -83,6 +92,12 @@ atual, não do diretório inteiro. A tela avisa isso ao lado do filtro.
 - `sem vínculos`: "Sem departamentos" no cartão do usuário.
 - `verificando vínculos`: "Verificando vínculos nesta página…".
 - `vínculos parciais`: aviso de que alguns vínculos não puderam ser verificados.
+- `carregando detalhes`: "Carregando detalhes…" ao abrir o modal.
+- `detalhe sem grupos`: "Sem grupos vinculados.".
+- `detalhe com vínculo global`: a empresa do grupo aparece como "Todas as empresas".
+- `detalhe não encontrado`: "Usuário não encontrado. A lista pode estar
+  desatualizada; recarregue-a." com **Recarregar a lista**, **Tentar novamente**
+  e **Fechar**.
 - `aguardando ativação`: o cartão não oferece **Redefinir senha**; use
   **Reenviar convite** para emitir um novo código.
 - `salvando`: "Salvando…"; depois "Alteração salva.".
@@ -99,6 +114,7 @@ busca abrange esses 200, não o diretório inteiro.
 | `401` | sessão expirada | "401 — Sessão inválida ou expirada. Entre novamente." |
 | `403` | falta permissão | "403 — Acesso negado." |
 | `400 PASSWORD_POLICY` | nova senha com menos de 6 caracteres ou sem letra/número | "Informe uma senha com pelo menos 6 caracteres, contendo letras e números" |
+| `404 USER_NOT_FOUND` | usuário do detalhe não existe ou é de outro tenant | "Usuário não encontrado. A lista pode estar desatualizada; recarregue-a." com **Recarregar a lista** |
 | `409 USER_PENDING_ACTIVATION` | tentativa de redefinir senha de usuário aguardando ativação | "O usuário ainda aguarda ativação. Reenvie o código de ativação." |
 | `409 EMAIL_TAKEN` | e-mail já cadastrado ao criar usuário | "Já existe um usuário com esse e-mail." |
 | `409 VERSION_CONFLICT` | usuário alterado por outra sessão | "Os dados mudaram…" com **Atualizar dados** |

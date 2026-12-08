@@ -14,12 +14,13 @@ die() { echo "ABORTADO (Caddy nao tocado): $*" >&2; exit 2; }
 restart_edge() { eval "$RESTART_CMD"; }
 if [ "$mode" = rollback ]; then
   [ -f "$PREVIOUS" ] || die "Caddyfile.previous ausente"
+  [ "$(sha "$PREVIOUS")" = "$EXPECTED_ACTIVE_SHA" ] || die "Caddyfile.previous diverge do hash esperado"
   cat "$PREVIOUS" > "$ACTIVE"; restart_edge; echo "rollback aplicado"; exit 0
 fi
 ports="$($SS_CMD)"
-# guarda 1: porta vigente deve estar escutando; porta nova deve estar livre
+# guarda 1: porta vigente deve estar escutando; porta nova deve estar livre (se NEW_PORT = CUR_PORT, ensaio sem troca de API: so o Caddyfile muda)
 grep -qE "127\.0\.0\.1:${CUR_PORT}[[:space:]]" <<<"$ports" || die "porta vigente $CUR_PORT nao esta escutando"
-if grep -qE "[:.]${NEW_PORT}[[:space:]]" <<<"$ports"; then die "porta nova $NEW_PORT ocupada"; fi
+if [ "$NEW_PORT" != "$CUR_PORT" ] && grep -qE "[:.]${NEW_PORT}[[:space:]]" <<<"$ports"; then die "porta nova $NEW_PORT ocupada"; fi
 # guarda 2: hash do Caddyfile ativo deve ser o esperado
 [ "$(sha "$ACTIVE")" = "$EXPECTED_ACTIVE_SHA" ] || die "hash do Caddyfile ativo diverge do esperado"
 # guarda 3: hash do arquivo renderizado deve ser o esperado

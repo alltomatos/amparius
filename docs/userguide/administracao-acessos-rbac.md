@@ -2,7 +2,7 @@
 help_id: administracao-acessos-rbac
 title: Administração de acessos: grupos
 locale: pt-BR
-version: 6
+version: 7
 app: erp-web
 module: identity
 screen_id: erp.access.groups
@@ -51,7 +51,7 @@ Termos usados nas telas:
 
 ## Ações
 
-- **Criar usuário:** informe nome e e-mail. Selecione os grupos iniciais e a empresa do vínculo quando necessário. Copie o código de ativação antes de fechar e entregue-o por um canal seguro. A pessoa ativa a conta na tela `#/ativar-conta`, define a senha e entra (ver [erp-acessos-ativacao-conta](erp-acessos-ativacao-conta.md)); o usuário permanece no catálogo como aguardando ativação até concluir.
+- **Criar usuário:** informe nome e e-mail. Selecione **ao menos um grupo inicial** com a empresa do vínculo; sem grupo o envio é bloqueado com "Sem grupo, o usuário não conseguirá ativar o acesso. Selecione ao menos um grupo.". Copie o código de ativação antes de fechar e entregue-o por um canal seguro. Ter grupo não garante a ativação: o grupo precisa de empresa e permissão efetiva (grupo só com "Todo o tenant" dá `403 COMPANY_NOT_ALLOWED`; grupo sem permissão dá `403 NO_PERMISSION` e consome o token). A pessoa ativa a conta na tela `#/ativar-conta`, define a senha e entra (ver [erp-acessos-ativacao-conta](erp-acessos-ativacao-conta.md)); o usuário permanece no catálogo como aguardando ativação até concluir.
 - **Editar usuário e redefinir senha:** edite o nome com a versão lida na lista ou defina uma nova senha. A redefinição encerra as sessões do usuário e exige senha com no mínimo 6 caracteres, contendo letras e números; usuário aguardando ativação não aceita redefinição.
 - **Desativar ou reativar usuário:** confirme a mudança. Desativar bloqueia novos acessos e revoga as sessões. Se a versão mudou, atualize os dados e confirme novamente.
 - **Reenviar convite:** disponível enquanto o usuário aguarda ativação. Copie o novo código antes de fechar. O convite anterior é invalidado.

@@ -237,3 +237,71 @@ test("authorizedFetch não encerra a sessão em 200 nem em 403", async () => {
   assert.equal(session.getAccessToken(), "tok-401");
   assert.equal(storage.getItem(REFRESH_TOKEN_KEY), "refresh-401");
 });
+
+// P1 (parecer do PR #224): um 401 de requisição antiga não pode derrubar a
+// sessão nova. authorizedFetch só encerra quando o token enviado ainda é o
+// token vigente da sessão.
+test("401 tardio da sessão A não encerra a sessão B aberta depois (P1)", async () => {
+  const storage = fakeSessionStorage();
+  const session = createAuthSession({
+    clientAPI: {
+      login: async (email) => ({
+        accessToken: email === "a@b.test" ? "tok-a" : "tok-b",
+        accessTokenExpiresIn: 600,
+        refreshToken: email === "a@b.test" ? "ref-a" : "ref-b",
+        user: { id: email },
+      }),
+      refresh: async () => { throw Object.assign(new Error("inesperado"), { code: "REFRESH_INVALID" }); },
+      logout: async () => ({}),
+    },
+    storage,
+    now: () => 0,
+  });
+  const reasons = [];
+  session.setOnSessionExpired((reason) => reasons.push(reason));
+  await session.login("a@b.test", "senha");
+
+  // Requisição de A presa no transporte, com o token de A já no cabeçalho.
+  let releaseA;
+  const gateA = new Promise((resolve) => { releaseA = resolve; });
+  const sent = [];
+  const ctx = {
+    apiBase: "http://api",
+    fetchImpl: async (url, init) => {
+      sent.push(init);
+      await gateA;
+      return { ok: false, status: 401 };
+    },
+    session,
+  };
+  const lateRequest = authorizedFetch(ctx, "/v1/users/me/visible-modules");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  // A sai e B entra na mesma aba antes da resposta de A chegar.
+  await session.logout();
+  await session.login("b@b.test", "senha");
+
+  releaseA();
+  const response = await lateRequest;
+
+  assert.equal(sent[0].headers.Authorization, "Bearer tok-a");
+  assert.equal(response.status, 401, "a resposta continua indo para o chamador");
+  assert.equal(session.getAccessToken(), "tok-b", "a sessão de B não é encerrada");
+  assert.equal(storage.getItem(REFRESH_TOKEN_KEY), "ref-b");
+  assert.equal(session.isAuthenticated(), true);
+  assert.deepEqual(reasons, [], "401 de A não notifica expiração na sessão de B");
+});
+
+test("401 sem token no envio não chama expire", async () => {
+  const expired = [];
+  const ctx = {
+    apiBase: "http://api",
+    fetchImpl: async () => ({ ok: false, status: 401 }),
+    session: { getAccessToken: () => null, expire: (reason) => expired.push(reason) },
+  };
+
+  const response = await authorizedFetch(ctx, "/v1/users/me/visible-modules");
+
+  assert.equal(response.status, 401);
+  assert.deepEqual(expired, []);
+});

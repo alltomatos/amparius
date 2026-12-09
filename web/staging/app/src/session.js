@@ -50,6 +50,11 @@ export async function authorizedFetch(ctx, path, init = {}) {
   const headers = { ...init.headers };
   if (token) headers.Authorization = `Bearer ${token}`;
   const response = await ctx.fetchImpl(`${ctx.apiBase}${path}`, Object.assign({}, init, { headers }));
-  if (response?.status === 401) ctx.session?.expire?.("UNAUTHORIZED");
+  // 401 só encerra a sessão se o token enviado ainda for o vigente: a resposta
+  // de A não pode derrubar a sessão de B depois de um logout/login na mesma aba.
+  // Sem token no envio não há sessão a encerrar.
+  if (response?.status === 401 && token && ctx.session.getAccessToken() === token) {
+    ctx.session.expire?.("UNAUTHORIZED");
+  }
   return response;
 }

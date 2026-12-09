@@ -11,7 +11,7 @@
 // O caso (d) do P3 (SESSION_CLOSED x REFRESH_INVALID) fica em
 // web/staging/auth-session.test.mjs, onde o relógio/epoch são determinísticos.
 import { beforeEach, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/preact";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/preact";
 import userEvent from "@testing-library/user-event";
 import "../../auth-session.js";
 import "../../company-switch.js";
@@ -195,4 +195,19 @@ it("(e) Sair normal limpa a sessão e chama onLoggedOut uma única vez (clique d
   expect(switcher.listCompanies()).toEqual([]);
   expect(session.getAccessToken()).toBeNull();
   expect(logoutCalls).toHaveLength(1);
+});
+
+it("(f) desmontar o shell remove o handler de expiração (cleanup)", async () => {
+  const { session, onSessionExpired } = await setup();
+
+  cleanup(); // componente desmontado: o efeito devolve o cancelamento
+
+  // A sessão expira depois do desmonte: o encerramento local acontece, mas o
+  // handler que ficou registrado no auth-session não pode mais avisar a tela.
+  expect(session.expire("UNAUTHORIZED")).toBe(true);
+  expect(session.getAccessToken()).toBeNull();
+  // A notificação do handler é assíncrona (endSession espera a limpeza): espera
+  // o tick para não passar por engano antes de ela acontecer.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(onSessionExpired).not.toHaveBeenCalled();
 });

@@ -140,17 +140,20 @@
 
     async function preventiveRefresh() {
       if (!getRefreshToken()) return;
+      const startEpoch = epoch;
       try {
         await doRefresh();
       } catch (err) {
         if (err && (err.code === "REFRESH_INVALID" || err.code === "REFRESH_REUSE_DETECTED")) {
-          // Mesmo encerramento local do Sair: epoch++ e storage limpo antes
-          // da rede; a rede do logout é best-effort e não é aguardada.
-          void logout();
-          onSessionExpired(err.code);
+          // P2: só a geração que pediu o refresh pode ser encerrada por ele. Se
+          // um logout/login virou o epoch (usuário B), a falha de A não derruba
+          // B. expire() é o mesmo encerramento do Sair e notifica uma vez.
+          if (epoch === startEpoch) expire(err.code);
           return;
         }
         if (err && err.code === "SESSION_CLOSED") return; // logout já encerrou a sessão local; nada a reagendar.
+        // Falha de A com B na sessão: o timer de B já foi agendado no login.
+        if (epoch !== startEpoch) return;
         // Falha de rede (OFFLINE) ou indisponibilidade: não desloga agora.
         // Tenta de novo na próxima janela, mantendo a sessão atual válida
         // até o accessToken expirar de fato.

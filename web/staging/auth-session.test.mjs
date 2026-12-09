@@ -597,3 +597,91 @@ test("P3: sem refreshToken, epoch mudado vira SESSION_CLOSED; sem mudança segue
   await preventive.catch(() => {});
   await assert.rejects(() => queuedSwitch, (err) => err.code === "SESSION_CLOSED");
 });
+
+// P2 (parecer do PR #224): a falha do refresh preventivo de A não pode
+// derrubar a sessão de B quando o epoch já virou (logout + login na mesma aba).
+test("falha do refresh preventivo de A depois do login de B não derruba B (P2)", async () => {
+  const storage = fakeStorage();
+  let releaseA;
+  const gateA = new Promise((resolve) => { releaseA = resolve; });
+  const refreshCalls = [];
+  const clientAPI = fakeClientAPI({
+    login: async (email) => ({
+      accessToken: email === "a@b.test" ? "ta" : "tb",
+      accessTokenExpiresIn: 600,
+      refreshToken: email === "a@b.test" ? "ra" : "rb",
+      user: { id: email },
+    }),
+    refresh: async (token) => {
+      refreshCalls.push(token);
+      await gateA;
+      throw Object.assign(new Error("refresh inválido"), { code: "REFRESH_INVALID", status: 401 });
+    },
+  });
+  const reasons = [];
+  const session = createAuthSession({ clientAPI, storage, now: () => 0 });
+  session.setOnSessionExpired((reason) => reasons.push(reason));
+
+  await session.login("a@b.test", "senha");
+  const preventive = session._preventiveRefresh(); // renovação de A presa no gate
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  await session.logout(); // A sai
+  await session.login("b@b.test", "senha"); // B entra na mesma aba
+
+  releaseA(); // só agora o refresh de A falha
+  await preventive;
+
+  assert.deepEqual(refreshCalls, ["ra"], "só a renovação de A foi disparada");
+  assert.equal(session.getAccessToken(), "tb", "B continua autenticado");
+  assert.equal(storage.getItem(REFRESH_TOKEN_KEY), "rb", "refreshToken de B preservado");
+  assert.equal(session.isAuthenticated(), true);
+  assert.deepEqual(reasons, [], "falha de A não notifica expiração na sessão de B");
+});
+
+// Controle positivo do P2: com o epoch inalterado, a falha continua encerrando
+// e notificando uma única vez (o guard não silenciou o caminho normal).
+test("falha do refresh preventivo no mesmo epoch ainda encerra e notifica uma vez", async () => {
+  const storage = fakeStorage();
+  let refreshCalls = 0;
+  const clientAPI = fakeClientAPI({
+    login: async () => ({ accessToken: "t1", accessTokenExpiresIn: 600, refreshToken: "r1", user: { id: "u1" } }),
+    refresh: async () => {
+      refreshCalls += 1;
+      throw Object.assign(new Error("refresh inválido"), { code: "REFRESH_INVALID", status: 401 });
+    },
+    logout: async () => ({}),
+  });
+  const reasons = [];
+  const session = createAuthSession({ clientAPI, storage, now: () => 0 });
+  session.setOnSessionExpired((reason) => reasons.push(reason));
+  await session.login("a@b.test", "senha");
+
+  await session._preventiveRefresh();
+
+  assert.equal(refreshCalls, 1);
+  assert.deepEqual(reasons, ["REFRESH_INVALID"]);
+  assert.equal(session.getAccessToken(), null);
+  assert.equal(storage.getItem(REFRESH_TOKEN_KEY), null);
+});
+
+// Cleanup do handler: o componente autenticado registra e desmonta; o
+// cancelamento devolvido por setOnSessionExpired precisa desligá-lo.
+test("setOnSessionExpired devolve cancelamento e o handler removido não é chamado", async () => {
+  const session = createAuthSession({
+    clientAPI: fakeClientAPI({
+      login: async () => ({ accessToken: "t1", accessTokenExpiresIn: 600, refreshToken: "r1", user: {} }),
+      logout: async () => ({}),
+    }),
+    storage: fakeStorage(),
+    now: () => 0,
+  });
+  await session.login("a@b.test", "senha");
+
+  const calls = [];
+  const off = session.setOnSessionExpired(() => calls.push("montado"));
+  off(); // desmontou
+
+  assert.equal(session.expire("UNAUTHORIZED"), true);
+  assert.deepEqual(calls, [], "handler cancelado não é chamado");
+});

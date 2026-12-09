@@ -13,3 +13,4 @@ web/staging/app/tests/*.jsx text eol=lf
 web/staging/app/tests/*.mjs text eol=lf
 web/staging/*.js text eol=lf
 web/staging/*.test.mjs text eol=lf
+deploy/staging/*.sh text eol=lf

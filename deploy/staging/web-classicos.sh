@@ -5,78 +5,97 @@
 # Uso:
 #   web-classicos.sh publish  <commit> <fonte> <preview> <backup_root> [base_url]
 #   web-classicos.sh verify   <fonte> <preview> [base_url]
-#   web-classicos.sh rollback <commit_publicado> <preview> <backup_root>
+#   web-classicos.sh rollback <commit> <preview> <backup_root>
 #
+#   commit       sha hexadecimal (7 a 40 caracteres); nunca contem / ou ..
 #   fonte        diretorio com os .js do commit (web/staging do worktree)
 #   preview      raiz do preview na VPS (contem app/)
 #   backup_root  onde ficam classicos.pre-<commit>/ e classicos.<commit>/
-#   base_url     opcional (ex.: https://hml.amparius.com); se dado, confere o
-#                hash SERVIDO contra o repo. Sem ele, so confere o disco.
+#   base_url     opcional (ex.: https://hml.amparius.com); confere o hash SERVIDO
+#                dos 4 arquivos de app/ (os unicos que o index carrega).
 #
-# publish: backup do estado atual em classicos.pre-<commit>/, instala, confere.
-# rollback <commit>: restaura classicos.pre-<commit>/ (estado anterior a publicacao
-#   de <commit>) e confere. Use junto com `web-cutover.sh rollback`.
-# Nunca toca em API, Caddy ou CSP. Sem segredos.
+# publish: recusa se classicos.pre-<commit>/ ja existe (nao sobrescreve o backup
+#   original; para republicar, remova ou renomeie o backup conscientemente).
+#   Faz backup (com lista dos arquivos que existiam), instala e confere. Se a
+#   instalacao ou a conferencia falhar, restaura o backup e sai com erro.
+# rollback <commit>: restaura classicos.pre-<commit>/ e REMOVE os arquivos que nao
+#   existiam antes da publicacao. Use junto com `web-cutover.sh rollback`.
+#
+# Limitacao (R6): login.js, route-guard.js e company-switch-ui.js ficam na raiz do
+# preview, que nao e servida; so o hash em disco e conferido. Nunca toca em API,
+# Caddy ou CSP. Sem segredos.
 set -Eeuo pipefail
 
 ROOT_FILES=(client-api login auth-catalog auth-session route-guard company-switch company-switch-ui)
 APP_FILES=(client-api auth-catalog auth-session company-switch)
 
+die() { echo "ERRO: $*" >&2; exit "${2:-2}"; }
 sha() { sha256sum "$1" | cut -d' ' -f1; }
+need_commit() { [[ "${1:-}" =~ ^[0-9a-f]{7,40}$ ]] || die "commit invalido (esperado hex de 7 a 40): '${1:-}'"; }
+need_dir() { [ -n "${2:-}" ] && [ -d "$2" ] || die "$1 nao e um diretorio: '${2:-}'"; }
+all_rel() { local f; for f in "${ROOT_FILES[@]}"; do echo "$f.js"; done; for f in "${APP_FILES[@]}"; do echo "app/$f.js"; done; }
 
-verify() {
-  local src=$1 pv=$2 base=${3:-} bad=0 f l d s
-  for f in "${ROOT_FILES[@]}"; do
-    l=$(sha "$src/$f.js"); d=$(sha "$pv/$f.js" 2>/dev/null || echo ausente)
-    [ "$l" = "$d" ] && echo "raiz/$f.js disco OK ${l:0:12}" || { echo "raiz/$f.js disco DIFF"; bad=1; }
-  done
-  for f in "${APP_FILES[@]}"; do
-    l=$(sha "$src/$f.js"); d=$(sha "$pv/app/$f.js" 2>/dev/null || echo ausente)
-    [ "$l" = "$d" ] && echo "app/$f.js disco OK ${l:0:12}" || { echo "app/$f.js disco DIFF"; bad=1; }
-    if [ -n "$base" ]; then
-      # o index carrega ./<arquivo>.js a partir de /, nao de /app/
-      s=$(curl -fsS -H 'Cache-Control: no-cache' "$base/$f.js" | sha256sum | cut -d' ' -f1 || echo erro)
-      [ "$l" = "$s" ] && echo "app/$f.js servido OK ${l:0:12}" || { echo "app/$f.js servido DIFF"; bad=1; }
-    fi
-  done
+verify() { # <fonte> <preview> [base]
+  local src=$1 pv=$2 base=${3:-} bad=0 r l d s f
+  while read -r r; do
+    l=$(sha "$src/${r##*/}") || { echo "$r fonte ausente"; bad=1; continue; }
+    d=$(sha "$pv/$r" 2>/dev/null) || d=ausente
+    if [ "$l" = "$d" ]; then echo "$r disco OK ${l:0:12}"; else echo "$r disco DIFF"; bad=1; fi
+  done < <(all_rel)
+  if [ -n "$base" ]; then
+    for f in "${APP_FILES[@]}"; do
+      l=$(sha "$src/$f.js")
+      s=$(curl -fsS -H 'Cache-Control: no-cache' "$base/$f.js" | sha256sum | cut -d' ' -f1) || s=erro
+      if [ "$l" = "$s" ]; then echo "app/$f.js servido OK ${l:0:12}"; else echo "app/$f.js servido DIFF"; bad=1; fi
+    done
+  fi
   return $bad
 }
 
-backup() { # <dir_destino> <preview>
-  local dst=$1 pv=$2 f
-  rm -rf "$dst"; mkdir -p "$dst/app"
-  for f in "${ROOT_FILES[@]}"; do [ -f "$pv/$f.js" ] && cp -a "$pv/$f.js" "$dst/"; done
-  for f in "${APP_FILES[@]}"; do [ -f "$pv/app/$f.js" ] && cp -a "$pv/app/$f.js" "$dst/app/"; done
-}
-
-install_set() { # <fonte> <preview>
-  local src=$1 pv=$2 f
-  for f in "${ROOT_FILES[@]}"; do install -m644 "$src/$f.js" "$pv/$f.js"; done
-  mkdir -p "$pv/app"
-  for f in "${APP_FILES[@]}"; do install -m644 "$src/$f.js" "$pv/app/$f.js"; done
+restore() { # <backup_pre> <preview>  (restaura e remove o que nao existia)
+  local bk=$1 pv=$2 r
+  while read -r r; do
+    if grep -qxF "$r" "$bk/PRESENTES"; then install -m644 "$bk/$r" "$pv/$r"; else rm -f "$pv/$r"; fi
+  done < <(all_rel)
 }
 
 cmd=${1:-}; shift || true
 case "$cmd" in
   publish)
+    [ $# -ge 4 ] || die "uso: publish <commit> <fonte> <preview> <backup_root> [base_url]" 64
     commit=$1 src=$2 pv=$3 bk=$4 base=${5:-}
-    for f in "${ROOT_FILES[@]}"; do test -f "$src/$f.js" || { echo "fonte sem $f.js"; exit 2; }; done
-    backup "$bk/classicos.pre-$commit" "$pv"
+    need_commit "$commit"; need_dir fonte "$src"; need_dir preview "$pv"; need_dir backup_root "$bk"
+    while read -r r; do [ -f "$src/${r##*/}" ] || die "fonte sem ${r##*/}"; done < <(all_rel)
+    pre="$bk/classicos.pre-$commit"
+    [ ! -e "$pre" ] || die "$pre ja existe; recusando sobrescrever o backup original" 3
+    mkdir -p "$pre/app"; : > "$pre/PRESENTES"
+    while read -r r; do
+      if [ -f "$pv/$r" ]; then cp -a "$pv/$r" "$pre/$r"; echo "$r" >> "$pre/PRESENTES"; fi
+    done < <(all_rel)
     mkdir -p "$bk/classicos.$commit/app"
-    for f in "${ROOT_FILES[@]}"; do cp -a "$src/$f.js" "$bk/classicos.$commit/"; done
-    for f in "${APP_FILES[@]}"; do cp -a "$src/$f.js" "$bk/classicos.$commit/app/"; done
-    trap 'echo "falhou na publicacao; restaurando classicos.pre-'"$commit"'"; install_set "$bk/classicos.pre-'"$commit"'" "$pv" || true' ERR
-    install_set "$src" "$pv"
-    trap - ERR
-    verify "$src" "$pv" "$base"
+    while read -r r; do cp -a "$src/${r##*/}" "$bk/classicos.$commit/$r"; done < <(all_rel)
+    mkdir -p "$pv/app"
+    fail() { echo "ERRO: falha na publicacao; restaurando $pre" >&2; restore "$pre" "$pv" || echo "ERRO: restauracao falhou; use rollback $commit" >&2; exit 1; }
+    while read -r r; do install -m644 "$src/${r##*/}" "$pv/$r" || fail; done < <(all_rel)
+    verify "$src" "$pv" "$base" || fail
+    echo "PUBLICADO $commit"
     ;;
-  verify) verify "$1" "$2" "${3:-}" ;;
+  verify)
+    [ $# -ge 2 ] || die "uso: verify <fonte> <preview> [base_url]" 64
+    need_dir fonte "$1"; need_dir preview "$2"; verify "$1" "$2" "${3:-}" ;;
   rollback)
-    commit=$1 pv=$2 bk=$3
-    test -d "$bk/classicos.pre-$commit" || { echo "backup ausente: classicos.pre-$commit"; exit 2; }
-    for f in "${ROOT_FILES[@]}"; do [ -f "$bk/classicos.pre-$commit/$f.js" ] && install -m644 "$bk/classicos.pre-$commit/$f.js" "$pv/$f.js"; done
-    for f in "${APP_FILES[@]}"; do [ -f "$bk/classicos.pre-$commit/app/$f.js" ] && install -m644 "$bk/classicos.pre-$commit/app/$f.js" "$pv/app/$f.js"; done
-    verify "$bk/classicos.pre-$commit" "$pv" || { echo "rollback nao confere"; exit 1; }
+    [ $# -eq 3 ] || die "uso: rollback <commit> <preview> <backup_root>" 64
+    commit=$1 pv=$2 bk=$3; need_commit "$commit"; need_dir preview "$pv"; need_dir backup_root "$bk"
+    pre="$bk/classicos.pre-$commit"; [ -f "$pre/PRESENTES" ] || die "backup ausente ou sem PRESENTES: $pre"
+    restore "$pre" "$pv"
+    bad=0
+    while read -r r; do
+      if grep -qxF "$r" "$pre/PRESENTES"; then
+        [ "$(sha "$pre/$r")" = "$(sha "$pv/$r")" ] || { echo "$r DIFF"; bad=1; }
+      else [ ! -e "$pv/$r" ] || { echo "$r deveria ter sido removido"; bad=1; }; fi
+    done < <(all_rel)
+    [ $bad = 0 ] || die "rollback nao confere" 1
+    echo "ROLLBACK $commit OK"
     ;;
-  *) sed -n 2,20p "$0"; exit 64 ;;
+  *) sed -n 2,31p "$0"; exit 64 ;;
 esac

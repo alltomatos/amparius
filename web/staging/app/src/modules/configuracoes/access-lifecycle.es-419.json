@@ -11,7 +11,7 @@
   "access.detail.version": "Versión",
   "access.detail.groups": "Grupos",
   "access.detail.no_groups": "Sin grupos asignados.",
-  "access.detail.pending_no_groups": "Usuario pendiente de activación sin grupo. La activación fallará hasta asignar al menos un grupo.",
+  "access.detail.pending_no_groups": "Usuario pendiente de activación sin grupo. La activación fallará hasta asignar un grupo con empresa y permiso.",
   "access.detail.loading": "Cargando detalles…",
   "access.detail.reload_list": "Recargar la lista",
   "access.detail.retry": "Intentar de nuevo",
@@ -139,5 +139,5 @@
   "access.groups_company_required": "Al menos un grupo debe tener una empresa definida. 'Toda la organización' no crea vínculo de empresa y la activación fallará.",
   "access.detail.pending_no_company": "Usuario pendiente de activación sin vínculo de empresa. La activación fallará hasta asignar un grupo con empresa y permiso y reenviar la invitación.",
   "access.error.COMPANY_NOT_ALLOWED": "La asignación no genera empresa para el usuario. Asigne un grupo con empresa y permiso y reenvíe la invitación.",
-  "access.error.NO_PERMISSION": "El usuario no tiene permiso efectivo en la empresa. Asigne un grupo con empresa y permiso y reenvíe la invitación."
+  "access.error.NO_PERMISSION": "La cuenta no tiene permiso efectivo en ninguna empresa. Pida a un administrador que asigne un grupo con empresa y permiso; después inicie sesión con la contraseña definida o use la recuperación de contraseña."
 }

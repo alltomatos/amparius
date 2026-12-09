@@ -558,7 +558,7 @@ it("avisa no detalhe quando o usuário pendente não tem grupo", async () => {
   await openDetail(user, { ...detailBase, status: "pending_auth", groups: [] });
   const dialog = within(await screen.findByRole("dialog", { name: "Detalhes de Pessoa Exemplo" }));
   expect(await dialog.findByRole("alert"))
-    .toHaveTextContent("Usuário aguardando ativação sem grupo. A ativação falhará até vincular ao menos um grupo.");
+    .toHaveTextContent("Usuário aguardando ativação sem grupo. A ativação falhará até vincular um grupo com empresa e permissão.");
 });
 
 it("traduz Cadastros e Usuários no es-419 sem texto fixo em pt-BR", async () => {
@@ -683,26 +683,35 @@ it("exige grupo com empresa e bloqueia vínculo só global", async () => {
   });
 });
 
-it("orienta vincular grupo com empresa e permissão quando a criação retorna NO_PERMISSION", async () => {
+it("permite grupo com empresa junto de um vínculo global", async () => {
   const ctx = context(["identity.group:read", "identity.user:read", "identity.user:write"]);
   const originalFetch = ctx.fetchImpl.getMockImplementation();
+  const groups = [
+    { id: "group", name: "Recepção", code: "recepcao", version: 3 },
+    { id: "group-global", name: "TI", code: "ti", version: 1 },
+  ];
   ctx.fetchImpl.mockImplementation(async (url, init) => {
-    if (url === "/v1/identity/users" && init?.method === "POST") {
-      return { ok: false, status: 403, json: async () => ({ code: "NO_PERMISSION" }) };
-    }
+    if (url === "/v1/identity/groups") return { ok: true, json: async () => ({ items: groups }) };
     return originalFetch(url, init);
   });
   render(<AccessAdmin ctx={ctx} activeTab="usuarios" />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Criar usuário" }));
   const dialog = within(screen.getByRole("dialog", { name: "Criar usuário" }));
-  await user.type(dialog.getByLabelText("Nome"), "Pessoa Sem Permissão");
-  await user.type(dialog.getByLabelText("E-mail"), "sempermissao@example.test");
+  await user.type(dialog.getByLabelText("Nome"), "Pessoa Mista");
+  await user.type(dialog.getByLabelText("E-mail"), "mista@example.test");
   await user.click(await dialog.findByRole("checkbox", { name: "Recepção" }));
+  await user.click(await dialog.findByRole("checkbox", { name: "TI" }));
+  const companies = dialog.getAllByLabelText("Empresa do vínculo");
+  await user.selectOptions(companies[1], "");
   await user.click(dialog.getByRole("button", { name: "Criar usuário" }));
-  const alert = await dialog.findByRole("alert");
-  expect(alert).toHaveTextContent("Vincule um grupo com empresa e permissão e reenvie o convite.");
-  expect(alert).not.toHaveTextContent("minutos");
+  await waitFor(() => {
+    const post = ctx.fetchImpl.mock.calls.find(([url, init]) => url === "/v1/identity/users" && init?.method === "POST");
+    expect(JSON.parse(post[1].body).groups).toEqual([
+      { groupId: "group", companyId: "company" },
+      { groupId: "group-global" },
+    ]);
+  });
 });
 
 it("avisa no detalhe o pendente só com vínculo global", async () => {

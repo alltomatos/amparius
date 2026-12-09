@@ -53,13 +53,15 @@ it.each([
   expect(alert).toHaveFocus();
 });
 
-it("orienta vincular grupo com empresa e reenviar o convite quando falta permissão", async () => {
+it("orienta vincular grupo com empresa e permissão quando falta permissão", async () => {
   const { completeActivation } = setup();
   completeActivation.mockRejectedValueOnce({ status: 403, code: "NO_PERMISSION" });
   submit();
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("Sem permissão de acesso");
-  expect(screen.getByText(/vincular um grupo com empresa e permissão e reenviar o convite/)).toBeVisible();
+  expect(screen.getByText(/Sua senha foi definida/)).toBeVisible();
+  expect(screen.getByText(/vincular um grupo com empresa e permissão/)).toBeVisible();
+  expect(screen.getByText(/recuperação de senha/)).toBeVisible();
+  expect(screen.queryByText(/reenviar o convite/)).toBeNull();
   expect(screen.queryByText(/Tente novamente em alguns minutos/)).toBeNull();
-  expect(screen.queryByText(/Ativação indisponível/)).toBeNull();
 });

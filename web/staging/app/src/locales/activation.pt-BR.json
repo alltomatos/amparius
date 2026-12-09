@@ -16,7 +16,7 @@
   "expired": ["Este link expirou", "Peça a quem administra o sistema para reenviar o convite."],
   "invalid": ["Link inválido", "Peça a quem administra o sistema para reenviar o convite."],
   "used": ["Esta conta já foi ativada", "Este link de ativação já foi usado. Se você já definiu sua senha, entre normalmente."],
-  "noPermission": ["Sem permissão de acesso", "Sua conta ainda não tem acesso a nenhuma empresa. Peça a quem administra o sistema para vincular um grupo com empresa e permissão e reenviar o convite."],
+  "noPermission": ["Sem permissão de acesso", "Sua senha foi definida, mas a conta ainda não tem acesso a nenhuma empresa. Peça a um administrador para vincular um grupo com empresa e permissão; depois entre com a senha que você definiu ou use a recuperação de senha."],
   "limited": ["Muitas tentativas", "Aguarde um pouco antes de tentar de novo."],
   "unavailable": ["Ativação indisponível", "Não foi possível ativar sua conta agora. Tente novamente em alguns minutos."],
   "login": "Ir para o login",

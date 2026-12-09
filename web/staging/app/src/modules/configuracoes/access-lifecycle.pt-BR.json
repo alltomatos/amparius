@@ -11,7 +11,7 @@
   "access.detail.version": "Versão",
   "access.detail.groups": "Grupos",
   "access.detail.no_groups": "Sem grupos vinculados.",
-  "access.detail.pending_no_groups": "Usuário aguardando ativação sem grupo. A ativação falhará até vincular ao menos um grupo.",
+  "access.detail.pending_no_groups": "Usuário aguardando ativação sem grupo. A ativação falhará até vincular um grupo com empresa e permissão.",
   "access.detail.loading": "Carregando detalhes…",
   "access.detail.reload_list": "Recarregar a lista",
   "access.detail.retry": "Tentar novamente",
@@ -139,5 +139,5 @@
   "access.groups_company_required": "Ao menos um grupo precisa ter empresa definida. 'Todo o tenant' não cria vínculo de empresa e a ativação falhará.",
   "access.detail.pending_no_company": "Usuário aguardando ativação sem vínculo de empresa. A ativação falhará até vincular um grupo com empresa e permissão e reenviar o convite.",
   "access.error.COMPANY_NOT_ALLOWED": "O vínculo não gera empresa para o usuário. Vincule um grupo com empresa e permissão e reenvie o convite.",
-  "access.error.NO_PERMISSION": "O usuário não tem permissão efetiva na empresa. Vincule um grupo com empresa e permissão e reenvie o convite."
+  "access.error.NO_PERMISSION": "A conta não tem permissão efetiva em nenhuma empresa. Peça a um administrador para vincular um grupo com empresa e permissão; depois entre com a senha definida ou use a recuperação de senha."
 }

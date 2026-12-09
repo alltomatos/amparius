@@ -583,10 +583,12 @@ function CreateUser({ model, groups }) {
         message: t("access.groups_required"),
         focus: () => (groupFieldset.current?.querySelector("input[name=group]") || groupFieldset.current)?.focus(),
       };
-      const withoutCompany = selected.find((groupId) => !data.get("company:" + groupId));
-      if (withoutCompany) return {
+      // Basta UM grupo marcado com empresa definida: os demais podem ficar em
+      // "Todo o tenant" (vínculo global), desde que um dê empresa ao usuário.
+      const hasCompany = selected.some((groupId) => Boolean(data.get("company:" + groupId)));
+      if (!hasCompany) return {
         message: t("access.groups_company_required"),
-        focus: () => groupFieldset.current?.querySelector('select[name="company:' + withoutCompany + '"]')?.focus(),
+        focus: () => groupFieldset.current?.querySelector('select[name="company:' + selected[0] + '"]')?.focus(),
       };
     }}
     payload={data => ({

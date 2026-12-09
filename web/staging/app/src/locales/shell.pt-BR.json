@@ -45,5 +45,9 @@
   "settings.page.language": "Idioma",
   "settings.page.language_error": "Não foi possível salvar o idioma. Tente novamente.",
   "settings.page.language_loading": "Salvando idioma…",
-  "shell.access.admin": "Administração de acessos"
+  "shell.access.admin": "Administração de acessos",
+  "shell.company.error": "Não foi possível trocar de empresa. Tente novamente.",
+  "shell.company.denied": "Você não tem acesso à empresa escolhida. A empresa anterior continua ativa.",
+  "shell.company.session_invalid": "Sua sessão expirou. Entre novamente.",
+  "shell.company.mismatch": "A empresa ativa não mudou. Tente novamente."
 }

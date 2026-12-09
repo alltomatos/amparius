@@ -8,6 +8,7 @@ import { render, screen, waitFor } from "@testing-library/preact";
 import userEvent from "@testing-library/user-event";
 
 import { Login } from "@/Login";
+import { Language } from "@/i18n";
 
 const CATALOG = {
   errorMessage(code) {
@@ -165,6 +166,63 @@ describe("CW-01 login", () => {
     expect(screen.getByLabelText("E-mail")).toHaveValue("marina@exemplo.test");
     // O e-mail veio do estado da sessão, não de um novo registro local.
     expect(localStorage.getItem("amparius.login.remembered-email")).toBeNull();
+  });
+
+  it("gntFjdb1: a faixa de sessão expirada some quando o login seguinte falha", async () => {
+    const user = userEvent.setup();
+    render(
+      <Login
+        ctx={{ session: { login: vi.fn(() => Promise.reject(Object.assign(new Error("401"), { status: 401 }))) } }}
+        catalog={CATALOG}
+        onAuthenticated={() => {}}
+        initialEmail="marina@exemplo.test"
+        sessionExpired
+      />,
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent("Sessão expirada. Entre novamente.");
+    await user.type(screen.getByLabelText("Senha"), "senha-errada");
+    await user.click(screen.getByRole("button", { name: "Entrar" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("E-mail ou senha incorretos.");
+    expect(screen.queryByText("Sessão expirada. Entre novamente.")).toBeNull();
+  });
+
+  it("gntFjdb1: a faixa some já no envio pendente", async () => {
+    const user = userEvent.setup();
+    let rejectLogin;
+    const login = vi.fn(() => new Promise((_, reject) => { rejectLogin = reject; }));
+    render(
+      <Login
+        ctx={{ session: { login } }}
+        catalog={CATALOG}
+        onAuthenticated={() => {}}
+        initialEmail="marina@exemplo.test"
+        sessionExpired
+      />,
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent("Sessão expirada. Entre novamente.");
+    await user.type(screen.getByLabelText("Senha"), "senha");
+    await user.click(screen.getByRole("button", { name: "Entrar" }));
+    // Antes da resposta: a faixa não está mais na tela.
+    expect(screen.queryByText("Sessão expirada. Entre novamente.")).toBeNull();
+    rejectLogin(Object.assign(new Error("401"), { status: 401 }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("E-mail ou senha incorretos.");
+  });
+
+  it("D745hd8w: a faixa de sessão expirada usa o catálogo do idioma ativo", async () => {
+    Object.defineProperty(navigator, "language", { configurable: true, value: "pt-BR" });
+    render(
+      <Language.Provider value={{ locale: "es-419", messages: {} }}>
+        <Login
+          ctx={{ session: { login: vi.fn() } }}
+          catalog={CATALOG}
+          onAuthenticated={() => {}}
+          initialEmail="marina@exemplo.test"
+          sessionExpired
+        />
+      </Language.Provider>,
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent("La sesión expiró. Ingrese nuevamente.");
+    expect(screen.queryByText("Sessão expirada. Entre novamente.")).toBeNull();
   });
 
   it("empresa: company_selection_required abre o seletor e reenvia com companyId", async () => {

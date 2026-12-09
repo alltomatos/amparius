@@ -49,6 +49,10 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut, onSess
   // dataVersion invalida módulos/preferência depois da troca de empresa.
   const [dataVersion, setDataVersion] = useState(0);
   const endingSession = useRef(false);
+  // gntFjdb1: enquanto o encerramento corre, nao renderiza a rota atual - os
+  // paineis mostrariam o erro do request que provocou a expiracao antes de o
+  // login aparecer. O login entra quando o App troca o estado.
+  const [ending, setEnding] = useState(false);
 
   useEffect(() => {
     function onHash() {
@@ -120,6 +124,7 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut, onSess
     // anterior reaparece no próximo login na mesma aba (cartão QugfqMz2).
     if (endingSession.current) return;
     endingSession.current = true;
+    setEnding(true);
     try {
       await resetTenantSession().catch(() => {});
       switcher?.reset?.();
@@ -140,9 +145,13 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut, onSess
     if (!ctx.session?.setOnSessionExpired) return;
     // 401/expiração: o auth-session já fez o logout local (epoch++ e storage
     // limpo) antes de notificar; aqui só resta limpar cache/lista e avisar o
-    // App para voltar ao login.
-    return ctx.session.setOnSessionExpired(() => endSession(onSessionExpired));
-  }, [ctx, switcher, onSessionExpired]);
+    // App para voltar ao login, levando o idioma da tela para a faixa.
+    return ctx.session.setOnSessionExpired(
+      () => endSession(() => onSessionExpired?.(language.locale)),
+    );
+  }, [ctx, switcher, onSessionExpired, language.locale]);
+
+  if (ending) return null;
 
   const t = translator(messages, language.messages);
   let body;

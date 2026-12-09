@@ -22,7 +22,7 @@
   "access.create": "Criar usuário",
   "access.name": "Nome",
   "access.email": "E-mail",
-  "access.groups": "Grupos iniciais (ao menos um)",
+  "access.groups": "Grupos iniciais (ao menos um com empresa)",
   "access.groups_required": "Sem grupo, o usuário não conseguirá ativar o acesso. Selecione ao menos um grupo.",
   "access.company": "Empresa do vínculo",
   "access.active_company": "Empresa ativa",
@@ -135,5 +135,9 @@
   "access.reset_notice": "As sessões do usuário serão encerradas após a redefinição.",
   "access.reset_save": "Salvar nova senha",
   "access.new_password": "Nova senha",
-  "access.confirm_password": "Confirmar nova senha"
+  "access.confirm_password": "Confirmar nova senha",
+  "access.groups_company_required": "Ao menos um grupo precisa ter empresa definida. 'Todo o tenant' não cria vínculo de empresa e a ativação falhará.",
+  "access.detail.pending_no_company": "Usuário aguardando ativação sem vínculo de empresa. A ativação falhará até vincular um grupo com empresa e permissão e reenviar o convite.",
+  "access.error.COMPANY_NOT_ALLOWED": "O vínculo não gera empresa para o usuário. Vincule um grupo com empresa e permissão e reenvie o convite.",
+  "access.error.NO_PERMISSION": "O usuário não tem permissão efetiva na empresa. Vincule um grupo com empresa e permissão e reenvie o convite."
 }

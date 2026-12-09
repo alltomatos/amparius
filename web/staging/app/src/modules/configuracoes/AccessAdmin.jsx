@@ -385,6 +385,8 @@ function UserDetail({ model, user }) {
     </dl>
     {detail.status === "pending_auth" && !links.length &&
       <p role="alert" class="rounded-md border px-3 py-2">{t("access.detail.pending_no_groups")}</p>}
+    {detail.status === "pending_auth" && links.length && links.every((item) => !item.companyId) &&
+      <p role="alert" class="rounded-md border px-3 py-2">{t("access.detail.pending_no_company")}</p>}
     <section class="grid gap-2" aria-label={t("access.detail.groups")}>
       <h2 class="text-base font-semibold">{t("access.detail.groups")}</h2>
       {links.length ? <ul class="grid gap-1">{links.map((item) => <li key={item.groupId}
@@ -547,7 +549,8 @@ function UserLinks({ model, groups, userId }) {
 
 function lifecycleError(t, error) {
   const known = ["EMAIL_TAKEN", "GROUP_ARCHIVED", "VERSION_CONFLICT", "INVITE_NOT_PENDING",
-    "GROUP_IN_USE", "PERMISSION_ESCALATION", "GROUP_PROTECTED", "PASSWORD_POLICY", "USER_PENDING_ACTIVATION"];
+    "GROUP_IN_USE", "PERMISSION_ESCALATION", "GROUP_PROTECTED", "PASSWORD_POLICY", "USER_PENDING_ACTIVATION",
+    "COMPANY_NOT_ALLOWED", "NO_PERMISSION"];
   const key = known.includes(error.code) ? error.code : [401, 403, 409].includes(error.status) ? error.status : "generic";
   return t("access.error." + key);
 }
@@ -570,11 +573,21 @@ function CreateUser({ model, groups }) {
   return <WriteForm model={model} path="/users" method="POST" label={t("access.create")}
     localized onSaved={result => setToken(result.bootstrapToken)}
     // ADR 0056 §5: usuário sem grupo/permissão não loga. O convite sempre é
-    // emitido, então criar sem vínculo geraria um código que não ativa — o
-    // envio é bloqueado até escolher ao menos um grupo.
-    validate={data => data.getAll("group").length ? undefined : {
-      message: t("access.groups_required"),
-      focus: () => (groupFieldset.current?.querySelector("input[name=group]") || groupFieldset.current)?.focus(),
+    // emitido, então criar sem vínculo gera um código que não ativa — e um
+    // vínculo só "Todo o tenant" não cria empresa para o usuário
+    // (COMPANY_NOT_ALLOWED). O envio só passa com ao menos um grupo escolhido
+    // tendo empresa definida (cartão rHzseC4U).
+    validate={data => {
+      const selected = data.getAll("group");
+      if (!selected.length) return {
+        message: t("access.groups_required"),
+        focus: () => (groupFieldset.current?.querySelector("input[name=group]") || groupFieldset.current)?.focus(),
+      };
+      const withoutCompany = selected.find((groupId) => !data.get("company:" + groupId));
+      if (withoutCompany) return {
+        message: t("access.groups_company_required"),
+        focus: () => groupFieldset.current?.querySelector('select[name="company:' + withoutCompany + '"]')?.focus(),
+      };
     }}
     payload={data => ({
       name: data.get("name").trim(),

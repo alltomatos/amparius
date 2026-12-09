@@ -657,3 +657,61 @@ it("traduz o detalhe de grupo no es-419", async () => {
   expect(await dialog.findByText("Permisos del grupo")).toBeVisible();
   expect(await dialog.findByText("No hay permisos registrados.")).toBeVisible();
 });
+
+it("exige grupo com empresa e bloqueia vínculo só global", async () => {
+  const ctx = context(["identity.group:read", "identity.user:read", "identity.user:write"]);
+  render(<AccessAdmin ctx={ctx} activeTab="usuarios" />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Criar usuário" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Criar usuário" }));
+  await user.type(dialog.getByLabelText("Nome"), "Pessoa Global");
+  await user.type(dialog.getByLabelText("E-mail"), "global@example.test");
+  await user.click(await dialog.findByRole("checkbox", { name: "Recepção" }));
+  const company = dialog.getByLabelText("Empresa do vínculo");
+  await user.selectOptions(company, "");
+  await user.click(dialog.getByRole("button", { name: "Criar usuário" }));
+  expect(await dialog.findByRole("alert"))
+    .toHaveTextContent("Ao menos um grupo precisa ter empresa definida. 'Todo o tenant' não cria vínculo de empresa e a ativação falhará.");
+  expect(company).toHaveFocus();
+  expect(ctx.fetchImpl.mock.calls.some(([url, init]) => url === "/v1/identity/users" && init?.method === "POST")).toBe(false);
+
+  await user.selectOptions(company, "company");
+  await user.click(dialog.getByRole("button", { name: "Criar usuário" }));
+  await waitFor(() => {
+    const post = ctx.fetchImpl.mock.calls.find(([url, init]) => url === "/v1/identity/users" && init?.method === "POST");
+    expect(JSON.parse(post[1].body).groups).toEqual([{ groupId: "group", companyId: "company" }]);
+  });
+});
+
+it("orienta vincular grupo com empresa e permissão quando a criação retorna NO_PERMISSION", async () => {
+  const ctx = context(["identity.group:read", "identity.user:read", "identity.user:write"]);
+  const originalFetch = ctx.fetchImpl.getMockImplementation();
+  ctx.fetchImpl.mockImplementation(async (url, init) => {
+    if (url === "/v1/identity/users" && init?.method === "POST") {
+      return { ok: false, status: 403, json: async () => ({ code: "NO_PERMISSION" }) };
+    }
+    return originalFetch(url, init);
+  });
+  render(<AccessAdmin ctx={ctx} activeTab="usuarios" />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Criar usuário" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Criar usuário" }));
+  await user.type(dialog.getByLabelText("Nome"), "Pessoa Sem Permissão");
+  await user.type(dialog.getByLabelText("E-mail"), "sempermissao@example.test");
+  await user.click(await dialog.findByRole("checkbox", { name: "Recepção" }));
+  await user.click(dialog.getByRole("button", { name: "Criar usuário" }));
+  const alert = await dialog.findByRole("alert");
+  expect(alert).toHaveTextContent("Vincule um grupo com empresa e permissão e reenvie o convite.");
+  expect(alert).not.toHaveTextContent("minutos");
+});
+
+it("avisa no detalhe o pendente só com vínculo global", async () => {
+  const user = userEvent.setup();
+  await openDetail(user, {
+    ...detailBase, status: "pending_auth",
+    groups: [{ groupId: "g1", groupCode: "recepcao", groupName: "Recepção", companyId: null }],
+  });
+  const dialog = within(await screen.findByRole("dialog", { name: "Detalhes de Pessoa Exemplo" }));
+  expect(await dialog.findByRole("alert"))
+    .toHaveTextContent("Usuário aguardando ativação sem vínculo de empresa. A ativação falhará até vincular um grupo com empresa e permissão e reenviar o convite.");
+});

@@ -22,7 +22,7 @@
   "access.create": "Crear usuario",
   "access.name": "Nombre",
   "access.email": "Correo electrónico",
-  "access.groups": "Grupos iniciales (al menos uno)",
+  "access.groups": "Grupos iniciales (al menos uno con empresa)",
   "access.groups_required": "Sin grupo, el usuario no podrá activar el acceso. Seleccione al menos un grupo.",
   "access.company": "Empresa de la asignación",
   "access.active_company": "Empresa activa",
@@ -135,5 +135,9 @@
   "access.reset_notice": "Las sesiones del usuario se cerrarán después de la redefinición.",
   "access.reset_save": "Guardar nueva contraseña",
   "access.new_password": "Nueva contraseña",
-  "access.confirm_password": "Confirmar nueva contraseña"
+  "access.confirm_password": "Confirmar nueva contraseña",
+  "access.groups_company_required": "Al menos un grupo debe tener una empresa definida. 'Toda la organización' no crea vínculo de empresa y la activación fallará.",
+  "access.detail.pending_no_company": "Usuario pendiente de activación sin vínculo de empresa. La activación fallará hasta asignar un grupo con empresa y permiso y reenviar la invitación.",
+  "access.error.COMPANY_NOT_ALLOWED": "La asignación no genera empresa para el usuario. Asigne un grupo con empresa y permiso y reenvíe la invitación.",
+  "access.error.NO_PERMISSION": "El usuario no tiene permiso efectivo en la empresa. Asigne un grupo con empresa y permiso y reenvíe la invitación."
 }

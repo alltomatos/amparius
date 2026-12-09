@@ -64,7 +64,7 @@ export default function Activation({ token, session, onAuthenticated }) {
         if (failure.code === "PASSWORD_POLICY") {
           setError({ field: "password", message: copy.passwordPolicy });
         } else {
-          const terminal = { VALIDATION_ERROR: "invalid", TOKEN_EXPIRED: "expired", TOKEN_ALREADY_USED: "used", TOKEN_INVALID: "invalid", INVALID_TOKEN: "invalid", COMPANY_NOT_ALLOWED: "companyDenied" };
+          const terminal = { VALIDATION_ERROR: "invalid", TOKEN_EXPIRED: "expired", TOKEN_ALREADY_USED: "used", TOKEN_INVALID: "invalid", INVALID_TOKEN: "invalid", COMPANY_NOT_ALLOWED: "companyDenied", NO_PERMISSION: "noPermission" };
           setError(null);
           setScreen(failure.status === 429 ? "limited" : terminal[failure.code] || "unavailable");
         }

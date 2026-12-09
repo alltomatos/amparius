@@ -24,6 +24,9 @@ APROVADO COM RESSALVAS em `docs/qa/web-switch-logout-race-98185c0-parecer.md`.
 - Sondas: `/healthz` 200, `/readyz` 200, home 200, manager 200;
   `/_dev/` 404, `/v1/context` 404, `/painel/` 404, `/version` 404;
   `POST /v1/auth/login` com `{}` responde 400.
+- Fumaca de login: a tela de entrar carregou em `/` (e-mail, senha, lembrar-me);
+  com e-mail ficticio `smoke.ficticio@invalid.example`, o POST `/v1/auth/login`
+  respondeu 401 e a UI mostrou "E-mail ou senha incorretos.", sem 5xx.
 
 ## Rollback
 `app.previous` = web fba9171 (entry `app-BXKSNKQG.js`, verificado no index.html).
@@ -33,6 +36,7 @@ Tar de reserva: `web.tar.fba9171`, SHA-256
 Rollback nao reexecutado.
 
 ## Nao provado
-Login autenticado e comportamento na tela da troca de empresa/logout: o smoke
-foi so de infraestrutura e o 400 de corpo vazio na rota de login. Arquivos
-servidos foram conferidos contra o disco da VPS, nao contra o `dist` local.
+Login autenticado com credencial real e comportamento na tela da troca de
+empresa/logout: a fumaca cobriu a tela de entrar e a resposta 401 para
+credencial ficticia. Arquivos servidos foram conferidos contra o disco da VPS,
+nao contra o `dist` local.

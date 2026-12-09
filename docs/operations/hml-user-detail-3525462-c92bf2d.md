@@ -75,4 +75,4 @@ hml e o hash do ativo igual ao esperado.
 - Reabrir o detalhe sem mutação local usa cache (0 GET); a invalidação só foi
   provada para mutação na mesma sessão.
 - O cache de empresas em `__cwCtx.switcher` sobrevive a logout→login sem
-  recarregar a página; é dívida pré-existente, exposta por esta fatia.
+  recarregar a página; é dívida pré-existente, exposta por esta fatia. (corrigido em 1b426dc)

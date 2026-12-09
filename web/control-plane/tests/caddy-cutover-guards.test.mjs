@@ -11,7 +11,8 @@ const repoCaddy = new URL("../../../deploy/staging/Caddyfile", import.meta.url).
 const NL = String.fromCharCode(10);
 const have = spawnSync("bash", ["-c", "command -v sha256sum sed"]).status === 0;
 const sha = (b) => createHash("sha256").update(b).digest("hex");
-const toPosix = (p) => p.replaceAll(String.fromCharCode(92), "/").replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`);
+const wsl = spawnSync("bash", ["-c", "grep -qi microsoft /proc/version"]).status === 0;
+const toPosix = (p) => p.replaceAll(String.fromCharCode(92), "/").replace(/^([A-Za-z]):/, (_, d) => (wsl ? `/mnt/${d.toLowerCase()}` : `/${d.toLowerCase()}`));
 
 function run(mode, { ss, activeText = "ativo\n", wrongRendered = false, afterApply = false, previousText = null, samePort = false, health = "stranger", buildCommit = "" } = {}) {
   const d = mkdtempSync(join(tmpdir(), "cut-"));
@@ -22,10 +23,11 @@ function run(mode, { ss, activeText = "ativo\n", wrongRendered = false, afterApp
   const cenario = {
     api: { healthz: '{"status":"ok"}', readyz: '{"status":"ready","checks":{"object_storage":{"status":"ok"},"postgres":{"status":"ok"},"rabbitmq":{"status":"ok"},"redis":{"status":"ok"}}}', hzExit: 0, rzExit: 0 },
     pretty: { healthz: ["{", "  \"status\": \"ok\"", "}"].join(NL), readyz: ["{", "  \"status\": \"ready\",", "  \"checks\": {\"postgres\": 1, \"redis\": 1, \"rabbitmq\": 1, \"object_storage\": 1}", "}"].join(NL), hzExit: 0, rzExit: 0 },
+    unknown: { healthz: '{"status":"ok"}', readyz: '{"status":"ready","checks":{"postgres":1,"redis":1,"rabbitmq":1,"object_storage":1}}', hzExit: 0, rzExit: 0 },
     stranger: { healthz: "", readyz: "", hzExit: 7, rzExit: 7 },
     notready: { healthz: '{"status":"ok"}', readyz: '{"status":"not_ready"}', hzExit: 0, rzExit: 22 },
   }[health];
-  const version = health === "api" || health === "pretty" ? '{"commit":"c92bf2d"}' : "";
+  const version = health === "unknown" ? '{"commit":"unknown"}' : health === "api" || health === "pretty" ? '{"commit":"c92bf2d"}' : "";
   writeFileSync(hs, `#!/bin/sh\ncase "$1" in\n  */version) printf '%s' '${version}'; exit ${version ? 0 : 22};;\n  */healthz) printf '%s' '${cenario.healthz}'; exit ${cenario.hzExit};;\n  */readyz) printf '%s' '${cenario.readyz}'; exit ${cenario.rzExit};;\nesac\nexit 7\n`);
   const next = readFileSync(repoCaddy, "utf8").replaceAll(String.fromCharCode(13, 10), String.fromCharCode(10)); const nextFile = join(d, "Caddyfile"); writeFileSync(nextFile, next);
   const rendered = next.replaceAll("127.0.0.1:18082", "127.0.0.1:18083");
@@ -105,4 +107,9 @@ test("EXPECTED_BUILD_COMMIT diferente do /version aborta sem tocar no Caddy (P2)
 test("EXPECTED_BUILD_COMMIT com API sem /version aborta (P2)", opts, () => {
   const r = run("check", { ss: L83, health: "notready", buildCommit: "c92bf2d" });
   assert.equal(r.status, 2);
+});
+
+test("EXPECTED_BUILD_COMMIT com build sem BUILD_COMMIT (unknown) aborta com mensagem clara", opts, () => {
+  const r = run("check", { ss: L83, health: "unknown", buildCommit: "c92bf2d" });
+  assert.equal(r.status, 2); assert.match(r.stderr, /sem --build-arg BUILD_COMMIT/);
 });

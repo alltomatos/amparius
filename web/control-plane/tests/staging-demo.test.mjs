@@ -62,7 +62,7 @@ test("manager.amparius.com serves the SaaS panel at the root", () => {
   const pathLine = block.split(/\r?\n/).find((line) => line.trim().startsWith("path / "));
   assert.ok(pathLine, "Missing panel path matcher");
   const served = pathLine.trim().split(/\s+/).slice(1);
-  for (const file of ["/", "/staging.css", "/panel-demo.js", "/styles.css", "/helpers.js", "/screens.js", "/app.js"]) {
+  for (const file of ["/", "/staging.css", "/panel-demo.js", "/styles.css", "/helpers.js", "/screens.js", "/help.mjs", "/help.css", "/assets/brand/amparius-logo.svg", "/app.js"]) {
     assert.ok(served.includes(file), `manager must serve ${file}`);
   }
 });

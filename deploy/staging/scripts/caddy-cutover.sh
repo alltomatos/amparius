@@ -31,6 +31,7 @@ probe_new_api() {
   done
   if [ -n "${EXPECTED_BUILD_COMMIT:-}" ]; then
     body="$($HEALTH_CMD "http://127.0.0.1:${port}/version" 2>/dev/null)" || { probe_why="version nao respondeu 200 (build sem /version?)"; return 1; }
+    json_has "$body" "\"commit\":\"unknown\"" && { probe_why="version unknown: imagem construida sem --build-arg BUILD_COMMIT"; return 1; }
     json_has "$body" "\"commit\":\"${EXPECTED_BUILD_COMMIT}\"" || { probe_why="version com commit diferente de ${EXPECTED_BUILD_COMMIT}"; return 1; }
   fi
   return 0

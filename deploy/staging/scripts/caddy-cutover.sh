@@ -4,7 +4,8 @@
 # Variaveis obrigatorias: NEXT_SRC (Caddyfile do repo), ACTIVE (arquivo montado na borda), PREVIOUS (copia do ativo),
 #   CUR_PORT (vigente, ex. 18082), NEW_PORT (nova, ex. 18083), EXPECTED_ACTIVE_SHA, EXPECTED_RENDERED_SHA.
 # Opcionais: SS_CMD (padrao "ss -ltn"), EDGE (padrao amparius-staging-https), RESTART_CMD,
-#   HEALTH_CMD (padrao "curl -fsS --max-time 5"; usado para provar a identidade da API nova).
+#   HEALTH_CMD (padrao "curl -fsS --max-time 5"; usado para provar a identidade da API nova),
+#   EXPECTED_BUILD_COMMIT (SHA curto do build; se definido, exige GET /version com esse commit).
 set -Eeuo pipefail
 mode="${1:-check}"
 : "${NEXT_SRC:?}" "${ACTIVE:?}" "${PREVIOUS:?}" "${CUR_PORT:?}" "${NEW_PORT:?}" "${EXPECTED_ACTIVE_SHA:?}" "${EXPECTED_RENDERED_SHA:?}"
@@ -15,17 +16,23 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 die() { echo "ABORTADO (Caddy nao tocado): $*" >&2; exit 2; }
 restart_edge() { eval "$RESTART_CMD"; }
 probe_why=""
-# Identidade da API nova na propria porta: healthz com {"status":"ok"} e readyz
-# ready com os quatro componentes. Nao usa PID nem nome de conteiner - a prova e
-# o contrato HTTP que so a API do Amparius responde.
+# Identidade da API nova na propria porta: healthz com status ok e readyz
+# ready com os quatro componentes. Tolera espacos/quebras de linha no JSON
+# (P3 do parecer 5de6241). Se EXPECTED_BUILD_COMMIT estiver definido, exige
+# tambem GET /version com esse commit (P2): prova a build, nao so o contrato.
+json_has() { tr -d '[:space:]' <<<"$1" | grep -qF -- "$2"; }
 probe_new_api() {
   local port="$1" body=""
   body="$($HEALTH_CMD "http://127.0.0.1:${port}/healthz" 2>/dev/null)" || { probe_why="healthz nao respondeu 200"; return 1; }
-  grep -qF '"status":"ok"' <<<"$body" || { probe_why="healthz com corpo diferente de {\"status\":\"ok\"}"; return 1; }
+  json_has "$body" '"status":"ok"' || { probe_why="healthz com corpo diferente de {\"status\":\"ok\"}"; return 1; }
   body="$($HEALTH_CMD "http://127.0.0.1:${port}/readyz" 2>/dev/null)" || { probe_why="readyz nao respondeu 200 (API nova nao esta pronta)"; return 1; }
   for chave in '"status":"ready"' '"postgres"' '"redis"' '"rabbitmq"' '"object_storage"'; do
-    grep -qF -- "$chave" <<<"$body" || { probe_why="readyz sem ${chave}"; return 1; }
+    json_has "$body" "$chave" || { probe_why="readyz sem ${chave}"; return 1; }
   done
+  if [ -n "${EXPECTED_BUILD_COMMIT:-}" ]; then
+    body="$($HEALTH_CMD "http://127.0.0.1:${port}/version" 2>/dev/null)" || { probe_why="version nao respondeu 200 (build sem /version?)"; return 1; }
+    json_has "$body" "\"commit\":\"${EXPECTED_BUILD_COMMIT}\"" || { probe_why="version com commit diferente de ${EXPECTED_BUILD_COMMIT}"; return 1; }
+  fi
   return 0
 }
 if [ "$mode" = rollback ]; then

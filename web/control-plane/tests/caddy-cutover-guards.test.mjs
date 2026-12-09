@@ -8,29 +8,31 @@ import test from "node:test";
 
 const script = new URL("../../../deploy/staging/scripts/caddy-cutover.sh", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 const repoCaddy = new URL("../../../deploy/staging/Caddyfile", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+const NL = String.fromCharCode(10);
 const have = spawnSync("bash", ["-c", "command -v sha256sum sed"]).status === 0;
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 const toPosix = (p) => p.replaceAll(String.fromCharCode(92), "/").replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`);
 
-function run(mode, { ss, activeText = "ativo\n", wrongRendered = false, afterApply = false, previousText = null, samePort = false, health = "stranger" } = {}) {
+function run(mode, { ss, activeText = "ativo\n", wrongRendered = false, afterApply = false, previousText = null, samePort = false, health = "stranger", buildCommit = "" } = {}) {
   const d = mkdtempSync(join(tmpdir(), "cut-"));
   const active = join(d, "active"), prev = join(d, "prev"), stub = join(d, "ss.sh"), rs = join(d, "restart.log"), hs = join(d, "health.sh");
-  const NL = String.fromCharCode(10);
   writeFileSync(active, afterApply ? "trocado" + NL : activeText);
   if (afterApply || previousText !== null) writeFileSync(prev, previousText ?? "ativo" + NL);
   writeFileSync(stub, `#!/bin/sh\ncat <<'SSEOF'\n${ss}\nSSEOF\n`);
   const cenario = {
     api: { healthz: '{"status":"ok"}', readyz: '{"status":"ready","checks":{"object_storage":{"status":"ok"},"postgres":{"status":"ok"},"rabbitmq":{"status":"ok"},"redis":{"status":"ok"}}}', hzExit: 0, rzExit: 0 },
+    pretty: { healthz: ["{", "  \"status\": \"ok\"", "}"].join(NL), readyz: ["{", "  \"status\": \"ready\",", "  \"checks\": {\"postgres\": 1, \"redis\": 1, \"rabbitmq\": 1, \"object_storage\": 1}", "}"].join(NL), hzExit: 0, rzExit: 0 },
     stranger: { healthz: "", readyz: "", hzExit: 7, rzExit: 7 },
     notready: { healthz: '{"status":"ok"}', readyz: '{"status":"not_ready"}', hzExit: 0, rzExit: 22 },
   }[health];
-  writeFileSync(hs, `#!/bin/sh\ncase "$1" in\n  */healthz) printf '%s' '${cenario.healthz}'; exit ${cenario.hzExit};;\n  */readyz) printf '%s' '${cenario.readyz}'; exit ${cenario.rzExit};;\nesac\nexit 7\n`);
+  const version = health === "api" || health === "pretty" ? '{"commit":"c92bf2d"}' : "";
+  writeFileSync(hs, `#!/bin/sh\ncase "$1" in\n  */version) printf '%s' '${version}'; exit ${version ? 0 : 22};;\n  */healthz) printf '%s' '${cenario.healthz}'; exit ${cenario.hzExit};;\n  */readyz) printf '%s' '${cenario.readyz}'; exit ${cenario.rzExit};;\nesac\nexit 7\n`);
   const next = readFileSync(repoCaddy, "utf8").replaceAll(String.fromCharCode(13, 10), String.fromCharCode(10)); const nextFile = join(d, "Caddyfile"); writeFileSync(nextFile, next);
   const rendered = next.replaceAll("127.0.0.1:18082", "127.0.0.1:18083");
   const env = { ...process.env, NEXT_SRC: toPosix(nextFile), ACTIVE: toPosix(active), PREVIOUS: toPosix(prev),
     CUR_PORT: "18082", NEW_PORT: samePort ? "18082" : "18083", EXPECTED_ACTIVE_SHA: sha("ativo\n"),
     EXPECTED_RENDERED_SHA: wrongRendered ? "0".repeat(64) : sha(samePort ? next : rendered),
-    SS_CMD: `sh ${toPosix(stub)}`, RESTART_CMD: `echo restart >> ${toPosix(rs)}`, HEALTH_CMD: `sh ${toPosix(hs)}` };
+    ...(buildCommit ? { EXPECTED_BUILD_COMMIT: buildCommit } : {}), SS_CMD: `sh ${toPosix(stub)}`, RESTART_CMD: `echo restart >> ${toPosix(rs)}`, HEALTH_CMD: `sh ${toPosix(hs)}` };
   const r = spawnSync("bash", [toPosix(script), mode], { env, encoding: "utf8" });
   return { ...r, active: readFileSync(active, "utf8"), restarted: (() => { try { return readFileSync(rs, "utf8"); } catch { return ""; } })() };
 }
@@ -78,4 +80,29 @@ test("rollback aborta se previous diverge do hash esperado", opts, () => {
 test("ensaio com mesma porta (18082 -> 18082) passa nas guardas", opts, () => {
   const r = run("check", { ss: L, samePort: true });
   assert.equal(r.status, 0, r.stderr);
+});
+
+test("check com 18083 ocupada pela API saudavel passa (cenario do C2)", opts, () => {
+  const r = run("check", { ss: L83, health: "api" });
+  assert.equal(r.status, 0, r.stderr);
+});
+test("apply com 18083 ocupada pela API e hash do ativo divergente aborta por hash, sem tocar no Caddy", opts, () => {
+  const r = run("apply", { ss: L83, health: "api", activeText: "outro"+NL });
+  assert.equal(r.status, 2); assert.match(r.stderr, /hash do Caddyfile ativo diverge/); assert.equal(r.active, "outro"+NL); assert.equal(r.restarted, "");
+});
+test("probe tolera JSON indentado (P3)", opts, () => {
+  const r = run("check", { ss: L83, health: "pretty" });
+  assert.equal(r.status, 0, r.stderr);
+});
+test("EXPECTED_BUILD_COMMIT igual ao /version passa (P2)", opts, () => {
+  const r = run("check", { ss: L83, health: "api", buildCommit: "c92bf2d" });
+  assert.equal(r.status, 0, r.stderr);
+});
+test("EXPECTED_BUILD_COMMIT diferente do /version aborta sem tocar no Caddy (P2)", opts, () => {
+  const r = run("apply", { ss: L83, health: "api", buildCommit: "deadbee" });
+  assert.equal(r.status, 2); assert.match(r.stderr, /commit diferente de deadbee/); assert.equal(r.active, "ativo"+NL); assert.equal(r.restarted, "");
+});
+test("EXPECTED_BUILD_COMMIT com API sem /version aborta (P2)", opts, () => {
+  const r = run("check", { ss: L83, health: "notready", buildCommit: "c92bf2d" });
+  assert.equal(r.status, 2);
 });

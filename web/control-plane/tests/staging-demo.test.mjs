@@ -57,7 +57,14 @@ test("manager.amparius.com serves the SaaS panel at the root", () => {
   const block = caddy.split("manager.amparius.com {")[1]?.split("\n}")[0];
   assert.ok(block, "Missing manager.amparius.com site block");
   assert.ok(block.includes("root * /srv/amparius-preview/manager"));
-  assert.ok(block.includes("path / /staging.css /panel-demo.js /styles.css /helpers.js /app.js"));
+  // Lista de caminhos do painel: confere cada arquivo, nao a ordem nem a lista inteira
+  // (screens.js, help.mjs e help.css entraram depois do teste original).
+  const pathLine = block.split(/\r?\n/).find((line) => line.trim().startsWith("path / "));
+  assert.ok(pathLine, "Missing panel path matcher");
+  const served = pathLine.trim().split(/\s+/).slice(1);
+  for (const file of ["/", "/staging.css", "/panel-demo.js", "/styles.css", "/helpers.js", "/screens.js", "/app.js"]) {
+    assert.ok(served.includes(file), `manager must serve ${file}`);
+  }
 });
 
 test("preview package emits a manager tree with root-relative branding", () => {

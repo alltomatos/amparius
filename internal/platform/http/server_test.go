@@ -240,3 +240,24 @@ func TestAuthenticatedRouteRequiresGateAndComposesScope(t *testing.T) {
 		t.Fatalf("status sem gate = %d, esperado 503", rec.Code)
 	}
 }
+
+func TestVersionExpoeApenasCommit(t *testing.T) {
+	srv := newTestServer(t)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/version", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, quer %d", rec.Code, http.StatusOK)
+	}
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("corpo não é JSON válido: %v", err)
+	}
+	if len(body) != 1 || body["commit"] == "" {
+		t.Fatalf("corpo = %v, quer só o campo commit", body)
+	}
+	post := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(post, httptest.NewRequest(http.MethodPost, "/version", nil))
+	if post.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST status = %d, quer %d", post.Code, http.StatusMethodNotAllowed)
+	}
+}

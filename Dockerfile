@@ -9,6 +9,7 @@
 FROM golang:1.24-alpine AS build
 
 ARG SERVICE=api
+ARG BUILD_COMMIT=unknown
 WORKDIR /src
 
 COPY go.mod ./
@@ -18,7 +19,7 @@ COPY internal ./internal
 
 RUN CGO_ENABLED=0 GOOS=linux go build \
     -trimpath \
-    -ldflags="-s -w" \
+    -ldflags="-s -w -X github.com/alltomatos/amparius/internal/platform/buildinfo.Commit=${BUILD_COMMIT}" \
     -o /out/service \
     ./cmd/${SERVICE}
 

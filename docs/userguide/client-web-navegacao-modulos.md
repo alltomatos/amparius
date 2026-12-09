@@ -2,13 +2,13 @@
 help_id: client-web-navegacao-modulos
 title: Home e navegação por módulos
 locale: pt-BR
-version: 2
+version: 3
 app: erp-web
 module: platform
 screen_id: erp.home
 kind: screen
 status: published
-updated_at: 2026-12-08
+updated_at: 2026-12-09
 keywords: [home, módulos, navegação, empresa, sair, barra]
 related: [erp-login, erp-configuracoes, entitlement-modulo-bloqueado]
 ---
@@ -45,6 +45,9 @@ interface, não de texto solto no código.
   demanda. Módulo sem licença ou permissão não aparece e não baixa o código.
 - **Trocar de empresa** — recarrega os módulos e a preferência de navegação da
   nova empresa. A troca limpa o cache do tenant anterior antes de consultar.
+  Se a empresa escolhida não estiver liberada para o usuário, a troca é
+  recusada, a empresa anterior continua ativa e a mensagem de erro aparece no
+  seletor.
 - **Preferência de navegação** — alterna entre ícones no topo e menu lateral;
   fica em Configurações e é gravada por usuário e empresa.
 - **Sair** — encerra a sessão, limpa o cache de empresas do seletor e volta ao

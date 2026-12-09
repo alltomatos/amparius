@@ -16,9 +16,18 @@ import { useMessages } from "./i18n.js";
 import messages from "./locales/shell.pt-BR.json";
 import { useEffect, useState } from "preact/hooks";
 import { switchCompanyTenant } from "./tenant/switch-company.js";
-import { createSwitchController } from "./tenant/switch-controller.js";
 
-export { createSwitchController };
+const switchErrorKeys = {
+  COMPANY_NOT_ALLOWED: "shell.company.denied",
+  REFRESH_INVALID: "shell.company.session_invalid",
+  REFRESH_REUSE_DETECTED: "shell.company.session_invalid",
+  TENANT_MISMATCH: "shell.company.mismatch",
+};
+
+function switchErrorMessage(t, code) {
+  if (code === "SESSION_CLOSED") return ""; // sem codigo cru: troca encerrada em silencio
+  return t(switchErrorKeys[code] || "shell.company.error");
+}
 
 export function TenantSwitcher({
   controller,
@@ -110,9 +119,9 @@ export function TenantSwitcher({
           ))}
         </select>
       )}
-      {state.status === "error" && (
+      {state.status === "error" && switchErrorMessage(t, state.error) && (
         <span role="alert" class="text-xs font-medium text-destructive">
-          {state.error}
+          {switchErrorMessage(t, state.error)}
         </span>
       )}
       {email && (

@@ -8,6 +8,8 @@ import { render, screen, waitFor } from "@testing-library/preact";
 import userEvent from "@testing-library/user-event";
 
 import { Login } from "@/Login";
+import { Language } from "@/i18n";
+import loginEs from "@/locales/login.es-419.json";
 
 const CATALOG = {
   errorMessage(code) {
@@ -165,6 +167,39 @@ describe("CW-01 login", () => {
     expect(screen.getByLabelText("E-mail")).toHaveValue("marina@exemplo.test");
     // O e-mail veio do estado da sessão, não de um novo registro local.
     expect(localStorage.getItem("amparius.login.remembered-email")).toBeNull();
+  });
+
+  it("gntFjdb1: a faixa de sessão expirada some quando o login seguinte falha", async () => {
+    const user = userEvent.setup();
+    render(
+      <Login
+        ctx={{ session: { login: vi.fn(() => Promise.reject(Object.assign(new Error("401"), { status: 401 }))) } }}
+        catalog={CATALOG}
+        onAuthenticated={() => {}}
+        initialEmail="marina@exemplo.test"
+        sessionExpired
+      />,
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent("Sessão expirada. Entre novamente.");
+    await user.type(screen.getByLabelText("Senha"), "senha-errada");
+    await user.click(screen.getByRole("button", { name: "Entrar" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("E-mail ou senha incorretos.");
+    expect(screen.queryByText("Sessão expirada. Entre novamente.")).toBeNull();
+  });
+
+  it("D745hd8w: a faixa de sessão expirada usa o catálogo do idioma ativo", async () => {
+    render(
+      <Language.Provider value={{ locale: "es-419", messages: loginEs }}>
+        <Login
+          ctx={{ session: { login: vi.fn() } }}
+          catalog={CATALOG}
+          onAuthenticated={() => {}}
+          initialEmail="marina@exemplo.test"
+          sessionExpired
+        />
+      </Language.Provider>,
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent("La sesión expiró. Ingrese nuevamente.");
   });
 
   it("empresa: company_selection_required abre o seletor e reenvia com companyId", async () => {

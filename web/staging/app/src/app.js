@@ -94,10 +94,11 @@ function App() {
         location.hash = "#/";
       },
       onSessionExpired: () => {
-        // O hash atual vira o destino do próximo login; o auth-session já
-        // encerrou a sessão local.
+        // D745hd8w: a URL nao fica na rota do modulo que expirou; volta para a
+        // raiz/login. O auth-session ja encerrou a sessao local.
         setSessionExpired(true);
         setAuthenticated(false);
+        location.hash = "#/";
       },
     }),
   ));

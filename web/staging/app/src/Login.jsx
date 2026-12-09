@@ -64,6 +64,9 @@ export function Login({ ctx, catalog, onAuthenticated, initialEmail, sessionExpi
   const [status, setStatus] = useState("idle"); // idle | loading | error | mfa
   const [selecting, setSelecting] = useState(false);
   const [message, setMessage] = useState("");
+  // gntFjdb1: a faixa de sessao expirada vale so para a tentativa seguinte;
+  // some no primeiro envio (erro de credenciais mostra so o alerta dele).
+  const [showExpired, setShowExpired] = useState(Boolean(sessionExpired));
   const [attempts, setAttempts] = useState(0);
   const [companies, setCompanies] = useState([]);
   const [pendingCompany, setPendingCompany] = useState("");
@@ -113,6 +116,7 @@ export function Login({ ctx, catalog, onAuthenticated, initialEmail, sessionExpi
     // Contrato v1 sem OTP: com MFA pendente, nada é enviado. Não inventar
     // `mfaCode` no payload — o campo fica desabilitado com aviso.
     if (status === "mfa") return;
+    setShowExpired(false);
 
     if (!selecting && !form.email.trim()) {
       setStatus("error");
@@ -155,6 +159,7 @@ export function Login({ ctx, catalog, onAuthenticated, initialEmail, sessionExpi
 
   function handleAuthError(err) {
     const code = err && err.code;
+    setShowExpired(false);
 
     if (code === "MFA_REQUIRED") {
       // §3 critério 2: estado muda, `form` fica intacto.
@@ -243,7 +248,7 @@ export function Login({ ctx, catalog, onAuthenticated, initialEmail, sessionExpi
           </CardHeader>
 
           <CardContent>
-            {sessionExpired && (
+            {showExpired && (
               <div role="status" class="cw-notice">
                 {t("auth.login.session_expired")}
               </div>

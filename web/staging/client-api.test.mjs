@@ -115,6 +115,30 @@ test("401 mapeia para AUTHENTICATION_REQUIRED", async () => {
   });
 });
 
+test("401 avisa onUnauthorized com o token realmente enviado (20FbV5N8)", async () => {
+  const seen = [];
+  const api = createClientAPI({
+    accessTokenProvider: () => "tok-vigente",
+    onUnauthorized: (token) => seen.push(token),
+    fetch: captureFetch([mockResponse(401, { code: "AUTHENTICATION_REQUIRED" })]),
+  });
+  await assert.rejects(api.searchParties("x"), (err) => err.status === 401);
+  assert.deepEqual(seen, ["tok-vigente"]);
+});
+
+test("403 e falha de rede nao acionam onUnauthorized", async () => {
+  const seen = [];
+  const api = createClientAPI({
+    accessToken: "tok",
+    onUnauthorized: (token) => seen.push(token),
+    fetch: captureFetch([mockResponse(403, {}), Object.assign(new Error("offline"), { code: "OFFLINE" })]),
+  });
+  await assert.rejects(api.searchParties("x"));
+  await assert.rejects(api.listCompanies());
+  assert.deepEqual(seen, []);
+});
+
+
 test("403 sem envelope mapeia para PERMISSION_DENIED", async () => {
   const fetch = captureFetch([mockResponse(403, {})]);
   const api = createClientAPI({ accessToken: "tok", fetch });

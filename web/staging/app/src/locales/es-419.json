@@ -27,7 +27,7 @@
   "shell.module.financeiro": "Finanzas",
   "shell.module.funerario": "Funerario",
   "shell.module.cadastros": "Catálogo",
-  "shell.module.access_control": "Cadastros",
+  "shell.module.access_control": "Datos maestros",
   "shell.module.estoque": "Inventario",
   "shell.module.configuracoes": "Configuración",
   "settings.navigation.title": "Preferencia de navegación",
@@ -44,5 +44,6 @@
   "settings.page.navigation": "Navegación",
   "settings.page.language": "Idioma",
   "settings.page.language_error": "No se pudo guardar el idioma. Vuelva a intentarlo.",
-  "settings.page.language_loading": "Guardando el idioma…"
+  "settings.page.language_loading": "Guardando el idioma…",
+  "shell.access.admin": "Administración de accesos"
 }

@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/preact";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/preact";
 import userEvent from "@testing-library/user-event";
 import AccessAdmin from "@/modules/configuracoes/AccessAdmin.jsx";
 import Configuracoes from "@/modules/configuracoes/index.jsx";
@@ -559,4 +559,45 @@ it("avisa no detalhe quando o usuário pendente não tem grupo", async () => {
   const dialog = within(await screen.findByRole("dialog", { name: "Detalhes de Pessoa Exemplo" }));
   expect(await dialog.findByRole("alert"))
     .toHaveTextContent("Usuário aguardando ativação sem grupo. A ativação falhará até vincular ao menos um grupo.");
+});
+
+it("traduz Cadastros e Usuários no es-419 sem texto fixo em pt-BR", async () => {
+  const ctx = context(["identity.group:read", "identity.group:write", "identity.user:read",
+    "identity.user:write", "identity.user_group:read"]);
+  render(<Language.Provider value={{ locale: "es-419", messages: {} }}>
+    <AccessAdmin ctx={ctx} activeTab="usuarios" />
+  </Language.Provider>);
+  expect(await screen.findByRole("heading", { name: "Usuarios" })).toBeVisible();
+  expect(await screen.findByText("Buscar usuarios")).toBeVisible();
+  expect(screen.getByText("Estado")).toBeVisible();
+  expect(screen.getByText("No hay usuarios registrados.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Crear usuario" })).toBeVisible();
+  expect(screen.queryByText("Usuários")).toBeNull();
+  expect(screen.queryByText("Status")).toBeNull();
+  expect(screen.queryByText("Nenhum usuário cadastrado.")).toBeNull();
+
+  cleanup();
+  render(<Language.Provider value={{ locale: "es-419", messages: {} }}>
+    <AccessAdmin ctx={ctx} activeTab="grupos" />
+  </Language.Provider>);
+  expect(await screen.findByRole("heading", { name: "Grupos" })).toBeVisible();
+  expect(screen.getByText("Buscar grupos")).toBeVisible();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Crear grupo" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Crear grupo" }));
+  expect(dialog.getByLabelText("Código")).toBeVisible();
+  expect(dialog.getByLabelText("Nombre")).toBeVisible();
+  expect(dialog.getByRole("button", { name: "Guardar grupo" })).toBeVisible();
+  expect(screen.queryByText("Criar grupo")).toBeNull();
+});
+
+it("traduz o índice de Cadastros no es-419", async () => {
+  const ctx = context(["identity.group:read", "identity.user:read"]);
+  render(<Language.Provider value={{ locale: "es-419", messages: {} }}>
+    <AccessAdmin ctx={ctx} />
+  </Language.Provider>);
+  expect(await screen.findByRole("heading", { name: "Datos maestros" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Grupos" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Usuarios" })).toBeVisible();
+  expect(screen.queryByText("Cadastros")).toBeNull();
 });

@@ -46,7 +46,7 @@ export default function ConfiguracoesModule({ ctx, navMode, onNavModeChange, onL
   return (
     <section class="mx-auto grid w-full max-w-[1000px] gap-4" aria-label={t("shell.module.configuracoes")}>
       <h1 class="text-xl font-semibold tracking-tight">{t("settings.page.navigation")}</h1>
-      {allowed && <a href={accessRoute}>Administração de acessos</a>}
+      {allowed && <a href={accessRoute}>{t("shell.access.admin")}</a>}
       <NavPreferenceToggle ctx={ctx} initial={navMode} onApplied={onNavModeChange} />
       <Card className="gap-4">
         <CardHeader>

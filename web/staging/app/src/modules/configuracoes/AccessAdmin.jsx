@@ -10,7 +10,7 @@ import { Button } from "../../components/ui/button.jsx";
 import { Input } from "../../components/ui/input.jsx";
 import { Card, CardContent } from "../../components/ui/card.jsx";
 import { getQueryClient } from "../../tenant/query.js";
-import { accessError, accessRequest, accessScope } from "./access-api.js";
+import { accessRequest, accessScope } from "./access-api.js";
 import { canAccess } from "./access-route.js";
 
 const groupsPath = "/groups";
@@ -23,9 +23,10 @@ function useLifecycleMessages() {
 }
 
 export default function AccessAdmin({ ctx, activeTab }) {
+  const t = useLifecycleMessages();
   const user = ctx.session.currentUser?.();
   const scope = canAccess(user) && accessScope(ctx);
-  if (!scope) return <p role="alert">403 — Acesso negado.</p>;
+  if (!scope) return <p role="alert">{t("access.forbidden")}</p>;
   const key = ["identity.access", scope.tenantId, scope.userId, scope.companyId];
   const model = { ctx, key, scope, can: (permission) => canAccess(user, "identity." + permission) };
   return (
@@ -64,10 +65,16 @@ function readOptions(model, path, enabled = true) {
   };
 }
 
+function accessErrorFor(t, error) {
+  const key = [401, 403, 409].includes(error?.status) ? error.status : "generic";
+  return t("access.error." + key);
+}
+
 function ReadState({ query, children }) {
-  if (query.isError) return <div><p role="alert">{accessError(query.error)}</p>
-    <Button type="button" onClick={() => query.refetch()}>Atualizar</Button></div>;
-  if (query.isPending) return <p role="status">Carregando…</p>;
+  const t = useLifecycleMessages();
+  if (query.isError) return <div><p role="alert">{accessErrorFor(t, query.error)}</p>
+    <Button type="button" onClick={() => query.refetch()}>{t("access.refresh")}</Button></div>;
+  if (query.isPending) return <p role="status">{t("access.loading")}</p>;
   return children(query.data);
 }
 
@@ -130,21 +137,21 @@ function WriteForm({ model, path, method, payload, children, label, onSaved, val
         <Button type="submit" variant={destructive ? "destructive" : "default"} disabled={localized && state.saved && !children}>{label}</Button>
       </fieldset>
       {state.validation && <p role="alert">{state.validation.message}</p>}
-      {state.pending && <p role="status">{localized ? t("access.saving") : "Salvando…"}</p>}
-      {state.saved && <p role="status">{localized ? t("access.saved") : "Alteração salva."}</p>}
-      {state.error && <p role="alert">{localized ? lifecycleError(t, state.error) : accessError(state.error)}</p>}
+      {state.pending && <p role="status">{t("access.saving")}</p>}
+      {state.saved && <p role="status">{t("access.saved")}</p>}
+      {state.error && <p role="alert">{lifecycleError(t, state.error)}</p>}
       {state.error?.status === 409 && <Button type="button" onClick={async () => {
         await client.invalidateQueries({ queryKey: model.key });
         retry.current = null;
         setState({});
-      }}>{localized ? t("access.reload") : "Atualizar dados"}</Button>}
+      }}>{t("access.reload")}</Button>}
     </form>
   );
 }
 
 const tabs = [
-  { id: "grupos", label: "Grupos", icon: "users" },
-  { id: "usuarios", label: "Usuários", icon: "user" },
+  { id: "grupos", key: "access.tab.groups", icon: "users" },
+  { id: "usuarios", key: "access.tab.users", icon: "user" },
 ];
 
 function Modal({ label, title, icon, screen, ariaLabel, children }) {
@@ -176,16 +183,17 @@ function Modal({ label, title, icon, screen, ariaLabel, children }) {
 }
 
 function Admin({ model, tab }) {
+  const t = useLifecycleMessages();
   const page = tabs.find((item) => item.id === tab);
   const heading = useRef(null);
   useEffect(() => heading.current?.focus(), []);
   return <section class="mx-auto grid w-full min-w-0 max-w-[1000px] gap-4">
-    {page && <a class="w-fit underline" href="#/cadastros">Cadastros</a>}
-    <h1 ref={heading} tabIndex={-1} class="text-xl font-semibold">{page?.label ?? "Cadastros"}</h1>
+    {page && <a class="w-fit underline" href="#/cadastros">{t("access.title")}</a>}
+    <h1 ref={heading} tabIndex={-1} class="text-xl font-semibold">{page ? t(page.key) : t("access.title")}</h1>
     {page ? (page.id === "usuarios" ? <UserDirectory model={model} /> : <Groups model={model} />) :
-      <nav aria-label="Seções de Cadastros" class="flex flex-wrap gap-2">
-        {tabs.map(({ id, label, icon }) => <Button key={id} asChild variant="outline" className="min-h-11">
-          <a href={"#/cadastros/" + id}><Icon name={icon} />{label}</a>
+      <nav aria-label={t("access.sections")} class="flex flex-wrap gap-2">
+        {tabs.map(({ id, key, icon }) => <Button key={id} asChild variant="outline" className="min-h-11">
+          <a href={"#/cadastros/" + id}><Icon name={icon} />{t(key)}</a>
         </Button>)}
       </nav>}
   </section>;
@@ -196,33 +204,36 @@ function matches(search, ...values) {
 }
 
 function Groups({ model }) {
+  const t = useLifecycleMessages();
   const groups = useRead(model, groupsPath);
   const [search, setSearch] = useState("");
   return <Card><CardContent className="grid gap-4">
     <div class="flex flex-wrap items-end justify-between gap-3">
-      <label class="grid gap-1">Buscar grupos
+      <label class="grid gap-1">{t("access.groups_search")}
         <Input type="search" value={search} onInput={(event) => setSearch(event.currentTarget.value)} />
       </label>
-      {model.can("group:write") && <Modal screen="erp.access.group.create" label="Criar grupo" title="Criar grupo" icon="plus">
-        <WriteForm model={model} path={groupsPath} method="POST"
+      {model.can("group:write") && <Modal screen="erp.access.group.create" label={t("access.group.create")} title={t("access.group.create")} icon="plus">
+        <WriteForm model={model} path={groupsPath} method="POST" localized
           payload={(data) => ({ code: data.get("code").trim(), name: data.get("name").trim() })}
-          label="Salvar grupo">
-          <label>Código<Input name="code" required /></label>
-          <label>Nome<Input name="name" required /></label>
+          label={t("access.group.save")}>
+          <label>{t("access.code")}<Input name="code" required /></label>
+          <label>{t("access.name")}<Input name="name" required /></label>
         </WriteForm>
       </Modal>}
     </div>
     <ReadState query={groups}>{({ items }) => {
       const results = items.filter((group) => matches(search, group.name, group.code));
-      if (!results.length) return <p role="status">{items.length ? "Nenhum grupo corresponde à busca." : "Nenhum grupo cadastrado."}</p>;
+      if (!results.length) return <p role="status">{items.length ? t("access.groups_filtered_empty") : t("access.groups_empty")}</p>;
       return <ul class="divide-y">{results.map((group) => <li key={group.id}
         class="flex flex-wrap items-center justify-between gap-3 py-3">
         <div class="min-w-0 break-words">
           <strong>{group.name}</strong>
-          <p class="text-sm text-muted-foreground">{group.code}{group.systemGroup && " · Grupo de sistema"}</p>
-          <p class="text-sm text-muted-foreground">Usuários vinculados: total indisponível</p>
+          <p class="text-sm text-muted-foreground">{group.code}{group.systemGroup && " · " + t("access.system_group")}</p>
+          <p class="text-sm text-muted-foreground">{t("access.group_members")}</p>
         </div>
-        <Modal screen="erp.access.group.edit" label={(model.can("group:write") && !group.systemGroup ? "Editar grupo " : "Detalhes de ") + group.name} title={group.name}>
+        <Modal screen="erp.access.group.edit"
+          label={(model.can("group:write") && !group.systemGroup ? t("access.group.edit", { name: group.name }) : t("access.group.details", { name: group.name }))}
+          title={group.name}>
           <GroupDetail model={model} groupId={group.id} />
         </Modal>
         {model.can("group:write") && !group.systemGroup && <GroupActions model={model} group={group} />}
@@ -238,11 +249,11 @@ function GroupDetail({ model, groupId }) {
   return <Card><CardContent className="grid gap-4">
     <ReadState query={detail}>{(group) => <>
 
-      <p>Código: {group.code} · Versão: {group.version}{group.systemGroup && " · Grupo de sistema"}</p>
+      <p>{t("access.group.code_version", { code: group.code, version: group.version })}{group.systemGroup && " · " + t("access.system_group")}</p>
       {model.can("group:write") && !group.systemGroup && !group.archivedAt &&
-        <WriteForm model={model} path={path} method="PATCH" label="Salvar nome"
+        <WriteForm model={model} path={path} method="PATCH" label={t("access.save_name")} localized
           payload={(data) => ({ name: data.get("name").trim(), version: group.version })}>
-          <label>Nome do grupo<Input key={group.version} name="name" defaultValue={group.name} required /></label>
+          <label>{t("access.group_name")}<Input key={group.version} name="name" defaultValue={group.name} required /></label>
         </WriteForm>}
       {model.can("group_permission:read") && <Permissions model={model} path={path + "/permissions"} systemGroup={group.systemGroup || Boolean(group.archivedAt)} />}
       {group.archivedAt && <p>{t("access.archived")}</p>}
@@ -251,20 +262,21 @@ function GroupDetail({ model, groupId }) {
 }
 
 function Permissions({ model, path, systemGroup }) {
+  const t = useLifecycleMessages();
   const query = useRead(model, path);
   return <section class="grid gap-2">
-    <h3 class="font-semibold">Permissões do grupo</h3>
+    <h3 class="font-semibold">{t("access.permissions")}</h3>
     <ReadState query={query}>{({ items, version }) => {
       const unsupportedScope = items.some((item) => item.recordScope !== "all");
       const unsupportedCompany = items.some((item) => item.companyId && item.companyId !== model.scope.companyId);
       const canEdit = model.can("group_permission:write") && !systemGroup;
       return <>
         {items.length ? <ul>{items.map((item) => <li key={item.id}>
-          {item.moduleCode}:{item.action} · {item.recordScope === "all" ? "Todos os registros" : "Alcance indisponível"} · {companyLabel(model, item.companyId)}
-        </li>)}</ul> : <p>Nenhuma permissão cadastrada.</p>}
+          {item.moduleCode}:{item.action} · {item.recordScope === "all" ? t("access.records_all") : t("access.scope_unavailable")} · {companyLabel(model, item.companyId, t)}
+        </li>)}</ul> : <p>{t("access.permissions_empty")}</p>}
         {canEdit && (unsupportedScope
-          ? <p role="alert">A edição está indisponível enquanto houver permissões com alcance incompatível.</p>
-          : unsupportedCompany ? <p role="alert">A edição exige acesso ao cadastro das empresas vinculadas.</p>
+          ? <p role="alert">{t("access.permissions_scope_blocked")}</p>
+          : unsupportedCompany ? <p role="alert">{t("access.permissions_company_blocked")}</p>
           : <PermissionEditor key={version} model={model} path={path} version={version} items={items} />)}
       </>;
     }}</ReadState>
@@ -272,9 +284,10 @@ function Permissions({ model, path, systemGroup }) {
 }
 
 function PermissionEditor({ model, path, version, items }) {
+  const t = useLifecycleMessages();
   const [rows, setRows] = useState(() => items.map((item, index) => ({ ...item, row: index })));
   const next = useRef(items.length);
-  return <WriteForm model={model} path={path} method="PUT" label="Salvar permissões"
+  return <WriteForm model={model} path={path} method="PUT" label={t("access.permissions_save")} localized
     payload={(data) => ({
       version,
       permissions: rows.map(({ row }) => ({
@@ -285,26 +298,26 @@ function PermissionEditor({ model, path, version, items }) {
       })),
     })}>
     {rows.map((item, index) => <fieldset key={item.row} class="grid gap-2 rounded-md border p-3">
-      <legend>Permissão {index + 1}</legend>
-      <label>Módulo<Input name={"module" + item.row} defaultValue={item.moduleCode} required /></label>
-      <label>Ação<Input name={"action" + item.row} defaultValue={item.action} required /></label>
-      <label>Empresa<select name={"company" + item.row} defaultValue={item.companyId ?? ""}>
-        <option value="">Todo o tenant</option>
-        <option value={model.scope.companyId}>Empresa ativa</option>
+      <legend>{t("access.permission_n", { n: index + 1 })}</legend>
+      <label>{t("access.module")}<Input name={"module" + item.row} defaultValue={item.moduleCode} required /></label>
+      <label>{t("access.action")}<Input name={"action" + item.row} defaultValue={item.action} required /></label>
+      <label>{t("access.permission_company")}<select name={"company" + item.row} defaultValue={item.companyId ?? ""}>
+        <option value="">{t("access.tenant")}</option>
+        <option value={model.scope.companyId}>{t("access.active_company")}</option>
       </select></label>
-      <p>Alcance: Todos os registros</p>
-      <Button type="button" variant="outline" aria-label={"Remover permissão " + (index + 1)}
-        onClick={() => setRows(rows.filter((row) => row.row !== item.row))}>Remover</Button>
+      <p>{t("access.scope_all")}</p>
+      <Button type="button" variant="outline" aria-label={t("access.remove_permission", { n: index + 1 })}
+        onClick={() => setRows(rows.filter((row) => row.row !== item.row))}>{t("access.remove")}</Button>
     </fieldset>)}
     <Button type="button" variant="outline" onClick={() => {
       setRows([...rows, { row: next.current++ }]);
-    }}>Adicionar permissão</Button>
+    }}>{t("access.add_permission")}</Button>
   </WriteForm>;
 }
 
-function companyLabel(model, companyId) {
-  if (!companyId) return "Todo o tenant";
-  return companyId === model.scope.companyId ? "Empresa ativa" : "Outra empresa";
+function companyLabel(model, companyId, t) {
+  if (!companyId) return t("access.tenant");
+  return companyId === model.scope.companyId ? t("access.active_company") : t("access.company_other");
 }
 
 // Nome da empresa vem da lista já carregada pelo seletor de empresa (cache em
@@ -348,7 +361,7 @@ function UserDetail({ model, user }) {
   if (query.isError) {
     const notFound = query.error?.status === 404 || query.error?.code === "USER_NOT_FOUND";
     return <div class="grid gap-2">
-      <p role="alert">{notFound ? t("access.error.USER_NOT_FOUND") : accessError(query.error)}</p>
+      <p role="alert">{notFound ? t("access.error.USER_NOT_FOUND") : accessErrorFor(t, query.error)}</p>
       <div class="flex flex-wrap gap-2">
         {notFound && <Button type="button" variant="outline"
           onClick={() => client.invalidateQueries({ queryKey: model.key })}>{t("access.detail.reload_list")}</Button>}
@@ -397,7 +410,7 @@ function UserDirectory({ model }) {
     </div>
     {canList
       ? <ReadState query={users}>{({ items }) => <UserList model={model} users={items} groups={groups} />}</ReadState>
-      : <p role="status">A listagem de usuários exige permissão de leitura de usuários.</p>}
+      : <p role="status">{t("access.user_list_forbidden")}</p>}
   </CardContent></Card>;
 }
 
@@ -423,40 +436,40 @@ function UserList({ model, users, groups }) {
   const matchesGroup = (query) => query?.isSuccess && query.data.items.some((item) => item.groupId === groupId);
   return <>
     <div class="flex flex-wrap gap-3">
-      <label class="grid gap-1">Buscar usuários
+      <label class="grid gap-1">{t("access.users_search")}
         <Input type="search" value={search} onInput={(event) => {
           setSearch(event.currentTarget.value);
           setPage(0);
         }} />
       </label>
-      <label class="grid gap-1">Status
+      <label class="grid gap-1">{t("access.status")}
         <select class="h-9 rounded-md border bg-background px-2" value={status} onChange={(event) => {
           setStatus(event.currentTarget.value);
           setPage(0);
         }}>
-          <option value="">Todos</option>
+          <option value="">{t("access.all")}</option>
           {statuses.map((value) => <option key={value} value={value}>{statusLabel(value, t)}</option>)}
         </select>
       </label>
-      {canReadLinks && <ReadState query={groups}>{({ items }) => <label class="grid gap-1">Departamento nesta página
+      {canReadLinks && <ReadState query={groups}>{({ items }) => <label class="grid gap-1">{t("access.group_filter")}
         <select aria-describedby="group-filter-scope" class="h-9 rounded-md border bg-background px-2" value={groupId}
           onChange={(event) => setGroupId(event.currentTarget.value)}>
-          <option value="">Todos</option>
+          <option value="">{t("access.all")}</option>
           {items.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
         </select>
       </label>}</ReadState>}
     </div>
     {canReadLinks && <p id="group-filter-scope" class="text-sm text-muted-foreground">
-      O filtro por departamento verifica apenas os usuários desta página, até 12 por vez.
+      {t("access.group_filter_scope")}
     </p>}
     {filterByGroup && links.some((query) => query.isPending) &&
-      <p role="status">Verificando vínculos nesta página…</p>}
+      <p role="status">{t("access.links_checking")}</p>}
     {filterByGroup && links.some((query) => query.isError) &&
-      <p role="alert">Alguns vínculos desta página não puderam ser verificados. A lista mostra apenas vínculos confirmados.</p>}
-    {users.length === 200 && <p role="status">A busca abrange os 200 usuários retornados pela API.</p>}
-    {!results.length && <p role="status">{users.length ? "Nenhum usuário corresponde aos filtros." : "Nenhum usuário cadastrado."}</p>}
+      <p role="alert">{t("access.links_partial_error")}</p>}
+    {users.length === 200 && <p role="status">{t("access.search_limit")}</p>}
+    {!results.length && <p role="status">{users.length ? t("access.users_filtered_empty") : t("access.users_empty")}</p>}
     {filterByGroup && links.every((query) => query.isSuccess && !matchesGroup(query)) &&
-      pageUsers.length > 0 && <p role="status">Nenhum usuário deste departamento nesta página.</p>}
+      pageUsers.length > 0 && <p role="status">{t("access.group_page_empty")}</p>}
     <ul class="divide-y">{pageUsers.map((user, index) => {
       const query = links[index];
       if (filterByGroup && !matchesGroup(query)) return null;
@@ -469,20 +482,20 @@ function UserList({ model, users, groups }) {
           <strong>{name}</strong><p class="text-sm text-muted-foreground">{user.email}</p>
           {query && <ReadState query={query}>{({ items }) => items.length ? <ul class="mt-1 flex flex-wrap gap-1">
             {items.map((item) => <li key={item.groupId} class="rounded-full border px-2 text-xs">{item.groupName}</li>)}
-          </ul> : <p class="text-xs text-muted-foreground">Sem departamentos</p>}</ReadState>}
+          </ul> : <p class="text-xs text-muted-foreground">{t("access.no_departments")}</p>}</ReadState>}
         </div>
         <span class="rounded-full border px-2 py-1 text-xs">{statusLabel(user.status, t)}</span>
         {model.can("user:read") && <UserDetailModal model={model} user={user} />}
         {model.can("user:write") && <UserActions model={model} user={user} />}
-        {canReadLinks && <Modal screen="erp.access.user.links" label={"Gerenciar vínculos de " + name} title={name}>
+        {canReadLinks && <Modal screen="erp.access.user.links" label={t("access.manage_links", { name })} title={name}>
           <ReadState query={groups}>{({ items }) => <UserLinks model={model} groups={items} userId={user.id} />}</ReadState>
         </Modal>}
       </li>;
     })}</ul>
-    {lastPage > 0 && <nav aria-label="Páginas de usuários" class="flex flex-wrap items-center gap-2">
-      <Button variant="outline" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>Anterior</Button>
-      <span>Página {currentPage + 1} de {lastPage + 1}</span>
-      <Button variant="outline" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>Próxima</Button>
+    {lastPage > 0 && <nav aria-label={t("access.users_pages")} class="flex flex-wrap items-center gap-2">
+      <Button variant="outline" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>{t("access.previous")}</Button>
+      <span>{t("access.page_of", { page: currentPage + 1, total: lastPage + 1 })}</span>
+      <Button variant="outline" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>{t("access.next")}</Button>
     </nav>}
   </>;
 }
@@ -504,14 +517,14 @@ function UserLinks({ model, groups, userId }) {
   const links = useRead(model, path);
   return <ReadState query={links}>{({ items }) => <>
       {items.length ? <ul>{items.map((item) => <li key={item.groupId} class="mb-2 rounded-md border px-3 py-2 text-sm">
-        {item.groupName} · {companyLabel(model, item.companyId)}
+        {item.groupName} · {companyLabel(model, item.companyId, t)}
         {model.can("user_group:write") && <ConfirmAction model={model} action="unlink"
           path={path + "/" + part(item.groupId)} method="DELETE" />}
-      </li>)}</ul> : <p>Nenhum vínculo cadastrado.</p>}
+      </li>)}</ul> : <p>{t("access.no_links")}</p>}
       {model.can("user_group:write") && <>
-        <label>Departamento do vínculo
+        <label>{t("access.link_department")}
           <select value={groupId} onChange={(event) => selectGroup(event.currentTarget.value)}>
-            <option value="">Selecione um departamento</option>
+            <option value="">{t("access.select_department")}</option>
             {groups.filter(group => !group.archivedAt).map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
           </select>
         </label>
@@ -519,12 +532,12 @@ function UserLinks({ model, groups, userId }) {
           <WriteForm key={path + groupId} model={model} path={path + "/" + part(groupId)} method="PUT"
           payload={(data) => ({ companyId: data.get("company") || null })}
           label={t("access.link")} localized>
-          <label>Empresa do vínculo
+          <label>{t("access.link_company")}
             <select name="company" defaultValue={(items.find((item) => item.groupId === groupId) ?? model.scope).companyId ?? ""}>
-              <option value={model.scope.companyId}>Empresa ativa</option>
+              <option value={model.scope.companyId}>{t("access.active_company")}</option>
               {items.some((item) => item.groupId === groupId && item.companyId && item.companyId !== model.scope.companyId) &&
-                <option value={items.find((item) => item.groupId === groupId).companyId}>Empresa do vínculo existente</option>}
-              <option value="">Todo o tenant</option>
+                <option value={items.find((item) => item.groupId === groupId).companyId}>{t("access.link_company_existing")}</option>}
+              <option value="">{t("access.tenant")}</option>
             </select>
           </label>
         </WriteForm>}
@@ -612,32 +625,34 @@ function passwordPolicyViolated(password) {
 
 function ResetPassword({ model, user, path }) {
   const t = useLifecycleMessages();
-  return <WriteForm model={model} path={path + "/reset-password"} method="POST" label="Salvar nova senha" localized
+  return <WriteForm model={model} path={path + "/reset-password"} method="POST" label={t("access.reset_save")} localized
     validate={data => passwordPolicyViolated(data.get("password"))
       ? { field: "password", message: t("access.error.PASSWORD_POLICY") }
       : data.get("password") !== data.get("password_confirmation")
         ? { field: "password_confirmation", message: t("access.error.PASSWORD_MISMATCH") }
         : undefined}
     payload={data => ({ password: data.get("password"), version: user.version })}>
-    <label>Nova senha<Input name="password" type="password" autocomplete="new-password" required /></label>
-    <label>Confirmar nova senha<Input name="password_confirmation" type="password" autocomplete="new-password" required /></label>
+    <label>{t("access.new_password")}<Input name="password" type="password" autocomplete="new-password" required /></label>
+    <label>{t("access.confirm_password")}<Input name="password_confirmation" type="password" autocomplete="new-password" required /></label>
   </WriteForm>;
 }
 
 function UserActions({ model, user }) {
+  const t = useLifecycleMessages();
   const path = "/users/" + part(user.id);
+  const name = user.name || user.email;
   return <div class="flex flex-wrap gap-2">
-    {Number.isInteger(user.version) && <Modal label="Editar usuário" title={"Editar " + (user.name || user.email)}>
-      <WriteForm model={model} path={path} method="PATCH" label="Salvar nome" localized
+    {Number.isInteger(user.version) && <Modal label={t("access.edit_user")} title={t("access.edit_title", { name })}>
+      <WriteForm model={model} path={path} method="PATCH" label={t("access.save_name")} localized
         payload={data => ({ name: data.get("name").trim(), version: user.version })}>
-        <label>Nome<Input key={user.version} name="name" defaultValue={user.name} required pattern={".*\\S.*"} /></label>
+        <label>{t("access.name")}<Input key={user.version} name="name" defaultValue={user.name} required pattern={".*\\S.*"} /></label>
       </WriteForm>
     </Modal>}
     {Number.isInteger(user.version) && user.status !== "pending_auth" &&
-      <Modal label="Redefinir senha" title={"Redefinir senha de " + (user.name || user.email)}>
-        <p>As sessões do usuário serão encerradas após a redefinição.</p>
+      <Modal label={t("access.reset_password")} title={t("access.reset_title", { name })}>
+        <p>{t("access.reset_notice")}</p>
         <ResetPassword model={model} user={user} path={path} />
-        <DialogClose asChild><Button type="button" variant="outline">Fechar</Button></DialogClose>
+        <DialogClose asChild><Button type="button" variant="outline">{t("access.close")}</Button></DialogClose>
       </Modal>}
     {Number.isInteger(user.version) && (user.status === "active" || user.status === "disabled") &&
       <ConfirmAction model={model} action={user.status === "disabled" ? "reactivate" : "deactivate"}

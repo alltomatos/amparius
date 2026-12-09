@@ -127,6 +127,7 @@ export function OpenCashDialog({ open, onOpenChange, api, user, onOpened, onView
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
       <DialogContent
+        closeLabel={t("finance.dialog.dismiss")}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           if (returnFocusRef && returnFocusRef.current) returnFocusRef.current.focus();
@@ -267,6 +268,7 @@ export function MovementDialog({ open, onOpenChange, api, sessionId, onCreated, 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        closeLabel={t("finance.dialog.dismiss")}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           if (returnFocusRef && returnFocusRef.current) returnFocusRef.current.focus();
@@ -430,6 +432,7 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        closeLabel={t("finance.dialog.dismiss")}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           if (returnFocusRef && returnFocusRef.current) returnFocusRef.current.focus();

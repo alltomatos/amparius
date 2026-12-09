@@ -149,5 +149,6 @@
   "finance.detail.read_only": "Su perfil tiene acceso de lectura a Finanzas. Abrir, mover y cerrar caja requiere finance:write.",
   "finance.titles.row": "Título {id}",
   "finance.sessions.view_detail": "Ver detalle de la sesión de {date}",
-  "finance.sessions.row": "Sesión de caja del {date}, {status}"
+  "finance.sessions.row": "Sesión de caja del {date}, {status}",
+  "finance.dialog.dismiss": "Cerrar"
 }

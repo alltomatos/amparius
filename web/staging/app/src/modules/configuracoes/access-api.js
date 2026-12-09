@@ -27,12 +27,3 @@ export async function accessRequest(ctx, path, { method = "GET", body, signal, i
   if (response.status === 204) return null;
   return response.json();
 }
-
-export function accessError(error) {
-  switch (error.status) {
-    case 401: return "401 — Sessão inválida ou expirada. Entre novamente.";
-    case 403: return "403 — Acesso negado.";
-    case 409: return "409 — Conflito. Consulte os dados atuais antes de tentar novamente.";
-    default: return "Não foi possível concluir a operação.";
-  }
-}

@@ -44,5 +44,6 @@
   "settings.page.navigation": "Navegação",
   "settings.page.language": "Idioma",
   "settings.page.language_error": "Não foi possível salvar o idioma. Tente novamente.",
-  "settings.page.language_loading": "Salvando idioma…"
+  "settings.page.language_loading": "Salvando idioma…",
+  "shell.access.admin": "Administração de acessos"
 }

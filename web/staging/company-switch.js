@@ -108,6 +108,13 @@
           onBlocked(err);
           return { ok: false, code: "COMPANY_NOT_ALLOWED" };
         }
+        // SHjZNXBg: logout aconteceu enquanto esta troca estava em voo
+        // (auth-session.js já recusou aplicar o resultado). Não há sessão
+        // para reportar erro nem empresa anterior para manter ativa — nunca
+        // chama onBlocked/onSwitched, só devolve a recusa.
+        if (err && err.code === "SESSION_CLOSED") {
+          return { ok: false, code: "SESSION_CLOSED" };
+        }
         throw err;
       }
     }

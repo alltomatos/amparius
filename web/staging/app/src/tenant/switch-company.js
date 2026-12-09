@@ -45,7 +45,14 @@ export async function switchCompanyTenant({
 
   const outcome = await switchTo(companyId);
   if (!outcome || outcome.ok !== true) {
-    if (typeof onRejected === "function") onRejected(outcome || { ok: false });
+    // SESSION_CLOSED (parecer 9e1bc2d): o logout já encerrou a sessão
+    // enquanto esta troca estava em voo — não há tela de troca nem empresa
+    // anterior para reportar erro para (TenantSwitcher já está desmontado
+    // ou prestes a estar). Propagar via onRejected pintaria o código cru
+    // (role=alert) numa tela que o usuário já deixou.
+    if (!outcome || outcome.code !== "SESSION_CLOSED") {
+      if (typeof onRejected === "function") onRejected(outcome || { ok: false });
+    }
     return outcome;
   }
 

@@ -75,6 +75,12 @@
     // vale para o mesmo alvo — ver doRefresh.
     let refreshInFlight = null;
     let lastRefreshIdempotencyKey = { forToken: null, key: null };
+    // Geração da sessão local (cartão SHjZNXBg): logout() avança antes de
+    // encerrarSessaoLocal. Uma renovação (preventiva ou switchCompany) que já
+    // estava em voo nunca aplica o resultado numa geração diferente da sua —
+    // sem isto, um switchTo em voo que termina depois do logout reaplicaria
+    // tokens/usuário na sessão já encerrada.
+    let epoch = 0;
 
     function setRefreshToken(token) {
       if (token) storage.setItem(REFRESH_TOKEN_KEY, token);
@@ -129,6 +135,7 @@
           onSessionExpired(err.code);
           return;
         }
+        if (err && err.code === "SESSION_CLOSED") return; // logout já encerrou a sessão local; nada a reagendar.
         // Falha de rede (OFFLINE) ou indisponibilidade: não desloga agora.
         // Tenta de novo na próxima janela, mantendo a sessão atual válida
         // até o accessToken expirar de fato.
@@ -165,9 +172,18 @@
         lastRefreshIdempotencyKey = { forToken: token, key: randomToken() };
       }
       const idempotencyKey = lastRefreshIdempotencyKey.key;
+      const requestEpoch = epoch;
       const entry = { target, promise: null };
       entry.promise = api.refresh(token, target, idempotencyKey)
         .then((result) => {
+          if (epoch !== requestEpoch) {
+            // logout() avançou a geração enquanto este refresh estava em
+            // voo: a sessão local já foi encerrada, então o resultado
+            // (tokens/usuário novos) nunca é aplicado (SHjZNXBg).
+            const stale = new Error("Sessão encerrada antes da renovação concluir.");
+            stale.code = "SESSION_CLOSED";
+            throw stale;
+          }
           applySession(result);
           return result;
         })
@@ -219,6 +235,13 @@
     }
 
     async function logout() {
+      epoch += 1; // SHjZNXBg: invalida qualquer renovação (preventiva ou switchCompany) já em voo.
+      // refreshInFlight pertence à geração que está sendo encerrada: sem
+      // zerar aqui, um login() OU refreshNow() seguinte (mesmo alvo, ex. a
+      // renovação preventiva de um novo usuário B) reaproveitaria a promise
+      // antiga em doRefresh() e herdaria o SESSION_CLOSED de A, em vez de
+      // disparar uma chamada nova (parecer do Analista em 9e1bc2d).
+      refreshInFlight = null;
       const tokenAtLogout = accessToken;
       const refreshTokenAtLogout = getRefreshToken();
       // Limpa o armazenamento ANTES de chamar a rede: logout precisa encerrar

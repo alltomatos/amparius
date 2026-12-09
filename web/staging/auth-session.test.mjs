@@ -406,3 +406,96 @@ test("renovacao preventiva com 429 espera Retry-After sem limpar a sessao", asyn
   assert.equal(storage.getItem(REFRESH_TOKEN_KEY), "refresh");
   assert.equal(scheduler.pending.at(-1).ms, 45000);
 });
+
+// SHjZNXBg: switchCompany em voo + logout não pode reaplicar tokens após o
+// logout. Teste de corrida determinístico (gate na resposta do refresh, sem
+// depender de timing real).
+test("switchCompany em voo resolvido depois do logout nunca reaplica tokens (SHjZNXBg)", async () => {
+  const storage = fakeStorage();
+  const logoutCalls = [];
+  let releaseSwitch;
+  const switchGate = new Promise((resolve) => { releaseSwitch = resolve; });
+  const clientAPI = fakeClientAPI({
+    login: async () => ({
+      accessToken: "t1", accessTokenExpiresIn: 600, refreshToken: "r1",
+      user: { id: "u1", companyId: "c1" },
+    }),
+    refresh: async (token, companyId) => {
+      await switchGate;
+      return { accessToken: "t2", accessTokenExpiresIn: 600, refreshToken: "r2", user: { id: "u1", companyId: "c2" } };
+    },
+    logout: async (...args) => { logoutCalls.push(args); return {}; },
+  });
+  const session = createAuthSession({ clientAPI, storage, now: () => 0 });
+  await session.login("a@b.test", "senha");
+
+  const switching = session.switchCompany("c2"); // refresh fica preso no gate
+  const logoutDone = session.logout(); // encerra a sessão local ANTES do refresh responder
+  await logoutDone;
+
+  // A sessão local já está encerrada antes do refresh em voo responder.
+  assert.equal(session.getAccessToken(), null, "logout já limpou o accessToken");
+  assert.equal(storage.getItem(REFRESH_TOKEN_KEY), null, "logout já limpou o refreshToken");
+  assert.equal(session.isAuthenticated(), false);
+
+  releaseSwitch(); // só agora o refresh da troca responde, depois do logout
+  await assert.rejects(() => switching, (err) => err.code === "SESSION_CLOSED");
+
+  // O resultado tardio da troca (t2/r2/c2) nunca é reaplicado: nem token, nem
+  // usuário, nem sessão "ressuscitada".
+  assert.equal(session.getAccessToken(), null, "tokens da troca tardia nunca são aplicados após o logout");
+  assert.equal(storage.getItem(REFRESH_TOKEN_KEY), null);
+  assert.equal(session.isAuthenticated(), false);
+  assert.equal(session.currentUser(), null);
+  assert.equal(logoutCalls.length, 1, "logout chamou /v1/auth/logout normalmente, sem esperar a troca");
+});
+
+// Parecer do Analista em 9e1bc2d (docs/qa/web-switch-logout-race-9e1bc2d-parecer.md,
+// item 1): logout() não zerava refreshInFlight. Um refresh do usuário B (ex.
+// renovação preventiva, mesmo alvo null) logo após o logout de A reaproveitava
+// a promise em voo de A em doRefresh() e herdava o SESSION_CLOSED dela, em vez
+// de disparar uma chamada nova para B.
+test("refresh de B após logout de A com refresh em voo faz chamada nova e aplica (SHjZNXBg item 1)", async () => {
+  const storage = fakeStorage();
+  const refreshCalls = [];
+  let releaseA;
+  const gateA = new Promise((resolve) => { releaseA = resolve; });
+  const clientAPI = fakeClientAPI({
+    login: async (email) => ({
+      accessToken: email === "a@b.test" ? "ta1" : "tb1",
+      accessTokenExpiresIn: 600,
+      refreshToken: email === "a@b.test" ? "ra1" : "rb1",
+      user: { id: email, companyId: "c1" },
+    }),
+    refresh: async (token, companyId) => {
+      refreshCalls.push({ token, companyId });
+      if (token === "ra1") {
+        await gateA; // renovação de A fica presa em voo
+        return { accessToken: "ta2", accessTokenExpiresIn: 600, refreshToken: "ra2", user: { id: "a@b.test", companyId: "c1" } };
+      }
+      return { accessToken: "tb2", accessTokenExpiresIn: 600, refreshToken: "rb2", user: { id: "b@b.test", companyId: "c1" } };
+    },
+  });
+  const session = createAuthSession({ clientAPI, storage, now: () => 0 });
+  await session.login("a@b.test", "senha");
+
+  const preventiveA = session.refreshNow(); // alvo null, preso no gateA
+  await session.logout(); // encerra A; refreshInFlight precisa ser zerado aqui
+
+  await session.login("b@b.test", "senha"); // login direto, não passa por doRefresh
+
+  // refreshNow de B não pode herdar a promise de A (mesmo alvo null): tem de
+  // disparar uma segunda chamada de refresh, com o refreshToken de B.
+  const refreshB = session.refreshNow();
+  assert.equal(refreshCalls.length, 2, "refreshNow de B fez uma chamada nova, não reaproveitou a de A");
+  assert.equal(refreshCalls[1].token, "rb1");
+
+  const resultB = await refreshB;
+  assert.equal(resultB.user.companyId, "c1");
+  assert.equal(session.getAccessToken(), "tb2", "resultado de B foi aplicado normalmente");
+  assert.equal(session.currentUser().id, "b@b.test");
+
+  releaseA(); // A responde tarde; já não há nada em voo que a reaproveite
+  await preventiveA.catch(() => {}); // só dreno a promise de A (SESSION_CLOSED esperado)
+  assert.equal(session.getAccessToken(), "tb2", "resposta tardia de A não altera a sessão de B");
+});

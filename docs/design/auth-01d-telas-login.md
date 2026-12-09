@@ -195,20 +195,24 @@ o contrário.
 
 ### 1.7 Estado "sessão expirada" (usuário já estava dentro do app)
 
-Diferente dos estados acima, este não é a tela de login "fria": é uma
-interrupção modal/tela que aparece **depois** de um access token vencer e o
-refresh falhar (`401 REFRESH_INVALID` ou `401 REFRESH_REUSE_DETECTED`).
+Diferente dos estados acima, este não é a tela de login "fria": ele aparece
+**depois** de uma chamada autenticada responder 401 ou de o access token vencer
+e o refresh falhar (`401 REFRESH_INVALID` ou `401 REFRESH_REUSE_DETECTED`).
+
+Decisão de implementação (09/12/2026, cartões V63XI50g/EoXkf3VN): **sem modal**.
+O encerramento local (`auth-session.expire`) usa o mesmo `logout()` do Sair
+(epoch++ e storage limpo antes da rede); o shell limpa o cache por tenant e a
+lista do seletor de empresa e o app volta à tela de login (§1.2) com o aviso
+abaixo e o e-mail da sessão preenchido — nada novo é gravado em storage.
 
 ```
-┌──────────────────────────────────────────────┐
-│          Sua sessão expirou                    │
-│                                                │
-│   Por segurança, é preciso entrar de novo.     │
-│   O que você estava fazendo foi salvo          │
-│   quando possível.                             │
-│                                                │
-│   [        Entrar de novo        ]             │
-└──────────────────────────────────────────────┘
+Tela de login (§1.2), cartão, topo do formulário:
+
+  Sessão expirada. Entre novamente.
+
+  E-mail   [ marina@empresa.com.br ]
+  Senha    [                      ]
+  [            Entrar             ]
 ```
 
 - Leva de volta à tela de login (§1.2) com o e-mail pré-preenchido (nunca a

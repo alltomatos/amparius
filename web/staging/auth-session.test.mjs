@@ -499,3 +499,101 @@ test("refresh de B após logout de A com refresh em voo faz chamada nova e aplic
   await preventiveA.catch(() => {}); // só dreno a promise de A (SESSION_CLOSED esperado)
   assert.equal(session.getAccessToken(), "tb2", "resposta tardia de A não altera a sessão de B");
 });
+
+// V63XI50g: 401 no app usa o MESMO encerramento local do Sair (epoch++ e
+// storage limpo antes da rede) e notifica onSessionExpired uma única vez.
+test("expire encerra a sessão uma única vez, limpa tokens/storage e notifica uma vez", async () => {
+  const storage = fakeStorage();
+  const logoutCalls = [];
+  const reasons = [];
+  const clientAPI = fakeClientAPI({
+    login: async () => ({ accessToken: "t1", accessTokenExpiresIn: 600, refreshToken: "r1", user: { id: "u1" } }),
+    logout: async (...args) => { logoutCalls.push(args); return {}; },
+  });
+  const session = createAuthSession({ clientAPI, storage, now: () => 0 });
+  session.setOnSessionExpired((reason) => reasons.push(reason));
+  await session.login("a@b.test", "senha");
+
+  assert.equal(session.expire("UNAUTHORIZED"), true);
+  // A sessão local já está encerrada: um segundo 401 não notifica de novo.
+  assert.equal(session.expire("UNAUTHORIZED"), false);
+
+  assert.deepEqual(reasons, ["UNAUTHORIZED"]);
+  assert.equal(logoutCalls.length, 1, "logout chamado uma vez, sem duplicar a rede");
+  assert.equal(session.getAccessToken(), null);
+  assert.equal(storage.getItem(REFRESH_TOKEN_KEY), null);
+  assert.equal(session.isAuthenticated(), false);
+});
+
+test("expire sem sessão aberta não notifica nem chama logout", async () => {
+  let logoutCalls = 0;
+  const reasons = [];
+  const session = createAuthSession({
+    clientAPI: fakeClientAPI({ logout: async () => { logoutCalls += 1; return {}; } }),
+    storage: fakeStorage(),
+    now: () => 0,
+  });
+  session.setOnSessionExpired((reason) => reasons.push(reason));
+
+  assert.equal(session.expire("UNAUTHORIZED"), false);
+  assert.deepEqual(reasons, []);
+  assert.equal(logoutCalls, 0);
+});
+
+// V63XI50g/epoch: expiração (401) com refresh ou troca em voo. O resultado
+// tardio da renovação pertence à geração encerrada e nunca reaplica tokens.
+test("expiração com troca em voo: token tardio nunca é reaplicado e a troca recebe SESSION_CLOSED", async () => {
+  const storage = fakeStorage();
+  let releaseSwitch;
+  const switchGate = new Promise((resolve) => { releaseSwitch = resolve; });
+  const clientAPI = fakeClientAPI({
+    login: async () => ({ accessToken: "t1", accessTokenExpiresIn: 600, refreshToken: "r1", user: { id: "u1", companyId: "c1" } }),
+    refresh: async () => {
+      await switchGate;
+      return { accessToken: "t2", accessTokenExpiresIn: 600, refreshToken: "r2", user: { id: "u1", companyId: "c2" } };
+    },
+  });
+  const reasons = [];
+  const session = createAuthSession({ clientAPI, storage, now: () => 0 });
+  session.setOnSessionExpired((reason) => reasons.push(reason));
+  await session.login("a@b.test", "senha");
+
+  const switching = session.switchCompany("c2"); // refresh preso no gate
+  assert.equal(session.expire("UNAUTHORIZED"), true); // 401 chega antes da troca
+  releaseSwitch();
+  await assert.rejects(() => switching, (err) => err.code === "SESSION_CLOSED");
+
+  assert.equal(session.getAccessToken(), null, "accessToken tardio nunca aplicado");
+  assert.equal(storage.getItem(REFRESH_TOKEN_KEY), null, "refreshToken tardio nunca gravado");
+  assert.equal(session.currentUser(), null);
+  assert.equal(session.isAuthenticated(), false);
+  assert.deepEqual(reasons, ["UNAUTHORIZED"], "uma única notificação de expiração");
+});
+
+// P3 (parecer 98185c0, item 3 dos resíduos): doRefresh sem refreshToken
+// distingue logout concorrente (epoch mudou -> SESSION_CLOSED) de sessão nunca
+// aberta (epoch igual -> REFRESH_INVALID).
+test("P3: sem refreshToken, epoch mudado vira SESSION_CLOSED; sem mudança segue REFRESH_INVALID", async () => {
+  const semSessao = createAuthSession({ clientAPI: fakeClientAPI({}), storage: fakeStorage(), now: () => 0 });
+  await assert.rejects(() => semSessao.refreshNow(), (err) => err.code === "REFRESH_INVALID");
+
+  const storage = fakeStorage();
+  let releasePreventive;
+  const preventiveGate = new Promise((resolve) => { releasePreventive = resolve; });
+  const clientAPI = fakeClientAPI({
+    login: async () => ({ accessToken: "t1", accessTokenExpiresIn: 600, refreshToken: "r1", user: { id: "u1", companyId: "c1" } }),
+    refresh: async () => {
+      await preventiveGate;
+      return { accessToken: "t2", accessTokenExpiresIn: 600, refreshToken: "r2", user: { id: "u1", companyId: "c1" } };
+    },
+  });
+  const session = createAuthSession({ clientAPI, storage, now: () => 0 });
+  await session.login("a@b.test", "senha");
+
+  const preventive = session.refreshNow(); // alvo null, fica em voo
+  const queuedSwitch = session.switchCompany("c2"); // enfileira atrás do refresh
+  await session.logout(); // epoch++ e storage limpo enquanto os dois esperam
+  releasePreventive();
+  await preventive.catch(() => {});
+  await assert.rejects(() => queuedSwitch, (err) => err.code === "SESSION_CLOSED");
+});

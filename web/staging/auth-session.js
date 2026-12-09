@@ -63,7 +63,20 @@
       return handle;
     });
     const clearScheduledTimeout = options.clearScheduledTimeout || ((handle) => clearTimeout(handle));
-    const onSessionExpired = options.onSessionExpired || function () {};
+    let onSessionExpired = typeof options.onSessionExpired === "function"
+      ? options.onSessionExpired
+      : function () {};
+
+    // O componente autenticado troca o handler ao montar/desmontar; o
+    // encerramento local continua aqui (epoch++ e storage limpo antes da rede).
+    // Devolve o cancelamento para o efeito que registrou.
+    function setOnSessionExpired(handler) {
+      const previous = onSessionExpired;
+      onSessionExpired = typeof handler === "function" ? handler : function () {};
+      return function () {
+        onSessionExpired = previous;
+      };
+    }
     const refreshLeadMs = options.refreshLeadMs != null ? options.refreshLeadMs : DEFAULT_REFRESH_LEAD_MS;
 
     let accessToken = null; // em memória, nunca persistido.
@@ -131,7 +144,9 @@
         await doRefresh();
       } catch (err) {
         if (err && (err.code === "REFRESH_INVALID" || err.code === "REFRESH_REUSE_DETECTED")) {
-          clearSession();
+          // Mesmo encerramento local do Sair: epoch++ e storage limpo antes
+          // da rede; a rede do logout é best-effort e não é aguardada.
+          void logout();
           onSessionExpired(err.code);
           return;
         }
@@ -146,6 +161,7 @@
 
     async function doRefresh(companyId) {
       const target = companyId ? String(companyId).trim() : null;
+      const startEpoch = epoch;
       if (refreshInFlight) {
         // Só o MESMO alvo pode reaproveitar a renovação em voo. A troca de
         // empresa nunca herda o refresh preventivo da empresa atual: ele
@@ -165,7 +181,11 @@
       const token = getRefreshToken();
       if (!token) {
         const err = new Error("Sem sessão para renovar.");
-        err.code = "REFRESH_INVALID";
+        // P3 (parecer 98185c0): se o epoch mudou durante a espera, o logout já
+        // encerrou a sessão; SESSION_CLOSED evita pintar REFRESH_INVALID cru no
+        // seletor numa troca enfileirada. Sem mudança de epoch, segue o código
+        // antigo.
+        err.code = epoch !== startEpoch ? "SESSION_CLOSED" : "REFRESH_INVALID";
         throw err;
       }
       if (lastRefreshIdempotencyKey.forToken !== token) {
@@ -257,6 +277,16 @@
       }
     }
 
+    // Encerramento local por expiração/401: usa o MESMO logout() (epoch++ e
+    // clearSession antes da rede) e notifica uma única vez. Chamadas repetidas
+    // de 401 depois da primeira não fazem nada.
+    function expire(reason) {
+      if (!accessToken && !getRefreshToken()) return false;
+      void logout();
+      onSessionExpired(reason || "UNAUTHORIZED");
+      return true;
+    }
+
     function getAccessToken() {
       return accessToken;
     }
@@ -283,6 +313,8 @@
       login,
       completeActivation,
       logout,
+      expire,
+      setOnSessionExpired,
       refreshNow,
       switchCompany,
       getAccessToken,

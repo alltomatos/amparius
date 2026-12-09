@@ -57,9 +57,9 @@ function catalogError(catalog, code) {
   return "";
 }
 
-export function Login({ ctx, catalog, onAuthenticated }) {
+export function Login({ ctx, catalog, onAuthenticated, initialEmail, sessionExpired }) {
   const t = useMessages(messages);
-  const [form, setForm] = useState(() => ({ email: readRememberedEmail(), password: "", mfaCode: "" }));
+  const [form, setForm] = useState(() => ({ email: initialEmail || readRememberedEmail(), password: "", mfaCode: "" }));
   const [remember, setRemember] = useState(() => Boolean(form.email));
   const [status, setStatus] = useState("idle"); // idle | loading | error | mfa
   const [selecting, setSelecting] = useState(false);
@@ -243,10 +243,16 @@ export function Login({ ctx, catalog, onAuthenticated }) {
           </CardHeader>
 
           <CardContent>
+            {sessionExpired && (
+              <div role="status" class="cw-notice">
+                {t("auth.login.session_expired")}
+              </div>
+            )}
+
             {!online && (
               <div
                 role="status"
-                class="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+                class="cw-notice"
               >
                 {t("auth.login.offline")}
               </div>

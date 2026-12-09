@@ -16,6 +16,7 @@
   "auth.login.brand_companies": "Um login, várias empresas do mesmo grupo.",
   "auth.login.brand_audit": "Trilha de auditoria em toda ação sensível.",
   "auth.login.offline": "Sem conexão. O login precisa de internet; o atendimento no balcão continua no aplicativo da loja.",
+  "auth.login.session_expired": "Sessão expirada. Entre novamente.",
   "auth.login.company": "Empresa",
   "auth.login.company_hint": "A troca de empresa não desconecta sua sessão.",
   "auth.login.email": "E-mail",

@@ -169,3 +169,8 @@
 .cw-login-brand {
   background: linear-gradient(160deg, var(--color-brand-900) 0%, #0b3f6e 85%);
 }
+/* Aviso de status do login (sem conexão, sessão expirada): mesma caixa nos
+   dois casos, declarada uma vez no CSS em vez de repetir utilitários no JSX. */
+.cw-notice {
+  @apply mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900;
+}

@@ -406,3 +406,46 @@ test("renovacao preventiva com 429 espera Retry-After sem limpar a sessao", asyn
   assert.equal(storage.getItem(REFRESH_TOKEN_KEY), "refresh");
   assert.equal(scheduler.pending.at(-1).ms, 45000);
 });
+
+// SHjZNXBg: switchCompany em voo + logout não pode reaplicar tokens após o
+// logout. Teste de corrida determinístico (gate na resposta do refresh, sem
+// depender de timing real).
+test("switchCompany em voo resolvido depois do logout nunca reaplica tokens (SHjZNXBg)", async () => {
+  const storage = fakeStorage();
+  const logoutCalls = [];
+  let releaseSwitch;
+  const switchGate = new Promise((resolve) => { releaseSwitch = resolve; });
+  const clientAPI = fakeClientAPI({
+    login: async () => ({
+      accessToken: "t1", accessTokenExpiresIn: 600, refreshToken: "r1",
+      user: { id: "u1", companyId: "c1" },
+    }),
+    refresh: async (token, companyId) => {
+      await switchGate;
+      return { accessToken: "t2", accessTokenExpiresIn: 600, refreshToken: "r2", user: { id: "u1", companyId: "c2" } };
+    },
+    logout: async (...args) => { logoutCalls.push(args); return {}; },
+  });
+  const session = createAuthSession({ clientAPI, storage, now: () => 0 });
+  await session.login("a@b.test", "senha");
+
+  const switching = session.switchCompany("c2"); // refresh fica preso no gate
+  const logoutDone = session.logout(); // encerra a sessão local ANTES do refresh responder
+  await logoutDone;
+
+  // A sessão local já está encerrada antes do refresh em voo responder.
+  assert.equal(session.getAccessToken(), null, "logout já limpou o accessToken");
+  assert.equal(storage.getItem(REFRESH_TOKEN_KEY), null, "logout já limpou o refreshToken");
+  assert.equal(session.isAuthenticated(), false);
+
+  releaseSwitch(); // só agora o refresh da troca responde, depois do logout
+  await assert.rejects(() => switching, (err) => err.code === "SESSION_CLOSED");
+
+  // O resultado tardio da troca (t2/r2/c2) nunca é reaplicado: nem token, nem
+  // usuário, nem sessão "ressuscitada".
+  assert.equal(session.getAccessToken(), null, "tokens da troca tardia nunca são aplicados após o logout");
+  assert.equal(storage.getItem(REFRESH_TOKEN_KEY), null);
+  assert.equal(session.isAuthenticated(), false);
+  assert.equal(session.currentUser(), null);
+  assert.equal(logoutCalls.length, 1, "logout chamou /v1/auth/logout normalmente, sem esperar a troca");
+});

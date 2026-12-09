@@ -1,5 +1,12 @@
 # Publicação do login do cliente web em hml.amparius.com (AUTH-01D.1)
 
+> **Correção (08/12/2026):** `POST /v1/auth/bootstrap/complete` **não está mais
+> fechada na borda**. Está liberada no `@auth_post` do
+> `deploy/staging/Caddyfile` (corpo máx. 4 KB, `no-store`) desde a ativação de
+> usuários (fatia 2 RBAC). As menções abaixo a "fechada no edge" e ao 404 dessa
+> rota descrevem o estado de 29-30/11/2026. `recovery/*`, `revoke` e `invite`
+> seguem fechadas. Ver `docs/operations/hml-caddy-alinhamento-2026-12-08.md`.
+
 Estado: **rollout executado em hml em 30/11/2026** (§8). As seções 1 a 7
 mantêm o registro do plano e da execução; a interface por módulos publicada no
 mesmo dia em `/app/` tem runbook próprio em

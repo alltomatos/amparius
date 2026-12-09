@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/alltomatos/amparius/internal/platform/auth"
+	"github.com/alltomatos/amparius/internal/platform/buildinfo"
 	"github.com/alltomatos/amparius/internal/platform/observability"
 	"github.com/alltomatos/amparius/internal/platform/readiness"
 )
@@ -137,6 +138,7 @@ func (s *Server) Close() {
 func (s *Server) routes(options Options) {
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
+	s.mux.HandleFunc("GET /version", s.handleVersion)
 	// Fallback de /v1/auth/*: sem o emissor próprio de tenant configurado (ou
 	// com ele parcialmente indisponível, ver buildTenantAuthentication em
 	// cmd/api), nenhuma PublicRoute/SelfServiceRoute específica é registrada
@@ -264,6 +266,13 @@ func (s *Server) handleAuthUnavailable(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleHealthz é o liveness probe: processo vivo responde 200.
+// handleVersion devolve só o commit do build (buildinfo.Commit), sem segredo
+// nem dado de tenant. Não é exposto pela borda (Caddy tem allowlist): a sonda
+// do corte consulta a porta local da API.
+func (s *Server) handleVersion(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"commit": buildinfo.Commit})
+}
+
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }

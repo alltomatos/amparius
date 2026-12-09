@@ -13,7 +13,7 @@ import { loadMessages } from "./locales/load-app.js";
 // NÃO importa o QueryClient do TanStack — o cache por tenant é criado sob
 // demanda e limpo por import() na troca/logout (src/tenant/query.js).
 import { Language, DEFAULT_LOCALE, normalizeLocale, translator } from "./i18n.js";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { authorizedFetch } from "./session.js";
 import { findModule, visibleModules } from "./modules.js";
 import messages from "./locales/shell.pt-BR.json";
@@ -40,7 +40,7 @@ export function parseRoute(hash) {
   return { name: "home" };
 }
 
-export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut }) {
+export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut, onSessionExpired }) {
   const [route, setRoute] = useState(parseRoute(location.hash));
   const [modules, setModules] = useState({ status: "loading", moduleCodes: [] });
   const [navMode, setNavMode] = useState("top");
@@ -48,6 +48,7 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut }) {
   const [language, setLanguage] = useState({ locale: DEFAULT_LOCALE, messages: {} });
   // dataVersion invalida módulos/preferência depois da troca de empresa.
   const [dataVersion, setDataVersion] = useState(0);
+  const endingSession = useRef(false);
 
   useEffect(() => {
     function onHash() {
@@ -100,8 +101,7 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut }) {
     location.hash = `#/m/${route.moduleId}/${tab}`;
   }
   function currentCompanyId() {
-    const user = ctx.session.currentUser ? ctx.session.currentUser() : null;
-    return (user && user.companyId) || "";
+    return ctx.session.currentUser?.()?.companyId || "";
   }
   function handleCompanyChanged() {
     // O cache já foi cancelado e limpo no ponto único da troca
@@ -112,15 +112,37 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut }) {
     setModules({ status: "loading", moduleCodes: [] });
     setDataVersion((v) => v + 1);
   }
-  async function handleLogout() {
-    // Fim da sessão: a lista de empresas do seletor vive em memória
-    // (company-switch.js) e não pode sobreviver para o próximo login na mesma
-    // aba (cartão QugfqMz2). reset() também invalida loadCompanies em voo.
-    switcher?.reset?.();
-    await resetTenantSession();
-    await ctx.session.logout();
-    if (typeof onLoggedOut === "function") onLoggedOut();
+  async function endSession(finish) {
+    // Encerramento local (cartão EoXkf3VN): a lista de empresas do seletor
+    // vive em memória (company-switch.js) e o cache por tenant precisa ser
+    // descartado. Uma falha da limpeza não pode impedir o fim da sessão, e o
+    // reset do seletor acontece de qualquer jeito — senão a empresa da sessão
+    // anterior reaparece no próximo login na mesma aba (cartão QugfqMz2).
+    if (endingSession.current) return;
+    endingSession.current = true;
+    try {
+      await resetTenantSession().catch(() => {});
+      switcher?.reset?.();
+      if (finish) await finish();
+    } finally {
+      endingSession.current = false;
+    }
   }
+
+  function handleLogout() {
+    return endSession(async () => {
+      await ctx.session.logout();
+      onLoggedOut?.();
+    });
+  }
+
+  useEffect(() => {
+    if (!ctx.session?.setOnSessionExpired) return;
+    // 401/expiração: o auth-session já fez o logout local (epoch++ e storage
+    // limpo) antes de notificar; aqui só resta limpar cache/lista e avisar o
+    // App para voltar ao login.
+    return ctx.session.setOnSessionExpired(() => endSession(onSessionExpired));
+  }, [ctx, switcher, onSessionExpired]);
 
   const t = translator(messages, language.messages);
   let body;
@@ -191,7 +213,7 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut }) {
 }
 
 async function loadVisibleModules(ctx, setModules) {
-  setModules((s) => ({ status: "loading", moduleCodes: s && s.moduleCodes ? s.moduleCodes : [] }));
+  setModules((s) => ({ status: "loading", moduleCodes: s?.moduleCodes || [] }));
   try {
     const res = await authorizedFetch(ctx, "/v1/users/me/visible-modules");
     if (!res.ok) throw new Error(`HTTP ${res.status}`);

@@ -28,6 +28,9 @@ function App() {
   const ctxRef = useBootstrap();
   const [authenticated, setAuthenticated] = useState(false);
   const [userEmail, setUserEmail] = useState("");
+  // Sessão encerrada por 401/expiração (não por Sair): volta ao login com
+  // aviso e com o e-mail da sessão já no campo, sem gravar nada novo.
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [rateLimit, setRateLimit] = useState(null);
   useEffect(() => {
     const notify = (event) => setRateLimit({ seconds: event.detail });
@@ -35,12 +38,13 @@ function App() {
     return () => window.removeEventListener("amparius:rate-limit", notify);
   }, []);
   const notice = rateLimit && h("div", { class: "fixed inset-x-4 top-4 z-[100] mx-auto flex max-w-lg items-center gap-3 rounded-md border bg-background p-3 shadow-md" },
-    h("span", { role: "status" }, rateLimit.seconds == null
-      ? "Muitas solicitações. Aguarde e tente novamente."
-      : `Muitas solicitações. Tente novamente em ${rateLimit.seconds} s.`),
+    h("span", { role: "status" }, `Muitas solicitações.${rateLimit.seconds == null
+      ? " Aguarde e tente novamente."
+      : ` Tente novamente em ${rateLimit.seconds} s.`}`),
     h("button", { type: "button", class: "underline", onClick: () => setRateLimit(null) }, "Fechar"));
-  // Rota pretendida capturada no primeiro render, antes do login (§3 critério 6).
-  const [loginDestination] = useState(() => destinationAfterLogin(location.hash));
+  // A rota de destino é resolvida na hora de entrar: enquanto deslogado o
+  // hash não muda, então a sessão expirada em um módulo volta para ele (§3
+  // critério 6) e um deep link é preservado.
 
   useEffect(() => {
     if (!ctxRef.current) return;
@@ -64,11 +68,15 @@ function App() {
     return h(Fragment, null, notice, h(AnonymousLogin, {
       ctx,
       catalog: window.AmpariusAuthCatalog,
+      // Sem escrever no storage: o e-mail vem do estado da sessão encerrada.
+      initialEmail: userEmail,
+      sessionExpired,
       onAuthenticated: (email) => {
         setUserEmail(email || "");
+        setSessionExpired(false);
         setAuthenticated(true);
         // Volta à rota pretendida (sessão expirada) ou à home.
-        location.hash = loginDestination;
+        location.hash = destinationAfterLogin(location.hash);
       },
     }));
   }
@@ -84,6 +92,12 @@ function App() {
         setUserEmail("");
         setAuthenticated(false);
         location.hash = "#/";
+      },
+      onSessionExpired: () => {
+        // O hash atual vira o destino do próximo login; o auth-session já
+        // encerrou a sessão local.
+        setSessionExpired(true);
+        setAuthenticated(false);
       },
     }),
   ));

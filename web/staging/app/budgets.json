@@ -1,5 +1,5 @@
 {
-  "$comment": "Orçamento de bundle do client web (ADR 0052, decisão 7; revisão 4). Unidade: bytes gzip (KB decimal = 1.000 bytes). Cada fluxo é medido SÓ em JS: o CSS compartilhado é um arquivo único, contado uma vez em cssMaxGzipBytes, e o build falha se dist/ tiver mais de um .css. `source: production` mede a saída publicada de verdade; `includeDynamic` soma os chunks de import() (o que o usuário baixa depois do login). O build FALHA acima de cada teto; não é só relatório.",
+  "$comment": "Orçamento de bundle do client web (ADR 0052, decisão 7; revisão 5). Unidade: bytes gzip (KB decimal = 1.000 bytes). Cada fluxo é medido SÓ em JS: o CSS compartilhado é um arquivo único, contado uma vez em cssMaxGzipBytes, e o build falha se dist/ tiver mais de um .css. `source: production` mede a saída publicada de verdade; `includeDynamic` soma os chunks de import() (o que o usuário baixa depois do login). O build FALHA acima de cada teto; não é só relatório. Revisão 5 (09/12/2026): home-app subiu de 40.000 para 41.000 bytes — o fluxo já vinha com 26 bytes de folga e, depois da correção P1 (401 tardio não encerra a sessão nova), ficou em 39.981/40.000 (19 bytes), o que impedia qualquer correção. Só o teto do home-app mudou; a folga será recuperada com code-split em cartão separado.",
   "unit": "gzip-bytes",
   "cssMaxGzipBytes": 11000,
   "flows": {
@@ -12,7 +12,7 @@
       "entry": "src/app.js",
       "source": "production",
       "includeDynamic": true,
-      "maxJsGzipBytes": 40000
+      "maxJsGzipBytes": 41000
     },
     "ativacao": {
       "entry": "src/Activation.jsx",

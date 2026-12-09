@@ -149,6 +149,24 @@ describe("CW-01 login", () => {
     expect(user).toBeTruthy();
   });
 
+  it("sessão expirada: aviso na tela e e-mail da sessão no campo, sem gravar storage", async () => {
+    localStorage.clear();
+    render(
+      <Login
+        ctx={{ session: { login: vi.fn() } }}
+        catalog={CATALOG}
+        onAuthenticated={() => {}}
+        initialEmail="marina@exemplo.test"
+        sessionExpired
+      />,
+    );
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Sessão expirada. Entre novamente.");
+    expect(screen.getByLabelText("E-mail")).toHaveValue("marina@exemplo.test");
+    // O e-mail veio do estado da sessão, não de um novo registro local.
+    expect(localStorage.getItem("amparius.login.remembered-email")).toBeNull();
+  });
+
   it("empresa: company_selection_required abre o seletor e reenvia com companyId", async () => {
     const user = userEvent.setup();
     const { session } = setup(async (email, password, companyId) => {

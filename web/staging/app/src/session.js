@@ -43,9 +43,18 @@ export function bootstrapSession(windowRef = window) {
 }
 
 // Reaproveita o token da sessão já aberta para chamadas HTTP do app.
-export function authorizedFetch(ctx, path, init = {}) {
+// 401 aqui significa sessão encerrada/ inválida: usa o mesmo encerramento
+// local do Sair (session.expire -> logout) antes de devolver a resposta.
+export async function authorizedFetch(ctx, path, init = {}) {
   const token = ctx.session.getAccessToken();
   const headers = { ...init.headers };
   if (token) headers.Authorization = `Bearer ${token}`;
-  return ctx.fetchImpl(`${ctx.apiBase}${path}`, Object.assign({}, init, { headers }));
+  const response = await ctx.fetchImpl(`${ctx.apiBase}${path}`, Object.assign({}, init, { headers }));
+  // 401 só encerra a sessão se o token enviado ainda for o vigente: a resposta
+  // de A não pode derrubar a sessão de B depois de um logout/login na mesma aba.
+  // Sem token no envio não há sessão a encerrar.
+  if (response?.status === 401 && token && ctx.session.getAccessToken() === token) {
+    ctx.session.expire?.("UNAUTHORIZED");
+  }
+  return response;
 }

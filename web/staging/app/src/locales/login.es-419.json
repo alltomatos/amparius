@@ -16,6 +16,7 @@
   "auth.login.brand_companies": "Un inicio de sesión, varias empresas del mismo grupo.",
   "auth.login.brand_audit": "Registro de auditoría en cada acción sensible.",
   "auth.login.offline": "Sin conexión. Se necesita internet para iniciar sesión; la atención en mostrador continúa en la aplicación de la tienda.",
+  "auth.login.session_expired": "La sesión expiró. Ingrese nuevamente.",
   "auth.login.company": "Empresa",
   "auth.login.company_hint": "Cambiar de empresa no cierra su sesión.",
   "auth.login.email": "Correo electrónico",

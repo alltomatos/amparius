@@ -181,6 +181,14 @@
           // falha em doRefresh se o token tiver sido invalidado.
         }
       }
+      if (epoch !== startEpoch) {
+        // 9qdVmH9Q: a espera atravessou logout/login. A troca enfileirada
+        // pertence a sessao A; com a sessao B no lugar nao pode usar o token
+        // de B nem trocar a empresa de B.
+        const closed = new Error("Sessao encerrada antes da troca enfileirada.");
+        closed.code = "SESSION_CLOSED";
+        throw closed;
+      }
       const token = getRefreshToken();
       if (!token) {
         const err = new Error("Sem sessão para renovar.");

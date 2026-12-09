@@ -27,12 +27,16 @@ export function bootstrapSession(windowRef = window) {
     return response;
   });
   let readToken = () => "";
+  let session = null;
   const clientAPI = apiFactory({
     apiBase: config.apiBase,
     fetch: fetchImpl,
     accessTokenProvider: () => readToken(),
+    // 401 de qualquer chamada via clientAPI passa pelo mesmo encerramento do
+    // authorizedFetch, com a guarda de token vigente (P1).
+    onUnauthorized: (tokenUsed) => expireIfCurrent(session, tokenUsed),
   });
-  const session = sessionLib.createAuthSession({ clientAPI });
+  session = sessionLib.createAuthSession({ clientAPI });
   readToken = () => (typeof session.getAccessToken === "function" ? session.getAccessToken() : "");
   const ctx = {
     session,
@@ -42,7 +46,16 @@ export function bootstrapSession(windowRef = window) {
   return { ...ctx, clientAPI };
 }
 
-// Reaproveita o token da sessão já aberta para chamadas HTTP do app.
+// 401 de modulo (clientAPI): encerra somente quando o token enviado ainda e o
+// vigente. Resposta tardia de A nao derruba a sessao de B, e requisicao sem
+// token nao encerra nada (P1 do parecer 75ffc2b).
+export function expireIfCurrent(session, tokenUsed) {
+  if (!tokenUsed || typeof session?.getAccessToken !== "function") return false;
+  if (session.getAccessToken() !== tokenUsed) return false;
+  session.expire?.("UNAUTHORIZED");
+  return true;
+}
+
 // 401 aqui significa sessão encerrada/ inválida: usa o mesmo encerramento
 // local do Sair (session.expire -> logout) antes de devolver a resposta.
 export async function authorizedFetch(ctx, path, init = {}) {

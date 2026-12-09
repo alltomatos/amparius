@@ -91,6 +91,11 @@
     const devTenantId = String(config.devTenantId || "").trim();
     const devCompanyId = String(config.devCompanyId || "").trim();
     const fetchImpl = config.fetch || (typeof fetch !== "undefined" ? fetch : null);
+    // Ponto unico do 401 (cartao 20FbV5N8): recebe o token REALMENTE enviado na
+    // requisicao. O chamador (session.js) so encerra a sessao se ele ainda for
+    // o vigente, mantendo a guarda do P1. Opcional: o client-api demo/dev roda
+    // sem sessao.
+    const onUnauthorized = typeof config.onUnauthorized === "function" ? config.onUnauthorized : null;
 
     const mode = accessToken || tokenProvider ? "bearer" : (devTenantId ? "dev" : null);
     const configured = mode !== null;
@@ -152,6 +157,10 @@
         payload = {};
       }
       if (!response.ok) {
+        if (response.status === 401 && onUnauthorized) {
+          const used = String(headers.Authorization || "").replace(/^Bearer\s+/i, "");
+          onUnauthorized(used);
+        }
         throw normalizeError(payload, response.status, response.headers);
       }
       return payload;

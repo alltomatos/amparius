@@ -209,3 +209,5 @@ Folha de pagamento, eSocial completo, contabilidade completa (diário/razão ofi
 - **Pacote de setor**: conjunto de módulos e vocabulário ativado por vertical.
 - **RTC**: Reforma Tributária do Consumo (IBS/CBS/IS), LC 214/2025.
 - **Contingência**: modo de emissão quando a transmissão não é possível.
+- **Cadastros (es-419)**: o módulo de catálogo aparece como **Catálogo**; a administração de acessos (menu "Cadastros" em pt-BR) aparece como **Datos maestros**.
+- **Tratamento no client web (es-419)**: a interface trata a pessoa por **usted** — "Inicie sesión", "Actualice los datos", "Seleccione" —; o tuteo não é usado nos catálogos do client web.

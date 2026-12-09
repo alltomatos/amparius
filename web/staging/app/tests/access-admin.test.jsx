@@ -601,3 +601,59 @@ it("traduz o índice de Cadastros no es-419", async () => {
   expect(screen.getByRole("link", { name: "Usuarios" })).toBeVisible();
   expect(screen.queryByText("Cadastros")).toBeNull();
 });
+
+it("mostra 403 ao listar grupos e oferece atualizar", async () => {
+  const ctx = context(["identity.group:read"]);
+  ctx.fetchImpl.mockResolvedValue({ ok: false, status: 403 });
+  render(<AccessAdmin ctx={ctx} activeTab="grupos" />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("403 — Acesso negado.");
+  expect(screen.getByRole("button", { name: "Atualizar" })).toBeVisible();
+});
+
+it("mostra 409 e exige atualizar dados no conflito de criação", async () => {
+  const ctx = context(["identity.group:read", "identity.user:read", "identity.user:write"]);
+  const originalFetch = ctx.fetchImpl.getMockImplementation();
+  ctx.fetchImpl.mockImplementation(async (url, init) => {
+    if (url === "/v1/identity/users?limit=200") return { ok: true, json: async () => ({
+      items: [{ id: "account", name: "Pessoa Exemplo", email: "pessoa@example.test", status: "active", version: 2 }],
+    }) };
+    if (url === "/v1/identity/users" && init?.method === "POST") {
+      return { ok: false, status: 409, json: async () => ({}) };
+    }
+    return originalFetch(url, init);
+  });
+  render(<AccessAdmin ctx={ctx} activeTab="usuarios" />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Criar usuário" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Criar usuário" }));
+  await user.type(dialog.getByLabelText("Nome"), "Pessoa Nova");
+  await user.type(dialog.getByLabelText("E-mail"), "nova@example.test");
+  await user.click(await dialog.findByRole("checkbox", { name: "Recepção" }));
+  await user.click(dialog.getByRole("button", { name: "Criar usuário" }));
+  expect(await dialog.findByRole("alert"))
+    .toHaveTextContent("409 — Conflito. Atualize os dados antes de tentar novamente.");
+  expect(dialog.getByRole("button", { name: "Atualizar dados" })).toBeVisible();
+});
+
+it("traduz o erro 403 no es-419", async () => {
+  const ctx = context(["identity.group:read"]);
+  ctx.fetchImpl.mockResolvedValue({ ok: false, status: 403 });
+  render(<Language.Provider value={{ locale: "es-419", messages: {} }}>
+    <AccessAdmin ctx={ctx} activeTab="grupos" />
+  </Language.Provider>);
+  expect(await screen.findByRole("alert")).toHaveTextContent("403 — Acceso denegado.");
+  expect(screen.getByRole("button", { name: "Actualizar" })).toBeVisible();
+});
+
+it("traduz o detalhe de grupo no es-419", async () => {
+  const ctx = context(["identity.group:read", "identity.group_permission:read"]);
+  render(<Language.Provider value={{ locale: "es-419", messages: {} }}>
+    <AccessAdmin ctx={ctx} activeTab="grupos" />
+  </Language.Provider>);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Detalles de Recepção" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Recepção" }));
+  expect(await dialog.findByText("Código: recepcao · Versión: 3")).toBeVisible();
+  expect(await dialog.findByText("Permisos del grupo")).toBeVisible();
+  expect(await dialog.findByText("No hay permisos registrados.")).toBeVisible();
+});

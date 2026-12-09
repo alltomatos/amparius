@@ -121,7 +121,7 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut, onSess
     if (endingSession.current) return;
     endingSession.current = true;
     try {
-      await resetTenantSession();
+      await resetTenantSession().catch(() => {});
       switcher?.reset?.();
       if (finish) await finish();
     } finally {

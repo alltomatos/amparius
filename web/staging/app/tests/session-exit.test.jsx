@@ -160,6 +160,26 @@ it("(b) troca em voo resolvida depois da expiração não reaplica o token tardi
   expect(session.isAuthenticated()).toBe(false);
 });
 
+it("(c) EoXkf3VN: falha ao limpar o cache ainda reseta o seletor e conclui o logout", async () => {
+  const user = userEvent.setup();
+  const { session, switcher, client, order, onLoggedOut, onSessionExpired, logoutCalls } =
+    await setup({ status: 200 });
+  // A limpeza do cache falha: o encerramento local não pode parar por isso.
+  client.cancelQueries = () => {
+    throw new Error("cache indisponível");
+  };
+
+  await user.click(await screen.findByRole("button", { name: "Sair" }));
+
+  await waitFor(() => expect(onLoggedOut).toHaveBeenCalledTimes(1));
+  expect(onSessionExpired).not.toHaveBeenCalled();
+  expect(switcher.reset).toHaveBeenCalled();
+  expect(switcher.listCompanies()).toEqual([]);
+  expect(order).toEqual(["reset", "logged-out"]);
+  expect(session.getAccessToken()).toBeNull();
+  expect(logoutCalls).toHaveLength(1);
+});
+
 it("(e) Sair normal limpa a sessão e chama onLoggedOut uma única vez (clique duplo no mesmo tick)", async () => {
   const { session, switcher, client, onLoggedOut, onSessionExpired, logoutCalls } = await setup();
 

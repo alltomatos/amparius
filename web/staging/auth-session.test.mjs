@@ -758,3 +758,122 @@ test("troca enfileirada na mesma sessao continua aplicando a empresa pedida", as
   assert.equal(refreshCalls[1].companyId, "c2");
   assert.equal(session.currentUser().companyId, "c2");
 });
+
+// MdSXMd9j: cobertura permanente da fila atras de refreshNow e do refresh
+// preventivo, com logout/login de B no meio. Sem a guarda de epoch em doRefresh,
+// a troca de A acorda com o token de B e muda a empresa de B.
+test("MdSXMd9j: troca enfileirada atras de refreshNow nao age na sessao B", async () => {
+  const storage = fakeStorage();
+  let releaseA;
+  const gateA = new Promise((resolve) => { releaseA = resolve; });
+  const refreshCalls = [];
+  const clientAPI = fakeClientAPI({
+    login: async (email) => ({
+      accessToken: email === "a" ? "ta" : "tb",
+      accessTokenExpiresIn: 600,
+      refreshToken: email === "a" ? "ra" : "rb",
+      user: { id: email, companyId: email === "a" ? "ca" : "cb" },
+    }),
+    refresh: async (token, companyId) => {
+      refreshCalls.push({ token, companyId });
+      if (refreshCalls.length === 1) {
+        await gateA;
+        return { accessToken: "ta2", accessTokenExpiresIn: 600, refreshToken: "ra2", user: { id: "a", companyId: "ca" } };
+      }
+      return { accessToken: "tX", accessTokenExpiresIn: 600, refreshToken: "rX", user: { id: "b", companyId } };
+    },
+    logout: async () => ({}),
+  });
+  const session = createAuthSession({ clientAPI, storage, now: () => 0 });
+  await session.login("a", "senha");
+
+  const refreshing = session.refreshNow();       // alvo null, preso no gate
+  const queued = session.switchCompany("c2");    // enfileirada atras do refreshNow
+  await session.logout();
+  await session.login("b", "senha");
+  releaseA();
+
+  await assert.rejects(() => refreshing, (err) => err.code === "SESSION_CLOSED");
+  await assert.rejects(() => queued, (err) => err.code === "SESSION_CLOSED");
+  assert.equal(session.currentUser().companyId, "cb", "a troca de A nao muda a empresa de B");
+  assert.equal(session.getAccessToken(), "tb");
+  assert.equal(storage.getItem(REFRESH_TOKEN_KEY), "rb");
+  assert.deepEqual(refreshCalls, [{ token: "ra", companyId: null }], "nenhum refresh com o token de B");
+});
+
+test("MdSXMd9j: troca enfileirada atras do refresh preventivo nao age na sessao B", async () => {
+  const storage = fakeStorage();
+  const clock = fakeClock(0);
+  const scheduler = fakeScheduler();
+  let releaseA;
+  const gateA = new Promise((resolve) => { releaseA = resolve; });
+  const refreshCalls = [];
+  const clientAPI = fakeClientAPI({
+    login: async (email) => ({
+      accessToken: email === "a" ? "ta" : "tb",
+      accessTokenExpiresIn: 600,
+      refreshToken: email === "a" ? "ra" : "rb",
+      user: { id: email, companyId: email === "a" ? "ca" : "cb" },
+    }),
+    refresh: async (token, companyId) => {
+      refreshCalls.push({ token, companyId });
+      if (refreshCalls.length === 1) {
+        await gateA;
+        return { accessToken: "ta2", accessTokenExpiresIn: 600, refreshToken: "ra2", user: { id: "a", companyId: "ca" } };
+      }
+      return { accessToken: "tX", accessTokenExpiresIn: 600, refreshToken: "rX", user: { id: "b", companyId } };
+    },
+    logout: async () => ({}),
+  });
+  const session = createAuthSession({
+    clientAPI, storage, now: clock.now,
+    scheduleTimeout: scheduler.scheduleTimeout,
+    clearScheduledTimeout: scheduler.clearScheduledTimeout,
+  });
+  await session.login("a", "senha");
+  clock.advance(8 * 60 * 1000);
+
+  const preventive = scheduler.fireNext();     // refresh preventivo de A preso
+  const queued = session.switchCompany("c2");  // enfileirada atras dele
+  await session.logout();
+  await session.login("b", "senha");
+  releaseA();
+  await preventive;
+
+  await assert.rejects(() => queued, (err) => err.code === "SESSION_CLOSED");
+  assert.equal(session.currentUser().companyId, "cb", "a troca de A nao muda a empresa de B");
+  assert.equal(session.getAccessToken(), "tb");
+  assert.equal(storage.getItem(REFRESH_TOKEN_KEY), "rb");
+  assert.deepEqual(refreshCalls, [{ token: "ra", companyId: null }], "nenhum refresh com o token de B");
+});
+
+test("MdSXMd9j: fila normal atras de refreshNow usa o token rotacionado", async () => {
+  const storage = fakeStorage();
+  let releaseA;
+  const gateA = new Promise((resolve) => { releaseA = resolve; });
+  const refreshCalls = [];
+  const clientAPI = fakeClientAPI({
+    login: async () => ({ accessToken: "ta", accessTokenExpiresIn: 600, refreshToken: "ra", user: { id: "a", companyId: "ca" } }),
+    refresh: async (token, companyId) => {
+      refreshCalls.push({ token, companyId });
+      if (refreshCalls.length === 1) {
+        await gateA;
+        return { accessToken: "ta2", accessTokenExpiresIn: 600, refreshToken: "ra2", user: { id: "a", companyId: "ca" } };
+      }
+      return { accessToken: "ta3", accessTokenExpiresIn: 600, refreshToken: "ra3", user: { id: "a", companyId } };
+    },
+  });
+  const session = createAuthSession({ clientAPI, storage, now: () => 0 });
+  await session.login("a", "senha");
+
+  const refreshing = session.refreshNow();
+  const queued = session.switchCompany("c2");
+  releaseA();
+  await refreshing;
+  await queued;
+
+  assert.equal(refreshCalls.length, 2);
+  assert.equal(refreshCalls[1].token, "ra2", "a troca usa o token rotacionado pelo refreshNow");
+  assert.equal(refreshCalls[1].companyId, "c2");
+  assert.equal(session.currentUser().companyId, "c2");
+});

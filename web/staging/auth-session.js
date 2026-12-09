@@ -236,6 +236,12 @@
 
     async function logout() {
       epoch += 1; // SHjZNXBg: invalida qualquer renovação (preventiva ou switchCompany) já em voo.
+      // refreshInFlight pertence à geração que está sendo encerrada: sem
+      // zerar aqui, um login() OU refreshNow() seguinte (mesmo alvo, ex. a
+      // renovação preventiva de um novo usuário B) reaproveitaria a promise
+      // antiga em doRefresh() e herdaria o SESSION_CLOSED de A, em vez de
+      // disparar uma chamada nova (parecer do Analista em 9e1bc2d).
+      refreshInFlight = null;
       const tokenAtLogout = accessToken;
       const refreshTokenAtLogout = getRefreshToken();
       // Limpa o armazenamento ANTES de chamar a rede: logout precisa encerrar

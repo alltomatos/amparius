@@ -343,6 +343,46 @@ describe("isolamento por tenant", () => {
     expect(cacheTenants(client)).toContain(TENANT_A.id);
   });
 
+  // SHjZNXBg (parecer 9e1bc2d, item 2): a troca estava em voo quando o logout a
+  // encerrou. Não há tela de troca nem empresa anterior para reportar: propagar
+  // o código cru pintaria "SESSION_CLOSED" num alerta que o usuário já deixou.
+  it("(k) SESSION_CLOSED na troca em voo é recusa silenciosa: sem onRejected e sem clear", async () => {
+    const client = new QueryClient();
+    const clearSpy = vi.spyOn(client, "clear");
+    const rejected = [];
+    const activated = [];
+
+    const result = await switchCompanyTenant({
+      client,
+      companyId: TENANT_B.id,
+      switchTo: async () => ({ ok: false, code: "SESSION_CLOSED" }),
+      onSwitched: (id) => activated.push(id),
+      onRejected: (outcome) => rejected.push(outcome.code),
+    });
+
+    expect(result).toEqual({ ok: false, code: "SESSION_CLOSED" });
+    expect(rejected).toEqual([]);
+    expect(activated).toEqual([]);
+    expect(clearSpy).not.toHaveBeenCalled();
+  });
+
+  // Controle negativo do caso (k): a recusa silenciosa vale SÓ para
+  // SESSION_CLOSED. Uma empresa não permitida continua indo para o alerta.
+  it("(l) COMPANY_NOT_ALLOWED depois do (k) continua acionando onRejected (não silenciou demais)", async () => {
+    const client = new QueryClient();
+    const rejected = [];
+
+    const result = await switchCompanyTenant({
+      client,
+      companyId: TENANT_B.id,
+      switchTo: async () => ({ ok: false, code: "COMPANY_NOT_ALLOWED" }),
+      onRejected: (outcome) => rejected.push(outcome.code),
+    });
+
+    expect(result).toEqual({ ok: false, code: "COMPANY_NOT_ALLOWED" });
+    expect(rejected).toEqual(["COMPANY_NOT_ALLOWED"]);
+  });
+
   it("(j) seletor volta para a empresa anterior e mostra TENANT_MISMATCH quando a sessão não troca", async () => {
     const user = userEvent.setup();
     const client = new QueryClient();

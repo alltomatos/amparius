@@ -187,3 +187,29 @@ test("resposta de load iniciada antes do reset não repovoa o cache", async () =>
 
   assert.deepEqual(switcher.listCompanies(), []);
 });
+
+// SHjZNXBg (parecer 9e1bc2d, item 3): a troca estava em voo e o logout a
+// encerrou (auth-session lanca SESSION_CLOSED em vez de aplicar o refresh).
+// Nao ha sessao nem empresa anterior para preservar: recusa silenciosa, nunca
+// onBlocked (o TenantSwitcher ja foi desmontado) e nunca onSwitched.
+test("SESSION_CLOSED vindo da sessao e recusa silenciosa em switchTo", async () => {
+  const session = fakeSession({
+    switchCompany: async () => {
+      throw Object.assign(new Error("sessao encerrada durante a troca"), { code: "SESSION_CLOSED" });
+    },
+  });
+  let switchedCalls = 0;
+  let blockedCalls = 0;
+  const switcher = createCompanySwitch({
+    session,
+    clientAPI: fakeClientAPI(),
+    onSwitched: () => { switchedCalls += 1; },
+    onBlocked: () => { blockedCalls += 1; },
+  });
+
+  const outcome = await switcher.switchTo("c2");
+
+  assert.deepEqual(outcome, { ok: false, code: "SESSION_CLOSED" });
+  assert.equal(blockedCalls, 0, "nao ha tela/empresa ativa para reportar erro apos o logout");
+  assert.equal(switchedCalls, 0, "nunca ativa a empresa nova numa sessao encerrada");
+});

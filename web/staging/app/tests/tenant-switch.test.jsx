@@ -253,6 +253,35 @@ describe("isolamento por tenant", () => {
     expect(screen.queryByText(code)).toBeNull();
   });
 
+  it("R3: SESSION_CLOSED continua silencioso no seletor", async () => {
+    const user = userEvent.setup();
+    const client = new QueryClient();
+    const controller = {
+      loadCompanies: async () => [TENANT_A, TENANT_B],
+      listCompanies: () => [TENANT_A, TENANT_B],
+      switchTo: async () => { throw Object.assign(new Error("sessão encerrada"), { code: "SESSION_CLOSED" }); },
+    };
+    render(
+      <QueryClientProvider client={client}>
+        <TenantSwitcher
+          controller={controller}
+          client={client}
+          user={{ email: "marina@exemplo.test" }}
+          activeCompanyId={TENANT_A.id}
+          onCompanyChanged={() => {}}
+          onLogout={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    const select = await screen.findByLabelText("Trocar de empresa");
+    await waitFor(() => expect(select.value).toBe(TENANT_A.id));
+    await user.selectOptions(select, TENANT_B.id);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText("SESSION_CLOSED")).toBeNull();
+    expect(select.value).toBe(TENANT_A.id);
+  });
+
   it("(f) sinaliza loading antes, troca, limpa o cache e só então ativa o novo tenant", async () => {
     const client = new QueryClient();
     const order = [];

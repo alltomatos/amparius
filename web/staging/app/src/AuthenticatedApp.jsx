@@ -145,9 +145,11 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut, onSess
     if (!ctx.session?.setOnSessionExpired) return;
     // 401/expiração: o auth-session já fez o logout local (epoch++ e storage
     // limpo) antes de notificar; aqui só resta limpar cache/lista e avisar o
-    // App para voltar ao login.
-    return ctx.session.setOnSessionExpired(() => endSession(onSessionExpired));
-  }, [ctx, switcher, onSessionExpired]);
+    // App para voltar ao login, levando o idioma da tela para a faixa.
+    return ctx.session.setOnSessionExpired(
+      () => endSession(() => onSessionExpired?.(language.locale)),
+    );
+  }, [ctx, switcher, onSessionExpired, language.locale]);
 
   if (ending) return null;
 

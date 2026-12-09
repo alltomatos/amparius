@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
+import { SESSION_EXPIRED_COPY } from "../src/locales/session-expired.js";
 
 const catalog = (name) => JSON.parse(readFileSync(new URL(`../src/locales/${name}.json`, import.meta.url), "utf8"));
 
@@ -29,6 +30,12 @@ test("os catálogos do RBAC (access-lifecycle) têm as mesmas chaves e parâmetr
   for (const [key, value] of Object.entries(fallback)) {
     assert.ok(messages[key].trim(), `es-419: ${key}`);
     assert.deepEqual(parameters(messages[key]), parameters(value), `es-419: ${key}`);
+  }
+});
+
+test("a faixa de sessão expirada bate com os catálogos de login", () => {
+  for (const locale of ["pt-BR", "es-419"]) {
+    assert.equal(SESSION_EXPIRED_COPY[locale], catalog(`login.${locale}`)["auth.login.session_expired"], locale);
   }
 });
 

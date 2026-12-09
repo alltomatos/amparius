@@ -17,10 +17,11 @@
 // CSP: nenhum componente aplica estilo inline (nem por atributo, nem pela
 // propriedade de estilo do elemento); o spinner é `animate-spin` do Tailwind
 // compilado, não <style> em runtime.
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { readRememberedEmail, rememberEmail } from "./remember-email.js";
-import { useMessages } from "./i18n.js";
+import { Language, useMessages } from "./i18n.js";
 import messages from "./locales/login.pt-BR.json";
+import { sessionExpiredText } from "./locales/session-expired.js";
 import { createLoginFlow } from "./login-controller.js";
 import { Button } from "./components/ui/button.jsx";
 import { Input } from "./components/ui/input.jsx";
@@ -59,6 +60,7 @@ function catalogError(catalog, code) {
 
 export function Login({ ctx, catalog, onAuthenticated, initialEmail, sessionExpired }) {
   const t = useMessages(messages);
+  const { locale } = useContext(Language);
   const [form, setForm] = useState(() => ({ email: initialEmail || readRememberedEmail(), password: "", mfaCode: "" }));
   const [remember, setRemember] = useState(() => Boolean(form.email));
   const [status, setStatus] = useState("idle"); // idle | loading | error | mfa
@@ -250,7 +252,7 @@ export function Login({ ctx, catalog, onAuthenticated, initialEmail, sessionExpi
           <CardContent>
             {showExpired && (
               <div role="status" class="cw-notice">
-                {t("auth.login.session_expired")}
+                {sessionExpiredText(locale)}
               </div>
             )}
 

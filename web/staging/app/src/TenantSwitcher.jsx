@@ -2,12 +2,13 @@
 // (lógica de GET /v1/companies + POST /v1/auth/refresh com companyId) sem
 // reescrita — só o shell visual é novo. Em erro (TENANT_MISMATCH/
 // COMPANY_NOT_ALLOWED/PERMISSION_DENIED), company-switch.js já chama
-// onBlocked mantendo a empresa anterior ativa; este componente só exibe o
-// código do erro.
+// onBlocked mantendo a empresa anterior ativa; este componente mostra a
+// mensagem amigável do catálogo, nunca o código cru do servidor.
 //
 // Troca bem-sucedida avisa o AppShell (onCompanyChanged) para recarregar
 // visible-modules e a preferência da NOVA empresa, nunca manter a grade da
-// anterior (critério 1 de CW-05).
+// anterior (critério 1 de CW-05). A recusa mantém a empresa anterior ativa e
+// mostra mensagem amigável do catálogo (nunca o código cru do servidor).
 //
 // Não usa hook do TanStack Query: o QueryClient é opcional (`client`) e só
 // existe quando algum módulo consultou o servidor. Sem ele, o clear da troca

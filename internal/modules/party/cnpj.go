@@ -28,10 +28,41 @@ func NormalizeCNPJ(raw string) (string, error) {
 	if !cnpjAllowedPattern.MatchString(cleaned) {
 		return "", ErrInvalidCNPJ
 	}
+	if isRepeatedDigitSequence(cleaned) {
+		return "", ErrInvalidCNPJ
+	}
 	if !validateCNPJCheckDigits(cleaned) {
 		return "", ErrInvalidCNPJ
 	}
 	return cleaned, nil
+}
+
+// Root devolve a raiz (8 primeiras posições) de um CNPJ já normalizado por
+// NormalizeCNPJ. A Receita Federal atribui a mesma raiz à matriz e a todas
+// as filiais da mesma entidade legal (ADR 0007 §7); uma filial com raiz
+// diferente pertence a outra entidade legal, não a esta empresa.
+func Root(normalized string) string {
+	if len(normalized) != cnpjLength {
+		return ""
+	}
+	return normalized[:8]
+}
+
+// isRepeatedDigitSequence rejeita sequências não atribuíveis pela Receita
+// Federal (todo zero, todo um, ...) que passam o dígito verificador por
+// construção (soma ponderada de um valor constante sempre cai no mesmo
+// resto) mas nunca são emitidas como CNPJ real.
+func isRepeatedDigitSequence(cleaned string) bool {
+	if len(cleaned) == 0 {
+		return false
+	}
+	first := cleaned[0]
+	for i := 1; i < len(cleaned); i++ {
+		if cleaned[i] != first {
+			return false
+		}
+	}
+	return true
 }
 
 func canonicalCNPJText(raw string) string {

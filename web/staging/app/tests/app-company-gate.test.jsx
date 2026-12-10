@@ -5,6 +5,13 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/preact";
 import userEvent from "@testing-library/user-event";
 import AuthenticatedApp from "@/AuthenticatedApp.jsx";
+import { activateHelp } from "@/help-panel.js";
+import { openHelp } from "../../../control-plane/help.mjs";
+
+vi.mock("../../../control-plane/help.mjs", async (importOriginal) => ({
+  ...await importOriginal(),
+  openHelp: vi.fn(),
+}));
 
 const token = "x." + btoa(JSON.stringify({ tenant_id: "tenant", sub: "user" })) + ".x";
 const reply = (status, payload) => new Response(payload ? JSON.stringify(payload) : null, { status });
@@ -80,4 +87,22 @@ it.each([[[]], [["identity.company:write"]]])("orienta na rota obrigatória sem 
   await events.keyboard("{ArrowLeft}");
   expect(location.hash).toBe("#/settings/company");
   expect(fetchImpl.mock.calls.some(([url]) => url.startsWith("/v1/identity/compan"))).toBe(false);
+}, 30000);
+
+
+it("abre o guia de Empresa pelo botão e por F1 na rota obrigatória", async () => {
+  setup({ id: "user", companyId: null, effectivePermissions: [] });
+  const trigger = await screen.findByRole("button", { name: "Abrir ajuda desta tela" }, { timeout: 15000 });
+  const rects = vi.spyOn(trigger, "getClientRects").mockReturnValue([{}]);
+  vi.stubGlobal("__cwCtx", { session: { isAuthenticated: () => true } });
+  try {
+    activateHelp(new MouseEvent("click"), trigger);
+    activateHelp({ type: "keydown", key: "F1", target: trigger });
+    expect(openHelp.mock.calls.map(([options]) => options.id)).toEqual([
+      "erp-configuracoes-empresa", "erp-configuracoes-empresa",
+    ]);
+  } finally {
+    rects.mockRestore();
+    vi.unstubAllGlobals();
+  }
 }, 30000);

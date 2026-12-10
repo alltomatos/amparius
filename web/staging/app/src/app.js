@@ -9,6 +9,7 @@ import { Suspense, lazy } from "preact/compat";
 import { useEffect, useState } from "preact/hooks";
 import { DEFAULT_LOCALE, Language, normalizeLocale } from "./i18n.js";
 import { bootstrapSession } from "./session.js";
+import { restoreSession } from "./session-restore.js";
 import loginMessages from "./locales/login.pt-BR.json";
 import { Login } from "./Login.jsx";
 import { expiryNavigation, loginDestination } from "./login-redirect.js";
@@ -31,6 +32,9 @@ function App() {
   });
   const ctxRef = useBootstrap();
   const [authenticated, setAuthenticated] = useState(false);
+  // "restoring" enquanto o refreshToken do sessionStorage é trocado por um
+  // accessToken (F5). Sem esse estado o login pisca antes da restauração.
+  const [boot, setBoot] = useState("restoring");
   const [userEmail, setUserEmail] = useState("");
   // Sessão encerrada por 401/expiração (não por Sair): volta ao login com
   // aviso e com o e-mail da sessão já no campo, sem gravar nada novo.
@@ -51,10 +55,35 @@ function App() {
     h("button", { type: "button", class: "underline", onClick: () => setRateLimit(null) }, "Fechar"));
   // Memória de navegação: guardada na expiração (expiryNavigation) e usada no
   // login; Sair limpa e cai na home. O hash sozinho não é mais a memória.
+  // Qr8O3EIX: no reload o accessToken (só em memória) morreu; com refreshToken
+  // no sessionStorage a sessão é restaurada em silêncio ANTES de decidir entre
+  // login e app (auth-01d §3.2/§3.3). O estado "restoring" segura o login para
+  // não piscar a tela.
   useEffect(() => {
-    if (!ctxRef.current) return;
-    setAuthenticated(ctxRef.current.session.isAuthenticated());
-  }, [ctxRef.current]);
+    const ctx = ctxRef.current;
+    if (!ctx || activation) {
+      setBoot("ready");
+      return undefined;
+    }
+    let active = true;
+    restoreSession(ctx.session).then((outcome) => {
+      if (!active) return;
+      if (outcome === "expired") {
+        // Mesma navegação do onSessionExpired (faixa + destino em memória),
+        // mas aqui a AuthenticatedApp ainda não montou para ouvir o expire().
+        const { redirectTo, destination } = expiryNavigation(location.hash);
+        savedLoginDestination = destination;
+        setSessionExpired(true);
+        location.hash = redirectTo;
+      }
+      setAuthenticated(outcome === "authenticated");
+      if (outcome === "authenticated") setUserEmail(ctx.session.currentUser()?.email || "");
+      setBoot("ready");
+    }).catch(() => {
+      if (active) setBoot("ready");
+    });
+    return () => { active = false; };
+  }, [ctxRef.current, activation]);
 
   const ctx = ctxRef.current;
   if (!ctx) return h("div", { class: "cw-skeleton" }, loginMessages["auth.login.boot"]);
@@ -70,6 +99,9 @@ function App() {
   }
 
   if (!authenticated) {
+    if (boot === "restoring") {
+      return h("div", { class: "cw-skeleton", "aria-busy": "true" }, loginMessages["auth.login.boot"]);
+    }
     return h(Fragment, null, notice, h(AnonymousLogin, {
       ctx,
       catalog: window.AmpariusAuthCatalog,

@@ -892,3 +892,23 @@ test("login com 401 de credenciais nao aciona onSessionExpired e nao autentica",
   assert.equal(session.isAuthenticated(), false);
   off();
 });
+
+// ZtQVdjzi / parecer #241 P3: ativacao e logout com 401 no nivel de sessao nao
+// podem acionar a expiracao (so refresh invalido expira).
+test("401 de ativacao e de logout nao aciona onSessionExpired", async () => {
+  const reasons = [];
+  const clientAPI = fakeClientAPI({
+    login: async () => ({ accessToken: "ta", accessTokenExpiresIn: 600, refreshToken: "ra", user: { id: "a" } }),
+    completeActivation: async () => { throw Object.assign(new Error("401"), { status: 401, code: "AUTHENTICATION_REQUIRED" }); },
+    logout: async () => { throw Object.assign(new Error("401"), { status: 401, code: "AUTHENTICATION_REQUIRED" }); },
+  });
+  const session = createAuthSession({ clientAPI, storage: fakeStorage(), now: () => 0 });
+  const off = session.setOnSessionExpired((reason) => reasons.push(reason));
+
+  await assert.rejects(() => session.completeActivation("token", "senha"), (err) => err.status === 401);
+  await session.login("a@b.test", "senha");
+  await session.logout(); // logout engole o 401 da rede
+  assert.deepEqual(reasons, []);
+  assert.equal(session.isAuthenticated(), false);
+  off();
+});

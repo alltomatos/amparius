@@ -3,7 +3,7 @@
 // reais: auth-session.js + client-api.js classicos, bootstrapSession, a
 // AuthenticatedApp e a ApprovalQueue de producao.
 import { beforeEach, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/preact";
+import { render, screen, waitFor, within } from "@testing-library/preact";
 import userEvent from "@testing-library/user-event";
 import { useState } from "preact/hooks";
 import "../../auth-session.js";
@@ -85,6 +85,18 @@ it("401 de Aprovacoes volta ao login com a mensagem e limpa a sessao", async () 
   expect(calls.filter((call) => call.path.includes("/v1/finance/approvals")).length).toBe(1);
 });
 
+it("login real com 401 (client-api + session) nao expira nem grava token", async () => {
+  window.fetch = vi.fn(async () => json(401, { code: "AUTHENTICATION_REQUIRED" }));
+  window.AMPARIUS_CONFIG = { apiBase: "" };
+  const ctx = bootstrapSession(window);
+  const reasons = [];
+  ctx.session.setOnSessionExpired((reason) => reasons.push(reason));
+  await expect(ctx.session.login("a@b.test", "errada")).rejects.toMatchObject({ status: 401 });
+  expect(reasons).toEqual([]);
+  expect(ctx.session.isAuthenticated()).toBe(false);
+  expect(sessionStorage.getItem("amparius.auth.refreshToken")).toBeNull();
+});
+
 it("POST de decisao em Aprovacoes com 401 expira a sessao usando o token do envio", async () => {
   const approver = { ...USER, effectivePermissions: ["finance:read", "finance:approve_payment"] };
   const pending = {
@@ -99,8 +111,15 @@ it("POST de decisao em Aprovacoes com 401 expira a sessao usando o token do envi
   const user = userEvent.setup();
 
   render(<AppHarness ctx={ctx} initialEmail={USER.email} />);
-  await user.click(await screen.findByRole("button", { name: "Aprovar", exact: true }));
-  await user.click(await screen.findByRole("button", { name: "Confirmar aprovação", exact: true }, { timeout: 5000 }));
+  // Sem depender dos rotulos: primeira acao de decisao dentro da secao de
+  // aprovacoes e o submit do dialogo (type=submit).
+  const section = await screen.findByRole("region", { name: "Aprovações financeiras" });
+  await waitFor(() => expect(within(section).getAllByRole("button").length).toBeGreaterThan(0));
+  await user.click(within(section).getAllByRole("button")[0]);
+  const dialog = await screen.findByRole("dialog", {}, { timeout: 5000 });
+  const submit = dialog.querySelector('button[type="submit"]');
+  expect(submit).toBeTruthy();
+  await user.click(submit);
 
   expect(await screen.findByRole("status", {}, { timeout: 5000 }))
     .toHaveTextContent("Sessão expirada. Entre novamente.");

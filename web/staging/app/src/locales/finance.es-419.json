@@ -233,5 +233,10 @@
   "finance.approvals.confirm_cancel": "Cancelar",
   "finance.approvals.sending": "Enviando…",
   "finance.approvals.confirm_button_approved": "Confirmar aprobación",
-  "finance.approvals.confirm_button_rejected": "Confirmar rechazo"
+  "finance.approvals.confirm_button_rejected": "Confirmar rechazo",
+  "finance.dialog.approval_title": "Solicitud de aprobación creada",
+  "finance.dialog.approval_before": "El cierre con una diferencia de",
+  "finance.dialog.approval_after": "quedó pendiente de aprobación. La sesión sigue abierta hasta la decisión.",
+  "finance.dialog.approval_plain": "El cierre quedó pendiente de aprobación. La sesión sigue abierta hasta la decisión.",
+  "finance.dialog.approval_queue": "Ir a Aprobaciones"
 }

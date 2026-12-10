@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   canWriteFinance,
+  cashCloseApproval,
   centsToWire,
   differenceView,
   newIdempotencyKey,
@@ -104,6 +105,24 @@ describe("erros de domínio", () => {
     expect(writeErrorMessage({ code: "PERMISSION_DENIED" })).toMatch(/finance:write/);
     expect(writeErrorMessage({ code: "OFFLINE" })).toMatch(/Sem conexão/);
     expect(writeErrorMessage({ status: 500 })).toMatch(/Não foi possível/);
+  });
+
+  it("409 com pedido de aprovação só é sucesso parcial quando o corpo traz código e id", () => {
+    // Contrato real de cash_session_http.go: approval_id no topo e a sessão
+    // (com a diferença) em details.
+    expect(cashCloseApproval({
+      status: 409,
+      code: "CASH_TOLERANCE_EXCEEDED",
+      approvalId: "a-9",
+      details: { difference_amount_cents: -1950 },
+    })).toEqual({ approvalId: "a-9", differenceCents: -1950n });
+
+    // Mesmo código sem id: não há como provar que o pedido foi criado, então
+    // continua erro — a tela não adivinha.
+    expect(cashCloseApproval({ status: 409, code: "CASH_TOLERANCE_EXCEEDED" })).toBeNull();
+    expect(cashCloseApproval({ status: 409, code: "CONFLICT", approvalId: "a-9" })).toBeNull();
+    expect(cashCloseApproval({ status: 403, code: "CASH_SESSION_NOT_OPENER" })).toBeNull();
+    expect(cashCloseApproval(null)).toBeNull();
   });
 });
 

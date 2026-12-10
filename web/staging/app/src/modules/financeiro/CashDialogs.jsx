@@ -15,7 +15,7 @@ import messages from "../../locales/finance.pt-BR.json";
 import { useQuery } from "@tanstack/preact-query";
 import { useEffect, useRef, useState } from "preact/hooks";
 
-import { Button } from "../../components/ui/button.jsx";
+import { Button, buttonVariants } from "../../components/ui/button.jsx";
 import { Input } from "../../components/ui/input.jsx";
 import { Label } from "../../components/ui/label.jsx";
 import {
@@ -28,6 +28,7 @@ import {
 } from "../../components/ui/dialog.jsx";
 import { DifferenceCell } from "./CashDifference.jsx";
 import {
+  cashCloseApproval,
   errorCode,
   newIdempotencyKey,
   parseAmountToCents,
@@ -361,6 +362,7 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
   const [counted, setCounted] = useState("");
   const [note, setNote] = useState("");
   const [step, setStep] = useState("form");
+  const [approval, setApproval] = useState(null);
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState(() => newIdempotencyKey());
@@ -371,6 +373,7 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
     setCounted("");
     setNote("");
     setStep("form");
+    setApproval(null);
     setError(null);
     setSaving(false);
     setIdempotencyKey(newIdempotencyKey());
@@ -406,6 +409,19 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
       if (typeof onClosed === "function") onClosed(closed);
       onOpenChange(false);
     } catch (err) {
+      // Diferença acima da tolerância não é falha: o servidor criou o pedido
+      // de aprovação e manteve a sessão aberta. A tela informa e leva à fila;
+      // repetir o fechamento aqui só duplicaria a tentativa.
+      const created = cashCloseApproval(err);
+      if (created) {
+        const localDifference = previewDifference(cents, session && session.expectedAmountCents);
+        setApproval({
+          id: created.approvalId,
+          differenceCents: created.differenceCents === null ? localDifference : created.differenceCents,
+        });
+        setStep("approval");
+        return;
+      }
       const code = errorCode(err);
       setError({ code, message: writeErrorMessage(err, t) });
       if (code === "IDEMPOTENCY_CONFLICT") setIdempotencyKey(newIdempotencyKey());
@@ -417,6 +433,7 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
 
   async function submit(event) {
     event.preventDefault();
+    if (step === "approval") return;
     if (parsed.error) {
       setError({ message: parsed.error });
       return;
@@ -486,6 +503,26 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
                 </p>
               ) : null}
             </div>
+          ) : step === "approval" ? (
+            <div class="grid gap-3 rounded-lg border p-4" role="status">
+              <p class="text-sm font-medium">{t("finance.dialog.approval_title")}</p>
+              {approval && approval.differenceCents !== null && approval.differenceCents !== undefined ? (
+                <p class="text-sm">
+                  {t("finance.dialog.approval_before")} <DifferenceCell value={approval.differenceCents} />{" "}
+                  {t("finance.dialog.approval_after")}
+                </p>
+              ) : (
+                <p class="text-sm">{t("finance.dialog.approval_plain")}</p>
+              )}
+              {approval ? (
+                <a
+                  class={buttonVariants({ variant: "outline", size: "sm" }) + " w-fit"}
+                  href={"#/m/financeiro/aprovacoes?id=" + encodeURIComponent(approval.id)}
+                >
+                  {t("finance.dialog.approval_queue")}
+                </a>
+              ) : null}
+            </div>
           ) : (
             <div class="grid gap-2 rounded-lg border p-4" role="group" aria-label={t("finance.dialog.confirm_label")}>
               <p class="text-sm">
@@ -501,7 +538,11 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
           <FormError error={error} id="cash-close-error" />
 
           <DialogFooter>
-            {step === "confirm" ? (
+            {step === "approval" ? (
+              <Button type="button" onClick={() => onOpenChange(false)}>
+                {t("finance.dialog.dismiss")}
+              </Button>
+            ) : step === "confirm" ? (
               <Button type="button" variant="outline" onClick={() => setStep("form")} disabled={saving}>
                 {t("finance.dialog.back")}
               </Button>
@@ -510,7 +551,7 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
                 {t("finance.dialog.cancel")}
               </Button>
             )}
-            {step === "confirm" ? (
+            {step === "approval" ? null : step === "confirm" ? (
               <Button ref={confirmRef} type="button" onClick={() => send(parsed.cents)} disabled={saving}>
                 {saving ? t("finance.dialog.closing") : t("finance.dialog.confirm")}
               </Button>

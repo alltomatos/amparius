@@ -919,6 +919,27 @@ test("caixa: closeCashSession envia valor contado, observação e chave", async 
   assert.equal(closed.differenceAmountCents, -1950n);
 });
 
+test("caixa: 409 de tolerância preserva approval_id e a sessão pendente em details", async () => {
+  const fetch = captureFetch([mockResponse(409, {
+    code: "CASH_TOLERANCE_EXCEEDED",
+    message: "diferença de caixa acima da tolerância exige aprovação",
+    approval_id: "a-9",
+    details: cashSessionPayload({
+      status: "open", expected_amount_cents: 80000, counted_amount_cents: 78050,
+      difference_amount_cents: -1950,
+    }),
+  })]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  await assert.rejects(
+    api.closeCashSession("s1", { countedAmountCents: 78050n, idempotencyKey: "fechar-1" }),
+    (err) => err.status === 409 &&
+      err.code === "CASH_TOLERANCE_EXCEEDED" &&
+      err.approvalId === "a-9" &&
+      err.details.difference_amount_cents === -1950 &&
+      err.details.status === "open",
+  );
+});
+
 test("caixa: listCashMovements usa a rota da sessão e normaliza centavos", async () => {
   const fetch = captureFetch([mockResponse(200, { items: [
     { id: "m1", session_id: "s1", kind: "in", amount_cents: 2000, reason: "troco", occurred_at: "2026-12-01T15:00:00Z", idempotency_key: "k" },

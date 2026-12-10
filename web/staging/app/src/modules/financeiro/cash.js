@@ -181,4 +181,25 @@ export function errorCode(err) {
   return err && err.code ? String(err.code) : "";
 }
 
+/**
+ * 409 de fechamento com diferença acima da tolerância: o backend NÃO fechou a
+ * sessão; criou um pedido de aprovação e respondeu `approval_id` no topo e a
+ * sessão (com a diferença) em `details`
+ * (internal/modules/finance/cash_session_http.go, CASH_TOLERANCE_EXCEEDED).
+ *
+ * Só vira sucesso parcial quando código E id vêm no corpo. Qualquer outro 409
+ * — inclusive o mesmo código sem `approval_id` — continua erro: a tela não
+ * adivinha o que o servidor fez.
+ */
+export function cashCloseApproval(err) {
+  if (!err || err.code !== "CASH_TOLERANCE_EXCEEDED") return null;
+  const approvalId = typeof err.approvalId === "string" ? err.approvalId.trim() : "";
+  if (!approvalId) return null;
+  const raw = err.details && typeof err.details === "object" ? err.details.difference_amount_cents : undefined;
+  let differenceCents = null;
+  if (typeof raw === "number" && Number.isSafeInteger(raw)) differenceCents = BigInt(raw);
+  else if (typeof raw === "string" && /^-?\d+$/.test(raw.trim())) differenceCents = BigInt(raw.trim());
+  return { approvalId, differenceCents };
+}
+
 export { formatCents };

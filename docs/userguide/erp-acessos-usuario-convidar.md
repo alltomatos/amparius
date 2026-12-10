@@ -2,13 +2,13 @@
 help_id: erp-acessos-usuario-convidar
 title: Criar usuário e entregar a ativação
 locale: pt-BR
-version: 6
+version: 7
 app: erp-web
 module: identity
 screen_id: erp.access.user.invite
 kind: modal
 status: published
-updated_at: 2026-12-07
+updated_at: 2026-12-10
 keywords: [criar usuário, convite, código de ativação, grupos, empresa]
 related: [erp-acessos-usuarios, erp-acessos-ativacao-conta, erp-acessos-usuario-vinculos, administracao-acessos-rbac]
 ---
@@ -63,7 +63,10 @@ TOKEN_ALREADY_USED`), exigindo novo convite.
   copie antes de fechar. A tela não copia sozinha.
 - **Fechar** — encerra o modal; o código não pode ser consultado de novo.
 - **Reenviar convite** — no cartão de um usuário **Aguardando ativação**, emite
-  um novo código e invalida o anterior.
+  um novo código e invalida o anterior. Só funciona se o usuário tiver ao menos
+  um grupo: sem grupo, o botão fica bloqueado e o motivo aparece sob ele
+  ("Usuário sem grupo. Atribua um grupo antes de reenviar o convite." (em es-419: "Usuario sin grupo. Asigne un grupo antes de reenviar la invitación.")). Ao vincular um grupo em **Gerenciar vínculos**, o botão volta a
+  funcionar, com ou sem recarregar a página.
 - **Ativar conta** — a pessoa abre `#/ativar-conta`, define a senha e entra;
   o passo a passo está em
   [erp-acessos-ativacao-conta](erp-acessos-ativacao-conta.md).

@@ -2,13 +2,13 @@
 help_id: administracao-acessos-rbac
 title: Administração de acessos: grupos
 locale: pt-BR
-version: 7
+version: 8
 app: erp-web
 module: identity
 screen_id: erp.access.groups
 kind: screen
 status: published
-updated_at: 2026-12-07
+updated_at: 2026-12-10
 keywords: [grupos, permissões, departamentos, acesso, rbac, vínculo]
 related: [erp-acessos-grupo-criar, erp-acessos-grupo-editar, erp-acessos-usuarios, erp-acessos-usuario-vinculos, erp-acessos-ativacao-conta]
 ---
@@ -54,7 +54,8 @@ Termos usados nas telas:
 - **Criar usuário:** informe nome e e-mail. Selecione **ao menos um grupo inicial** com a empresa do vínculo; sem grupo o envio é bloqueado com "Sem grupo, o usuário não conseguirá ativar o acesso. Selecione ao menos um grupo.". Copie o código de ativação antes de fechar e entregue-o por um canal seguro. Ter grupo não garante a ativação: o grupo precisa de empresa e permissão efetiva (grupo só com "Todo o tenant" dá `403 COMPANY_NOT_ALLOWED`; grupo sem permissão dá `403 NO_PERMISSION` e consome o token). A pessoa ativa a conta na tela `#/ativar-conta`, define a senha e entra (ver [erp-acessos-ativacao-conta](erp-acessos-ativacao-conta.md)); o usuário permanece no catálogo como aguardando ativação até concluir.
 - **Editar usuário e redefinir senha:** edite o nome com a versão lida na lista ou defina uma nova senha. A redefinição encerra as sessões do usuário e exige senha com no mínimo 6 caracteres, contendo letras e números; usuário aguardando ativação não aceita redefinição.
 - **Desativar ou reativar usuário:** confirme a mudança. Desativar bloqueia novos acessos e revoga as sessões. Se a versão mudou, atualize os dados e confirme novamente.
-- **Reenviar convite:** disponível enquanto o usuário aguarda ativação. Copie o novo código antes de fechar. O convite anterior é invalidado.
+- **Reenviar convite:** disponível enquanto o usuário aguarda ativação **e tem ao menos um grupo atribuído**. Sem grupo, o botão fica bloqueado e mostra o motivo: "Usuário sem grupo. Atribua um grupo antes de reenviar o convite." (em es-419: "Usuario sin grupo. Asigne un grupo antes de reenviar la invitación."). Ao atribuir um grupo em **Gerenciar vínculos** e fechar, o botão volta a funcionar. Copie o novo código antes de fechar. O convite anterior é invalidado.
+- **Limite do bloqueio de reenvio:** o bloqueio só cobre usuário sem nenhum grupo. Grupo arquivado, vínculo apenas em "Todo o tenant" ou grupo sem permissão efetiva ainda deixam o botão ativo, e o convite pode não ativar a conta (cartões de débito abertos).
 - **Revogar sessões:** confirme a ação. A renovação das sessões é bloqueada e os acessos de curta duração expiram normalmente.
 - **Gerenciar vínculos:** consulte os grupos atuais, escolha o grupo e o escopo para adicionar um vínculo ou confirme a remoção de um vínculo listado. Você só pode administrar grupos dentro do próprio acesso. A tela oferece "Empresa ativa" ou "Todo o tenant"; a API aceita qualquer empresa do tenant, mas ainda não há seletor explícito.
 - **Arquivar ou excluir grupo:** confirme a ação. Grupos arquivados mantêm o histórico e deixam de aceitar novos vínculos ou permissões. A exclusão exige um grupo sem vínculos nem permissões. Grupos de sistema são protegidos.

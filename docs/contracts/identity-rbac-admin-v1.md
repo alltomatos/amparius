@@ -253,6 +253,11 @@ tomada nesta fatia):
   **mesmo** `bootstrapToken` já emitido; corpo diferente sob a mesma chave →
   `409 IDEMPOTENCY_CONFLICT`; e-mail já cadastrado sob outra chave →
   `409 EMAIL_TAKEN`.
+  **Decisão do Ronaldo (10/12/2026): a API aceita `groups` vazio.** Grupo sem
+  usuários é normal e grupo não tem convite; o gestor/administrador edita o
+  grupo e adiciona usuários, ou atribui um ou mais grupos na criação do usuário.
+  A API não rejeita `groups` vazio (nenhum código de erro próprio). Decisão
+  documentada; não há implementação nova associada.
 - `PATCH /v1/identity/users/{userId}` altera `name` e/ou `status`
   (`active`/`disabled`; nunca `pending_auth`, que só é alcançado pelo convite).
   Pelo menos um dos dois é obrigatório (`400 VALIDATION_ERROR` se nenhum vier);
@@ -273,6 +278,7 @@ tomada nesta fatia):
   token de bootstrap anterior não consumido antes de emitir o novo
   (`identity.invalidate_credential_tokens`, migration 0056) — nunca mais de um
   link de convite válido ao mesmo tempo.
+  **Pré-condição de UI (API inalterada):** a tela bloqueia "Reenviar convite" para usuário pendente sem nenhum grupo ("Usuário sem grupo. Atribua um grupo antes de reenviar o convite." / es-419 "Usuario sin grupo. Asigne un grupo antes de reenviar la invitación."); a API continua aceitando o reenvio sem grupo e emitindo token, que não ativa a conta até haver vínculo com permissão. O bloqueio não cobre grupo arquivado nem vínculo só "Todo o tenant".
 - `POST /v1/identity/users/{userId}/revoke-sessions` revoga todas as famílias
   de refresh sem alterar `status`/`version`: ação independente de desativar,
   para o caso de suspeita de token comprometido mantendo o usuário ativo. O

@@ -2,7 +2,7 @@
 help_id: erp-acessos-usuario-convidar
 title: Criar usuário e entregar a ativação
 locale: pt-BR
-version: 7
+version: 8
 app: erp-web
 module: identity
 screen_id: erp.access.user.invite
@@ -64,9 +64,14 @@ TOKEN_ALREADY_USED`), exigindo novo convite.
 - **Fechar** — encerra o modal; o código não pode ser consultado de novo.
 - **Reenviar convite** — no cartão de um usuário **Aguardando ativação**, emite
   um novo código e invalida o anterior. Só funciona se o usuário tiver ao menos
-  um grupo: sem grupo, o botão fica bloqueado e o motivo aparece sob ele
-  ("Usuário sem grupo. Atribua um grupo antes de reenviar o convite." (em es-419: "Usuario sin grupo. Asigne un grupo antes de reenviar la invitación.")). Ao vincular um grupo em **Gerenciar vínculos**, o botão volta a
-  funcionar, com ou sem recarregar a página.
+  um grupo vinculado a uma empresa. O botão fica bloqueado (focável, sem abrir
+  diálogo) e o motivo aparece sob ele em dois casos: sem grupo ("Usuário sem
+  grupo. Atribua um grupo antes de reenviar o convite."; em es-419: "Usuario sin
+  grupo. Asigne un grupo antes de reenviar la invitación.") e com vínculos só em
+  "Todo o tenant" ("Vincule um grupo do usuário a uma empresa antes de reenviar o convite."; em es-419: "Vincule un grupo del usuario a una empresa antes de reenviar la invitación."). Ao vincular um grupo a uma
+  empresa em **Gerenciar vínculos**, o botão volta a funcionar, com ou sem
+  recarregar a página. Se a consulta dos vínculos falhar, o botão fica
+  disponível e a confirmação abre normalmente.
 - **Ativar conta** — a pessoa abre `#/ativar-conta`, define a senha e entra;
   o passo a passo está em
   [erp-acessos-ativacao-conta](erp-acessos-ativacao-conta.md).

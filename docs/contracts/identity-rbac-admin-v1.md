@@ -273,6 +273,7 @@ tomada nesta fatia):
   token de bootstrap anterior não consumido antes de emitir o novo
   (`identity.invalidate_credential_tokens`, migration 0056) — nunca mais de um
   link de convite válido ao mesmo tempo.
+  **Pré-condição de UI (API inalterada):** a tela bloqueia "Reenviar convite" para usuário pendente sem nenhum grupo ("Usuário sem grupo. Atribua um grupo antes de reenviar o convite." / es-419 "Usuario sin grupo. Asigne un grupo antes de reenviar la invitación."); a API continua aceitando o reenvio sem grupo e emitindo token, que não ativa a conta até haver vínculo com permissão. O bloqueio não cobre grupo arquivado nem vínculo só "Todo o tenant".
 - `POST /v1/identity/users/{userId}/revoke-sessions` revoga todas as famílias
   de refresh sem alterar `status`/`version`: ação independente de desativar,
   para o caso de suspeita de token comprometido mantendo o usuário ativo. O

@@ -2,13 +2,13 @@
 help_id: erp-acessos-usuarios
 title: Usuários e departamentos
 locale: pt-BR
-version: 6
+version: 7
 app: erp-web
 module: identity
 screen_id: erp.access.users
 kind: screen
 status: published
-updated_at: 2026-12-08
+updated_at: 2026-12-10
 keywords: [usuários, departamentos, status, criar usuário, editar, redefinir senha, vínculos, busca]
 related: [erp-acessos-usuario-convidar, erp-acessos-usuario-vinculos, erp-acessos-ativacao-conta, administracao-acessos-rbac]
 ---
@@ -109,7 +109,8 @@ atual, não do diretório inteiro. A tela avisa isso ao lado do filtro.
   desatualizada; recarregue-a." com **Recarregar a lista**, **Tentar novamente**
   e **Fechar**.
 - `aguardando ativação`: o cartão não oferece **Redefinir senha**; use
-  **Reenviar convite** para emitir um novo código.
+  **Reenviar convite** para emitir um novo código. Se o usuário não tem grupo, o
+  botão fica bloqueado (focável, sem abrir diálogo) e mostra o motivo: "Usuário sem grupo. Atribua um grupo antes de reenviar o convite." (em es-419: "Usuario sin grupo. Asigne un grupo antes de reenviar la invitación.").
 - `salvando`: "Salvando…"; depois "Alteração salva.".
 - `conflito`: "Os dados mudaram. Confira a versão atual e confirme novamente."
   com **Atualizar dados**.

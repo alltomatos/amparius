@@ -161,7 +161,7 @@
       "kind": "modal",
       "status": "published",
       "specRef": "CW-03",
-      "note": "Modal de fechamento com valor contado e confirmação explícita quando há diferença."
+      "note": "Modal de fechamento com valor contado, confirmação explícita quando há diferença e pedido de aprovação quando a diferença passa da tolerância."
     },
     {
       "app": "erp-web",

@@ -110,6 +110,7 @@ it("cadastra a matriz, promove a sessão e libera a filial sem novo login", asyn
   expect(session.refreshNow).toHaveBeenCalledTimes(1);
 
   const [[url, init]] = posts();
+  expect(posts()).toHaveLength(1);
   expect(url).toBe("/v1/identity/companies");
   const body = JSON.parse(init.body);
   expect(body).toMatchObject({
@@ -303,4 +304,54 @@ it("descarta leitura atrasada e matriz criada em A antes de cadastrar filial em 
   expect(app.posts().map(([url]) => url)).toEqual([
     "/v1/identity/companies", "/v1/identity/companies/B/establishments",
   ]);
+});
+
+
+it.each(["outra-empresa", null])("preserva a matriz salva se o refresh devolve %s", async (companyId) => {
+  let saved = false;
+  const { onPromoted, posts, session } = setup({
+    status: () => reply(200, { hasCompany: saved }),
+    write: () => { saved = true; return reply(201, { companyId: "company" }); },
+    promote: async (user) => {
+      user.companyId = companyId;
+      user.restricted = !companyId;
+      return { user };
+    },
+  });
+  const events = userEvent.setup();
+  await fillMatriz(events);
+  await events.click(screen.getByRole("button", { name: "Cadastrar matriz" }));
+  expect(await screen.findByText(/cadastro já está salvo/)).toBeVisible();
+  await events.click(screen.getByRole("button", { name: "Tentar atualizar a sessão" }));
+  expect(await screen.findByText(/cadastro já está salvo/)).toBeVisible();
+  expect(session.refreshNow).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText(/Sessão atualizada/)).toBeNull();
+  expect(onPromoted).not.toHaveBeenCalled();
+  expect(posts().map(([url]) => url)).toEqual(["/v1/identity/companies"]);
+});
+
+it("após remontar não confirma promoção sem o ID retornado pelo cadastro", async () => {
+  let saved = false;
+  let refreshes = 0;
+  const app = setup({
+    status: () => reply(200, { hasCompany: saved }),
+    write: () => { saved = true; return reply(201, { companyId: "company" }); },
+    promote: async (user) => {
+      if (++refreshes === 2) {
+        user.companyId = "outra-empresa";
+        user.restricted = false;
+      }
+      return { user };
+    },
+  });
+  const events = userEvent.setup();
+  await fillMatriz(events);
+  await events.click(screen.getByRole("button", { name: "Cadastrar matriz" }));
+  await screen.findByText(/cadastro já está salvo/);
+  app.remount();
+  await events.click(await screen.findByRole("button", { name: "Tentar atualizar a sessão" }));
+  expect(await screen.findByText(/cadastro já está salvo/)).toBeVisible();
+  expect(screen.queryByText(/Sessão atualizada/)).toBeNull();
+  expect(app.onPromoted).not.toHaveBeenCalled();
+  expect(app.posts().map(([url]) => url)).toEqual(["/v1/identity/companies"]);
 });

@@ -358,20 +358,19 @@ export default function CompanySettings({ ctx, onPromoted, modulesError }) {
 
 
 
-  async function promote() {
-    setPromotion({ status: "pending" });
+  async function promote(expectedId) {
+    setPromotion({ status: "pending", expectedId });
     try {
-      const result = await ctx.session.refreshNow();
-      const companyId = (result?.user && result.user.companyId) || ctx.session.currentUser?.()?.companyId;
-      if (!companyId) {
-        // Sem promoção a sessão continua restrita; o cadastro já está gravado.
-        setPromotion({ status: "error" });
+      const { user: refreshed } = await ctx.session.refreshNow();
+      // Após remontar, hasCompany não identifica qual matriz foi cadastrada.
+      if (!expectedId || refreshed?.companyId !== expectedId || refreshed.restricted) {
+        setPromotion({ status: "error", expectedId });
         return;
       }
-      setPromotion({ status: "done", companyId });
-      if (typeof onPromoted === "function") onPromoted(companyId);
+      setPromotion({ status: "done", expectedId });
+      onPromoted?.(expectedId);
     } catch {
-      setPromotion({ status: "error" });
+      setPromotion({ status: "error", expectedId });
     }
   }
 
@@ -379,13 +378,15 @@ export default function CompanySettings({ ctx, onPromoted, modulesError }) {
     const companyId = result?.companyId || "";
     setCreated({ companyId, name: values.name, document: documentDigits(values.document) });
     setStatus({ status: "ready", hasCompany: true, companyId: user?.companyId });
-    promote();
+    promote(companyId);
   }
 
   const selected = matrix?.id === companyId ? matrix : null;
   const registered = created && (!companyId || created.companyId === companyId) ? created : null;
   const target = selected?.id || (companyId && registered?.companyId);
-  const promotionStatus = companyId ? (promotion?.companyId === companyId && promotion.status) : (promotion?.status || "error");
+  const promotionStatus = promotion?.status === "done"
+    ? (promotion.expectedId === companyId && "done")
+    : promotion?.status || (!companyId && confirmed && status.hasCompany && "error");
 
   return (
     <section class="grid gap-4" aria-label={t("company.title")}>
@@ -404,7 +405,7 @@ export default function CompanySettings({ ctx, onPromoted, modulesError }) {
         </div>
       )}
 
-      {canRead && confirmed && !status.hasCompany && (
+      {canRead && confirmed && !status.hasCompany && !promotion && (
         <>
           <div role="status" class="grid gap-1 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">
             <p class="font-medium">{t("company.blocked.title")}</p>
@@ -416,32 +417,33 @@ export default function CompanySettings({ ctx, onPromoted, modulesError }) {
         </>
       )}
 
-      {canRead && confirmed && status.hasCompany && (
-        <>
-          {promotionStatus && (
-            <div class="grid gap-2" aria-live="polite">
-              {promotionStatus === "pending" && <p role="status">{t("company.promote.pending")}</p>}
-              {promotionStatus === "done" && <p role="status">{t("company.promote.done")}</p>}
-              {promotionStatus === "error" && (
-                <div class="grid justify-items-start gap-2">
-                  <p role="alert">{t("company.promote.error")}</p>
-                  <div class="flex flex-wrap gap-2">
-                    <Button type="button" variant="outline" onClick={promote}>{t("company.promote.retry")}</Button>
-                    <Button type="button" variant="ghost" asChild>
-                      <a href="#/home">{t("company.promote.home")}</a>
-                    </Button>
-                  </div>
-                </div>
-              )}
-              {promotionStatus === "done" && (
-                <div>
-                  <Button type="button" variant="outline" asChild>
-                    <a href="#/home">{t("company.promote.home")}</a>
-                  </Button>
-                </div>
-              )}
+      {canRead && promotionStatus && (
+        <div class="grid gap-2" aria-live="polite">
+          {promotionStatus === "pending" && <p role="status">{t("company.promote.pending")}</p>}
+          {promotionStatus === "done" && <p role="status">{t("company.promote.done")}</p>}
+          {promotionStatus === "error" && (
+            <div class="grid justify-items-start gap-2">
+              <p role="alert">{t("company.promote.error")}</p>
+              <div class="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" onClick={() => promote(promotion?.expectedId)}>{t("company.promote.retry")}</Button>
+                <Button type="button" variant="ghost" asChild>
+                  <a href="#/home">{t("company.promote.home")}</a>
+                </Button>
+              </div>
             </div>
           )}
+          {promotionStatus === "done" && (
+            <div>
+              <Button type="button" variant="outline" asChild>
+                <a href="#/home">{t("company.promote.home")}</a>
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {canRead && confirmed && status.hasCompany && (
+        <>
           <CompanyCard t={t} matrix={selected} created={registered} />
           {canWrite && target && (
             <BranchForm key={target} ctx={ctx} companyId={target}

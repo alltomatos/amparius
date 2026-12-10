@@ -473,6 +473,11 @@ func (s *LoginService) Refresh(ctx context.Context, rawToken string, companyID *
 	if err != nil {
 		return SessionResult{}, err
 	}
+	if finalCompanyID == uuid.Nil {
+		// Mesmo filtro do login/ativação: refresh que segue restrito anuncia
+		// somente identity.company:read/write (#260-A2 / parecer 7bed51d).
+		permissions = restrictedSessionPermissions(permissions)
+	}
 	accessToken, accessTTL, err := s.issuer.Issue(ctxTenant, platformauth.TenantAccessClaims{
 		UserID: record.UserID, TenantID: record.TenantID, CompanyID: finalCompanyID, Roles: subject.Roles, PVer: pver,
 	})

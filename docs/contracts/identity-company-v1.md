@@ -114,7 +114,14 @@ sessão restrita (token sem empresa) antes da permissão. A mensagem distingue:
 
 A lista explícita de exceções (`AllowWithoutCompany`) é: as três rotas
 `/v1/identity/company*`, `POST /v1/auth/logout`, `POST /v1/auth/revoke`,
-`GET/PUT /v1/users/me/ui-preference` e as rotas de ajuda (`/v1/help*`).
+`GET/PUT /v1/users/me/ui-preference`, as rotas de ajuda (`/v1/help*`) e
+`GET /v1/users/me/visible-modules`.
+
+`GET /v1/users/me/visible-modules` continua respondendo `200` na sessão
+restrita, mas devolve `{"modules":[]}` — nem sessão sem empresa nem token
+vinculado a CNPJ em tenant sem matriz apta (legado/placeholder) recebem módulo
+operacional; a tela usa isso para saber que está bloqueada. A consulta de
+licenças só ocorre com matriz apta e sempre para a empresa da sessão.
 
 ## Estado inicial: sessão restrita sem empresa (#260-A2)
 

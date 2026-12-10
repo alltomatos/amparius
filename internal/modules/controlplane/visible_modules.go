@@ -81,20 +81,29 @@ func VisibleModules(ctx context.Context, items []entitlement.Entitlement, princi
 	return modules, nil
 }
 
+// TenantCompanyChecker responde se o tenant do contexto tem matriz apta
+// (ADR 0062). É implementado por identity.Repository; a rota de módulos
+// visíveis usa o mesmo predicado do bloqueio operacional (#260-A2).
+type TenantCompanyChecker interface {
+	TenantHasCompany(ctx context.Context) (bool, error)
+}
+
 type visibleModulesHandler struct {
-	reader VisibleModulesReader
-	gate   ModuleAccessGate
+	reader    VisibleModulesReader
+	gate      ModuleAccessGate
+	companies TenantCompanyChecker
 }
 
 // SelfServiceVisibleModulesRoutes monta GET /v1/users/me/visible-modules,
-// protegida só por autenticação (RequireAuthenticated), sem Permission de
-// negócio — é o mínimo que qualquer papel autenticado pode consultar sobre a
-// própria navegação. Tenant e empresa vêm exclusivamente do Principal; nunca
-// de header ou corpo. A resposta já vem filtrada por licença E papel.
-func SelfServiceVisibleModulesRoutes(reader VisibleModulesReader, gate ModuleAccessGate) []httpserver.AuthenticatedRoute {
-	h := visibleModulesHandler{reader: reader, gate: gate}
+// protegida só por autenticação, sem Permission de negócio — é o mínimo que
+// qualquer papel autenticado pode consultar sobre a própria navegação. É
+// permitida na sessão restrita (AllowWithoutCompany): a tela precisa saber que
+// está bloqueada, mas a resposta é vazia enquanto não houver matriz apta.
+// Tenant e empresa vêm exclusivamente do Principal; nunca de header ou corpo.
+func SelfServiceVisibleModulesRoutes(reader VisibleModulesReader, gate ModuleAccessGate, companies TenantCompanyChecker) []httpserver.AuthenticatedRoute {
+	h := visibleModulesHandler{reader: reader, gate: gate, companies: companies}
 	return []httpserver.AuthenticatedRoute{
-		{Pattern: "GET /v1/users/me/visible-modules", Handler: http.HandlerFunc(h.get)},
+		{Pattern: "GET /v1/users/me/visible-modules", Handler: http.HandlerFunc(h.get), AllowWithoutCompany: true},
 	}
 }
 
@@ -107,9 +116,29 @@ func (h visibleModulesHandler) get(w http.ResponseWriter, r *http.Request) {
 		writeVisibleModulesError(w, r, http.StatusServiceUnavailable, "ENTITLEMENT_UNAVAILABLE", "entitlement indisponível")
 		return
 	}
-	principal, err := platformauth.PrincipalFromContext(r.Context())
+	principal, err := platformauth.PrincipalFromContextAllowRestricted(r.Context())
 	if err != nil {
 		writeVisibleModulesError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "autenticação necessária")
+		return
+	}
+	// Sessão restrita não tem empresa: nenhum módulo operacional é visível.
+	if principal.CompanyID == uuid.Nil {
+		writeJSON(w, http.StatusOK, map[string]any{"modules": []string{}})
+		return
+	}
+	// Token vinculado a CNPJ num tenant sem matriz apta (legado/placeholder)
+	// também não vê módulo operacional. Sem checker, falha fechado.
+	if h.companies == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"modules": []string{}})
+		return
+	}
+	hasCompany, err := h.companies.TenantHasCompany(r.Context())
+	if err != nil {
+		writeVisibleModulesError(w, r, http.StatusServiceUnavailable, "TENANT_COMPANY_CHECK_FAILED", "falha ao verificar o cadastro de empresa")
+		return
+	}
+	if !hasCompany {
+		writeJSON(w, http.StatusOK, map[string]any{"modules": []string{}})
 		return
 	}
 	page, err := h.reader.ListForCompany(r.Context(), principal.CompanyID, time.Now(), "", 100)

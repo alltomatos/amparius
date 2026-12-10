@@ -77,9 +77,9 @@ BEGIN
         IF v_existing.request_hash <> v_hash THEN
             RAISE EXCEPTION 'onboarding_key ja usada com payload diferente';
         END IF;
-        -- Replay: garante a semente mesmo se a chamada original precedeu
-        -- uma migration posterior; nunca recria empresa nem vínculo.
-        PERFORM identity.seed_rbac_groups(v_existing.tenant_id);
+        -- Replay devolve o resultado registrado e NÃO roda a semente: a
+        -- semente reconstruiria user_group a partir de user_role e
+        -- ressuscitaria vínculo revogado (mesma classe do P1 da #260-A).
         RETURN QUERY SELECT v_existing.tenant_id, v_existing.owner_user_id;
         RETURN;
     END IF;
@@ -172,6 +172,40 @@ GRANT EXECUTE ON FUNCTION identity.link_user_company(uuid, uuid, uuid) TO ampari
 
 -- +goose Down
 
+-- O down NÃO destrói provisionamento. Antes de alterar qualquer coisa, ele
+-- verifica se há estado que impede a reversão segura: registro de idempotência
+-- sem empresa, refresh de sessão restrita ou tenant sem empresa. Se houver,
+-- aborta com mensagem explícita e não toca em dado nenhum.
+-- +goose StatementBegin
+DO $$
+DECLARE
+    v_reasons text;
+BEGIN
+    SELECT string_agg(reason, '; ') INTO v_reasons
+      FROM (
+          SELECT DISTINCT 'onboarding_request com company_id/establishment_id nulos' AS reason
+            FROM identity.onboarding_request
+           WHERE company_id IS NULL OR establishment_id IS NULL
+          UNION ALL
+          SELECT DISTINCT 'refresh_token com company_id nulo'
+            FROM identity.refresh_token
+           WHERE company_id IS NULL
+          UNION ALL
+          SELECT DISTINCT 'tenant sem empresa'
+            FROM identity.tenant AS t
+           WHERE NOT EXISTS (
+               SELECT 1 FROM identity.company AS c
+                WHERE c.tenant_id = t.id AND c.deleted_at IS NULL
+           )
+      ) AS blockers;
+
+    IF v_reasons IS NOT NULL THEN
+        RAISE EXCEPTION 'reversao da 0071 insegura com provisionamentos pendentes: %', v_reasons;
+    END IF;
+END;
+$$;
+-- +goose StatementEnd
+
 REVOKE ALL ON FUNCTION identity.link_user_company(uuid, uuid, uuid) FROM PUBLIC, amparius_app;
 DROP FUNCTION identity.link_user_company(uuid, uuid, uuid);
 
@@ -182,12 +216,8 @@ DROP FUNCTION identity.create_onboarding_without_company(
     text, text, text, text, text
 );
 
--- O down não preserva sessões restritas nem provisionamentos sem empresa:
--- remove apenas o que o Up passou a permitir.
-DELETE FROM identity.refresh_token WHERE company_id IS NULL;
-DELETE FROM identity.onboarding_request
- WHERE company_id IS NULL OR establishment_id IS NULL;
-
+-- Chegando aqui não existe linha nula nem tenant sem empresa: restaurar
+-- NOT NULL não perde dado.
 ALTER TABLE identity.onboarding_request
     ALTER COLUMN company_id SET NOT NULL,
     ALTER COLUMN establishment_id SET NOT NULL;

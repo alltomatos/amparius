@@ -445,7 +445,7 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 		// satisfazer — nesse caso a rota não é montada (404), nunca aberta sem
 		// checagem (fail-closed).
 		if moduleGate, ok := tenantAuthenticator.(controlplane.ModuleAccessGate); ok {
-			selfServiceRoutes = append(selfServiceRoutes, controlplane.SelfServiceVisibleModulesRoutes(entitlementService, moduleGate)...)
+			selfServiceRoutes = append(selfServiceRoutes, controlplane.SelfServiceVisibleModulesRoutes(entitlementService, moduleGate, identityRepository)...)
 		}
 	}
 

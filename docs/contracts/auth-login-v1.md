@@ -183,7 +183,10 @@ Sessão restrita (#260-A2): se o token anterior não tem empresa (`companyId`
 `null`), o refresh sem `companyId` promove automaticamente quando o usuário
 passou a ter exatamente um vínculo em `identity.user_company` — é o caminho
 "sem novo login" após cadastrar a primeira matriz. Com mais de um vínculo,
-envie `companyId`. Sem nenhum vínculo, a sessão continua restrita.
+envie `companyId`. Sem nenhum vínculo, a sessão continua restrita e a resposta
+traz `companyId: null`, `restricted: true` e **somente**
+`identity.company:read/write` em `effectivePermissions` (mesmo filtro do
+login/ativação; nunca anuncia módulo operacional).
 
 A resposta traz `user.effectivePermissions` com a mesma semântica do login,
 recalculado para a empresa **final** do refresh (a nova, se `companyId` mudou).

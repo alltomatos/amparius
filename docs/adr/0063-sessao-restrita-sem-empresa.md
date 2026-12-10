@@ -42,6 +42,17 @@ gestor à primeira matriz e reemitir a sessão sem novo login.
    exatamente um vínculo; com mais de um, exige `companyId` explícito.
 6. **Usuário sem vínculo em tenant com empresa** continua recebendo
    `COMPANY_NOT_ALLOWED` — não há sessão restrita nesse caso.
+7. **Replay e rollback.** O replay do provisionamento devolve apenas o
+   registro de idempotência: não roda a semente, não recria grupo e não
+   ressuscita vínculo revogado. O down da 0071 é abortivo quando há
+   provisionamento pendente (registro sem empresa, refresh restrito ou tenant
+   sem empresa): recusa a reversão antes de tocar em qualquer dado, para não
+   perder idempotência. Em base sem pendências, restaura os `NOT NULL` e
+   remove as funções.
+8. **Módulos visíveis.** `GET /v1/users/me/visible-modules` permanece
+   permitido na sessão restrita, mas responde lista vazia enquanto não houver
+   matriz apta; com matriz apta, consulta somente as licenças da empresa da
+   sessão.
 
 ## Consequências
 

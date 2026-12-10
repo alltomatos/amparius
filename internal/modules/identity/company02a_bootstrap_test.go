@@ -3,10 +3,12 @@ package identity_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -108,6 +110,35 @@ func TestCompany02ABootstrapWithoutCompany(t *testing.T) {
 		}
 	})
 
+	// Replay não roda a semente: revoga o vínculo do gestor de B, repete a
+	// mesma chave e prova que o vínculo revogado continua revogado.
+	tenantB, requestB := provisionCompany02ATenant(t, f, "company02a-b")
+	if _, err := f.adminPool.Exec(f.ctx,
+		`DELETE FROM identity.user_group WHERE tenant_id=$1 AND user_id=$2`,
+		tenantB.TenantID, tenantB.OwnerUserID); err != nil {
+		t.Fatalf("revogar vínculo de B: %v", err)
+	}
+	var linksBefore int
+	if err := f.adminPool.QueryRow(f.ctx,
+		`SELECT count(*) FROM identity.user_group WHERE tenant_id=$1`, tenantB.TenantID).Scan(&linksBefore); err != nil {
+		t.Fatal(err)
+	}
+	replayB, err := f.repo.OnboardWithoutCompany(f.ctx, requestB)
+	if err != nil {
+		t.Fatalf("replay de B: %v", err)
+	}
+	if replayB.TenantID != tenantB.TenantID || replayB.OwnerUserID != tenantB.OwnerUserID {
+		t.Fatalf("replay de B devolveu outro registro: %+v", replayB)
+	}
+	var linksAfter int
+	if err := f.adminPool.QueryRow(f.ctx,
+		`SELECT count(*) FROM identity.user_group WHERE tenant_id=$1`, tenantB.TenantID).Scan(&linksAfter); err != nil {
+		t.Fatal(err)
+	}
+	if linksBefore != 0 || linksAfter != 0 {
+		t.Fatalf("replay ressuscitou vínculo revogado: antes=%d depois=%d", linksBefore, linksAfter)
+	}
+
 	// Cria um auditor (identity.company:read, sem write) antes do cadastro,
 	// para provar a mensagem própria de quem não pode configurar.
 	auditorEmail := "auditor-" + uuid.NewString() + "@company02a.invalid"
@@ -143,6 +174,21 @@ func TestCompany02ABootstrapWithoutCompany(t *testing.T) {
 	}
 	if ownerPrincipal.CompanyID != uuid.Nil || ownerPrincipal.TenantID != provisioned.TenantID {
 		t.Fatalf("principal restrito inesperado: %+v", ownerPrincipal)
+	}
+
+	// Refresh restrito: três rodadas, sempre sem empresa e somente com as duas
+	// permissões de Empresa (o refresh aplica o mesmo filtro do login).
+	refreshToken := loginRestricted.RefreshToken
+	for round := 0; round < 3; round++ {
+		rotated, err := loginService.Refresh(f.ctx, refreshToken, nil, fmt.Sprintf("company02a-restricted-%d-%s", round, uuid.NewString()))
+		if err != nil {
+			t.Fatalf("refresh restrito rodada %d: %v", round+1, err)
+		}
+		if rotated.CompanyID != uuid.Nil {
+			t.Fatalf("refresh restrito rodada %d promoveu sem empresa: %s", round+1, rotated.CompanyID)
+		}
+		assertCompany02ARestrictedPermissions(t, rotated.Permissions)
+		refreshToken = rotated.RefreshToken
 	}
 
 	// Login do auditor (tem read global, não write) — mesma sessão restrita.
@@ -244,7 +290,7 @@ func TestCompany02ABootstrapWithoutCompany(t *testing.T) {
 	}
 
 	// 6) Refresh sem novo login promove a sessão para escopo de empresa.
-	promoted, err := loginService.Refresh(f.ctx, loginRestricted.RefreshToken, nil, "company02a-refresh-"+uuid.NewString())
+	promoted, err := loginService.Refresh(f.ctx, refreshToken, nil, "company02a-refresh-"+uuid.NewString())
 	if err != nil {
 		t.Fatalf("refresh de promoção: %v", err)
 	}
@@ -260,6 +306,94 @@ func TestCompany02ABootstrapWithoutCompany(t *testing.T) {
 		t.Fatalf("login HTTP após cadastro: %d %s", promotedLoginRec.Code, promotedLoginRec.Body.String())
 	}
 	assertCompany02ALoginShape(t, promotedLoginRec, false)
+
+	// Outro usuário do mesmo tenant, sem vínculo de empresa, continua restrito
+	// depois da matriz (não herda a empresa do gestor que cadastrou).
+	auditorRestricted, err := loginService.Refresh(f.ctx, auditorSession.RefreshToken, nil, "company02a-auditor-"+uuid.NewString())
+	if err != nil {
+		t.Fatalf("refresh do auditor após a matriz: %v", err)
+	}
+	if auditorRestricted.CompanyID != uuid.Nil {
+		t.Fatalf("auditor sem vínculo não pode ser promovido, veio %s", auditorRestricted.CompanyID)
+	}
+	if len(auditorRestricted.Permissions) != 1 || !company02AContains(auditorRestricted.Permissions, "identity.company:read") {
+		t.Fatalf("refresh do auditor deveria declarar só identity.company:read, veio %v", auditorRestricted.Permissions)
+	}
+
+	// Replay com a mesma chave, promoção concorrente e revogação.
+	tenantC, _ := provisionCompany02ATenant(t, f, "company02a-c")
+	ctxC := db.WithTenant(f.ctx, tenantC.TenantID)
+	tokenC, _, err := f.repo.IssueCredentialToken(ctxC, tenantC.OwnerUserID, "bootstrap", time.Hour)
+	if err != nil {
+		t.Fatalf("token de bootstrap de C: %v", err)
+	}
+	restrictedC, err := loginService.CompleteBootstrap(ctxC, tokenC, password, uuid.Nil)
+	if err != nil {
+		t.Fatalf("ativação de C: %v", err)
+	}
+	replayKey := "company02a-replay-" + uuid.NewString()
+	first, err := loginService.Refresh(f.ctx, restrictedC.RefreshToken, nil, replayKey)
+	if err != nil {
+		t.Fatalf("refresh de replay de C: %v", err)
+	}
+	second, err := loginService.Refresh(f.ctx, restrictedC.RefreshToken, nil, replayKey)
+	if err != nil {
+		t.Fatalf("replay do refresh de C: %v", err)
+	}
+	if first.AccessToken != second.AccessToken || first.RefreshToken != second.RefreshToken {
+		t.Fatalf("replay com a mesma chave deveria devolver o mesmo par")
+	}
+	assertCompany02ARestrictedPermissions(t, first.Permissions)
+
+	companyC, err := f.repo.RegisterCompany(ctxC, "company02a-c-empresa-"+uuid.NewString(), identity.RegisterCompanyInput{
+		Document:     "11.222.333/0001-81",
+		Name:         "Empresa C",
+		Kind:         "funeral",
+		ActingUserID: tenantC.OwnerUserID,
+	})
+	if err != nil {
+		t.Fatalf("cadastrar empresa de C: %v", err)
+	}
+
+	type refreshRaceResult struct {
+		session identity.SessionResult
+		err     error
+	}
+	results := make(chan refreshRaceResult, 2)
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			session, err := loginService.Refresh(f.ctx, first.RefreshToken, nil, fmt.Sprintf("company02a-race-%d-%s", i, uuid.NewString()))
+			results <- refreshRaceResult{session: session, err: err}
+		}(i)
+	}
+	wg.Wait()
+	close(results)
+	var winners, reuses int
+	var winner identity.SessionResult
+	for result := range results {
+		switch {
+		case result.err == nil:
+			winners++
+			winner = result.session
+		case errors.Is(result.err, identity.ErrRefreshReuseDetected):
+			reuses++
+		default:
+			t.Fatalf("erro inesperado na promoção concorrente: %v", result.err)
+		}
+	}
+	if winners != 1 || reuses != 1 {
+		t.Fatalf("promoção concorrente: winners=%d reuses=%d", winners, reuses)
+	}
+	if winner.CompanyID != companyC.CompanyID {
+		t.Fatalf("vencedor deveria promover para %s, veio %s", companyC.CompanyID, winner.CompanyID)
+	}
+	// O perdedor revoga a família inteira, inclusive o token do vencedor.
+	if _, err := loginService.Refresh(f.ctx, winner.RefreshToken, nil, "company02a-race-post-"+uuid.NewString()); !errors.Is(err, identity.ErrRefreshInvalid) {
+		t.Fatalf("refresh do vencedor deveria estar revogado, obteve %v", err)
+	}
 	rec = company02ARequest(router, http.MethodGet, "/v1/identity/company", promoted.AccessToken, "", "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"hasCompany":true`) {
 		t.Fatalf("GET empresa após cadastro: %d %s", rec.Code, rec.Body.String())
@@ -408,6 +542,28 @@ func assertCompany02ALoginShape(t *testing.T, rec *httptest.ResponseRecorder, wa
 	if len(payload.User.Permissions) <= 2 {
 		t.Fatalf("sessão promovida deveria trazer permissões da empresa, veio %v", payload.User.Permissions)
 	}
+}
+
+// provisionCompany02ATenant provisiona tenant+gestor sem empresa para os
+// cenários auxiliares (replay/revogação, promoção concorrente).
+func provisionCompany02ATenant(t *testing.T, f *loginFixture, label string) (identity.TenantProvisionResult, identity.TenantProvisionRequest) {
+	t.Helper()
+	request := identity.TenantProvisionRequest{
+		OnboardingKey:  label + "-" + uuid.NewString(),
+		TenantName:     "Tenant " + label,
+		TenantDocument: "PROV-" + uuid.NewString(),
+		OwnerEmail:     label + "-" + uuid.NewString() + "@company02a.invalid",
+		OwnerName:      "Gestor " + label,
+	}
+	result, err := f.repo.OnboardWithoutCompany(f.ctx, request)
+	if err != nil {
+		t.Fatalf("provisionar %s: %v", label, err)
+	}
+	if result.TenantID == uuid.Nil {
+		t.Fatalf("provisionamento %s incompleto", label)
+	}
+	f.tenantIDs = append(f.tenantIDs, result.TenantID)
+	return result, request
 }
 
 // createCompany02AUser cria usuário ativo com senha, papel informado e vínculo

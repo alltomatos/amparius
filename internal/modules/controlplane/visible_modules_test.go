@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -400,11 +401,29 @@ func visibleModulesMux(t *testing.T, reader VisibleModulesReader, gate interface
 	ModuleAccessGate
 }) http.Handler {
 	t.Helper()
+	return visibleModulesMuxWithChecker(t, reader, gate, fixedCompanyChecker{has: true})
+}
+
+func visibleModulesMuxWithChecker(t *testing.T, reader VisibleModulesReader, gate interface {
+	platformauth.Gate
+	ModuleAccessGate
+}, checker TenantCompanyChecker) http.Handler {
+	t.Helper()
 	mux := http.NewServeMux()
-	for _, route := range SelfServiceVisibleModulesRoutes(reader, gate) {
-		mux.Handle(route.Pattern, platformauth.RequireAuthenticated(gate, nil)(route.Handler))
+	for _, route := range SelfServiceVisibleModulesRoutes(reader, gate, checker) {
+		mux.Handle(route.Pattern, platformauth.RequireAuthenticatedWithoutCompany(gate, nil)(route.Handler))
 	}
 	return mux
+}
+
+// fixedCompanyChecker simula o predicado "matriz apta" do identity.Repository.
+type fixedCompanyChecker struct {
+	has bool
+	err error
+}
+
+func (c fixedCompanyChecker) TenantHasCompany(context.Context) (bool, error) {
+	return c.has, c.err
 }
 
 func TestVisibleModulesHTTP(t *testing.T) {
@@ -432,7 +451,7 @@ func TestVisibleModulesHTTP(t *testing.T) {
 		}
 	})
 
-	t.Run("409 fail-closed sem empresa", func(t *testing.T) {
+	t.Run("200 sessão sem empresa não vê módulo operacional", func(t *testing.T) {
 		scopeless := principalWithRoles("manager")
 		scopeless.CompanyID = uuid.Nil
 		rec := httptest.NewRecorder()
@@ -440,16 +459,27 @@ func TestVisibleModulesHTTP(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer token")
 		visibleModulesMux(t, fakeVisibleModulesReader{items: contractItems(t)}, fixedGate{principal: scopeless}).
 			ServeHTTP(rec, req)
-		// #260-A2: sessão restrita sem empresa não vê módulos operacionais;
-		// o middleware responde 409 em vez do antigo 403 genérico.
-		if rec.Code != http.StatusConflict {
-			t.Fatalf("status %d, esperado 409: %s", rec.Code, rec.Body.String())
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status %d, esperado 200: %s", rec.Code, rec.Body.String())
 		}
-		var payload struct {
-			Code string `json:"code"`
+		if !strings.Contains(rec.Body.String(), `"modules":[]`) {
+			t.Fatalf("sessão sem empresa deveria devolver lista vazia: %s", rec.Body.String())
 		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil || payload.Code != "TENANT_COMPANY_NOT_REGISTERED" {
-			t.Fatalf("code %q, esperado TENANT_COMPANY_NOT_REGISTERED (%s)", payload.Code, rec.Body.String())
+	})
+
+	t.Run("200 token vinculado a CNPJ em tenant sem matriz apta", func(t *testing.T) {
+		principal := principalWithRoles("manager") // tem CompanyID
+		gate := fixedGate{principal: principal, policy: &policy}
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/v1/users/me/visible-modules", nil)
+		req.Header.Set("Authorization", "Bearer token")
+		visibleModulesMuxWithChecker(t, fakeVisibleModulesReader{items: contractItems(t)}, gate, fixedCompanyChecker{has: false}).
+			ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status %d, esperado 200: %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), `"modules":[]`) {
+			t.Fatalf("tenant sem matriz apta não pode expor módulo: %s", rec.Body.String())
 		}
 	})
 

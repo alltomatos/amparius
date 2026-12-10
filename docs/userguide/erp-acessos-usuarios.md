@@ -2,7 +2,7 @@
 help_id: erp-acessos-usuarios
 title: Usuários e departamentos
 locale: pt-BR
-version: 7
+version: 8
 app: erp-web
 module: identity
 screen_id: erp.access.users
@@ -109,8 +109,8 @@ atual, não do diretório inteiro. A tela avisa isso ao lado do filtro.
   desatualizada; recarregue-a." com **Recarregar a lista**, **Tentar novamente**
   e **Fechar**.
 - `aguardando ativação`: o cartão não oferece **Redefinir senha**; use
-  **Reenviar convite** para emitir um novo código. Se o usuário não tem grupo, o
-  botão fica bloqueado (focável, sem abrir diálogo) e mostra o motivo: "Usuário sem grupo. Atribua um grupo antes de reenviar o convite." (em es-419: "Usuario sin grupo. Asigne un grupo antes de reenviar la invitación.").
+  **Reenviar convite** para emitir um novo código. Se o usuário não tem grupo ou só tem vínculos em "Todo o tenant", o
+  botão fica bloqueado (focável, sem abrir diálogo) e mostra o motivo: "Usuário sem grupo. Atribua um grupo antes de reenviar o convite." ou "Vincule um grupo do usuário a uma empresa antes de reenviar o convite." (em es-419: "Usuario sin grupo. Asigne un grupo antes de reenviar la invitación." ou "Vincule un grupo del usuario a una empresa antes de reenviar la invitación.").
 - `salvando`: "Salvando…"; depois "Alteração salva.".
 - `conflito`: "Os dados mudaram. Confira a versão atual e confirme novamente."
   com **Atualizar dados**.

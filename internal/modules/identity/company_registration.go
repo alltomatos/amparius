@@ -30,7 +30,27 @@ var (
 	// normaliza: a raiz não pode ser provada, então a filial é recusada até o
 	// saneamento (parecer de reteste #260-A, P2 — fail-closed).
 	ErrCompanyDocumentNotSanitized = errors.New("identity: empresa com documento inválido exige saneamento antes de cadastrar filial")
+	// ErrCompanyWriteDenied indica que a revalidação transacional de
+	// identity.company:write falhou (revogação entre o handler e a escrita).
+	ErrCompanyWriteDenied = errors.New("identity: sem permissão para escrever empresa")
 )
+
+// Origens aceitas na trilha auditável (#286). São valores do sistema, nunca
+// texto livre do chamador; a função SQL recebe um enum com os mesmos valores.
+const (
+	AuditOriginAPI        = "api"
+	AuditOriginPanel      = "panel"
+	AuditOriginBackoffice = "backoffice"
+	AuditOriginMigration  = "migration"
+)
+
+func validAuditOrigin(origin string) bool {
+	switch origin {
+	case AuditOriginAPI, AuditOriginPanel, AuditOriginBackoffice, AuditOriginMigration:
+		return true
+	}
+	return false
+}
 
 // registerCompanyFunctionErrCode e registerBranchFunctionErrCode são os
 // ERRCODE emitidos por identity.register_company_headquarters e
@@ -62,11 +82,10 @@ type RegisterCompanyInput struct {
 	// identity.user_company, para a sessão restrita passar a valer com escopo
 	// de empresa após o refresh. Zero em chamadas internas/testes antigos.
 	ActingUserID uuid.UUID
-	// Origin e RequestID alimentam a trilha auditável (#286): origem da
-	// chamada e correlação, sem PII. Vazios em chamadas internas/testes; a
-	// trilha só é gravada quando há ator autenticado.
-	Origin    string
-	RequestID string
+	// Origin alimenta a trilha auditável (#286) e é um valor do sistema
+	// (AuditOrigin*), nunca texto livre. Vazio em chamadas internas/testes sem
+	// ator; com ator, precisa ser um valor válido.
+	Origin string
 }
 
 // RegisterCompanyResult identifica a empresa e o estabelecimento matriz
@@ -178,6 +197,9 @@ func (r *Repository) RegisterCompany(ctx context.Context, idempotencyKey string,
 	zip := strings.TrimSpace(in.Zip)
 
 	const operation = "register_company"
+	if in.ActingUserID != uuid.Nil && !validAuditOrigin(in.Origin) {
+		return RegisterCompanyResult{}, fmt.Errorf("%w: origem de auditoria inválida", ErrInvalidCompanyRequest)
+	}
 	// O hash cobre todo campo persistido (endereço incluso): repetir a
 	// mesma chave com um endereço diferente deve ser tratado como conflito
 	// de idempotência, não como replay silencioso do endereço antigo
@@ -195,6 +217,14 @@ func (r *Repository) RegisterCompany(ctx context.Context, idempotencyKey string,
 		// transação (issue #260: "sem duplicar a matriz" sob concorrência).
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1::text))`, tenantID.String()); err != nil {
 			return fmt.Errorf("travar cadastro de empresa do tenant: %w", err)
+		}
+		// #286: revalida identity.company:write DENTRO da transação, depois da
+		// trava e antes de qualquer escrita. Fecha a janela entre a checagem
+		// do handler e a transação (revogação no meio da requisição).
+		if in.ActingUserID != uuid.Nil {
+			if err := ensureCompanyWritePermissionTx(ctx, tx, tenantID, in.ActingUserID, uuid.Nil); err != nil {
+				return err
+			}
 		}
 
 		if _, err := tx.Exec(ctx, `
@@ -240,9 +270,10 @@ func (r *Repository) RegisterCompany(ctx context.Context, idempotencyKey string,
 				tenantID, in.ActingUserID, result.CompanyID); err != nil {
 				return fmt.Errorf("vincular gestor à empresa: %w", err)
 			}
-			// #286: trilha na mesma transação da escrita, só IDs opacos.
+			// #286: trilha na mesma transação da escrita, só IDs opacos e
+			// correlação gerada pelo servidor.
 			if err := recordCompanyAudit(ctx, tx, tenantID, in.ActingUserID, "register_company",
-				in.Origin, in.RequestID, result.CompanyID, result.EstablishmentID); err != nil {
+				in.Origin, result.CompanyID, result.EstablishmentID); err != nil {
 				return err
 			}
 		}
@@ -276,12 +307,10 @@ type RegisterBranchInput struct {
 	City      string
 	State     string
 	Zip       string
-	// ActingUserID/Origin/RequestID alimentam a trilha auditável (#286).
-	// Zero/vazio em chamadas internas/testes: sem ator autenticado a trilha não
-	// é gravada.
+	// ActingUserID/Origin alimentam a trilha auditável (#286). Zero/vazio em
+	// chamadas internas/testes: sem ator autenticado a trilha não é gravada.
 	ActingUserID uuid.UUID
 	Origin       string
-	RequestID    string
 }
 
 // RegisterBranch cadastra uma filial (estabelecimento, is_headquarters=false)
@@ -318,6 +347,9 @@ func (r *Repository) RegisterBranch(ctx context.Context, idempotencyKey string, 
 	zip := strings.TrimSpace(in.Zip)
 
 	const operation = "register_branch"
+	if in.ActingUserID != uuid.Nil && !validAuditOrigin(in.Origin) {
+		return uuid.Nil, fmt.Errorf("%w: origem de auditoria inválida", ErrInvalidCompanyRequest)
+	}
 	hash := mutationRequestHash(operation, struct {
 		CompanyID                        uuid.UUID
 		Doc, Name                        string
@@ -326,6 +358,12 @@ func (r *Repository) RegisterBranch(ctx context.Context, idempotencyKey string, 
 
 	var establishmentID uuid.UUID
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		// #286: revalida a escrita contra a empresa-alvo dentro da transação.
+		if in.ActingUserID != uuid.Nil {
+			if err := ensureCompanyWritePermissionTx(ctx, tx, tenantID, in.ActingUserID, in.CompanyID); err != nil {
+				return err
+			}
+		}
 		// A raiz da filial precisa ser a mesma raiz da empresa-matriz: lido
 		// da empresa persistida, não do que o cliente informou para ela.
 		var companyDoc string
@@ -385,9 +423,10 @@ func (r *Repository) RegisterBranch(ctx context.Context, idempotencyKey string, 
 		}
 
 		if in.ActingUserID != uuid.Nil {
-			// #286: mesma transação da escrita; só IDs opacos.
+			// #286: mesma transação da escrita; só IDs opacos e correlação
+			// gerada pelo servidor.
 			if err := recordCompanyAudit(ctx, tx, tenantID, in.ActingUserID, "register_branch",
-				in.Origin, in.RequestID, in.CompanyID, establishmentID); err != nil {
+				in.Origin, in.CompanyID, establishmentID); err != nil {
 				return err
 			}
 		}
@@ -411,24 +450,54 @@ func (r *Repository) RegisterBranch(ctx context.Context, idempotencyKey string, 
 }
 
 // recordCompanyAudit grava a trilha da escrita administrativa na mesma
-// transação da empresa/filial (#286). Só IDs opacos, operação, resultado,
-// origem e correlação: nunca CNPJ, nome, endereço ou corpo bruto.
-func recordCompanyAudit(ctx context.Context, tx pgx.Tx, tenantID, actorID uuid.UUID, operation, origin, requestID string, companyID, establishmentID uuid.UUID) error {
-	if strings.TrimSpace(origin) == "" {
-		origin = "internal"
-	}
-	var requestArg any
-	if trimmed := strings.TrimSpace(requestID); trimmed != "" {
-		requestArg = trimmed
-	}
-	var establishmentArg any
-	if establishmentID != uuid.Nil {
-		establishmentArg = establishmentID
+// transação da empresa/filial (#286). Só IDs opacos, operação, resultado e
+// origem do sistema; a correlação é gerada pelo servidor no INSERT. Nunca
+// aceita CNPJ, nome, endereço, corpo bruto ou correlação do cliente.
+func recordCompanyAudit(ctx context.Context, tx pgx.Tx, tenantID, actorID uuid.UUID, operation, origin string, companyID, establishmentID uuid.UUID) error {
+	if !validAuditOrigin(origin) {
+		return fmt.Errorf("%w: origem de auditoria inválida", ErrInvalidCompanyRequest)
 	}
 	if _, err := tx.Exec(ctx, `
-		SELECT identity.record_company_registration_audit($1, $2, $3, 'created', $4, $5, $6, $7)`,
-		tenantID, actorID, operation, origin, requestArg, companyID, establishmentArg); err != nil {
+		SELECT identity.record_company_registration_audit(
+			$1, $2, $3, 'created', $4::identity.company_registration_audit_origin, $5, $6)`,
+		tenantID, actorID, operation, origin, companyID, establishmentID); err != nil {
 		return fmt.Errorf("registrar trilha de cadastro de empresa: %w", err)
+	}
+	return nil
+}
+
+// ensureCompanyWritePermissionTx revalida identity.company:write dentro da
+// transação da escrita (#286), depois da trava de tenant e antes de qualquer
+// INSERT. Fecha a janela entre a checagem do handler e a transação: uma
+// revogação concorrente faz a escrita falhar com ErrCompanyWriteDenied.
+// targetCompanyID zero exige concessão global (primeira matriz); um UUID exige
+// a concessão global ou específica daquela empresa.
+func ensureCompanyWritePermissionTx(ctx context.Context, tx pgx.Tx, tenantID, userID, targetCompanyID uuid.UUID) error {
+	var target any
+	if targetCompanyID != uuid.Nil {
+		target = targetCompanyID
+	}
+	var allowed bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			  FROM identity.user_group AS ug
+			  JOIN identity.group_permission AS gp
+			    ON gp.tenant_id = ug.tenant_id AND gp.group_id = ug.group_id
+			 WHERE ug.tenant_id = $1 AND ug.user_id = $2
+			   AND gp.module_code = 'identity.company' AND gp.action = 'write'
+			   AND (
+			       ($3::uuid IS NULL AND ug.company_id IS NULL AND gp.company_id IS NULL)
+			       OR
+			       ($3::uuid IS NOT NULL
+			        AND (ug.company_id IS NULL OR ug.company_id = $3)
+			        AND (gp.company_id IS NULL OR gp.company_id = $3))
+			   )
+		)`, tenantID, userID, target).Scan(&allowed); err != nil {
+		return fmt.Errorf("verificar permissão de escrita de empresa: %w", err)
+	}
+	if !allowed {
+		return ErrCompanyWriteDenied
 	}
 	return nil
 }

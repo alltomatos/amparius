@@ -170,19 +170,26 @@ Toda escrita administrativa de matriz/filial grava um evento em
 
 | Campo | Conteúdo |
 | --- | --- |
+| `correlation_id` | UUIDv7 gerado pelo servidor no INSERT; nunca valor do cliente |
 | `tenant_id`, `actor_user_id`, `company_id`, `establishment_id` | IDs opacos (UUID); nunca CNPJ, nome ou endereço |
 | `operation` | `register_company` ou `register_branch` |
 | `result` | `created` |
-| `origin` | origem da chamada (ex.: `api`) |
-| `request_id` | correlação do request (`X-Request-Id`), quando houver |
+| `origin` | enum do sistema: `api`, `panel`, `backoffice` ou `migration` |
 | `created_at` | instante UTC |
 
 - A tabela tem RLS por tenant e **não tem grant de escrita para
   `amparius_app`**; a inserção passa pela função `SECURITY DEFINER`
   `identity.record_company_registration_audit`, que valida ator/empresa do
-  tenant do contexto.
-- Replay idempotente não gera segundo evento; uma negativa de permissão não
-  grava evento nem altera dado.
+  tenant do contexto, o par empresa/estabelecimento e a operação
+  (matriz/filial).
+- O `X-Request-Id` do cliente fica só em log/tracing; a trilha não tem coluna
+  de correlação do cliente.
+- Replay idempotente não gera segundo evento nem altera a identidade do
+  evento original; uma negativa de permissão não grava evento nem altera dado.
+- A escrita revalida `identity.company:write` dentro da própria transação; uma
+  revogação concorrente falha com `403 PERMISSION_DENIED`.
+- O down da 0072 aborta se houver eventos: evidência deve ser exportada antes
+  de rollback em ambiente com histórico.
 - A resposta HTTP não mudou; a trilha é server-side.
 
 A autorização da rota de filial falha fechado: sem a checagem de permissão

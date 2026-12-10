@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -112,8 +114,8 @@ func TestCompany286HTTPAuditAndAuthorization(t *testing.T) {
 		"state":    "CE",
 		"zip":      "60000-000",
 	}
-	status, body, raw = doAuthRequest(t, client, http.MethodPost, server.URL+"/v1/identity/companies",
-		matrizPayload, restrictedToken, matrizKey)
+	status, body, raw = company286PostJSON(t, client, server.URL+"/v1/identity/companies",
+		restrictedToken, matrizKey, "11222333000181", matrizPayload)
 	if status != http.StatusCreated {
 		t.Fatalf("cadastro de matriz: %d %s", status, raw)
 	}
@@ -121,13 +123,34 @@ func TestCompany286HTTPAuditAndAuthorization(t *testing.T) {
 	if got := company286AuditCount(t, admin, provisioned.TenantID, "register_company"); got != 1 {
 		t.Fatalf("esperava 1 evento de matriz, veio %d", got)
 	}
-	status, replayBody, raw := doAuthRequest(t, client, http.MethodPost, server.URL+"/v1/identity/companies",
-		matrizPayload, restrictedToken, matrizKey)
+	var eventID, correlationID uuid.UUID
+	var origin string
+	if err := admin.QueryRow(ctx, `
+		SELECT id, correlation_id, origin::text FROM identity.company_registration_audit
+		 WHERE tenant_id=$1 AND operation='register_company'`, provisioned.TenantID).
+		Scan(&eventID, &correlationID, &origin); err != nil {
+		t.Fatal(err)
+	}
+	if correlationID == uuid.Nil || origin != "api" {
+		t.Fatalf("correlação/origem inválidas: correlation=%s origin=%s", correlationID, origin)
+	}
+	status, replayBody, raw := company286PostJSON(t, client, server.URL+"/v1/identity/companies",
+		restrictedToken, matrizKey, "", matrizPayload)
 	if status != http.StatusCreated || asString(t, replayBody, "companyId") != companyA {
 		t.Fatalf("replay da matriz: %d %s", status, raw)
 	}
 	if got := company286AuditCount(t, admin, provisioned.TenantID, "register_company"); got != 1 {
 		t.Fatalf("replay duplicou evento de matriz: %d", got)
+	}
+	var replayedEventID, replayedCorrelationID uuid.UUID
+	if err := admin.QueryRow(ctx, `
+		SELECT id, correlation_id FROM identity.company_registration_audit
+		 WHERE tenant_id=$1 AND operation='register_company'`, provisioned.TenantID).
+		Scan(&replayedEventID, &replayedCorrelationID); err != nil {
+		t.Fatal(err)
+	}
+	if replayedEventID != eventID || replayedCorrelationID != correlationID {
+		t.Fatalf("replay alterou a identidade do evento original")
 	}
 
 	// Promoção sem novo login.
@@ -173,9 +196,10 @@ func TestCompany286HTTPAuditAndAuthorization(t *testing.T) {
 	auditorToken := company286Login(t, client, server.URL, auditorEmail, auditorPassword, companyA)
 
 	branchPayload := map[string]any{"document": "11.222.333/0002-62", "name": "Filial Centro"}
-	status, body, raw = doAuthRequest(t, client, http.MethodPost,
+	status, body, raw = company286PostJSON(t, client,
 		server.URL+"/v1/identity/companies/"+companyA+"/establishments",
-		branchPayload, managerToken, "company286-filial-a-"+uuid.NewString())
+		managerToken, "company286-filial-a-"+uuid.NewString(),
+		"11222333-0001-4000-8000-000000000081", branchPayload)
 	if status != http.StatusCreated {
 		t.Fatalf("filial em A: %d %s", status, raw)
 	}
@@ -224,17 +248,30 @@ func TestCompany286HTTPAuditAndAuthorization(t *testing.T) {
 		t.Fatalf("revogação gerou evento: %d", got)
 	}
 
-	// Sem PII na trilha.
+	// Sem PII nem valor de entrada do cliente na trilha.
 	var rowJSON string
 	if err := admin.QueryRow(ctx,
 		`SELECT coalesce(string_agg(row_to_json(a)::text, ' '), '') FROM identity.company_registration_audit a WHERE tenant_id=$1`,
 		provisioned.TenantID).Scan(&rowJSON); err != nil {
 		t.Fatal(err)
 	}
-	for _, forbidden := range []string{"11222333000181", "11.222.333/0001-81", "Empresa Auditada Sigilosa", "Rua Sigilosa", "60000-000"} {
+	for _, forbidden := range []string{
+		"11222333000181", "11222333-0001-4000-8000-000000000081",
+		"11.222.333/0001-81", "Empresa Auditada Sigilosa", "Rua Sigilosa", "60000-000",
+	} {
 		if strings.Contains(rowJSON, forbidden) {
-			t.Fatalf("trilha vazou PII (%q): %s", forbidden, rowJSON)
+			t.Fatalf("trilha vazou PII/valor do cliente (%q): %s", forbidden, rowJSON)
 		}
+	}
+	var requestIDColumn int
+	if err := admin.QueryRow(ctx, `
+		SELECT count(*) FROM information_schema.columns
+		 WHERE table_schema='identity' AND table_name='company_registration_audit'
+		   AND column_name='request_id'`).Scan(&requestIDColumn); err != nil {
+		t.Fatal(err)
+	}
+	if requestIDColumn != 0 {
+		t.Fatal("trilha não pode ter coluna request_id controlada pelo cliente")
 	}
 
 	// Mensagem do guard usa a permissão efetiva, não o papel estático.
@@ -333,6 +370,40 @@ func company286CreateUser(t *testing.T, admin *pgxpool.Pool, tenantID uuid.UUID,
 		}
 	}
 	return email, password, userID
+}
+
+func company286PostJSON(t *testing.T, client *http.Client, url, token, idempotencyKey, requestID string, payload map[string]any) (int, map[string]any, []byte) {
+	t.Helper()
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(encoded))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	if idempotencyKey != "" {
+		request.Header.Set("Idempotency-Key", idempotencyKey)
+	}
+	if requestID != "" {
+		request.Header.Set("X-Request-Id", requestID)
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	raw, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	_ = json.Unmarshal(raw, &parsed)
+	return response.StatusCode, parsed, raw
 }
 
 func company286Login(t *testing.T, client *http.Client, baseURL, email, password, companyID string) string {

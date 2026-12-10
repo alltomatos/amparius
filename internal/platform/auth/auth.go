@@ -187,6 +187,17 @@ func PrincipalFromContext(ctx context.Context) (Principal, error) {
 	return principal, nil
 }
 
+// PrincipalFromContextAllowRestricted devolve o principal mesmo sem empresa
+// (sessão restrita do estado "sem empresa" — #260-A2). Só deve ser usado por
+// rotas de configuração, que nunca passam pelo bloqueio operacional.
+func PrincipalFromContextAllowRestricted(ctx context.Context) (Principal, error) {
+	principal, ok := ctx.Value(principalContextKey{}).(Principal)
+	if !ok || principal.Subject == "" || principal.TenantID == uuid.Nil || !principal.MFAAuthenticated {
+		return Principal{}, ErrAuthenticationUnavailable
+	}
+	return principal, nil
+}
+
 // RolePolicy é uma cópia imutável das permissões efetivas por papel.
 type RolePolicy struct {
 	roles map[string]map[Permission]struct{}
@@ -348,8 +359,13 @@ func (s *Service) Authenticate(ctx context.Context, authorization string) (Princ
 	if s.mfaPolicy != MFAPolicyDisabled && !record.MFAEnabled {
 		return Principal{}, ErrMFARequired
 	}
-	if !record.allowsCompany(identity.CompanyID) {
-		return Principal{}, ErrScopeForbidden
+	// Sessão restrita (#260-A2): sem empresa no token, não há vínculo de
+	// empresa a validar. O bloqueio operacional fica no middleware; só rotas
+	// de configuração aceitam este principal.
+	if identity.CompanyID != uuid.Nil {
+		if !record.allowsCompany(identity.CompanyID) {
+			return Principal{}, ErrScopeForbidden
+		}
 	}
 	if s.mfaPolicy != MFAPolicyDisabled {
 		mfaOK, err := s.mfa.Verify(ctx, identity)
@@ -361,12 +377,14 @@ func (s *Service) Authenticate(ctx context.Context, authorization string) (Princ
 		}
 	}
 
-	belongs, err := s.companies.CompanyBelongsToTenant(ctxTenant, identity.TenantID, identity.CompanyID)
-	if err != nil {
-		return Principal{}, fmt.Errorf("resolver empresa autenticada: %w", err)
-	}
-	if !belongs {
-		return Principal{}, ErrScopeForbidden
+	if identity.CompanyID != uuid.Nil {
+		belongs, err := s.companies.CompanyBelongsToTenant(ctxTenant, identity.TenantID, identity.CompanyID)
+		if err != nil {
+			return Principal{}, fmt.Errorf("resolver empresa autenticada: %w", err)
+		}
+		if !belongs {
+			return Principal{}, ErrScopeForbidden
+		}
 	}
 
 	return Principal{
@@ -396,7 +414,10 @@ func (s *Service) Allows(principal Principal, permission Permission) bool {
 }
 
 func validateIdentity(identity OIDCIdentity) error {
-	if strings.TrimSpace(identity.Issuer) == "" || strings.TrimSpace(identity.Subject) == "" || len(identity.Subject) > 255 || identity.TenantID == uuid.Nil || identity.CompanyID == uuid.Nil {
+	// CompanyID pode ser vazio numa sessão restrita (#260-A2): o token sem
+	// empresa só é aceito por rotas de configuração; o middleware operacional
+	// bloqueia com TENANT_COMPANY_NOT_REGISTERED.
+	if strings.TrimSpace(identity.Issuer) == "" || strings.TrimSpace(identity.Subject) == "" || len(identity.Subject) > 255 || identity.TenantID == uuid.Nil {
 		return ErrInvalidIdentity
 	}
 	return nil

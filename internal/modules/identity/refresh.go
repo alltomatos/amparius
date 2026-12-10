@@ -56,10 +56,17 @@ func (r *Repository) ResolveRefreshToken(ctx context.Context, rawToken string) (
 	hash := hashOpaqueToken(rawToken)
 	var rec RefreshRecord
 	err := r.database.WithSystemTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `
+		var companyID *uuid.UUID
+		if err := tx.QueryRow(ctx, `
 			SELECT tenant_id, id, user_id, company_id, family_id, expires_at, rotated_at, revoked_at
 			  FROM identity.resolve_refresh_token($1)`, hash).
-			Scan(&rec.TenantID, &rec.ID, &rec.UserID, &rec.CompanyID, &rec.FamilyID, &rec.ExpiresAt, &rec.RotatedAt, &rec.RevokedAt)
+			Scan(&rec.TenantID, &rec.ID, &rec.UserID, &companyID, &rec.FamilyID, &rec.ExpiresAt, &rec.RotatedAt, &rec.RevokedAt); err != nil {
+			return err
+		}
+		if companyID != nil {
+			rec.CompanyID = *companyID
+		}
+		return nil
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return RefreshRecord{}, ErrRefreshTokenNotFound
@@ -84,11 +91,12 @@ func (r *Repository) IssueRefreshToken(ctx context.Context, userID, companyID, f
 		return "", err
 	}
 	expiresAt := time.Now().UTC().Add(ttl)
+	companyArg := nullableCompany(companyID)
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
 			INSERT INTO identity.refresh_token (tenant_id, user_id, company_id, family_id, token_hash, expires_at)
 			VALUES ($1, $2, $3, $4, $5, $6)`,
-			tenantID, userID, companyID, familyID, hash, expiresAt)
+			tenantID, userID, companyArg, familyID, hash, expiresAt)
 		return err
 	})
 	if err != nil {
@@ -131,13 +139,22 @@ func (r *Repository) RotateRefreshToken(ctx context.Context, old RefreshRecord, 
 		_, err = tx.Exec(ctx, `
 			INSERT INTO identity.refresh_token (tenant_id, user_id, company_id, family_id, token_hash, expires_at)
 			VALUES ($1, $2, $3, $4, $5, $6)`,
-			tenantID, old.UserID, companyID, old.FamilyID, hash, expiresAt)
+			tenantID, old.UserID, nullableCompany(companyID), old.FamilyID, hash, expiresAt)
 		return err
 	})
 	if err != nil {
 		return "", err
 	}
 	return raw, nil
+}
+
+// nullableCompany devolve NULL para a sessão restrita sem empresa e o próprio
+// UUID quando há empresa. O driver pgx serializa nil como NULL.
+func nullableCompany(companyID uuid.UUID) any {
+	if companyID == uuid.Nil {
+		return nil
+	}
+	return companyID
 }
 
 // RevokeRefreshFamily revoga todos os tokens de uma família (reuso detectado

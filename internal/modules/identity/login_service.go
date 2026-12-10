@@ -28,14 +28,14 @@ var (
 	// ErrInvalidCredentials cobre e-mail inexistente, senha incorreta e
 	// resolução de tenant ambígua sem candidato único — nunca distinguidos
 	// na resposta (ADR 0048 §5, contrato auth-login-http-v1).
-	ErrInvalidCredentials   = errors.New("credenciais inválidas")
-	ErrAccountLocked        = errors.New("conta bloqueada temporariamente")
-	ErrAccountPendingAuth   = errors.New("conta pendente de ativação")
+	ErrInvalidCredentials = errors.New("credenciais inválidas")
+	ErrAccountLocked      = errors.New("conta bloqueada temporariamente")
+	ErrAccountPendingAuth = errors.New("conta pendente de ativação")
 	// ErrAccountDisabled é devolvido quando a senha confere mas o usuário foi
 	// desativado administrativamente (RBAC-01C, migration 0056): a sessão já
 	// foi revogada no momento da desativação, mas sem este bloqueio aqui um
 	// usuário desativado que ainda soubesse a senha continuaria logando.
-	ErrAccountDisabled = errors.New("conta desativada")
+	ErrAccountDisabled      = errors.New("conta desativada")
 	ErrCompanyNotAllowed    = errors.New("empresa não vinculada ao usuário")
 	ErrRefreshInvalid       = errors.New("refresh token inválido")
 	ErrRefreshReuseDetected = errors.New("reuso de refresh token detectado")
@@ -230,7 +230,10 @@ func (s *LoginService) afterPasswordMatch(ctxTenant context.Context, matched Log
 	if companyID == uuid.Nil {
 		switch len(subject.CompanyIDs) {
 		case 0:
-			return SessionResult{}, ErrCompanyNotAllowed
+			// #260-A2: tenant sem matriz apta e usuário sem vínculo entra em
+			// sessão restrita (só configuração). Tenant com empresa continua
+			// negando quem não tem vínculo a nenhum CNPJ.
+			return s.restrictedSession(ctxTenant, matched, subject.Roles, rehash)
 		case 1:
 			companyID = subject.CompanyIDs[0]
 		default:
@@ -269,6 +272,35 @@ func (s *LoginService) afterPasswordMatch(ctxTenant context.Context, matched Log
 	return s.issueSession(ctxTenant, matched.TenantID, matched.UserID, companyID, subject.Roles)
 }
 
+// restrictedSession emite a sessão sem empresa do estado inicial (#260-A2).
+// Só vale quando o tenant realmente não tem matriz apta e o usuário tem ao
+// menos uma permissão global (configuração); um tenant com empresa continua
+// negando usuário sem vínculo (ErrCompanyNotAllowed).
+func (s *LoginService) restrictedSession(ctxTenant context.Context, matched LoginCandidate, roles []string, rehash *PasswordRehash) (SessionResult, error) {
+	hasCompany, err := s.repo.TenantHasCompany(ctxTenant)
+	if err != nil {
+		return SessionResult{}, err
+	}
+	if hasCompany {
+		return SessionResult{}, ErrCompanyNotAllowed
+	}
+	hasPermission, err := s.repo.HasAnyEffectivePermission(ctxTenant, matched.TenantID, matched.UserID)
+	if err != nil {
+		return SessionResult{}, err
+	}
+	if !hasPermission {
+		_ = s.repo.WriteLoginAudit(ctxTenant, matched.UserID, LoginAuditNoPermission)
+		return SessionResult{}, ErrNoPermission
+	}
+	if err := s.repo.RecordLoginSuccess(ctxTenant, matched.UserID, rehash); err != nil {
+		return SessionResult{}, err
+	}
+	if err := s.repo.WriteLoginAudit(ctxTenant, matched.UserID, LoginAuditSuccess); err != nil {
+		return SessionResult{}, err
+	}
+	return s.issueSession(ctxTenant, matched.TenantID, matched.UserID, uuid.Nil, roles)
+}
+
 func (s *LoginService) issueSession(ctxTenant context.Context, tenantID, userID, companyID uuid.UUID, roles []string) (SessionResult, error) {
 	pver, err := s.repo.PermissionVersion(ctxTenant, tenantID, userID)
 	if err != nil {
@@ -277,6 +309,9 @@ func (s *LoginService) issueSession(ctxTenant context.Context, tenantID, userID,
 	permissions, err := s.effectivePermissionKeys(ctxTenant, tenantID, userID, companyID)
 	if err != nil {
 		return SessionResult{}, err
+	}
+	if companyID == uuid.Nil {
+		permissions = restrictedSessionPermissions(permissions)
 	}
 	accessToken, accessTTL, err := s.issuer.Issue(ctxTenant, platformauth.TenantAccessClaims{
 		UserID: userID, TenantID: tenantID, CompanyID: companyID, Roles: roles, PVer: pver,
@@ -305,7 +340,7 @@ func (s *LoginService) issueSession(ctxTenant context.Context, tenantID, userID,
 // devolve as chaves "module:action" já deduplicadas, preferindo o alcance
 // "all" quando o mesmo módulo+ação aparece com "own" em outro grupo. companyID
 // precisa ser a empresa final da sessão: nunca chamar com a empresa anterior
-// a uma troca.
+// a uma troca. uuid.Nil (sessão restrita) resolve só as concessões globais.
 func (s *LoginService) effectivePermissionKeys(ctxTenant context.Context, tenantID, userID, companyID uuid.UUID) ([]string, error) {
 	grants, err := s.repo.ListEffectivePermissions(ctxTenant, tenantID, userID, companyID)
 	if err != nil {
@@ -325,6 +360,29 @@ func (s *LoginService) effectivePermissionKeys(ctxTenant context.Context, tenant
 	permissions := make([]string, len(order))
 	copy(permissions, order)
 	return permissions, nil
+}
+
+// restrictedSessionPermissions limita o que a sessão sem empresa declara ao
+// cliente: apenas identity.company:read/write. A autorização real é feita pelo
+// middleware; isto evita que a UI liste módulos operacionais no estado inicial.
+func restrictedSessionPermissions(permissions []string) []string {
+	allowed := map[string]struct{}{
+		string(platformauth.PermissionIdentityCompanyRead):  {},
+		string(platformauth.PermissionIdentityCompanyWrite): {},
+	}
+	out := make([]string, 0, len(allowed))
+	seen := make(map[string]struct{}, len(permissions))
+	for _, permission := range permissions {
+		if _, ok := allowed[permission]; !ok {
+			continue
+		}
+		if _, dup := seen[permission]; dup {
+			continue
+		}
+		seen[permission] = struct{}{}
+		out = append(out, permission)
+	}
+	return out
 }
 
 // Refresh resolve o token cru, detecta reuso (revogando a família inteira) e
@@ -359,18 +417,30 @@ func (s *LoginService) Refresh(ctx context.Context, rawToken string, companyID *
 	}
 
 	finalCompanyID := record.CompanyID
-	if companyID != nil && *companyID != record.CompanyID {
+	switch {
+	case companyID != nil && *companyID != record.CompanyID:
 		if !companyAllowed(subject.CompanyIDs, *companyID) {
 			return SessionResult{}, ErrCompanyNotAllowed
 		}
 		finalCompanyID = *companyID
+	case companyID == nil && finalCompanyID == uuid.Nil && len(subject.CompanyIDs) == 1:
+		// #260-A2: a sessão restrita cujo gestor passou a ter exatamente um
+		// vínculo (cadastro da primeira matriz) é promovida no refresh, sem
+		// novo login. Com mais de um vínculo, o cliente precisa escolher.
+		finalCompanyID = subject.CompanyIDs[0]
 	}
 
 	// Permissão efetiva revalidada na empresa que irá para o token, antes de
 	// rotacionar: remover o último grupo/permissão invalida a sessão mesmo que
 	// o cliente chegue ao refresh antes de o middleware ver o `pver`
-	// divergente (ADR 0056 §3/§4, rework #146).
-	hasPermission, err := s.repo.HasAnyEffectivePermissionInCompany(ctxTenant, record.TenantID, record.UserID, finalCompanyID)
+	// divergente (ADR 0056 §3/§4, rework #146). Sem empresa (sessão restrita),
+	// exige ao menos uma permissão global do tenant.
+	var hasPermission bool
+	if finalCompanyID == uuid.Nil {
+		hasPermission, err = s.repo.HasAnyEffectivePermission(ctxTenant, record.TenantID, record.UserID)
+	} else {
+		hasPermission, err = s.repo.HasAnyEffectivePermissionInCompany(ctxTenant, record.TenantID, record.UserID, finalCompanyID)
+	}
 	if err != nil {
 		return SessionResult{}, err
 	}
@@ -402,6 +472,11 @@ func (s *LoginService) Refresh(ctx context.Context, rawToken string, companyID *
 	permissions, err := s.effectivePermissionKeys(ctxTenant, record.TenantID, record.UserID, finalCompanyID)
 	if err != nil {
 		return SessionResult{}, err
+	}
+	if finalCompanyID == uuid.Nil {
+		// Mesmo filtro do login/ativação: refresh que segue restrito anuncia
+		// somente identity.company:read/write (#260-A2 / parecer 7bed51d).
+		permissions = restrictedSessionPermissions(permissions)
 	}
 	accessToken, accessTTL, err := s.issuer.Issue(ctxTenant, platformauth.TenantAccessClaims{
 		UserID: record.UserID, TenantID: record.TenantID, CompanyID: finalCompanyID, Roles: subject.Roles, PVer: pver,
@@ -521,10 +596,21 @@ func (s *LoginService) completeCredential(ctx context.Context, rawToken, purpose
 		return SessionResult{}, err
 	}
 
+	restricted := false
 	if companyID == uuid.Nil {
 		switch len(linkedCompanyIDs) {
 		case 0:
-			return SessionResult{}, ErrCompanyNotAllowed
+			// #260-A2: tenant sem matriz apta e gestor ainda sem vínculo ativa
+			// a senha numa sessão restrita. Tenant com empresa continua
+			// negando quem não tem vínculo a nenhum CNPJ.
+			hasCompany, err := s.repo.TenantHasCompany(ctxTenant)
+			if err != nil {
+				return SessionResult{}, err
+			}
+			if hasCompany {
+				return SessionResult{}, ErrCompanyNotAllowed
+			}
+			restricted = true
 		case 1:
 			companyID = linkedCompanyIDs[0]
 		default:
@@ -535,7 +621,7 @@ func (s *LoginService) completeCredential(ctx context.Context, rawToken, purpose
 			return SessionResult{}, &CompanySelectionRequiredError{Companies: page.Items}
 		}
 	}
-	if !companyAllowed(linkedCompanyIDs, companyID) {
+	if !restricted && !companyAllowed(linkedCompanyIDs, companyID) {
 		return SessionResult{}, ErrCompanyNotAllowed
 	}
 
@@ -561,8 +647,14 @@ func (s *LoginService) completeCredential(ctx context.Context, rawToken, purpose
 
 	// Bootstrap/recovery também passa pela permissão efetiva da empresa que
 	// será gravada no token: ninguém ativa senha para sair com sessão sem
-	// acesso (ADR 0056 §4, rework #146).
-	hasPermission, err := s.repo.HasAnyEffectivePermissionInCompany(ctxTenant, tenantID, userID, companyID)
+	// acesso (ADR 0056 §4, rework #146). Na sessão restrita (#260-A2) a
+	// checagem é tenant-wide (concessões globais de configuração).
+	var hasPermission bool
+	if restricted {
+		hasPermission, err = s.repo.HasAnyEffectivePermission(ctxTenant, tenantID, userID)
+	} else {
+		hasPermission, err = s.repo.HasAnyEffectivePermissionInCompany(ctxTenant, tenantID, userID, companyID)
+	}
 	if err != nil {
 		return SessionResult{}, err
 	}
@@ -575,4 +667,3 @@ func (s *LoginService) completeCredential(ctx context.Context, rawToken, purpose
 	}
 	return s.issueSession(ctxTenant, tenantID, userID, companyID, subject.Roles)
 }
-

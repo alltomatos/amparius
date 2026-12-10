@@ -58,18 +58,22 @@ type Onboarder interface {
 }
 
 // DevelopmentRequest fornece a carga sintética usada para o primeiro tenant
-// local. O chamador ainda deve fornecer uma chave de idempotência.
+// local. O chamador ainda deve fornecer uma chave de idempotência. O CNPJ é
+// sintético porém válido (dígito verificador calculado), para o tenant de
+// desenvolvimento ser "matriz apta" (ADR 0062) e os módulos operacionais
+// funcionarem nos testes/smoke.
 func DevelopmentRequest(onboardingKey string) OnboardingRequest {
 	onboardingKey = strings.TrimSpace(onboardingKey)
 	suffix := syntheticSuffix(onboardingKey)
+	c := syntheticCNPJ(onboardingKey)
 	return OnboardingRequest{
 		OnboardingKey:         onboardingKey,
 		TenantName:            "Amparius Desenvolvimento",
 		TenantDocument:        "DEV-TENANT-AMPARIUS-" + suffix,
-		CompanyDocument:       "00.000.000/0000-DEV-" + suffix,
+		CompanyDocument:       c,
 		CompanyName:           "Amparius Funerária Desenvolvimento",
 		CompanyKind:           "funeral",
-		EstablishmentDocument: "00.000.000/0001-DEV-" + suffix,
+		EstablishmentDocument: c,
 		EstablishmentName:     "Amparius Fortaleza Desenvolvimento",
 		Street:                "Rua de Desenvolvimento",
 		Number:                "000",
@@ -79,6 +83,35 @@ func DevelopmentRequest(onboardingKey string) OnboardingRequest {
 		OwnerEmail:            "owner.dev@amparius.invalid",
 		OwnerName:             "Proprietário de Desenvolvimento",
 	}
+}
+
+// syntheticCNPJ gera um CNPJ numérico de 14 dígitos com dígito verificador
+// válido, determinístico por chave. A raiz varia por chave, então tenants de
+// desenvolvimento distintos não colidem.
+func syntheticCNPJ(seed string) string {
+	digest := sha256.Sum256([]byte(seed))
+	base := make([]byte, 12)
+	for i := range base {
+		base[i] = '0' + digest[i]%10
+	}
+	withFirst := append(append([]byte(nil), base...), cnpjCheckDigit(base))
+	withSecond := append(withFirst, cnpjCheckDigit(withFirst))
+	raw := string(withSecond)
+	return raw[0:2] + "." + raw[2:5] + "." + raw[5:8] + "/" + raw[8:12] + "-" + raw[12:14]
+}
+
+func cnpjCheckDigit(digits []byte) byte {
+	weights := []int{6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2}
+	offset := len(weights) - len(digits)
+	sum := 0
+	for i, digit := range digits {
+		sum += int(digit-'0') * weights[offset+i]
+	}
+	rest := sum % 11
+	if rest < 2 {
+		return '0'
+	}
+	return byte('0' + (11 - rest))
 }
 
 func syntheticSuffix(onboardingKey string) string {
@@ -135,6 +168,74 @@ func (r *Repository) Onboard(ctx context.Context, request OnboardingRequest) (On
 		return OnboardingResult{}, fmt.Errorf("executar onboarding: %w", err)
 	}
 	return result, nil
+}
+
+// TenantProvisionRequest provisiona um tenant SEM empresa (estado inicial da
+// #260-A2). A empresa chega depois em Configurações > Empresa; não há CNPJ,
+// establishment nem vínculo de empresa neste passo.
+type TenantProvisionRequest struct {
+	OnboardingKey  string
+	TenantName     string
+	TenantDocument string
+	OwnerEmail     string
+	OwnerName      string
+}
+
+// TenantProvisionResult identifica o tenant e o gestor criados sem empresa.
+type TenantProvisionResult struct {
+	TenantID    uuid.UUID
+	OwnerUserID uuid.UUID
+}
+
+// OnboardWithoutCompany é o caminho de produção do painel para provisionar
+// tenant e gestor sem empresa (antes do primeiro cadastro em Configurações >
+// Empresa). Idempotente pela mesma chave/hash do onboarding completo.
+func (r *Repository) OnboardWithoutCompany(ctx context.Context, request TenantProvisionRequest) (TenantProvisionResult, error) {
+	if err := validateProvisionRequest(request); err != nil {
+		return TenantProvisionResult{}, err
+	}
+
+	var result TenantProvisionResult
+	err := r.database.WithSystemTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT tenant_id, owner_user_id
+			  FROM identity.create_onboarding_without_company($1,$2,$3,$4,$5)`,
+			request.OnboardingKey,
+			request.TenantName,
+			request.TenantDocument,
+			request.OwnerEmail,
+			request.OwnerName,
+		).Scan(&result.TenantID, &result.OwnerUserID)
+	})
+	if err != nil {
+		if isIdempotencyConflict(err) {
+			return TenantProvisionResult{}, fmt.Errorf("%w: chave reutilizada com payload diferente", ErrIdempotencyConflict)
+		}
+		return TenantProvisionResult{}, fmt.Errorf("provisionar tenant sem empresa: %w", err)
+	}
+	return result, nil
+}
+
+func validateProvisionRequest(request TenantProvisionRequest) error {
+	fields := map[string]string{
+		"onboarding_key":  request.OnboardingKey,
+		"tenant_name":     request.TenantName,
+		"tenant_document": request.TenantDocument,
+		"owner_email":     request.OwnerEmail,
+		"owner_name":      request.OwnerName,
+	}
+	for name, value := range fields {
+		if strings.TrimSpace(value) == "" {
+			return fmt.Errorf("%w: %s vazio", ErrInvalidOnboardingRequest, name)
+		}
+	}
+	if request.OwnerEmail != strings.ToLower(strings.TrimSpace(request.OwnerEmail)) {
+		return fmt.Errorf("%w: owner_email deve estar em minúsculas", ErrInvalidOnboardingRequest)
+	}
+	if len(strings.TrimSpace(request.OnboardingKey)) > 200 {
+		return fmt.Errorf("%w: onboarding_key excede 200 caracteres", ErrInvalidOnboardingRequest)
+	}
+	return nil
 }
 
 func isIdempotencyConflict(err error) bool {

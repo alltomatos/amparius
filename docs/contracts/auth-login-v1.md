@@ -70,6 +70,39 @@ empresa vinculada), resposta `200`:
 - é só informação para visibilidade de telas (ex.: Configurações >
   Administração de acessos); não faz parte dos claims do access token.
 
+### Sessão restrita sem empresa (#260-A2, ADR 0063)
+
+Tenant sem matriz apta e usuário sem vínculo de empresa:
+
+```json
+{
+  "accessToken": "...",
+  "accessTokenExpiresIn": 600,
+  "refreshToken": "opaco-base64url",
+  "refreshTokenExpiresIn": 2592000,
+  "tokenType": "Bearer",
+  "user": {
+    "id": "uuid",
+    "roles": ["owner"],
+    "companyId": null,
+    "restricted": true,
+    "effectivePermissions": ["identity.company:read", "identity.company:write"]
+  }
+}
+```
+
+- `companyId` é `null` (não a UUID zero) e `restricted` é `true`.
+- `effectivePermissions` na sessão restrita traz só `identity.company:read` e
+  `identity.company:write` — os módulos operacionais não aparecem para a UI.
+- Rotas operacionais autenticadas respondem `409
+  TENANT_COMPANY_NOT_REGISTERED`; só configuração de empresa, logout/revogação,
+  preferência de UI e ajuda funcionam.
+- Após `POST /v1/identity/companies`, o cliente chama `POST /v1/auth/refresh`
+  com o refresh token: com exatamente um vínculo a sessão é promovida para
+  escopo de empresa sem novo login; com mais de um, informe `companyId`.
+- Usuário sem vínculo em tenant **que já tem empresa** continua recebendo
+  `403 COMPANY_NOT_ALLOWED`; a sessão restrita não se aplica.
+
 Com `companyId` ausente e senha correta, se o usuário tem **mais de uma**
 empresa vinculada, o servidor nunca revela essa ambiguidade antes de validar
 a senha (§16); validada a senha, resposta `200` com um discriminador
@@ -145,6 +178,15 @@ Sem `companyId`, mantém a empresa do token anterior. Com `companyId`
 diferente, valida contra `identity.user_company` antes de emitir. Resposta
 `200` igual ao login (novo `accessToken` + novo `refreshToken` — rotação
 sempre acontece, mesmo sem troca de empresa).
+
+Sessão restrita (#260-A2): se o token anterior não tem empresa (`companyId`
+`null`), o refresh sem `companyId` promove automaticamente quando o usuário
+passou a ter exatamente um vínculo em `identity.user_company` — é o caminho
+"sem novo login" após cadastrar a primeira matriz. Com mais de um vínculo,
+envie `companyId`. Sem nenhum vínculo, a sessão continua restrita e a resposta
+traz `companyId: null`, `restricted: true` e **somente**
+`identity.company:read/write` em `effectivePermissions` (mesmo filtro do
+login/ativação; nunca anuncia módulo operacional).
 
 A resposta traz `user.effectivePermissions` com a mesma semântica do login,
 recalculado para a empresa **final** do refresh (a nova, se `companyId` mudou).

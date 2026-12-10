@@ -31,7 +31,7 @@ import (
 // o traduz em platformauth.ErrGroupResolutionFailed, que bloqueia fail-closed
 // com um código distinto de PERMISSION_DENIED.
 func (r *Repository) ResolveEffectivePermission(ctx context.Context, tenantID, userID, companyID uuid.UUID, moduleCode, action string) (platformauth.EffectivePermission, error) {
-	if tenantID == uuid.Nil || userID == uuid.Nil || companyID == uuid.Nil || moduleCode == "" || action == "" {
+	if tenantID == uuid.Nil || userID == uuid.Nil || moduleCode == "" || action == "" {
 		return platformauth.EffectivePermission{}, fmt.Errorf("parâmetros de permissão efetiva inválidos")
 	}
 	ctxTenant, err := db.TenantFromContext(ctx)
@@ -189,7 +189,7 @@ func (r *Repository) hasAnyEffectivePermission(ctx context.Context, tenantID, us
 // garantem que, quando os dois lados são específicos, ambos são a empresa do
 // contexto — então a interseção nunca amplia escopo.
 func (r *Repository) ListEffectivePermissions(ctx context.Context, tenantID, userID, companyID uuid.UUID) ([]platformauth.EffectiveGrant, error) {
-	if tenantID == uuid.Nil || userID == uuid.Nil || companyID == uuid.Nil {
+	if tenantID == uuid.Nil || userID == uuid.Nil {
 		return nil, fmt.Errorf("parâmetros de permissão efetiva inválidos")
 	}
 	ctxTenant, err := db.TenantFromContext(ctx)

@@ -126,6 +126,21 @@ test("401 avisa onUnauthorized com o token realmente enviado (20FbV5N8)", async 
   assert.deepEqual(seen, ["tok-vigente"]);
 });
 
+test("auth 401 (login, ativacao, refresh, logout) nao aciona onUnauthorized", async () => {
+  const seen = [];
+  const unauthorized = () => mockResponse(401, { code: "AUTHENTICATION_REQUIRED" });
+  const api = createClientAPI({
+    accessToken: "tok",
+    onUnauthorized: (token) => seen.push(token),
+    fetch: captureFetch([unauthorized(), unauthorized(), unauthorized(), unauthorized()]),
+  });
+  await assert.rejects(api.login("a@b.test", "senha"), (err) => err.status === 401);
+  await assert.rejects(api.completeActivation("token", "senha"), (err) => err.status === 401);
+  await assert.rejects(api.refresh("refresh-token"), (err) => err.status === 401);
+  await assert.rejects(api.logout("tok", "refresh-token"), (err) => err.status === 401);
+  assert.deepEqual(seen, [], "authRequest fica fora do hook de 401 de modulo");
+});
+
 test("403 e falha de rede nao acionam onUnauthorized", async () => {
   const seen = [];
   const api = createClientAPI({

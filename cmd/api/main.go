@@ -390,7 +390,7 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 			}
 		}
 	}
-	authenticatedRoutes = append(authenticatedRoutes, identity.CompanyRoutes(identityRepository)...)
+	authenticatedRoutes = append(authenticatedRoutes, identity.CompanyRoutes(identityRepository, tenantAuthenticator)...)
 	// trustedProxies é compartilhado pelo rate-limit de login (ADR 0048 §6) e
 	// pelo rate-limit geral da API (ADR 0060): a mesma allowlist de proxy
 	// reverso decide quando confiar em X-Forwarded-For em qualquer rota.

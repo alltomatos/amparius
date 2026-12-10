@@ -10,9 +10,19 @@ reaproveitado do ADR 0007: `identity.company` é a empresa/entidade legal
 
 | Rota | Permissão | Descrição |
 | --- | --- | --- |
-| `GET /v1/identity/company` | `identity:read` | `{ "hasCompany": bool }` — usada pela tela/pelo cliente para decidir se roteia para Configurações > Empresa. |
-| `POST /v1/identity/companies` | `identity:write` | Cadastra a matriz (empresa + estabelecimento matriz). Só funciona enquanto o tenant não tiver nenhuma empresa. |
-| `POST /v1/identity/companies/{companyId}/establishments` | `identity:write` | Cadastra uma filial (estabelecimento `is_headquarters=false`) sob uma empresa já existente **no mesmo tenant**. |
+| `GET /v1/identity/company` | nenhuma (autenticação apenas; não exige `Idempotency-Key`) | `{ "hasCompany": bool }` — reflete o predicado "matriz apta" do ADR 0062, usado pela tela/pelo cliente para decidir se roteia para Configurações > Empresa. |
+| `POST /v1/identity/companies` | `identity.company:write` | Cadastra a matriz (empresa + estabelecimento matriz). Só funciona enquanto o tenant não tiver nenhuma empresa (existência simples, não "apta" — ADR 0062). |
+| `POST /v1/identity/companies/{companyId}/establishments` | `identity.company:write`, **validada contra a empresa do path (`companyId`), não a empresa da sessão** | Cadastra uma filial (estabelecimento `is_headquarters=false`) sob uma empresa já existente **no mesmo tenant**. |
+
+As permissões finas `identity.company:read`/`identity.company:write` (parecer
+#260-A, P2) substituem o antigo `identity:read`/`identity:write` genérico
+nestas três rotas. A rota de filial resolve a permissão via
+`platformauth.Service.AllowsEffectiveForCompany(ctx, principal,
+PermissionIdentityCompanyWrite, companyId)` — um gestor com a permissão
+concedida apenas para a empresa A nunca é autorizado contra a empresa B,
+mesmo que A seja a empresa ativa da sessão (o middleware HTTP padrão só
+resolve a permissão pela empresa da sessão; esta rota faz uma checagem
+secundária explícita no handler).
 
 Todas exigem `Idempotency-Key` (replay seguro via
 `identity.group_mutation_idempotency`, a mesma tabela de mutação RBAC —
@@ -35,26 +45,52 @@ Corpo:
 `establishmentDocument`/`establishmentName` são opcionais — quando ausentes,
 a matriz usa o mesmo documento e nome da empresa. `document` é validado por
 dígito verificador (`party.NormalizeCNPJ`, aceita CNPJ numérico e o formato
-alfanumérico 2026).
+alfanumérico 2026) e por `party.Root`: a raiz do `establishmentDocument`
+precisa ser igual à raiz do `document` da empresa (ADR 0007 §7) — uma matriz
+nunca nasce com o estabelecimento vinculado a outra entidade legal.
+`party.NormalizeCNPJ` também rejeita sequências não atribuíveis pela Receita
+Federal (ex.: `00.000.000/0000-00`), mesmo quando o dígito verificador bate
+por construção.
+
+A escrita em `identity.company`/`identity.establishment` passa pela função
+`SECURITY DEFINER` `identity.register_company_headquarters` (migration
+0069): `amparius_app` só tem `SELECT` nessas tabelas, nunca `INSERT` direto —
+qualquer tentativa de escrita fora dessa função falha com
+`SQLSTATE 42501`, nunca com `500` (o handler HTTP nunca propaga erro de
+permissão de banco como erro genérico).
+
+O hash de idempotência cobre todos os campos persistidos, inclusive o
+endereço: repetir a mesma `Idempotency-Key` com um endereço diferente é
+`409 IDEMPOTENCY_CONFLICT`, não um replay silencioso do endereço antigo.
 
 Respostas:
 - `201` — `{ "companyId": "...", "establishmentId": "..." }`.
-- `400 VALIDATION_ERROR` — CNPJ inválido ou campo obrigatório ausente.
+- `400 VALIDATION_ERROR` — CNPJ inválido, raiz divergente entre empresa e
+  estabelecimento matriz, ou campo obrigatório ausente.
 - `409 COMPANY_ALREADY_REGISTERED` — o tenant já tem empresa; esta rota só
   cadastra a primeira.
-- `409 IDEMPOTENCY_CONFLICT` — mesma chave, corpo diferente.
+- `409 IDEMPOTENCY_CONFLICT` — mesma chave, corpo diferente (inclui mudança
+  de endereço).
 
 ### `POST /v1/identity/companies/{companyId}/establishments`
 
 Corpo: `{ "document": "...", "name": "...", "street"/"number"/"city"/"state"/"zip" opcionais }`.
 
+A raiz do `document` da filial precisa ser igual à raiz do `document` **já
+persistido** da empresa (lido do banco, nunca do que o cliente informou —
+ADR 0007 §7). A escrita passa por `identity.register_establishment_branch`
+(migration 0069), mesma restrição de `amparius_app` da rota de matriz.
+
 Respostas:
 - `201` — `{ "establishmentId": "..." }`.
-- `400 VALIDATION_ERROR` — CNPJ inválido ou `name` ausente.
+- `400 VALIDATION_ERROR` — CNPJ inválido, raiz divergente da empresa, ou
+  `name` ausente.
+- `403 PERMISSION_DENIED` — o principal não tem `identity.company:write`
+  concedido para **esta** empresa (`companyId`), ainda que tenha para outra.
 - `404 COMPANY_NOT_FOUND` — `companyId` não existe **no tenant da sessão**
   (RLS: não distingue "não existe" de "é de outro tenant" — não vaza
   existência cross-tenant).
-- `409 IDEMPOTENCY_CONFLICT`.
+- `409 IDEMPOTENCY_CONFLICT` (inclui mudança de endereço).
 
 ## Bloqueio de módulos sem empresa (regra 1 do Ronaldo, 10/12/2026)
 
@@ -87,8 +123,27 @@ transação: só uma cria a empresa, a(s) outra(s) recebe(m)
 `COMPANY_ALREADY_REGISTERED`. Cobertura: `TestCompany01BConcurrentMatrizRegistration`
 (5 goroutines concorrentes, exatamente 1 sucesso).
 
-## Fora de escopo nesta sub-fatia (planejadas como #260-B/C/D)
+## "Matriz apta" (ADR 0062)
 
+`GET /v1/identity/company` e `RequireTenantCompany` não checam só "existe uma
+empresa": checam `identity.Repository.TenantHasCompany`, que exige
+simultaneamente (ver `docs/adr/0062-matriz-apta.md`): empresa não excluída,
+`status = 'active'`, documento que passa em `party.NormalizeCNPJ` (não um
+placeholder legado de hml), e ao menos um estabelecimento matriz
+(`is_headquarters = true`) ativo e não excluído. Tenants hml com o marcador
+`...-HML` continuam bloqueados até serem sanitizados — nenhum registro ou
+vínculo existente é apagado para isso.
+
+## Fora de escopo nesta sub-fatia (planejadas como #260-A2/B/C/D)
+
+- Bloqueio central de **todos** os módulos operacionais com lista explícita
+  de exceções de configuração, e o fluxo de bootstrap sem empresa
+  (provisionamento do painel, login/ativação com sessão restrita, vínculo à
+  primeira matriz, revalidação de sessão, tenant pré-existente sem empresa)
+  — deferido para #260-A2, conforme sequenciamento do Líder ("não misture").
+- Trilha auditável sem PII para os cadastros (`register_company`/
+  `register_branch`) e inclusão das três rotas na borda (Caddyfile) — ver
+  pendências abaixo.
 - Cofre de certificado digital (upload, validade, cadeia, titular).
 - Logomarca e ADR formal empresa/estabelecimento (ADR 0007 já cobre o
   suficiente para este contrato; uma atualização formal fica para #260-C).

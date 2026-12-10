@@ -127,6 +127,38 @@ func (s *Service) AllowsEffective(ctx context.Context, principal Principal, perm
 	return EffectivePermission{Allowed: true, RecordScope: RecordScopeAll}, nil
 }
 
+// AllowsEffectiveForCompany é AllowsEffective, mas resolve a permissão para
+// uma empresa-alvo explícita em vez da empresa da sessão (principal.CompanyID).
+// Usada por rotas que recebem o identificador da empresa no caminho — p.ex.
+// cadastro de filial sob uma empresa específica (issue #260-A, parecer: "a
+// permissão da rota é resolvida no CNPJ da sessão, sem prova de autorização
+// sobre a empresa-alvo"). Um gestor com `identity.company:write` concedido
+// apenas para a empresa A nunca autoriza uma escrita contra a empresa B,
+// mesmo que A seja a empresa ativa da sessão.
+func (s *Service) AllowsEffectiveForCompany(ctx context.Context, principal Principal, permission Permission, targetCompanyID uuid.UUID) (EffectivePermission, error) {
+	if s == nil || !principal.MFAAuthenticated || principal.TenantID == uuid.Nil || targetCompanyID == uuid.Nil || permission == "" {
+		return EffectivePermission{}, nil
+	}
+	if s.permissions == nil {
+		return EffectivePermission{Allowed: s.policy.Allows(principal.Roles, permission), RecordScope: RecordScopeAll}, nil
+	}
+	moduleCode, action, ok := splitPermission(permission)
+	if !ok {
+		return EffectivePermission{}, nil
+	}
+	eff, err := s.permissions.ResolveEffectivePermission(ctx, principal.TenantID, principal.UserID, targetCompanyID, moduleCode, action)
+	if err != nil {
+		return EffectivePermission{}, fmt.Errorf("%w: %v", ErrGroupResolutionFailed, err)
+	}
+	if !eff.Allowed {
+		return EffectivePermission{}, nil
+	}
+	if eff.RecordScope == RecordScopeOwn {
+		return EffectivePermission{}, ErrRecordScopeUnsupported
+	}
+	return EffectivePermission{Allowed: true, RecordScope: RecordScopeAll}, nil
+}
+
 type recordScopeContextKey struct{}
 
 // WithRecordScope fixa o alcance de registro já resolvido (ADR 0056 §1) no

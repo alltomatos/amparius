@@ -58,10 +58,10 @@ const (
 	// Deliberadamente distinta das permissões approve_*: quem define o teto
 	// não precisa ser quem aprova baixas acima dele.
 	PermissionFinanceConfigureApprovalThreshold Permission = "finance:configure_approval_threshold"
-	PermissionFuneralRead             Permission = "funeral:read"
-	PermissionFuneralWrite            Permission = "funeral:write"
-	PermissionInventoryRead           Permission = "inventory:read"
-	PermissionInventoryWrite          Permission = "inventory:write"
+	PermissionFuneralRead                       Permission = "funeral:read"
+	PermissionFuneralWrite                      Permission = "funeral:write"
+	PermissionInventoryRead                     Permission = "inventory:read"
+	PermissionInventoryWrite                    Permission = "inventory:write"
 
 	// Permissões finas de administração de acesso (ADR 0056 §2, RBAC-01B).
 	// São as mesmas concedidas ao grupo access_manager na migration 0048 e a
@@ -75,6 +75,13 @@ const (
 	PermissionIdentityUserGroupWrite       Permission = "identity.user_group:write"
 	PermissionIdentityGroupPermissionRead  Permission = "identity.group_permission:read"
 	PermissionIdentityGroupPermissionWrite Permission = "identity.group_permission:write"
+
+	// Permissões finas de cadastro de empresa/matriz/filial (issue #260,
+	// FIN-UI-00, parecer #260-A: "identity.company:read/write ... com
+	// capacidade específica do cadastro inicial"). Formalizam o escopo que
+	// antes caía no identity:write genérico.
+	PermissionIdentityCompanyRead  Permission = "identity.company:read"
+	PermissionIdentityCompanyWrite Permission = "identity.company:write"
 )
 
 // OIDCIdentity é o resultado já validado pelo adaptador OIDC. O adaptador é

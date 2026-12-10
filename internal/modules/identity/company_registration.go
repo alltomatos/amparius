@@ -19,13 +19,23 @@ var (
 	// ErrCompanyAlreadyRegistered indica que o tenant já tem ao menos uma
 	// empresa (matriz) e não aceita outra pela rota de primeiro cadastro.
 	ErrCompanyAlreadyRegistered = errors.New("identity: tenant já tem empresa cadastrada")
-	// ErrCompanyNotRegistered indica que o tenant ainda não tem matriz — bloqueio
-	// de módulos operacionais (FIN-UI-00, issue #260).
+	// ErrCompanyNotRegistered indica que o tenant ainda não tem matriz apta —
+	// bloqueio de módulos operacionais (FIN-UI-00, issue #260, ADR 0062).
 	ErrCompanyNotRegistered = errors.New("identity: tenant sem empresa cadastrada")
 	// ErrInvalidCompanyRequest indica campo obrigatório ausente ou CNPJ inválido.
 	ErrInvalidCompanyRequest = errors.New("identity: cadastro de empresa inválido")
 	// ErrEstablishmentCompanyNotFound indica companyId inexistente no tenant.
 	ErrEstablishmentCompanyNotFound = errors.New("identity: empresa não encontrada no tenant")
+)
+
+// registerCompanyFunctionErrCode e registerBranchFunctionErrCode são os
+// ERRCODE emitidos por identity.register_company_headquarters e
+// identity.register_establishment_branch (migration 0069) para distinguir
+// "já existe matriz" / "empresa não encontrada" de qualquer outra falha de
+// banco, sem depender da mensagem textual do PL/pgSQL.
+const (
+	registerCompanyFunctionErrCode = "P0001"
+	registerBranchFunctionErrCode  = "P0002"
 )
 
 // RegisterCompanyInput é o cadastro da matriz (issue #260, regra 1 do
@@ -52,31 +62,67 @@ type RegisterCompanyResult struct {
 	EstablishmentID uuid.UUID
 }
 
-// TenantHasCompany responde se o tenant do contexto já tem ao menos uma
-// empresa não excluída — é a checagem usada pelo bloqueio server-side dos
-// módulos operacionais (issue #260: "até existir matriz, bloquear Financeiro
-// e os demais módulos, inclusive na API").
+// TenantHasCompany responde se o tenant do contexto tem matriz apta (ADR
+// 0062): empresa ativa, com documento que passa em party.NormalizeCNPJ (não
+// um placeholder legado de hml) e com ao menos um estabelecimento matriz
+// ativo. É o único predicado consultado pelo bloqueio server-side dos
+// módulos operacionais (RequireTenantCompany) e pela tela
+// (GET /v1/identity/company) — issue #260: "até existir matriz apta,
+// bloquear Financeiro e os demais módulos, inclusive na API".
 func (r *Repository) TenantHasCompany(ctx context.Context) (bool, error) {
-	var exists bool
+	var (
+		document        string
+		status          string
+		hasHeadquarters bool
+		found           bool
+	)
 	err := r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `
-			SELECT EXISTS (
-				SELECT 1 FROM identity.company
-				 WHERE tenant_id = current_setting('app.tenant_id')::uuid
-				   AND deleted_at IS NULL
-			)`).Scan(&exists)
+		row := tx.QueryRow(ctx, `
+			SELECT c.document, c.status,
+			       EXISTS (
+			           SELECT 1 FROM identity.establishment AS e
+			            WHERE e.tenant_id = c.tenant_id
+			              AND e.company_id = c.id
+			              AND e.is_headquarters
+			              AND e.deleted_at IS NULL
+			              AND e.status = 'active'
+			       )
+			  FROM identity.company AS c
+			 WHERE c.tenant_id = current_setting('app.tenant_id')::uuid
+			   AND c.deleted_at IS NULL
+			 ORDER BY c.created_at ASC
+			 LIMIT 1`)
+		switch err := row.Scan(&document, &status, &hasHeadquarters); err {
+		case nil:
+			found = true
+			return nil
+		case pgx.ErrNoRows:
+			return nil
+		default:
+			return err
+		}
 	})
 	if err != nil {
 		return false, fmt.Errorf("verificar empresa do tenant: %w", err)
 	}
-	return exists, nil
+	if !found || status != "active" || !hasHeadquarters {
+		return false, nil
+	}
+	if _, err := party.NormalizeCNPJ(document); err != nil {
+		return false, nil
+	}
+	return true, nil
 }
 
 // RegisterCompany cadastra a matriz do tenant. Falha com
-// ErrCompanyAlreadyRegistered se o tenant já tiver qualquer empresa — a
-// concorrência entre duas requisições de cadastro da primeira empresa é
-// serializada por pg_advisory_xact_lock na chave do tenant (issue #260: "sem
-// duplicar a matriz" sob concorrência).
+// ErrCompanyAlreadyRegistered se o tenant já tiver qualquer empresa (mesmo
+// suspensa ou com documento placeholder: substituir um cadastro incompleto é
+// saneamento, não um novo POST — ADR 0062). A concorrência entre duas
+// requisições de cadastro da primeira empresa é serializada por
+// pg_advisory_xact_lock na chave do tenant (issue #260: "sem duplicar a
+// matriz" sob concorrência). A escrita em identity.company/establishment
+// passa por identity.register_company_headquarters (migration 0069):
+// amparius_app não tem INSERT direto nessas tabelas.
 func (r *Repository) RegisterCompany(ctx context.Context, idempotencyKey string, in RegisterCompanyInput) (RegisterCompanyResult, error) {
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {
@@ -97,6 +143,11 @@ func (r *Repository) RegisterCompany(ctx context.Context, idempotencyKey string,
 			return RegisterCompanyResult{}, fmt.Errorf("%w: documento do estabelecimento matriz: %v", ErrInvalidCompanyRequest, err)
 		}
 	}
+	// A matriz é sempre a raiz da própria empresa (ADR 0007 §7): nunca um
+	// CNPJ de outra entidade legal.
+	if party.Root(establishmentDoc) != party.Root(companyDoc) {
+		return RegisterCompanyResult{}, fmt.Errorf("%w: documento do estabelecimento matriz tem raiz diferente da empresa", ErrInvalidCompanyRequest)
+	}
 	name := strings.TrimSpace(in.Name)
 	kind := strings.TrimSpace(in.Kind)
 	establishmentName := strings.TrimSpace(in.EstablishmentName)
@@ -106,13 +157,22 @@ func (r *Repository) RegisterCompany(ctx context.Context, idempotencyKey string,
 	if name == "" || kind == "" || establishmentName == "" {
 		return RegisterCompanyResult{}, fmt.Errorf("%w: name, kind e establishmentName são obrigatórios", ErrInvalidCompanyRequest)
 	}
+	street := strings.TrimSpace(in.Street)
+	number := strings.TrimSpace(in.Number)
+	city := strings.TrimSpace(in.City)
+	state := strings.TrimSpace(in.State)
+	zip := strings.TrimSpace(in.Zip)
 
 	const operation = "register_company"
+	// O hash cobre todo campo persistido (endereço incluso): repetir a
+	// mesma chave com um endereço diferente deve ser tratado como conflito
+	// de idempotência, não como replay silencioso do endereço antigo
+	// (parecer #260-A, achado P2 "idempotência não considera endereço").
 	hash := mutationRequestHash(operation, struct {
-		CompanyDoc          string
-		EstablishmentDoc    string
-		Name, Kind, EstName string
-	}{companyDoc, establishmentDoc, name, kind, establishmentName})
+		CompanyDoc, EstablishmentDoc     string
+		Name, Kind, EstName              string
+		Street, Number, City, State, Zip string
+	}{companyDoc, establishmentDoc, name, kind, establishmentName, street, number, city, state, zip})
 
 	var result RegisterCompanyResult
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
@@ -146,35 +206,16 @@ func (r *Repository) RegisterCompany(ctx context.Context, idempotencyKey string,
 			return json.Unmarshal(cachedResult, &result)
 		}
 
-		var exists bool
 		if err := tx.QueryRow(ctx, `
-			SELECT EXISTS (
-				SELECT 1 FROM identity.company
-				 WHERE tenant_id = $1 AND deleted_at IS NULL
-			)`, tenantID).Scan(&exists); err != nil {
-			return fmt.Errorf("verificar empresa existente: %w", err)
-		}
-		if exists {
-			return ErrCompanyAlreadyRegistered
-		}
-
-		if err := tx.QueryRow(ctx, `
-			INSERT INTO identity.company (tenant_id, document, name, kind, status)
-			VALUES ($1, $2, $3, $4, 'active')
-			RETURNING id`, tenantID, companyDoc, name, kind).Scan(&result.CompanyID); err != nil {
+			SELECT company_id, establishment_id
+			  FROM identity.register_company_headquarters($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+			tenantID, companyDoc, name, kind, establishmentDoc, establishmentName,
+			street, number, city, state, zip,
+		).Scan(&result.CompanyID, &result.EstablishmentID); err != nil {
+			if isPgErrorCode(err, registerCompanyFunctionErrCode) {
+				return ErrCompanyAlreadyRegistered
+			}
 			return fmt.Errorf("cadastrar empresa: %w", err)
-		}
-
-		if err := tx.QueryRow(ctx, `
-			INSERT INTO identity.establishment
-				(tenant_id, company_id, document, name, street, number, city, state, zip, is_headquarters, status)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, true, 'active')
-			RETURNING id`,
-			tenantID, result.CompanyID, establishmentDoc, establishmentName,
-			strings.TrimSpace(in.Street), strings.TrimSpace(in.Number),
-			strings.TrimSpace(in.City), strings.TrimSpace(in.State), strings.TrimSpace(in.Zip),
-		).Scan(&result.EstablishmentID); err != nil {
-			return fmt.Errorf("cadastrar estabelecimento matriz: %w", err)
 		}
 
 		encoded, err := json.Marshal(result)
@@ -210,7 +251,11 @@ type RegisterBranchInput struct {
 
 // RegisterBranch cadastra uma filial (estabelecimento, is_headquarters=false)
 // sob uma empresa (matriz) já cadastrada no tenant. Falha com
-// ErrEstablishmentCompanyNotFound se o companyId não existir no tenant.
+// ErrEstablishmentCompanyNotFound se o companyId não existir no tenant, e
+// com ErrInvalidCompanyRequest se a raiz do documento da filial não
+// corresponder à raiz do documento da empresa (ADR 0007 §7: filial é a
+// mesma entidade legal, não outro CNPJ). A escrita passa por
+// identity.register_establishment_branch (migration 0069).
 func (r *Repository) RegisterBranch(ctx context.Context, idempotencyKey string, in RegisterBranchInput) (uuid.UUID, error) {
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {
@@ -231,15 +276,37 @@ func (r *Repository) RegisterBranch(ctx context.Context, idempotencyKey string, 
 	if name == "" {
 		return uuid.Nil, fmt.Errorf("%w: name é obrigatório", ErrInvalidCompanyRequest)
 	}
+	street := strings.TrimSpace(in.Street)
+	number := strings.TrimSpace(in.Number)
+	city := strings.TrimSpace(in.City)
+	state := strings.TrimSpace(in.State)
+	zip := strings.TrimSpace(in.Zip)
 
 	const operation = "register_branch"
 	hash := mutationRequestHash(operation, struct {
-		CompanyID uuid.UUID
-		Doc, Name string
-	}{in.CompanyID, doc, name})
+		CompanyID                        uuid.UUID
+		Doc, Name                        string
+		Street, Number, City, State, Zip string
+	}{in.CompanyID, doc, name, street, number, city, state, zip})
 
 	var establishmentID uuid.UUID
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		// A raiz da filial precisa ser a mesma raiz da empresa-matriz: lido
+		// da empresa persistida, não do que o cliente informou para ela.
+		var companyDoc string
+		if err := tx.QueryRow(ctx, `
+			SELECT document FROM identity.company
+			 WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL`,
+			tenantID, in.CompanyID).Scan(&companyDoc); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrEstablishmentCompanyNotFound
+			}
+			return fmt.Errorf("ler documento da empresa: %w", err)
+		}
+		if normalizedCompanyDoc, err := party.NormalizeCNPJ(companyDoc); err == nil && party.Root(doc) != party.Root(normalizedCompanyDoc) {
+			return fmt.Errorf("%w: documento da filial tem raiz diferente da empresa", ErrInvalidCompanyRequest)
+		}
+
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO identity.group_mutation_idempotency (tenant_id, idempotency_key, operation, request_hash)
 			VALUES ($1, $2, $3, $4)
@@ -263,27 +330,14 @@ func (r *Repository) RegisterBranch(ctx context.Context, idempotencyKey string, 
 			return json.Unmarshal(cachedResult, &establishmentID)
 		}
 
-		var exists bool
 		if err := tx.QueryRow(ctx, `
-			SELECT EXISTS (
-				SELECT 1 FROM identity.company
-				 WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL
-			)`, tenantID, in.CompanyID).Scan(&exists); err != nil {
-			return fmt.Errorf("verificar empresa da filial: %w", err)
-		}
-		if !exists {
-			return ErrEstablishmentCompanyNotFound
-		}
-
-		if err := tx.QueryRow(ctx, `
-			INSERT INTO identity.establishment
-				(tenant_id, company_id, document, name, street, number, city, state, zip, is_headquarters, status)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, false, 'active')
-			RETURNING id`,
-			tenantID, in.CompanyID, doc, name,
-			strings.TrimSpace(in.Street), strings.TrimSpace(in.Number),
-			strings.TrimSpace(in.City), strings.TrimSpace(in.State), strings.TrimSpace(in.Zip),
+			SELECT establishment_id
+			  FROM identity.register_establishment_branch($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+			tenantID, in.CompanyID, doc, name, street, number, city, state, zip,
 		).Scan(&establishmentID); err != nil {
+			if isPgErrorCode(err, registerBranchFunctionErrCode) {
+				return ErrEstablishmentCompanyNotFound
+			}
 			return fmt.Errorf("cadastrar filial: %w", err)
 		}
 
@@ -305,12 +359,23 @@ func (r *Repository) RegisterBranch(ctx context.Context, idempotencyKey string, 
 	return establishmentID, nil
 }
 
+// isPgErrorCode reconhece o ERRCODE emitido pelas funções SECURITY DEFINER
+// de cadastro de empresa/filial (migration 0069), sem acoplar em texto de
+// mensagem de erro do PL/pgSQL.
+func isPgErrorCode(err error, code string) bool {
+	var pgErr interface{ SQLState() string }
+	if errors.As(err, &pgErr) {
+		return pgErr.SQLState() == code
+	}
+	return false
+}
+
 // RequireTenantCompany envolve um http.Handler de módulo operacional (ex.:
-// Financeiro) e nega o acesso quando o tenant ainda não tem empresa
-// cadastrada (issue #260, regra 1: "bloquear todos os módulos operacionais,
-// inclusive Financeiro, até existir a matriz — também na API"). A mensagem
-// distingue quem tem permissão para configurar (identity:write) de quem não
-// tem, igual ao comportamento pedido para a tela.
+// Financeiro) e nega o acesso quando o tenant ainda não tem matriz apta (ADR
+// 0062) — issue #260, regra 1: "bloquear todos os módulos operacionais,
+// inclusive Financeiro, até existir a matriz — também na API". A mensagem
+// distingue quem tem permissão para configurar (identity.company:write) de
+// quem não tem, igual ao comportamento pedido para a tela.
 func RequireTenantCompany(repo *Repository, gate platformauth.Gate, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hasCompany, err := repo.TenantHasCompany(r.Context())
@@ -326,7 +391,8 @@ func RequireTenantCompany(repo *Repository, gate platformauth.Gate, next http.Ha
 
 		canConfigure := false
 		if principal, err := platformauth.PrincipalFromContext(r.Context()); err == nil {
-			canConfigure = gate.Allows(principal, platformauth.PermissionIdentityWrite)
+			canConfigure = gate.Allows(principal, platformauth.PermissionIdentityCompanyWrite) ||
+				gate.Allows(principal, platformauth.PermissionIdentityWrite)
 		}
 		if canConfigure {
 			writeCompanyGateError(w, http.StatusConflict, "TENANT_COMPANY_NOT_REGISTERED",

@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -14,21 +15,35 @@ import (
 // das filiais do tenant. Estas rotas nunca passam por RequireTenantCompany —
 // são o único caminho para sair do estado "sem empresa".
 //
-//   GET  /v1/identity/company                                      identity:read
-//   POST /v1/identity/companies                                    identity:write
-//   POST /v1/identity/companies/{companyId}/establishments         identity:write
+//   GET  /v1/identity/company                                      identity.company:read (sem Idempotency-Key)
+//   POST /v1/identity/companies                                    identity.company:write
+//   POST /v1/identity/companies/{companyId}/establishments         identity.company:write, restrito à empresa do caminho
+
+// companyTargetAuthorizer é implementado opcionalmente pelo Gate real
+// (*platformauth.Service). Permite checar a permissão contra uma empresa
+// específica do caminho (companyId), em vez da empresa da sessão —
+// corrige o achado do parecer #260-A ("a permissão da rota é resolvida no
+// CNPJ da sessão, sem prova de autorização sobre a empresa-alvo"). Um double
+// de teste sem este método cai no Gate.Allows estático, preservando testes
+// existentes que não montam um *platformauth.Service completo.
+type companyTargetAuthorizer interface {
+	AllowsEffectiveForCompany(ctx context.Context, principal platformauth.Principal, permission platformauth.Permission, targetCompanyID uuid.UUID) (platformauth.EffectivePermission, error)
+}
 
 type companyHandler struct {
 	repository *Repository
+	gate       platformauth.Gate
 }
 
-// CompanyRoutes monta as rotas de cadastro de empresa/filial.
-func CompanyRoutes(repository *Repository) []httpserver.AuthenticatedRoute {
-	h := companyHandler{repository: repository}
+// CompanyRoutes monta as rotas de cadastro de empresa/filial. gate é usado
+// apenas para a checagem adicional de permissão restrita à empresa-alvo na
+// rota de filial; pode ser nil em testes que não exercitam esse caminho.
+func CompanyRoutes(repository *Repository, gate platformauth.Gate) []httpserver.AuthenticatedRoute {
+	h := companyHandler{repository: repository, gate: gate}
 	return []httpserver.AuthenticatedRoute{
-		{Pattern: "GET /v1/identity/company", Permission: platformauth.PermissionIdentityRead, Handler: h.available(h.getStatus)},
-		{Pattern: "POST /v1/identity/companies", Permission: platformauth.PermissionIdentityWrite, Handler: h.available(h.registerCompany)},
-		{Pattern: "POST /v1/identity/companies/{companyId}/establishments", Permission: platformauth.PermissionIdentityWrite, Handler: h.available(h.registerBranch)},
+		{Pattern: "GET /v1/identity/company", Permission: platformauth.PermissionIdentityCompanyRead, Handler: h.available(h.getStatus)},
+		{Pattern: "POST /v1/identity/companies", Permission: platformauth.PermissionIdentityCompanyWrite, Handler: h.available(h.registerCompany)},
+		{Pattern: "POST /v1/identity/companies/{companyId}/establishments", Permission: platformauth.PermissionIdentityCompanyWrite, Handler: h.available(h.registerBranch)},
 	}
 }
 
@@ -115,6 +130,10 @@ func (h companyHandler) registerBranch(w http.ResponseWriter, r *http.Request) {
 		writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "companyId inválido")
 		return
 	}
+	if !h.authorizedForCompany(r, companyID) {
+		writeAuthProductionError(w, r, http.StatusForbidden, "PERMISSION_DENIED", "permissão insuficiente para esta empresa")
+		return
+	}
 	key, ok := requireIdempotencyKeyValue(w, r)
 	if !ok {
 		return
@@ -139,6 +158,29 @@ func (h companyHandler) registerBranch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeAuthJSON(w, http.StatusCreated, map[string]any{"establishmentId": establishmentID})
+}
+
+// authorizedForCompany reautoriza identity.company:write contra a empresa
+// do caminho (companyId), não a empresa da sessão. Sem o gate real (nil ou
+// double de teste sem companyTargetAuthorizer), não bloqueia aqui — o
+// middleware de rota (Require/RequireResolved) já exigiu
+// identity.company:write na empresa da sessão antes de chegar neste handler,
+// então a ausência do checador adicional não abre acesso que o middleware já
+// não tivesse concedido.
+func (h companyHandler) authorizedForCompany(r *http.Request, companyID uuid.UUID) bool {
+	authorizer, ok := h.gate.(companyTargetAuthorizer)
+	if !ok {
+		return true
+	}
+	principal, err := platformauth.PrincipalFromContext(r.Context())
+	if err != nil {
+		return false
+	}
+	eff, err := authorizer.AllowsEffectiveForCompany(r.Context(), principal, platformauth.PermissionIdentityCompanyWrite, companyID)
+	if err != nil {
+		return false
+	}
+	return eff.Allowed
 }
 
 func writeCompanyAdminError(w http.ResponseWriter, r *http.Request, err error) {

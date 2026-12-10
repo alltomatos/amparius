@@ -32,6 +32,13 @@ func (g multiUserGate) Authenticate(_ context.Context, value string) (auth.Princ
 
 func (multiUserGate) Allows(auth.Principal, auth.Permission) bool { return true }
 
+// AllowsEffectiveWithoutCompany implementa auth.TenantWideEffectiveGate para
+// que rotas AllowWithoutCompany (#260-A2) autorizem a sessão restrita (sem
+// empresa) nos testes de rate-limit, igual ao *auth.Service real faria.
+func (multiUserGate) AllowsEffectiveWithoutCompany(context.Context, auth.Principal, auth.Permission) (auth.EffectivePermission, error) {
+	return auth.EffectivePermission{Allowed: true, RecordScope: auth.RecordScopeAll}, nil
+}
+
 func newRateLimitTestServer(t *testing.T, rateLimit RateLimitConfig, gate multiUserGate) *Server {
 	t.Helper()
 	noopHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -162,6 +169,126 @@ func TestRateLimitUsuarioANaoAfetaUsuarioB(t *testing.T) {
 	}
 	if rec := reqFor("Bearer b"); rec.Code != http.StatusOK {
 		t.Fatalf("usuário B não deveria ser afetado pelo estouro de A, status = %d", rec.Code)
+	}
+}
+
+// restrictedPrincipalFor devolve um Principal de sessão restrita (#260-A2):
+// CompanyID vazio, igual ao emitido para quem ainda não tem empresa
+// cadastrada no tenant.
+func restrictedPrincipalFor(tenantID, userID uuid.UUID) auth.Principal {
+	return auth.Principal{
+		Issuer: "https://issuer.test", Subject: userID.String(),
+		TenantID: tenantID, CompanyID: uuid.Nil, UserID: userID, MFAAuthenticated: true,
+	}
+}
+
+// newAllowWithoutCompanyTestServer registra uma rota de configuração
+// (AllowWithoutCompany, #260-A2) com o rate-limit geral ligado — reproduz o
+// caminho real de GET /v1/identity/company e POST /v1/identity/companies.
+func newAllowWithoutCompanyTestServer(t *testing.T, gate multiUserGate) *Server {
+	t.Helper()
+	noopHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	return New(slog.New(slog.NewJSONHandler(io.Discard, nil)), Options{
+		Authenticator: gate,
+		RateLimit: RateLimitConfig{
+			Enabled: true, Window: time.Minute,
+			ReadPerTenantUser: 100, WritePerTenantUser: 100, ReadPerIP: 100, WritePerIP: 100,
+		},
+		AuthenticatedRoutes: []AuthenticatedRoute{{
+			Pattern:             "GET /v1/identity/company",
+			Permission:          auth.PermissionIdentityCompanyRead,
+			Handler:             noopHandler,
+			AllowWithoutCompany: true,
+		}},
+	})
+}
+
+// TestRateLimitSessaoRestritaAcessaRotaDeConfiguracaoComLimitadorLigado
+// reproduz o bug relatado no smoke de hml: com o rate-limit geral ligado,
+// uma sessão restrita (sem empresa, #260-A2) recebia 503
+// AUTHENTICATION_UNAVAILABLE em vez de 200 ao acessar uma rota de
+// configuração como GET /v1/identity/company, porque wrapPostAuth chamava
+// auth.PrincipalFromContext (exige empresa) em vez da variante que aceita
+// sessão restrita.
+func TestRateLimitSessaoRestritaAcessaRotaDeConfiguracaoComLimitadorLigado(t *testing.T) {
+	tenant, user := uuid.New(), uuid.New()
+	srv := newAllowWithoutCompanyTestServer(t, multiUserGate{byToken: map[string]auth.Principal{
+		"Bearer t1": restrictedPrincipalFor(tenant, user),
+	}})
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/identity/company", nil)
+	req.Header.Set("Authorization", "Bearer t1")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("sessão restrita em rota de configuração com limitador ligado = %d, quer 200 (corpo: %s)", rec.Code, rec.Body.String())
+	}
+}
+
+// TestRateLimitSessaoNormalContinuaAcessandoRotaDeConfiguracao prova que a
+// correção não regride o caminho já funcional: sessão com empresa (normal)
+// continua acessando a mesma rota de configuração com o limitador ligado.
+func TestRateLimitSessaoNormalContinuaAcessandoRotaDeConfiguracao(t *testing.T) {
+	tenant, user := uuid.New(), uuid.New()
+	srv := newAllowWithoutCompanyTestServer(t, multiUserGate{byToken: map[string]auth.Principal{
+		"Bearer t1": principalFor(tenant, user),
+	}})
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/identity/company", nil)
+	req.Header.Set("Authorization", "Bearer t1")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("sessão normal em rota de configuração com limitador ligado = %d, quer 200 (corpo: %s)", rec.Code, rec.Body.String())
+	}
+}
+
+// TestRateLimitSessaoRestritaAindaRespeitaCotaDeTenantUsuario prova que a
+// correção não abre uma classe isenta: a sessão restrita continua sujeita à
+// mesma cota tenant+usuário (chave sem empresa), e o estouro de uma sessão
+// restrita não afeta outro usuário do mesmo tenant.
+func TestRateLimitSessaoRestritaAindaRespeitaCotaDeTenantUsuario(t *testing.T) {
+	tenant, userA, userB := uuid.New(), uuid.New(), uuid.New()
+	noopHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	srv := New(slog.New(slog.NewJSONHandler(io.Discard, nil)), Options{
+		Authenticator: multiUserGate{byToken: map[string]auth.Principal{
+			"Bearer a": restrictedPrincipalFor(tenant, userA),
+			"Bearer b": restrictedPrincipalFor(tenant, userB),
+		}},
+		RateLimit: RateLimitConfig{
+			Enabled: true, Window: time.Minute,
+			ReadPerTenantUser: 1, WritePerTenantUser: 1, ReadPerIP: 100, WritePerIP: 100,
+		},
+		AuthenticatedRoutes: []AuthenticatedRoute{{
+			Pattern:             "GET /v1/identity/company",
+			Permission:          auth.PermissionIdentityCompanyRead,
+			Handler:             noopHandler,
+			AllowWithoutCompany: true,
+		}},
+	})
+
+	reqFor := func(token string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/v1/identity/company", nil)
+		req.Header.Set("Authorization", token)
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := reqFor("Bearer a"); rec.Code != http.StatusOK {
+		t.Fatalf("sessão restrita A, 1ª = %d, quer 200", rec.Code)
+	}
+	if rec := reqFor("Bearer a"); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("sessão restrita A, 2ª = %d, quer 429 (cota ainda se aplica)", rec.Code)
+	}
+	if rec := reqFor("Bearer b"); rec.Code != http.StatusOK {
+		t.Fatalf("sessão restrita B não deveria ser afetada pelo estouro de A, status = %d", rec.Code)
 	}
 }
 

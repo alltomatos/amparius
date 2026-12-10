@@ -1,21 +1,4 @@
-// Configurações > Empresa (#260 FIN-UI-00, sub-fatia de frontend).
-//
-// Dois estados, decididos pelo servidor:
-//   - `GET /v1/identity/company` responde `hasCompany:false` → sessão restrita
-//     (tenant sem matriz apta). Quem tem `identity.company:write` vê o
-//     formulário obrigatório da matriz; quem não tem vê o aviso de pedir a um
-//     administrador. Os demais módulos seguem bloqueados pelo servidor (409
-//     TENANT_COMPANY_NOT_REGISTERED) e a rota é presa nesta tela pelo gate de
-//     `company-gate.js`.
-//   - `hasCompany:true` → matriz e filiais: a matriz vem do próprio servidor
-//     (empresa ativa em GET /v1/companies, CNPJ já mascarado) e a filial é
-//     cadastrada sob ela. Não há rota de leitura de estabelecimentos no
-//     contrato atual; a tela não inventa lista nem estado local.
-//
-// Nenhuma decisão de autorização mora aqui: as permissões vêm de
-// `user.effectivePermissions` só para escolher o que desenhar, e toda escrita
-// falha fechada no servidor com mensagem própria do catálogo.
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { useMessages } from "../../i18n.js";
 import messages from "./company.pt-BR.json";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card.jsx";
@@ -30,10 +13,6 @@ const KINDS = ["funeral", "cemetery", "floriculture"];
 export function hasCompanyPermission(user, action = "read") {
   return Boolean(user?.id && Array.isArray(user.effectivePermissions) &&
     user.effectivePermissions.includes("identity.company:" + action));
-}
-
-function canSeeCompany(user) {
-  return hasCompanyPermission(user, "read") || hasCompanyPermission(user, "write");
 }
 
 function newIdempotencyKey() {
@@ -63,11 +42,13 @@ function ErrorNote({ t, error }) {
   return <p role="alert">{t("company.error." + companyErrorKey(error))}</p>;
 }
 
-function CnpjInput({ id, name, label, hint, required = false }) {
+function CnpjInput({ id, name, label, hint, validation, required = false }) {
+  const invalid = validation?.field === name;
   return (
     <div class="grid gap-1.5">
       <Label for={id}>{label}</Label>
       <Input id={id} name={name} autocomplete="off" maxlength={18} required={required}
+        aria-invalid={invalid || undefined} aria-describedby={invalid ? "company-validation" : undefined}
         onInput={(event) => { event.currentTarget.value = formatDocument(event.currentTarget.value); }} />
       {hint && <p class="text-xs text-muted-foreground">{hint}</p>}
     </div>
@@ -97,7 +78,7 @@ function MatrizForm({ ctx, onCreated }) {
 
   async function submit(event) {
     event.preventDefault();
-    if (state.pending) return;
+    if (active.current) return;
     const form = event.currentTarget;
     const values = valuesOf(form);
     const failure = invalid(values);
@@ -147,7 +128,7 @@ function MatrizForm({ ctx, onCreated }) {
         <form class="grid gap-4" onSubmit={submit} onInput={state.validation ? () => setState({}) : undefined} noValidate>
           <fieldset class="grid gap-4" disabled={state.pending}>
             <div class="grid gap-4 sm:grid-cols-2">
-              <CnpjInput id="company-document" name="document" label={t("company.form.document")} required />
+              <CnpjInput validation={state.validation} id="company-document" name="document" label={t("company.form.document")} required />
               <div class="grid gap-1.5">
                 <Label for="company-name">{t("company.form.name")}</Label>
                 <Input id="company-name" name="name" autocomplete="organization" required />
@@ -160,7 +141,7 @@ function MatrizForm({ ctx, onCreated }) {
                   {KINDS.map((kind) => <option key={kind} value={kind}>{t("company.kind." + kind)}</option>)}
                 </select>
               </div>
-              <CnpjInput id="company-establishment-document" name="establishmentDocument"
+              <CnpjInput validation={state.validation} id="company-establishment-document" name="establishmentDocument"
                 label={t("company.form.establishment_document")}
                 hint={t("company.form.establishment_document_hint")} />
               <div class="grid gap-1.5">
@@ -195,7 +176,7 @@ function MatrizForm({ ctx, onCreated }) {
               <Button type="submit">{state.pending ? t("company.form.sending") : t("company.form.submit")}</Button>
             </div>
           </fieldset>
-          {state.validation && <p role="alert">{state.validation.message}</p>}
+          {state.validation && <p id="company-validation" role="alert">{state.validation.message}</p>}
           {state.error && <ErrorNote t={t} error={state.error} />}
         </form>
       </CardContent>
@@ -222,7 +203,7 @@ function BranchForm({ ctx, companyId, matrixDocument }) {
 
   async function submit(event) {
     event.preventDefault();
-    if (state.pending) return;
+    if (active.current) return;
     const form = event.currentTarget;
     const values = valuesOf(form);
     const failure = invalid(values);
@@ -268,7 +249,7 @@ function BranchForm({ ctx, companyId, matrixDocument }) {
         <form class="grid gap-4" onSubmit={submit} onInput={state.validation || state.saved ? () => setState({}) : undefined} noValidate>
           <fieldset class="grid gap-4" disabled={state.pending}>
             <div class="grid gap-4 sm:grid-cols-2">
-              <CnpjInput id="branch-document" name="document" label={t("company.branch.document")} required />
+              <CnpjInput validation={state.validation} id="branch-document" name="document" label={t("company.branch.document")} required />
               <div class="grid gap-1.5">
                 <Label for="branch-name">{t("company.branch.name")}</Label>
                 <Input id="branch-name" name="name" autocomplete="organization" required />
@@ -300,7 +281,7 @@ function BranchForm({ ctx, companyId, matrixDocument }) {
               <Button type="submit">{state.pending ? t("company.form.sending") : t("company.branch.submit")}</Button>
             </div>
           </fieldset>
-          {state.validation && <p role="alert">{state.validation.message}</p>}
+          {state.validation && <p id="company-validation" role="alert">{state.validation.message}</p>}
           {state.saved && <p role="status">{t("company.branch.saved")}</p>}
           {state.error && <ErrorNote t={t} error={state.error} />}
         </form>
@@ -309,7 +290,7 @@ function BranchForm({ ctx, companyId, matrixDocument }) {
   );
 }
 
-function MatrizCard({ t, matrix, created }) {
+function CompanyCard({ t, matrix, created }) {
   const name = matrix?.name || created?.name || t("company.matrix.empty");
   const cnpj = created?.document
     ? formatDocument(created.document)
@@ -317,21 +298,23 @@ function MatrizCard({ t, matrix, created }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{t("company.matrix.heading")}</CardTitle>
-        <CardDescription>{t("company.matrix.description")}</CardDescription>
+        <CardTitle>{t(created ? "company.matrix.heading" : "company.selected")}</CardTitle>
       </CardHeader>
       <CardContent class="grid gap-1 text-sm">
         <p><span class="text-muted-foreground">{t("company.matrix.name")}: </span>{name}</p>
         <p><span class="text-muted-foreground">{t("company.matrix.cnpj")}: </span>{cnpj}</p>
-        <p><span class="text-muted-foreground">{t("company.matrix.status")}: </span>{t("company.matrix.active")}</p>
+        <p><span class="text-muted-foreground">{t("company.matrix.status")}: </span>{t("company.status." + (matrix?.status === "active" || matrix?.status === "suspended" ? matrix.status : "unavailable"))}</p>
       </CardContent>
     </Card>
   );
 }
 
-export default function CompanySettings({ ctx, onPromoted }) {
+export default function CompanySettings({ ctx, onPromoted, modulesError }) {
   const t = useMessages(messages);
   const user = ctx.session.currentUser?.();
+  const companyId = user?.companyId;
+  const canRead = hasCompanyPermission(user);
+  const heading = useRef(null);
   const canWrite = hasCompanyPermission(user, "write");
   const [reload, setReload] = useState(0);
   const [status, setStatus] = useState({ status: "loading" });
@@ -339,21 +322,27 @@ export default function CompanySettings({ ctx, onPromoted }) {
   const [created, setCreated] = useState(null);
   const [promotion, setPromotion] = useState(null);
 
+  useLayoutEffect(() => { if (!companyId) heading.current?.focus(); }, []);
+
   useEffect(() => {
-    if (!canSeeCompany(user)) return undefined;
+    if (!canRead || (companyId && created?.companyId === companyId)) return undefined;
     let active = true;
     const controller = new AbortController();
     setStatus({ status: "loading" });
     companyStatus(ctx, controller.signal)
-      .then((hasCompany) => { if (active) setStatus({ status: "ready", hasCompany }); })
+      .then((hasCompany) => { if (active) setStatus({ status: "ready", hasCompany, companyId }); })
       .catch((error) => { if (active && !controller.signal.aborted) setStatus({ status: "error", error }); });
     return () => { active = false; controller.abort(); };
     // `reload` reconsulta só quando a pessoa pede "Tentar novamente".
-  }, [ctx, reload]);
+  }, [ctx, reload, canRead, companyId]);
+
+  // O cadastro confirmado pode atravessar a promoção para a mesma empresa.
+  const confirmed = status.status === "ready" && (status.companyId === companyId || created?.companyId === companyId);
 
   useEffect(() => {
-    if (status.status !== "ready" || !status.hasCompany) return undefined;
-    const companyId = ctx.session.currentUser?.()?.companyId || "";
+    setMatrix(null);
+    if (created && companyId && created.companyId !== companyId) setCreated(null);
+    if (!canRead || !confirmed || !status.hasCompany) return undefined;
     if (!companyId) return undefined;
     let active = true;
     const controller = new AbortController();
@@ -361,13 +350,13 @@ export default function CompanySettings({ ctx, onPromoted }) {
       .then((items) => {
         if (!active) return;
         const item = items.find((entry) => entry.id === companyId);
-        setMatrix(item ? { id: item.id, name: item.legalName || "", cnpj: item.cnpj || "" } : null);
+        setMatrix(item ? { id: item.id, name: item.legalName || "", cnpj: item.cnpj || "", status: item.status } : null);
       })
       .catch(() => { if (active) setMatrix(null); });
     return () => { active = false; controller.abort(); };
-  }, [ctx, status]);
+  }, [ctx, status, companyId, canRead, confirmed]);
 
-  if (!canSeeCompany(user)) return <p role="alert">{t("company.no_permission")}</p>;
+
 
   async function promote() {
     setPromotion({ status: "pending" });
@@ -379,7 +368,7 @@ export default function CompanySettings({ ctx, onPromoted }) {
         setPromotion({ status: "error" });
         return;
       }
-      setPromotion({ status: "done" });
+      setPromotion({ status: "done", companyId });
       if (typeof onPromoted === "function") onPromoted(companyId);
     } catch {
       setPromotion({ status: "error" });
@@ -389,20 +378,24 @@ export default function CompanySettings({ ctx, onPromoted }) {
   function createdMatriz(result, values) {
     const companyId = result?.companyId || "";
     setCreated({ companyId, name: values.name, document: documentDigits(values.document) });
-    setMatrix({ id: companyId, name: values.name, cnpj: "" });
-    setStatus({ status: "ready", hasCompany: true });
+    setStatus({ status: "ready", hasCompany: true, companyId: user?.companyId });
     promote();
   }
 
-  const companyId = ctx.session.currentUser?.()?.companyId || "";
+  const selected = matrix?.id === companyId ? matrix : null;
+  const registered = created && (!companyId || created.companyId === companyId) ? created : null;
+  const target = selected?.id || (companyId && registered?.companyId);
+  const promotionStatus = companyId ? (promotion?.companyId === companyId && promotion.status) : (promotion?.status || "error");
 
   return (
     <section class="grid gap-4" aria-label={t("company.title")}>
-      <h1 class="text-xl font-semibold tracking-tight">{t("company.title")}</h1>
+      <h1 ref={heading} tabIndex={-1} class="text-xl font-semibold tracking-tight">{t("company.title")}</h1>
 
-      {status.status === "loading" && <p role="status">{t("company.loading")}</p>}
+      {modulesError && <p role="alert">{t("company.modules_error")}</p>}
+      {!canRead && <p role="alert">{t("company.no_permission")}</p>}
+      {canRead && status.status === "loading" && <p role="status">{t("company.loading")}</p>}
 
-      {status.status === "error" && (
+      {canRead && status.status === "error" && (
         <div class="grid gap-2">
           <p role="alert">{t("company.load_error", { code: errorCode(status.error) })}</p>
           <div><Button type="button" variant="outline" onClick={() => setReload((value) => value + 1)}>
@@ -411,7 +404,7 @@ export default function CompanySettings({ ctx, onPromoted }) {
         </div>
       )}
 
-      {status.status === "ready" && !status.hasCompany && (
+      {canRead && confirmed && !status.hasCompany && (
         <>
           <div role="status" class="grid gap-1 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">
             <p class="font-medium">{t("company.blocked.title")}</p>
@@ -423,13 +416,13 @@ export default function CompanySettings({ ctx, onPromoted }) {
         </>
       )}
 
-      {status.status === "ready" && status.hasCompany && (
+      {canRead && confirmed && status.hasCompany && (
         <>
-          {promotion && (
+          {promotionStatus && (
             <div class="grid gap-2" aria-live="polite">
-              {promotion.status === "pending" && <p role="status">{t("company.promote.pending")}</p>}
-              {promotion.status === "done" && <p role="status">{t("company.promote.done")}</p>}
-              {promotion.status === "error" && (
+              {promotionStatus === "pending" && <p role="status">{t("company.promote.pending")}</p>}
+              {promotionStatus === "done" && <p role="status">{t("company.promote.done")}</p>}
+              {promotionStatus === "error" && (
                 <div class="grid justify-items-start gap-2">
                   <p role="alert">{t("company.promote.error")}</p>
                   <div class="flex flex-wrap gap-2">
@@ -440,7 +433,7 @@ export default function CompanySettings({ ctx, onPromoted }) {
                   </div>
                 </div>
               )}
-              {promotion.status === "done" && (
+              {promotionStatus === "done" && (
                 <div>
                   <Button type="button" variant="outline" asChild>
                     <a href="#/home">{t("company.promote.home")}</a>
@@ -449,10 +442,10 @@ export default function CompanySettings({ ctx, onPromoted }) {
               )}
             </div>
           )}
-          <MatrizCard t={t} matrix={matrix} created={created} />
-          {canWrite && (created?.companyId || companyId) && (
-            <BranchForm ctx={ctx} companyId={created?.companyId || companyId}
-              matrixDocument={created?.document || ""} />
+          <CompanyCard t={t} matrix={selected} created={registered} />
+          {canWrite && target && (
+            <BranchForm key={target} ctx={ctx} companyId={target}
+              matrixDocument={registered?.document || ""} />
           )}
         </>
       )}

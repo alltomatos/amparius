@@ -3,6 +3,7 @@
 // do servidor (409/visible-modules vazio); aqui se prova o reflexo no shell.
 import { beforeEach, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/preact";
+import userEvent from "@testing-library/user-event";
 import AuthenticatedApp from "@/AuthenticatedApp.jsx";
 
 const token = "x." + btoa(JSON.stringify({ tenant_id: "tenant", sub: "user" })) + ".x";
@@ -17,11 +18,11 @@ function controller() {
   };
 }
 
-function setup(user) {
+function setup(user, modulesStatus = 200) {
   const ctx = {
     apiBase: "",
     fetchImpl: vi.fn((url) => {
-      if (url.includes("/v1/users/me/visible-modules")) return reply(200, { modules: [] });
+      if (url.includes("/v1/users/me/visible-modules")) return reply(modulesStatus, { modules: [] });
       if (url.includes("/v1/users/me/ui-preference")) return reply(200, { navMode: "top", locale: "pt-BR" });
       if (url === "/v1/identity/company") return reply(200, { hasCompany: false });
       return reply(409, { code: "TENANT_COMPANY_NOT_REGISTERED" });
@@ -36,6 +37,7 @@ function setup(user) {
   };
   render(<AuthenticatedApp ctx={ctx} switcher={controller()} userEmail="dono@exemplo.test"
     onLoggedOut={vi.fn()} onSessionExpired={vi.fn()} />);
+  return ctx.fetchImpl;
 }
 
 beforeEach(() => {
@@ -63,4 +65,19 @@ it("sessão com empresa não é presa: a rota operacional pedida continua", asyn
 
   expect(await screen.findByRole("button", { name: "Sair" }, { timeout: 15000 })).toBeTruthy();
   expect(location.hash).toBe("#/m/financeiro");
+}, 30000);
+
+it.each([[[]], [["identity.company:write"]]])("orienta na rota obrigatória sem leitura de Empresa (%j)", async (permissions) => {
+  const fetchImpl = setup({ id: "user", companyId: null, effectivePermissions: permissions }, 500);
+  const heading = await screen.findByRole("heading", { name: "Empresa" }, { timeout: 15000 });
+  expect(heading).toHaveFocus();
+  expect(screen.getByText(/Peça a um administrador/)).toBeVisible();
+  expect(screen.getByText(/Não foi possível consultar os módulos disponíveis/)).toBeVisible();
+  expect(screen.queryByText("Cadastro da matriz")).toBeNull();
+  const events = userEvent.setup();
+  await events.tab({ shift: true });
+  expect(screen.getByRole("tab", { name: "Empresa" })).toHaveFocus();
+  await events.keyboard("{ArrowLeft}");
+  expect(location.hash).toBe("#/settings/company");
+  expect(fetchImpl.mock.calls.some(([url]) => url.startsWith("/v1/identity/compan"))).toBe(false);
 }, 30000);

@@ -79,7 +79,7 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut, onSess
 
   useEffect(() => {
     let cancelled = false;
-    loadVisibleModules(ctx, setModules);
+    loadVisibleModules(ctx, (state) => { if (!cancelled) setModules(state); });
     setNavStatus("loading");
     fetchNavPreference(ctx).then(async (result) => {
       if (cancelled) return;
@@ -181,6 +181,7 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut, onSess
     body = (
       <ModuleShell key="settings"
         moduleId="configuracoes"
+        modulesError={modules.status === "error"}
         activeTab={route.tab}
         onTabChange={changeSettingsTab}
         allowed

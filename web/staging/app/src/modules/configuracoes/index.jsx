@@ -1,8 +1,6 @@
+import { isRestricted } from "../../company-gate.js";
 import { accessRoute, canAccess } from "./access-route.js";
 import { loadMessages } from "../../locales/load-app.js";
-// Módulo Configurações (sempre visível): aba "Navegação" (CW-04 §8) e aba
-// "Empresa" (#260 FIN-UI-00, matriz/filiais). A aba Empresa só aparece para
-// quem tem identity.company:read/write; a tela decide formulário × aviso.
 import { useContext, useState } from "preact/hooks";
 import { Language, locales, useMessages } from "../../i18n.js";
 import messages from "../../locales/shell.pt-BR.json";
@@ -13,14 +11,14 @@ import { NavPreferenceToggle } from "../../NavPreferenceToggle.jsx";
 import { TabBar } from "../../TabBar.js";
 import CompanySettings, { hasCompanyPermission } from "./CompanySettings.jsx";
 
-export default function ConfiguracoesModule({ ctx, activeTab, onTabChange, navMode, onNavModeChange, onLanguageChange, onCompanyPromoted, preferenceLoading }) {
+export default function ConfiguracoesModule({ ctx, activeTab, onTabChange, navMode, onNavModeChange, onLanguageChange, onCompanyPromoted, preferenceLoading, modulesError }) {
   const t = useMessages(messages);
   const { locale } = useContext(Language);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
 
   const user = ctx.session.currentUser?.();
-  const showCompany = hasCompanyPermission(user, "read") || hasCompanyPermission(user, "write");
+  const showCompany = isRestricted(user) || hasCompanyPermission(user);
   const tab = activeTab === "company" && showCompany ? "company" : "navigation";
   const tabs = [
     { id: "navigation", label: t("settings.page.navigation") },
@@ -62,7 +60,7 @@ export default function ConfiguracoesModule({ ctx, activeTab, onTabChange, navMo
   return (
     <section class="mx-auto grid w-full max-w-[1000px] gap-4" aria-label={t("shell.module.configuracoes")}>
       <TabBar tabs={tabs} activeTab={tab} onSelect={selectTab} />
-      {tab === "company" ? <CompanySettings ctx={ctx} onPromoted={onCompanyPromoted} /> : (
+      {tab === "company" ? <CompanySettings modulesError={modulesError} ctx={ctx} onPromoted={onCompanyPromoted} /> : (
         <>
           <h1 class="text-xl font-semibold tracking-tight">{t("settings.page.navigation")}</h1>
           {allowed && <a href={accessRoute}>{t("shell.access.admin")}</a>}

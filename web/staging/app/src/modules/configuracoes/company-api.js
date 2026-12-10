@@ -35,7 +35,8 @@ export async function companyStatus(ctx, signal) {
   const response = await authorizedFetch(ctx, `${IDENTITY}/company`, { signal });
   if (!response.ok) throw await failure(response);
   const payload = await response.json();
-  return payload?.hasCompany === true;
+  if (typeof payload?.hasCompany !== "boolean") throw new Error("Invalid company status");
+  return payload.hasCompany;
 }
 
 export function registerCompany(ctx, body, idempotencyKey, signal) {

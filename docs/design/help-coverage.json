@@ -240,6 +240,15 @@
     },
     {
       "app": "erp-web",
+      "screenId": "erp.settings.company",
+      "helpId": "erp-configuracoes-empresa",
+      "kind": "screen",
+      "status": "published",
+      "specRef": "FIN-UI-00",
+      "note": "Cadastro da matriz e das filiais; sessão restrita sem empresa (#260). Textos em catálogo company.pt-BR.json; só pt-BR por ora."
+    },
+    {
+      "app": "erp-web",
       "screenId": "erp.access.groups",
       "helpId": "administracao-acessos-rbac",
       "kind": "screen",

@@ -32,13 +32,18 @@ function json(status, payload) {
   };
 }
 
-function installWindowFetch({ approvalsStatus = 401, approvals = [], decisionStatus = 0, user = USER } = {}) {
+function installWindowFetch({ approvalsStatus = 401, approvals = [], decisionStatus = 0, user = USER, refreshStatus = 0, refreshCode = "REFRESH_INVALID" } = {}) {
   const calls = [];
   const fetchImpl = vi.fn(async (url, init) => {
     const path = String(url);
     calls.push({ path, init });
     if (path.endsWith("/v1/auth/login")) {
       return json(200, { accessToken: TOKEN, refreshToken: "refresh", accessTokenExpiresIn: 600, user });
+    }
+    if (path.endsWith("/v1/auth/refresh")) {
+      return refreshStatus
+        ? json(refreshStatus, { code: refreshCode })
+        : json(200, { accessToken: TOKEN, refreshToken: "refresh2", accessTokenExpiresIn: 600, user });
     }
     if (path.includes("/v1/users/me/visible-modules")) return json(200, { modules: ["finance"] });
     if (path.includes("/v1/users/me/ui-preference")) return json(200, { navMode: "top", locale: "pt-BR" });
@@ -142,4 +147,27 @@ it("401 com token vigente encerra a sessao; resposta tardia de A nao derruba B",
 
   expect(expireIfCurrent({ getAccessToken: () => "token-b", expire }, "")).toBe(false);
   expect(expire).not.toHaveBeenCalled();
+});
+
+it("troca de empresa com REFRESH_INVALID encerra a sessao e volta ao login (hPHaplP7)", async () => {
+  // Rota neutra e Aprovacoes em 200: sem isso o 401 da propria Aprovacoes no
+  // mount ja encerraria a sessao e o teste passaria mesmo sem a correcao.
+  location.hash = "#/m/configuracoes";
+  const calls = installWindowFetch({ approvalsStatus: 200, approvals: [], refreshStatus: 401, refreshCode: "REFRESH_INVALID" });
+  const ctx = bootstrapSession(window);
+  await ctx.session.login(USER.email, "senha");
+  render(<AppHarness ctx={ctx} initialEmail={USER.email} />);
+  await screen.findByRole("button", { name: "Sair" }, { timeout: 5000 });
+  expect(calls.filter((call) => call.path.includes("/v1/finance/approvals"))).toHaveLength(0);
+
+  await expect(ctx.session.switchCompany("outra-empresa"))
+    .rejects.toMatchObject({ code: "SESSION_CLOSED" });
+  const refreshCall = calls.find((call) => call.path.endsWith("/v1/auth/refresh"));
+  expect(refreshCall.init.body).toContain("outra-empresa");
+
+  expect(await screen.findByRole("status", {}, { timeout: 5000 }))
+    .toHaveTextContent("Sessão expirada. Entre novamente.");
+  await waitFor(() => expect(ctx.session.isAuthenticated()).toBe(false));
+  expect(sessionStorage.getItem("amparius.auth.refreshToken")).toBeNull();
+  expect(screen.queryByText(/REFRESH_INVALID/)).toBeNull();
 });

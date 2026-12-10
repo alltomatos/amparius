@@ -141,6 +141,11 @@ cd ../../..
 sh deploy/staging/prepare-preview.sh /caminho/absoluto/vazio
 ```
 
+> **Hash do bundle:** o nome `app-<hash>.js` só reproduz com `npm ci` + `npm run build`
+> sobre a árvore do lockfile. `npm install`, ou um `node_modules` ligado por
+> junction/fora do lockfile, gera outro hash (caso do web e5faa83: build do
+> Analista deu `app-RLTVNO55.js`; com `npm ci` deu `app-KI3EIT5N.js`, igual ao servido em hml).
+
 O que o script faz para `/app`:
 
 1. exige `dist/app.js` e `dist/app.css`; se faltarem, sai com erro pedindo

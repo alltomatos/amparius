@@ -180,14 +180,24 @@ $$;
 -- +goose StatementEnd
 
 -- 2) Upgrade de tenant EXISTENTE: so as permissoes novas, nos grupos-semente
---    que ja existem. Nenhuma escrita em user_group e nenhuma leitura de
---    user_role — vínculo revogado permanece revogado (parecer de reteste,
---    P1). Idempotente.
+--    que ja existem (system_group = true). Nenhuma escrita em user_group e
+--    nenhuma leitura de user_role — vínculo revogado permanece revogado
+--    (parecer de reteste, P1). Idempotente.
+--
+--    A funcao e SECURITY INVOKER de proposito: o unico chamador e esta
+--    migration, executada pelo papel de migracao. O mesmo papel e dono da
+--    funcao, entao continua executando; PUBLIC e amparius_app nao recebem
+--    EXECUTE (a aplicacao nunca chama esta funcao em runtime).
+--
+--    permission_version: os gatilhos da 0049 incrementam
+--    identity.app_user.permission_version a cada INSERT/DELETE em
+--    group_permission. O up e o down mudam essa versao de forma monotona,
+--    por design: a proxima requisicao revalida as permissoes efetivas em vez
+--    de reutilizar cache antigo. O valor nao "volta" no down — so cresce.
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION identity.grant_company_permissions(p_tenant_id uuid)
 RETURNS void
 LANGUAGE plpgsql
-SECURITY DEFINER
 SET search_path = identity, public
 AS $$
 DECLARE
@@ -210,6 +220,7 @@ BEGIN
           ) AS p(group_code, module_code, action)
           JOIN identity.access_group AS g
             ON g.tenant_id = p_tenant_id AND g.code = p.group_code
+           AND g.system_group
     LOOP
         INSERT INTO identity.group_permission
             (tenant_id, group_id, module_code, action, company_id, record_scope)
@@ -227,8 +238,10 @@ END;
 $$;
 -- +goose StatementEnd
 
+-- A aplicacao nao executa esta funcao em runtime: sem EXECUTE para PUBLIC e
+-- sem grant para amparius_app. O dono (papel de migracao) mantem o EXECUTE
+-- implicito e e o unico chamador, no backfill abaixo.
 REVOKE ALL ON FUNCTION identity.grant_company_permissions(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION identity.grant_company_permissions(uuid) TO amparius_app;
 
 -- 3) Aplica o upgrade aos tenants existentes (so as concessoes novas).
 -- +goose StatementBegin
@@ -245,17 +258,24 @@ $$;
 
 -- +goose Down
 
--- Remove exatamente as permissoes que o Up introduziu nos grupos-semente
--- (owner/admin/auditor), sem tocar em grupos personalizados nem em vinculos.
+-- Remove exatamente as permissoes que o Up introduziu: os mesmos grupos-semente
+-- (system_group = true, owner/admin/auditor), o mesmo escopo global
+-- (company_id NULL, record_scope 'all') e as mesmas cinco combinacoes. Grupo
+-- homonimo nao-semente e concessoes com escopo de empresa ficam intactos.
 DELETE FROM identity.group_permission AS gp
 USING identity.access_group AS ag
 WHERE gp.tenant_id = ag.tenant_id
   AND gp.group_id = ag.id
   AND ag.system_group
   AND ag.code IN ('owner', 'admin', 'auditor')
-  AND gp.module_code = 'identity.company';
+  AND gp.company_id IS NULL
+  AND gp.record_scope = 'all'
+  AND (gp.module_code, gp.action) IN (
+      ('identity.company', 'read'),
+      ('identity.company', 'write')
+  );
 
-REVOKE ALL ON FUNCTION identity.grant_company_permissions(uuid) FROM PUBLIC, amparius_app;
+REVOKE ALL ON FUNCTION identity.grant_company_permissions(uuid) FROM PUBLIC;
 DROP FUNCTION identity.grant_company_permissions(uuid);
 
 -- Restaura a definicao anterior da semente (0064), que nao conhecia

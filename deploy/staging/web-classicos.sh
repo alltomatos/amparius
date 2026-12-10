@@ -12,7 +12,7 @@
 #   preview      raiz do preview na VPS (contem app/)
 #   backup_root  onde ficam classicos.pre-<commit>/ e classicos.<commit>/
 #   base_url     opcional (ex.: https://hml.amparius.com); confere o hash SERVIDO
-#                dos 4 arquivos de app/ (os unicos que o index carrega).
+#                dos 7 arquivos (4 de app/ e 3 da raiz do preview; ver abaixo).
 #
 # publish: recusa se classicos.pre-<commit>/ ja existe (nao sobrescreve o backup
 #   original; para republicar, remova ou renomeie o backup conscientemente).

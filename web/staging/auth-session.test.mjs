@@ -877,3 +877,18 @@ test("MdSXMd9j: fila normal atras de refreshNow usa o token rotacionado", async 
   assert.equal(refreshCalls[1].companyId, "c2");
   assert.equal(session.currentUser().companyId, "c2");
 });
+
+// ZtQVdjzi: 401 de autenticacao (senha errada, ativacao, refresh/logout) nao
+// passa pelo hook de 401 de modulo; nao encerra nem notifica sessao expirada.
+test("login com 401 de credenciais nao aciona onSessionExpired e nao autentica", async () => {
+  const reasons = [];
+  const clientAPI = fakeClientAPI({
+    login: async () => { throw Object.assign(new Error("credenciais invalidas"), { status: 401, code: "AUTHENTICATION_REQUIRED" }); },
+  });
+  const session = createAuthSession({ clientAPI, storage: fakeStorage(), now: () => 0 });
+  const off = session.setOnSessionExpired((reason) => reasons.push(reason));
+  await assert.rejects(() => session.login("a@b.test", "errada"), (err) => err.status === 401);
+  assert.deepEqual(reasons, []);
+  assert.equal(session.isAuthenticated(), false);
+  off();
+});

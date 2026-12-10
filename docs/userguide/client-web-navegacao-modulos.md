@@ -2,7 +2,7 @@
 help_id: client-web-navegacao-modulos
 title: Home e navegação por módulos
 locale: pt-BR
-version: 3
+version: 4
 app: erp-web
 module: platform
 screen_id: erp.home
@@ -48,6 +48,18 @@ interface, não de texto solto no código.
   Se a empresa escolhida não estiver liberada para o usuário, a troca é
   recusada, a empresa anterior continua ativa e a mensagem de erro aparece no
   seletor.
+- **Trocar de empresa em sequência, com a troca anterior já concluída** — cada
+  troca é aplicada em ordem e o seletor termina na última empresa escolhida
+  (observado em hml: duas trocas seguidas, dois pedidos de renovação
+  concluídos, sem erro).
+- **Trocar de empresa com a troca anterior ainda em andamento** — a segunda
+  escolha pode não gerar um segundo pedido (observado em hml: só um pedido de
+  renovação partiu e a sessão ficou íntegra). Qual empresa vale nesse caso não
+  está provado; confira no seletor a empresa ativa depois de a barra voltar ao
+  normal.
+- **Sair e entrar com outro usuário no meio de uma troca** — a troca pendente da
+  sessão anterior não age na sessão seguinte. A empresa e a sessão do novo
+  usuário ficam como estavam e a tela não mostra código técnico.
 - **Preferência de navegação** — alterna entre ícones no topo e menu lateral;
   fica em Configurações e é gravada por usuário e empresa.
 - **Sair** — encerra a sessão, limpa o cache de empresas do seletor e volta ao
@@ -65,6 +77,15 @@ interface, não de texto solto no código.
   de nova tentativa.
 - `troca de empresa`: a barra fica esmaecida e inerte enquanto recarrega, sem
   travar o seletor.
+- `sessão expirada`: se a sessão expirar (por exemplo, o servidor recusa a
+  sessão durante o uso de um módulo), a tela volta ao login com a mensagem
+  "Sessão expirada. Entre novamente.", o e-mail preenchido e a sessão local
+  limpa. Senha errada no login mostra só "E-mail ou senha incorretos." e não
+  conta como expiração.
+
+> **Atenção:** não provado — a variante com duas trocas de empresa realmente em andamento
+> ao mesmo tempo. Em hml a segunda escolha foi coalescida (um só pedido), então
+> essa corrida não foi reproduzida na interface.
 
 ## Erros
 

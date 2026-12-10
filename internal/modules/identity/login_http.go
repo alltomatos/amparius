@@ -43,8 +43,8 @@ func PublicLoginRoutes(service *LoginService, trusted *clientip.TrustedProxies) 
 func SelfServiceLoginRoutes(service *LoginService) []httpserver.AuthenticatedRoute {
 	h := loginHandler{service: service}
 	return []httpserver.AuthenticatedRoute{
-		{Pattern: "POST /v1/auth/logout", Handler: h.available(h.logout)},
-		{Pattern: "POST /v1/auth/revoke", Handler: h.available(h.revoke)},
+		{Pattern: "POST /v1/auth/logout", Handler: h.available(h.logout), AllowWithoutCompany: true},
+		{Pattern: "POST /v1/auth/revoke", Handler: h.available(h.revoke), AllowWithoutCompany: true},
 	}
 }
 
@@ -135,7 +135,7 @@ type logoutPayload struct {
 }
 
 func (h loginHandler) logout(w http.ResponseWriter, r *http.Request) {
-	principal, err := platformauth.PrincipalFromContext(r.Context())
+	principal, err := platformauth.PrincipalFromContextAllowRestricted(r.Context())
 	if err != nil {
 		writeAuthServiceError(w, r, err)
 		return
@@ -157,7 +157,7 @@ type revokePayload struct {
 }
 
 func (h loginHandler) revoke(w http.ResponseWriter, r *http.Request) {
-	principal, err := platformauth.PrincipalFromContext(r.Context())
+	principal, err := platformauth.PrincipalFromContextAllowRestricted(r.Context())
 	if err != nil {
 		writeAuthServiceError(w, r, err)
 		return
@@ -264,16 +264,29 @@ func sessionResponse(result SessionResult) map[string]any {
 		"refreshTokenExpiresIn": result.RefreshTokenExpiresIn,
 		"tokenType":             result.TokenType,
 		"user": map[string]any{
-			"id":        result.UserID.String(),
-			"roles":     result.Roles,
-			"companyId": result.CompanyID.String(),
+			"id":    result.UserID.String(),
+			"roles": result.Roles,
+			// companyId é null na sessão restrita sem empresa (#260-A2);
+			// restricted=true diz ao cliente que só configuração/pessoais valem
+			// até o cadastro da matriz e o refresh seguinte.
+			"companyId":  companyIDResponse(result.CompanyID),
+			"restricted": result.CompanyID == uuid.Nil,
 			// effectivePermissions são as permissões efetivas da empresa
-			// ativa (CompanyID acima), no formato "module:action" — o
-			// frontend usa isto para decidir visibilidade de Configurações >
-			// Administração de acessos sem precisar chamar outro endpoint.
+			// ativa (CompanyID acima) ou, na sessão restrita, apenas as
+			// permissões globais de configuração (identity.company:read/write),
+			// no formato "module:action" - o frontend usa isto para decidir
+			// visibilidade de Configurações > Administração de acessos sem
+			// precisar chamar outro endpoint.
 			"effectivePermissions": permissions,
 		},
 	}
+}
+
+func companyIDResponse(companyID uuid.UUID) any {
+	if companyID == uuid.Nil {
+		return nil
+	}
+	return companyID.String()
 }
 
 func writeAuthServiceError(w http.ResponseWriter, r *http.Request, err error) {

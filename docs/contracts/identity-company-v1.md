@@ -96,28 +96,65 @@ Respostas:
   pode ser provada, então a filial é recusada até o saneamento (fail-closed).
 - `409 IDEMPOTENCY_CONFLICT` (inclui mudança de endereço).
 
-## Bloqueio de módulos sem empresa (regra 1 do Ronaldo, 10/12/2026)
+## Bloqueio central de módulos sem empresa (#260-A2)
 
-Enquanto `GET /v1/identity/company` responder `hasCompany: false`, as rotas
-de Financeiro (`/v1/finance/*`) respondem **409 `TENANT_COMPANY_NOT_REGISTERED`**
-em vez de executar a operação — enforcement em `identity.RequireTenantCompany`,
-aplicado em `cmd/api/main.go` sobre `finance.AuthenticatedRoutes` /
-`finance.ApprovalAuthenticatedRoutes`. A mensagem distingue:
+Enquanto `GET /v1/identity/company` responder `hasCompany: false`, **todas as
+rotas autenticadas de módulo operacional** respondem **409
+`TENANT_COMPANY_NOT_REGISTERED`** em vez de executar a operação. A regra é
+única em `cmd/api/main.go` (`identity.RequireTenantCompany` envolvendo toda rota
+autenticada sem a marca `AllowWithoutCompany`), cobrindo Financeiro, Funeral,
+Inventário, Party, Catálogo e administração. O middleware também bloqueia a
+sessão restrita (token sem empresa) antes da permissão. A mensagem distingue:
 
-- Quem tem `identity:write` (pode configurar): *"A empresa ainda não foi
-  cadastrada; cadastre em Configurações > Empresa antes de usar este
+- Quem tem `identity.company:write` global (pode configurar): *"A empresa ainda
+  não foi cadastrada; cadastre em Configurações > Empresa antes de usar este
   módulo."*
-- Quem não tem: *"A empresa ainda não foi cadastrada. Peça a um
-  administrador para concluir o cadastro."*
+- Quem não tem: *"A empresa ainda não foi cadastrada. Peça a um administrador
+  para concluir o cadastro."*
 
-As próprias rotas `identity.CompanyRoutes` nunca passam por esse bloqueio —
-é o único caminho para o tenant sair do estado sem empresa.
+A lista explícita de exceções (`AllowWithoutCompany`) é: as três rotas
+`/v1/identity/company*`, `POST /v1/auth/logout`, `POST /v1/auth/revoke`,
+`GET/PUT /v1/users/me/ui-preference` e as rotas de ajuda (`/v1/help*`).
 
-**Pendência explícita (fora desta sub-fatia):** o bloqueio hoje cobre
-Financeiro; estender a outros módulos operacionais (`funeral`, `cemetery`,
-`cremation`, `inventory`, conforme a lista "núcleo vs. opcional" do ADR 0007)
-é repetir o mesmo `strings.Contains` de padrão de rota em `main.go` — trabalho
-mecânico, mas não feito aqui para manter o diff revisável.
+## Estado inicial: sessão restrita sem empresa (#260-A2)
+
+Provisionamento (back-office/painel) usa
+`identity.create_onboarding_without_company` via
+`identity.Repository.OnboardWithoutCompany` (idempotente por chave/hash): cria
+tenant e gestor `pending_auth`, papel owner e semente RBAC, **sem** empresa,
+estabelecimento ou vínculo de empresa.
+
+Login e conclusão de ativação devolvem, nesse estado:
+
+```json
+{
+  "accessToken": "...",
+  "refreshToken": "...",
+  "user": {
+    "id": "uuid",
+    "roles": ["owner"],
+    "companyId": null,
+    "restricted": true,
+    "effectivePermissions": ["identity.company:read", "identity.company:write"]
+  }
+}
+```
+
+- Só as rotas da lista acima funcionam; qualquer rota operacional responde 409
+  com uma das mensagens anteriores.
+- **Cadastro da matriz:** `POST /v1/identity/companies` vincula o gestor
+  autenticado em `identity.user_company` na mesma transação (201 traz
+  `companyId` e `establishmentId`).
+- **Reemissão sem novo login:** em seguida o cliente chama
+  `POST /v1/auth/refresh` com o `refreshToken` da sessão restrita. Sem
+  `companyId`, o refresh promove automaticamente quando o usuário tem
+  exatamente um vínculo; com mais de um, exige `companyId`. A nova sessão traz
+  `companyId` preenchido e `restricted: false`, com as permissões resolvidas
+  para a empresa.
+- **Usuário sem vínculo em tenant que já tem empresa** continua recebendo
+  `COMPANY_NOT_ALLOWED` no login/ativação: não há sessão restrita nesse caso.
+- Tenant preexistente sem empresa segue a mesma regra (o predicado é
+  `TenantHasCompany`, não a origem do provisionamento).
 
 ## Concorrência
 

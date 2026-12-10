@@ -79,6 +79,10 @@ type AuthenticatedRoute struct {
 	Permission     auth.Permission
 	PermissionFunc auth.PermissionResolver
 	Handler        http.Handler
+	// AllowWithoutCompany marca a rota de configuração permitida na sessão
+	// restrita do estado "sem empresa" (#260-A2). Toda rota sem esta marca é
+	// operacional: a sessão sem empresa recebe 409 TENANT_COMPANY_NOT_REGISTERED.
+	AllowWithoutCompany bool
 }
 
 // PlatformRoute associa uma rota `/admin/v1/*` a uma permissão de plataforma.
@@ -154,6 +158,11 @@ func (s *Server) routes(options Options) {
 		if route.Pattern == "" || route.Handler == nil {
 			continue
 		}
+		if route.AllowWithoutCompany {
+			handler := auth.RequireConfiguration(options.Authenticator, route.Permission, s.logger)(rateLimiter.wrapPostAuth(route.Handler))
+			s.mux.Handle(route.Pattern, rateLimiter.wrapPreAuth(handler))
+			continue
+		}
 		if route.PermissionFunc != nil {
 			handler := auth.RequireResolved(options.Authenticator, route.PermissionFunc, s.logger)(rateLimiter.wrapPostAuth(route.Handler))
 			s.mux.Handle(route.Pattern, rateLimiter.wrapPreAuth(handler))
@@ -166,7 +175,11 @@ func (s *Server) routes(options Options) {
 		if route.Pattern == "" || route.Handler == nil {
 			continue
 		}
-		handler := auth.RequireAuthenticated(options.Authenticator, s.logger)(rateLimiter.wrapPostAuth(route.Handler))
+		require := auth.RequireAuthenticated
+		if route.AllowWithoutCompany {
+			require = auth.RequireAuthenticatedWithoutCompany
+		}
+		handler := require(options.Authenticator, s.logger)(rateLimiter.wrapPostAuth(route.Handler))
 		s.mux.Handle(route.Pattern, rateLimiter.wrapPreAuth(handler))
 	}
 	for _, route := range options.PublicRoutes {

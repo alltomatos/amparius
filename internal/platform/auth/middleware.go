@@ -73,7 +73,19 @@ func Require(gate Gate, permission Permission, logger *slog.Logger) func(http.Ha
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return requireRoute(gate, permission, nil, logger)
+	return requireRoute(gate, permission, nil, false, logger)
+}
+
+// RequireConfiguration protege uma rota de configuração que também é
+// permitida na sessão restrita do estado "sem empresa" (#260-A2): aceita
+// principal sem empresa e resolve a permissão apenas com concessões globais
+// do tenant. Toda rota operacional continua usando Require/RequireResolved,
+// que bloqueiam a sessão sem empresa.
+func RequireConfiguration(gate Gate, permission Permission, logger *slog.Logger) func(http.Handler) http.Handler {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return requireRoute(gate, permission, nil, true, logger)
 }
 
 // RequireResolved é Require com permissão resolvida por recurso. A permissão
@@ -84,12 +96,12 @@ func RequireResolved(gate Gate, resolve PermissionResolver, logger *slog.Logger)
 		logger = slog.Default()
 	}
 	if resolve == nil {
-		return requireRoute(gate, "", nil, logger)
+		return requireRoute(gate, "", nil, false, logger)
 	}
-	return requireRoute(gate, "", resolve, logger)
+	return requireRoute(gate, "", resolve, false, logger)
 }
 
-func requireRoute(gate Gate, static Permission, resolve PermissionResolver, logger *slog.Logger) func(http.Handler) http.Handler {
+func requireRoute(gate Gate, static Permission, resolve PermissionResolver, allowWithoutCompany bool, logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if resolve == nil && static == "" {
@@ -113,18 +125,27 @@ func requireRoute(gate Gate, static Permission, resolve PermissionResolver, logg
 				writeAuthError(w, r, status, code, message)
 				return
 			}
-			// Escopo validado antes de qualquer consulta: sem tenant/empresa
-			// confiáveis não há como resolver permissão nem versão.
-			if principal.Subject == "" || principal.TenantID == uuid.Nil || principal.CompanyID == uuid.Nil || !principal.MFAAuthenticated {
+			// Escopo validado antes de qualquer consulta: sem tenant confiável
+			// não há como resolver permissão nem versão. A empresa é opcional
+			// só nas rotas de configuração da sessão restrita.
+			if principal.Subject == "" || principal.TenantID == uuid.Nil || !principal.MFAAuthenticated {
 				logDecision(logger, r, permission, "SCOPE_FORBIDDEN")
 				writeAuthError(w, r, http.StatusForbidden, "SCOPE_FORBIDDEN", "escopo não autorizado")
 				return
 			}
+			if principal.CompanyID == uuid.Nil && !allowWithoutCompany {
+				logDecision(logger, r, permission, "TENANT_COMPANY_NOT_REGISTERED")
+				writeAuthError(w, r, http.StatusConflict, "TENANT_COMPANY_NOT_REGISTERED",
+					tenantCompanyMissingMessage(r.Context(), gate, principal))
+				return
+			}
 			// O resolver de permissão efetiva e o verificador de `pver` leem
-			// o banco sob RLS: precisam do tenant/empresa já no contexto
-			// (nunca de header ou corpo do cliente).
+			// o banco sob RLS: precisam do tenant já no contexto; a empresa
+			// entra quando existe (nunca de header ou corpo do cliente).
 			requestCtx := db.WithTenant(r.Context(), principal.TenantID)
-			requestCtx = db.WithCompany(requestCtx, principal.CompanyID)
+			if principal.CompanyID != uuid.Nil {
+				requestCtx = db.WithCompany(requestCtx, principal.CompanyID)
+			}
 
 			if resolve != nil {
 				resolved, resolveErr := resolve(r, requestCtx, principal)
@@ -153,7 +174,36 @@ func requireRoute(gate Gate, static Permission, resolve PermissionResolver, logg
 			}
 
 			recordScope := RecordScopeAll
-			if effective, ok := gate.(EffectiveGate); ok {
+			if principal.CompanyID == uuid.Nil {
+				tenantWide, ok := gate.(TenantWideEffectiveGate)
+				if !ok {
+					logDecision(logger, r, permission, "PERMISSION_DENIED")
+					writeAuthError(w, r, http.StatusForbidden, "PERMISSION_DENIED", "permissão insuficiente")
+					return
+				}
+				eff, err := tenantWide.AllowsEffectiveWithoutCompany(requestCtx, principal, permission)
+				if err != nil {
+					if errors.Is(err, ErrGroupResolutionFailed) {
+						logDecision(logger, r, permission, "PERMISSION_RESOLUTION_FAILED")
+						writeAuthError(w, r, http.StatusServiceUnavailable, "PERMISSION_RESOLUTION_FAILED", "falha ao resolver permissão")
+						return
+					}
+					if errors.Is(err, ErrRecordScopeUnsupported) {
+						logDecision(logger, r, permission, "RECORD_SCOPE_UNSUPPORTED")
+						writeAuthError(w, r, http.StatusForbidden, "RECORD_SCOPE_UNSUPPORTED", "escopo de registro não suportado nesta versão")
+						return
+					}
+					logDecision(logger, r, permission, "PERMISSION_DENIED")
+					writeAuthError(w, r, http.StatusForbidden, "PERMISSION_DENIED", "permissão insuficiente")
+					return
+				}
+				if !eff.Allowed {
+					logDecision(logger, r, permission, "PERMISSION_DENIED")
+					writeAuthError(w, r, http.StatusForbidden, "PERMISSION_DENIED", "permissão insuficiente")
+					return
+				}
+				recordScope = eff.RecordScope
+			} else if effective, ok := gate.(EffectiveGate); ok {
 				eff, err := effective.AllowsEffective(requestCtx, principal, permission)
 				if err != nil {
 					if errors.Is(err, ErrGroupResolutionFailed) {
@@ -195,6 +245,17 @@ func requireRoute(gate Gate, static Permission, resolve PermissionResolver, logg
 // permissão comum a owner/admin/manager/operator/auditor simultaneamente, e
 // gatear o próprio logout por RBAC de negócio seria semanticamente errado.
 func RequireAuthenticated(gate Gate, logger *slog.Logger) func(http.Handler) http.Handler {
+	return requireAuthenticated(gate, false, logger)
+}
+
+// RequireAuthenticatedWithoutCompany é a variante para rotas de autosserviço
+// permitidas na sessão restrita (#260-A2): logout, revogação, preferência de
+// UI e ajuda. Não exige empresa; segue exigindo tenant, MFA e pver.
+func RequireAuthenticatedWithoutCompany(gate Gate, logger *slog.Logger) func(http.Handler) http.Handler {
+	return requireAuthenticated(gate, true, logger)
+}
+
+func requireAuthenticated(gate Gate, allowWithoutCompany bool, logger *slog.Logger) func(http.Handler) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -215,13 +276,21 @@ func RequireAuthenticated(gate Gate, logger *slog.Logger) func(http.Handler) htt
 				writeAuthError(w, r, status, code, message)
 				return
 			}
-			if principal.Subject == "" || principal.TenantID == uuid.Nil || principal.CompanyID == uuid.Nil || !principal.MFAAuthenticated {
+			if principal.Subject == "" || principal.TenantID == uuid.Nil || !principal.MFAAuthenticated {
 				logDecision(logger, r, "", "SCOPE_FORBIDDEN")
 				writeAuthError(w, r, http.StatusForbidden, "SCOPE_FORBIDDEN", "escopo não autorizado")
 				return
 			}
+			if principal.CompanyID == uuid.Nil && !allowWithoutCompany {
+				logDecision(logger, r, "", "TENANT_COMPANY_NOT_REGISTERED")
+				writeAuthError(w, r, http.StatusConflict, "TENANT_COMPANY_NOT_REGISTERED",
+					tenantCompanyMissingMessage(r.Context(), gate, principal))
+				return
+			}
 			requestCtx := db.WithTenant(r.Context(), principal.TenantID)
-			requestCtx = db.WithCompany(requestCtx, principal.CompanyID)
+			if principal.CompanyID != uuid.Nil {
+				requestCtx = db.WithCompany(requestCtx, principal.CompanyID)
+			}
 			if !enforcePermissionVersion(w, r, requestCtx, gate, principal, "", logger) {
 				return
 			}
@@ -230,6 +299,22 @@ func RequireAuthenticated(gate Gate, logger *slog.Logger) func(http.Handler) htt
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// tenantCompanyMissingMessage distingue quem pode configurar (identity.company:write
+// global) de quem apenas recebe a orientação de pedir a um administrador —
+// mesma mensagem da UI, sem vazar dado de outra empresa.
+func tenantCompanyMissingMessage(ctx context.Context, gate Gate, principal Principal) string {
+	tenantWide, ok := gate.(TenantWideEffectiveGate)
+	if !ok {
+		return "A empresa ainda não foi cadastrada. Peça a um administrador para concluir o cadastro."
+	}
+	ctxTenant := db.WithTenant(ctx, principal.TenantID)
+	eff, err := tenantWide.AllowsEffectiveWithoutCompany(ctxTenant, principal, PermissionIdentityCompanyWrite)
+	if err == nil && eff.Allowed {
+		return "A empresa ainda não foi cadastrada; cadastre em Configurações > Empresa antes de usar este módulo."
+	}
+	return "A empresa ainda não foi cadastrada. Peça a um administrador para concluir o cadastro."
 }
 
 func authenticationError(err error) (int, string, string) {

@@ -57,6 +57,11 @@ type RegisterCompanyInput struct {
 	City                  string
 	State                 string
 	Zip                   string
+	// ActingUserID é o gestor autenticado que cadastra a primeira matriz
+	// (#260-A2): dentro da mesma transação ele é vinculado em
+	// identity.user_company, para a sessão restrita passar a valer com escopo
+	// de empresa após o refresh. Zero em chamadas internas/testes antigos.
+	ActingUserID uuid.UUID
 }
 
 // RegisterCompanyResult identifica a empresa e o estabelecimento matriz
@@ -220,6 +225,16 @@ func (r *Repository) RegisterCompany(ctx context.Context, idempotencyKey string,
 				return ErrCompanyAlreadyRegistered
 			}
 			return fmt.Errorf("cadastrar empresa: %w", err)
+		}
+
+		// #260-A2: a primeira matriz vincula o gestor que a cadastrou, na
+		// mesma transação. Fixa o vínculo efetivo e não concede nada além
+		// disso; o refresh seguinte emite a sessão com escopo de empresa.
+		if in.ActingUserID != uuid.Nil {
+			if _, err := tx.Exec(ctx, `SELECT identity.link_user_company($1, $2, $3)`,
+				tenantID, in.ActingUserID, result.CompanyID); err != nil {
+				return fmt.Errorf("vincular gestor à empresa: %w", err)
+			}
 		}
 
 		encoded, err := json.Marshal(result)

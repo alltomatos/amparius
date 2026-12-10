@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -376,20 +375,6 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 	// sem impedir o boot do processo.
 	tenantAuthenticator, loginService := buildTenantAuthentication(cfg, identityRepository, logger)
 
-	// Issue #260 (FIN-UI-00), regra 1 do Ronaldo (10/12/2026): até o tenant
-	// cadastrar a matriz, Financeiro fica bloqueado também na API, nunca só na
-	// UI. RequireTenantCompany nunca envolve as próprias rotas de cadastro de
-	// empresa (identity.CompanyRoutes), senão o tenant nunca sairia do estado
-	// bloqueado. Só aplica quando o autenticador de tenant existe: sem ele,
-	// AuthenticatedRoutes já fica 503 fail-closed (ver httpserver.Options
-	// abaixo), e envolver um Gate nil quebraria o build em vez de proteger.
-	if tenantAuthenticator != nil {
-		for i, route := range authenticatedRoutes {
-			if strings.Contains(route.Pattern, "/v1/finance/") || strings.HasSuffix(route.Pattern, "/v1/finance") {
-				authenticatedRoutes[i].Handler = identity.RequireTenantCompany(identityRepository, tenantAuthenticator, route.Handler)
-			}
-		}
-	}
 	authenticatedRoutes = append(authenticatedRoutes, identity.CompanyRoutes(identityRepository, tenantAuthenticator)...)
 	// trustedProxies é compartilhado pelo rate-limit de login (ADR 0048 §6) e
 	// pelo rate-limit geral da API (ADR 0060): a mesma allowlist de proxy
@@ -427,6 +412,23 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 		// tem repositório; sem emissor de tenant o middleware nega (fail-closed).
 		authenticatedRoutes = append(authenticatedRoutes, identity.RBACAdminRoutes(identityRepository)...)
 		authenticatedRoutes = append(authenticatedRoutes, identity.UserAdminRoutes(identityRepository)...)
+	}
+
+	// Issue #260-A2: regra central única, aplicada depois de todas as rotas
+	// autenticadas de negócio estarem montadas. Toda rota operacional
+	// (Financeiro, Funeral, Inventário, Party, Catálogo, RBAC/usuários etc.)
+	// exige matriz apta; a lista explícita de exceções é marcada com
+	// AllowWithoutCompany (empresa, sessão e dados do próprio usuário). Antes
+	// da #260-A2 o wrapper cobria só /v1/finance/*. Só aplica quando o
+	// autenticador de tenant existe: sem ele, AuthenticatedRoutes já fica 503
+	// fail-closed (ver httpserver.Options abaixo).
+	if tenantAuthenticator != nil {
+		for i := range authenticatedRoutes {
+			if authenticatedRoutes[i].AllowWithoutCompany {
+				continue
+			}
+			authenticatedRoutes[i].Handler = identity.RequireTenantCompany(identityRepository, tenantAuthenticator, authenticatedRoutes[i].Handler)
+		}
 	}
 	// Módulos visíveis (CW-02/05/06, §10.3 do desenho): endpoint agregado de
 	// autosserviço porque manager/operator não têm entitlement:read. A licença

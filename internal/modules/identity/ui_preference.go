@@ -169,8 +169,8 @@ type uiPreferenceHandler struct {
 func SelfServiceUIPreferenceRoutes(repository *Repository) []httpserver.AuthenticatedRoute {
 	h := uiPreferenceHandler{repository: repository}
 	return []httpserver.AuthenticatedRoute{
-		{Pattern: "GET /v1/users/me/ui-preference", Handler: h.available(h.get)},
-		{Pattern: "PUT /v1/users/me/ui-preference", Handler: h.available(h.put)},
+		{Pattern: "GET /v1/users/me/ui-preference", Handler: h.available(h.get), AllowWithoutCompany: true},
+		{Pattern: "PUT /v1/users/me/ui-preference", Handler: h.available(h.put), AllowWithoutCompany: true},
 	}
 }
 
@@ -190,7 +190,7 @@ func (h uiPreferenceHandler) get(w http.ResponseWriter, r *http.Request) {
 		writeAuthProductionError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "método não permitido")
 		return
 	}
-	principal, err := platformauth.PrincipalFromContext(r.Context())
+	principal, err := platformauth.PrincipalFromContextAllowRestricted(r.Context())
 	if err != nil {
 		writeAuthProductionError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "autenticação necessária")
 		return
@@ -213,7 +213,7 @@ func (h uiPreferenceHandler) put(w http.ResponseWriter, r *http.Request) {
 		writeAuthProductionError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "método não permitido")
 		return
 	}
-	principal, err := platformauth.PrincipalFromContext(r.Context())
+	principal, err := platformauth.PrincipalFromContextAllowRestricted(r.Context())
 	if err != nil {
 		writeAuthProductionError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "autenticação necessária")
 		return

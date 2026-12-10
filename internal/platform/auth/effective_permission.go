@@ -159,6 +159,40 @@ func (s *Service) AllowsEffectiveForCompany(ctx context.Context, principal Princ
 	return EffectivePermission{Allowed: true, RecordScope: RecordScopeAll}, nil
 }
 
+// TenantWideEffectiveGate é implementado por quem resolve permissões efetivas
+// sem empresa (existente no tenant, não na empresa). Usado pela sessão
+// restrita do estado "sem empresa" (#260-A2): só concessões globais
+// (company_id NULL) valem.
+type TenantWideEffectiveGate interface {
+	AllowsEffectiveWithoutCompany(ctx context.Context, principal Principal, permission Permission) (EffectivePermission, error)
+}
+
+// AllowsEffectiveWithoutCompany resolve a permissão efetiva apenas com as
+// concessões globais do tenant (company_id NULL), sem empresa na sessão.
+func (s *Service) AllowsEffectiveWithoutCompany(ctx context.Context, principal Principal, permission Permission) (EffectivePermission, error) {
+	if s == nil || !principal.MFAAuthenticated || principal.TenantID == uuid.Nil || principal.UserID == uuid.Nil || permission == "" {
+		return EffectivePermission{}, nil
+	}
+	if s.permissions == nil {
+		return EffectivePermission{Allowed: s.policy.Allows(principal.Roles, permission), RecordScope: RecordScopeAll}, nil
+	}
+	moduleCode, action, ok := splitPermission(permission)
+	if !ok {
+		return EffectivePermission{}, nil
+	}
+	eff, err := s.permissions.ResolveEffectivePermission(ctx, principal.TenantID, principal.UserID, uuid.Nil, moduleCode, action)
+	if err != nil {
+		return EffectivePermission{}, fmt.Errorf("%w: %v", ErrGroupResolutionFailed, err)
+	}
+	if !eff.Allowed {
+		return EffectivePermission{}, nil
+	}
+	if eff.RecordScope == RecordScopeOwn {
+		return EffectivePermission{}, ErrRecordScopeUnsupported
+	}
+	return EffectivePermission{Allowed: true, RecordScope: RecordScopeAll}, nil
+}
+
 type recordScopeContextKey struct{}
 
 // WithRecordScope fixa o alcance de registro já resolvido (ADR 0056 §1) no

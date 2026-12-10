@@ -432,7 +432,7 @@ func TestVisibleModulesHTTP(t *testing.T) {
 		}
 	})
 
-	t.Run("403 escopo fail-closed sem empresa", func(t *testing.T) {
+	t.Run("409 fail-closed sem empresa", func(t *testing.T) {
 		scopeless := principalWithRoles("manager")
 		scopeless.CompanyID = uuid.Nil
 		rec := httptest.NewRecorder()
@@ -440,8 +440,16 @@ func TestVisibleModulesHTTP(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer token")
 		visibleModulesMux(t, fakeVisibleModulesReader{items: contractItems(t)}, fixedGate{principal: scopeless}).
 			ServeHTTP(rec, req)
-		if rec.Code != http.StatusForbidden {
-			t.Fatalf("status %d, esperado 403: %s", rec.Code, rec.Body.String())
+		// #260-A2: sessão restrita sem empresa não vê módulos operacionais;
+		// o middleware responde 409 em vez do antigo 403 genérico.
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("status %d, esperado 409: %s", rec.Code, rec.Body.String())
+		}
+		var payload struct {
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil || payload.Code != "TENANT_COMPANY_NOT_REGISTERED" {
+			t.Fatalf("code %q, esperado TENANT_COMPANY_NOT_REGISTERED (%s)", payload.Code, rec.Body.String())
 		}
 	})
 

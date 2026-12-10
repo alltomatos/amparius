@@ -41,9 +41,9 @@ type companyHandler struct {
 func CompanyRoutes(repository *Repository, gate platformauth.Gate) []httpserver.AuthenticatedRoute {
 	h := companyHandler{repository: repository, gate: gate}
 	return []httpserver.AuthenticatedRoute{
-		{Pattern: "GET /v1/identity/company", Permission: platformauth.PermissionIdentityCompanyRead, Handler: h.available(h.getStatus)},
-		{Pattern: "POST /v1/identity/companies", Permission: platformauth.PermissionIdentityCompanyWrite, Handler: h.available(h.registerCompany)},
-		{Pattern: "POST /v1/identity/companies/{companyId}/establishments", Permission: platformauth.PermissionIdentityCompanyWrite, Handler: h.available(h.registerBranch)},
+		{Pattern: "GET /v1/identity/company", Permission: platformauth.PermissionIdentityCompanyRead, Handler: h.available(h.getStatus), AllowWithoutCompany: true},
+		{Pattern: "POST /v1/identity/companies", Permission: platformauth.PermissionIdentityCompanyWrite, Handler: h.available(h.registerCompany), AllowWithoutCompany: true},
+		{Pattern: "POST /v1/identity/companies/{companyId}/establishments", Permission: platformauth.PermissionIdentityCompanyWrite, Handler: h.available(h.registerBranch), AllowWithoutCompany: true},
 	}
 }
 
@@ -87,6 +87,11 @@ func (h companyHandler) registerCompany(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	principal, err := platformauth.PrincipalFromContextAllowRestricted(r.Context())
+	if err != nil {
+		writeAuthProductionError(w, r, http.StatusForbidden, "SCOPE_FORBIDDEN", "escopo não autorizado")
+		return
+	}
 	request, err := decodeAuthBody[registerCompanyRequest](w, r)
 	if err != nil {
 		writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "corpo inválido")
@@ -103,6 +108,7 @@ func (h companyHandler) registerCompany(w http.ResponseWriter, r *http.Request) 
 		City:                  request.City,
 		State:                 request.State,
 		Zip:                   request.Zip,
+		ActingUserID:          principal.UserID,
 	})
 	if err != nil {
 		writeCompanyAdminError(w, r, err)
@@ -172,7 +178,7 @@ func (h companyHandler) authorizedForCompany(r *http.Request, companyID uuid.UUI
 	if !ok {
 		return true
 	}
-	principal, err := platformauth.PrincipalFromContext(r.Context())
+	principal, err := platformauth.PrincipalFromContextAllowRestricted(r.Context())
 	if err != nil {
 		return false
 	}

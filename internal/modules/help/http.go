@@ -52,9 +52,9 @@ type handler struct{ loader Loader }
 func SelfServiceRoutes(loader Loader) []httpserver.AuthenticatedRoute {
 	h := handler{loader: loader}
 	return []httpserver.AuthenticatedRoute{
-		{Pattern: "GET /v1/help/index", Handler: http.HandlerFunc(h.getIndex)},
-		{Pattern: "GET /v1/help/{help_id}", Handler: http.HandlerFunc(h.getByID)},
-		{Pattern: "GET /v1/help", Handler: http.HandlerFunc(h.getByScreen)},
+		{Pattern: "GET /v1/help/index", Handler: http.HandlerFunc(h.getIndex), AllowWithoutCompany: true},
+		{Pattern: "GET /v1/help/{help_id}", Handler: http.HandlerFunc(h.getByID), AllowWithoutCompany: true},
+		{Pattern: "GET /v1/help", Handler: http.HandlerFunc(h.getByScreen), AllowWithoutCompany: true},
 	}
 }
 

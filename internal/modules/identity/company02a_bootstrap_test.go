@@ -266,6 +266,7 @@ func TestCompany02ABootstrapWithoutCompany(t *testing.T) {
 		Name:         "Empresa Sem Empresa",
 		Kind:         "funeral",
 		ActingUserID: provisioned.OwnerUserID,
+		Origin:       identity.AuditOriginAPI,
 	})
 	if err != nil {
 		t.Fatalf("cadastrar matriz: %v", err)
@@ -350,6 +351,7 @@ func TestCompany02ABootstrapWithoutCompany(t *testing.T) {
 		Name:         "Empresa C",
 		Kind:         "funeral",
 		ActingUserID: tenantC.OwnerUserID,
+		Origin:       identity.AuditOriginAPI,
 	})
 	if err != nil {
 		t.Fatalf("cadastrar empresa de C: %v", err)

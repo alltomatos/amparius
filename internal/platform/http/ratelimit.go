@@ -160,6 +160,13 @@ func (l *apiRateLimiter) wrapPreAuth(next http.Handler) http.Handler {
 // (auth.Require/RequireAuthenticated) — exige isso explicitamente em vez de
 // cair silenciosamente em um fallback global, para nunca misturar a cota de
 // requisições sem tenant resolvido com a de outro tenant.
+//
+// Usa PrincipalFromContextAllowRestricted (não PrincipalFromContext) porque
+// as rotas de configuração marcadas AllowWithoutCompany (#260-A2) autenticam
+// uma sessão restrita sem empresa: a chave usada aqui é só tenant+usuário,
+// nunca a empresa, então aceitar o principal restrito não amplia o que a
+// sessão pode acessar — isso já foi decidido por RequireConfiguration/
+// RequireAuthenticatedWithoutCompany antes deste middleware rodar.
 func (l *apiRateLimiter) wrapPostAuth(next http.Handler) http.Handler {
 	if l == nil || !l.enabled {
 		return next
@@ -174,7 +181,7 @@ func (l *apiRateLimiter) wrapPostAuth(next http.Handler) http.Handler {
 			writeAuthErrorRateLimit(w, r)
 			return
 		}
-		principal, err := auth.PrincipalFromContext(ctx)
+		principal, err := auth.PrincipalFromContextAllowRestricted(ctx)
 		if err != nil {
 			writeAuthErrorRateLimit(w, r)
 			return

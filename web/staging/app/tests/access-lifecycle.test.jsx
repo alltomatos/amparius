@@ -10,15 +10,15 @@ const group = { id: "staff", code: "staff", name: "Atendimento", version: 3 };
 const account = { id: "account", name: "Pessoa Exemplo", email: "example@example.test", version: 7 };
 const token = "test." + btoa(JSON.stringify({ tenant_id: "tenant", company_id: "company", sub: "admin" })) + ".test";
 const reply = (status, payload) => new Response(payload ? JSON.stringify(payload) : null, { status });
-const link = { groupId: group.id, groupName: group.name };
+const link = { groupId: group.id, groupName: group.name, companyId: "company" };
 
-function setup({ status = "active", tab = "usuarios", groups = [link], locale, write = () => reply(200, {}) } = {}) {
+function setup({ status = "active", tab = "usuarios", groups = [link], locale, detailStatus = 200, write = () => reply(200, {}) } = {}) {
   const operator = { id: "admin", companyId: "company", effectivePermissions:
     ["group:read", "group:write", "user:read", "user:write", "user_group:read", "user_group:write"].map(p => "identity." + p) };
   const fetchImpl = vi.fn((url, req) => {
     if (req.method !== "GET") return write(url, req);
     if (url.includes("/users?")) return reply(200, { items: [{ ...account, status }] });
-    if (url === "/v1/identity/users/account") return reply(200, { ...account, status, groups });
+    if (url === "/v1/identity/users/account") return reply(detailStatus, { ...account, status, groups });
     if (url.endsWith("/users/account/groups")) return reply(200, { items: groups });
     if (url.endsWith("/groups/staff")) return reply(200, group);
     return reply(200, { items: [group] });
@@ -79,6 +79,38 @@ it.each([
   await user.click(trigger);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(writes()).toHaveLength(0);
+});
+
+const tenantLinks = [
+  { ...link, companyId: null },
+  { groupId: "other", groupName: "Outro grupo" },
+];
+
+it.each([
+  ["pt-BR", "Reenviar convite", "Vincule um grupo do usuário a uma empresa antes de reenviar o convite."],
+  ["es-419", "Reenviar invitación", "Vincule un grupo del usuario a una empresa antes de reenviar la invitación."],
+])("bloqueia o reenvio com vínculos exclusivamente globais em %s", async (locale, label, reason) => {
+  const { user, writes } = setup({ status: "pending_auth", groups: tenantLinks, locale });
+  const trigger = await screen.findByRole("button", { name: label });
+  expect(trigger).toHaveAttribute("aria-disabled", "true");
+  expect(trigger).toHaveAccessibleDescription(reason);
+  expect(screen.getByText(reason)).toBeVisible();
+  await user.click(trigger);
+  expect(trigger).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(writes()).toHaveLength(0);
+});
+
+it.each([
+  ["quando existe vínculo com empresa", [{ ...tenantLinks[0], groupId: "global" }, link], 200],
+  ["quando a consulta do detalhe falha", tenantLinks, 403],
+])("permite abrir a confirmação %s", async (_, groups, detailStatus) => {
+  const { user } = setup({ status: "pending_auth", groups, detailStatus });
+  const trigger = await screen.findByRole("button", { name: "Reenviar convite" });
+  expect(trigger).not.toHaveAttribute("aria-disabled");
+  await user.click(trigger);
+  expect(screen.getByRole("dialog", { name: "Reenviar convite" })).toBeVisible();
 });
 
 it("reenvia o convite do pendente que tem grupo", async () => {

@@ -11,6 +11,7 @@ export const screens = [
   {"screenId":"erp.catalog","helpId":"erp-catalogo","kind":"screen"},
   {"screenId":"erp.inventory","helpId":"erp-estoque","kind":"screen"},
   {"screenId":"erp.settings","helpId":"erp-configuracoes","kind":"screen"},
+  {"screenId":"erp.settings.company","helpId":"erp-configuracoes-empresa","kind":"screen"},
   {"screenId":"erp.access.groups","helpId":"administracao-acessos-rbac","kind":"screen"},
   {"screenId":"erp.access.group.create","helpId":"erp-acessos-grupo-criar","kind":"modal"},
   {"screenId":"erp.access.group.edit","helpId":"erp-acessos-grupo-editar","kind":"modal"},

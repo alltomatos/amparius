@@ -123,19 +123,25 @@ func TestCompany01ARegisterMatrizAndBranch(t *testing.T) {
 		}
 	})
 
+	// Chave e corpo fixos para os testes de idempotência da filial abaixo
+	// (parecer #260-A, P2 idempotência: replay integral, máscara e endereço).
+	branchKey := "key-filial-" + uuid.NewString()
+	branchInput := identity.RegisterBranchInput{
+		CompanyID: matrizCompanyID,
+		Document:  "11.222.333/0002-62",
+		Name:      "Filial Centro",
+		City:      "Fortaleza", State: "CE",
+	}
+	var branchEstablishmentID uuid.UUID
 	t.Run("cadastro de filial sob a matriz", func(t *testing.T) {
-		establishmentID, err := f.repo.RegisterBranch(ctxTenant, "key-filial-"+uuid.NewString(), identity.RegisterBranchInput{
-			CompanyID: matrizCompanyID,
-			Document:  "11.222.333/0002-62",
-			Name:      "Filial Centro",
-			City:      "Fortaleza", State: "CE",
-		})
+		establishmentID, err := f.repo.RegisterBranch(ctxTenant, branchKey, branchInput)
 		if err != nil {
 			t.Fatalf("cadastrar filial: %v", err)
 		}
 		if establishmentID == uuid.Nil {
 			t.Fatal("establishmentId vazio")
 		}
+		branchEstablishmentID = establishmentID
 	})
 
 	t.Run("filial sob empresa de outro tenant falha (RLS)", func(t *testing.T) {
@@ -165,6 +171,37 @@ func TestCompany01ARegisterMatrizAndBranch(t *testing.T) {
 		}
 	})
 
+	t.Run("replay integral da filial devolve o mesmo establishmentId", func(t *testing.T) {
+		established, err := f.repo.RegisterBranch(ctxTenant, branchKey, branchInput)
+		if err != nil {
+			t.Fatalf("replay da filial deveria funcionar: %v", err)
+		}
+		if established != branchEstablishmentID {
+			t.Fatalf("replay criou outro estabelecimento: %s != %s", established, branchEstablishmentID)
+		}
+	})
+
+	t.Run("máscara de CNPJ diferente na mesma chave da filial é replay, não conflito", func(t *testing.T) {
+		unmasked := branchInput
+		unmasked.Document = "11222333000262" // mesmo CNPJ sem pontuação
+		established, err := f.repo.RegisterBranch(ctxTenant, branchKey, unmasked)
+		if err != nil {
+			t.Fatalf("máscara de CNPJ deveria ser replay, não conflito: %v", err)
+		}
+		if established != branchEstablishmentID {
+			t.Fatalf("máscara criou outro estabelecimento: %s != %s", established, branchEstablishmentID)
+		}
+	})
+
+	t.Run("filial com endereço alterado na mesma chave gera conflito", func(t *testing.T) {
+		changed := branchInput
+		changed.City = "Sobral"
+		_, err := f.repo.RegisterBranch(ctxTenant, branchKey, changed)
+		if !errors.Is(err, identity.ErrGroupIdempotencyConflict) {
+			t.Fatalf("esperava ErrGroupIdempotencyConflict por endereço diferente na filial, obteve: %v", err)
+		}
+	})
+
 	t.Run("replay com endereço alterado na mesma Idempotency-Key gera conflito", func(t *testing.T) {
 		_, err := f.repo.RegisterCompany(ctxTenant, "key-matriz-"+owner.TenantID.String(), identity.RegisterCompanyInput{
 			Document: "11.222.333/0001-81",
@@ -174,6 +211,21 @@ func TestCompany01ARegisterMatrizAndBranch(t *testing.T) {
 		})
 		if !errors.Is(err, identity.ErrGroupIdempotencyConflict) {
 			t.Fatalf("esperava ErrGroupIdempotencyConflict por endereço diferente no replay, obteve: %v", err)
+		}
+	})
+
+	t.Run("máscara de CNPJ diferente na mesma chave da matriz é replay, não conflito", func(t *testing.T) {
+		result, err := f.repo.RegisterCompany(ctxTenant, "key-matriz-"+owner.TenantID.String(), identity.RegisterCompanyInput{
+			Document: "11222333000181", // mesmo CNPJ sem pontuação
+			Name:     "Funerária Amparius Teste",
+			Kind:     "funeral",
+			Street:   "Rua Teste", Number: "1", City: "Fortaleza", State: "CE", Zip: "60000-000",
+		})
+		if err != nil {
+			t.Fatalf("máscara de CNPJ deveria ser replay, não conflito: %v", err)
+		}
+		if result.CompanyID != matrizCompanyID {
+			t.Fatalf("máscara criou outra empresa: %s != %s", result.CompanyID, matrizCompanyID)
 		}
 	})
 }

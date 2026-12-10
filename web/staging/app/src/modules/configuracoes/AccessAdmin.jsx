@@ -613,9 +613,19 @@ function CreateUser({ model, groups }) {
   </WriteForm>;
 }
 
-function ConfirmAction({ model, action, path, method = "POST", version, destructive = false }) {
+function ConfirmAction({ model, action, path, method = "POST", version, destructive = false, blockedReason, reasonId }) {
   const t = useLifecycleMessages();
   const label = t("access." + action);
+  // Ação bloqueada: botão focável com aria-disabled (leitor de tela anuncia o
+  // motivo via aria-describedby) e sem handler, então o clique não tem efeito
+  // e nenhum POST é emitido.
+  if (blockedReason) {
+    return <span class="grid gap-1">
+      <Button type="button" variant="outline" className="opacity-60" aria-disabled="true"
+        aria-describedby={reasonId}>{label}</Button>
+      <span id={reasonId} class="text-xs text-muted-foreground">{blockedReason}</span>
+    </span>;
+  }
   return <Modal label={label} title={label}>
     <ActionForm {...{ model, action, path, method, version, destructive }} />
   </Modal>;
@@ -656,6 +666,13 @@ function UserActions({ model, user }) {
   const t = useLifecycleMessages();
   const path = "/users/" + part(user.id);
   const name = user.name || user.email;
+  // Cartões T432VKLn/HNqs8iAI: convite de usuário pendente sem grupo não ativa
+  // (ADR 0056 §4), então reenviar só emitiria outro código inutilizável. O
+  // detalhe do usuário já devolve os vínculos e exige apenas identity.user:read.
+  const pending = user.status === "pending_auth";
+  const detail = useQuery(readOptions(model, path, pending));
+  const groups = detail.isSuccess && Array.isArray(detail.data.groups) ? detail.data.groups : null;
+  const blocked = pending && groups !== null && groups.length === 0;
   return <div class="flex flex-wrap gap-2">
     {Number.isInteger(user.version) && <Modal label={t("access.edit_user")} title={t("access.edit_title", { name })}>
       <WriteForm model={model} path={path} method="PATCH" label={t("access.save_name")} localized
@@ -673,8 +690,10 @@ function UserActions({ model, user }) {
       <ConfirmAction model={model} action={user.status === "disabled" ? "reactivate" : "deactivate"}
         path={path + (user.status === "disabled" ? "/reactivate" : "/deactivate")} version={user.version}
         destructive={user.status === "active"} />}
-    {user.status === "pending_auth" &&
-      <ConfirmAction model={model} action="resend" path={path + "/resend-invite"} />}
+    {pending && !detail.isPending &&
+      <ConfirmAction model={model} action="resend" path={path + "/resend-invite"}
+        blockedReason={blocked ? t("access.resend_blocked") : undefined}
+        reasonId={"resend-blocked-" + user.id} />}
     <ConfirmAction model={model} action="revoke" path={path + "/revoke-sessions"} destructive />
   </div>;
 }

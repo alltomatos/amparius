@@ -5,61 +5,70 @@ import { Badge } from "../../components/ui/badge.jsx";
 import { Button } from "../../components/ui/button.jsx";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../components/ui/dialog.jsx";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table.jsx";
+import { useMessages } from "../../i18n.js";
+import messages from "../../locales/finance.pt-BR.json";
 import { formatCents } from "./format.js";
 import { formatPaymentDate, TITLE_LIST } from "./title-settlement.js";
 
 const APPROVAL_QUEUE = "#/m/financeiro/aprovacoes";
-const denied = "Você não tem permissão para ver aprovações financeiras.";
-const offline = "Você está offline. Os pedidos exibidos podem estar desatualizados.";
-const limited = "Muitas tentativas. Aguarde um momento e tente de novo.";
-const statuses = { pending: "Pendente", approved: "Aprovado", rejected: "Rejeitado" };
-const kinds = {
-  payment_release: ["Baixa a pagar", "finance:approve_payment"],
-  cash_close: ["Fechamento de caixa", "finance:approve_cash"],
-  cash_batch: ["Lote de caixa", "finance:approve_cash_batch"],
+const LIMITED = "finance.approvals.limited";
+const statusKeys = {
+  pending: "finance.approvals.status_pending",
+  approved: "finance.approvals.status_approved",
+  rejected: "finance.approvals.status_rejected",
 };
-const decisions = { approved: "Aprovar", rejected: "Rejeitar" };
-const errors = {
-  COMPANY_NOT_ALLOWED: "Você só pode decidir pedidos da empresa ativa.",
-  SELF_APPROVAL_NOT_ALLOWED: "Você não pode decidir um pedido que você mesmo solicitou.",
-  APPROVAL_ALREADY_DECIDED: "Este pedido já foi decidido por outra pessoa.",
+const kindKeys = {
+  payment_release: ["finance.approvals.kind_payment_release", "finance:approve_payment"],
+  cash_close: ["finance.approvals.kind_cash_close", "finance:approve_cash"],
+  cash_batch: ["finance.approvals.kind_cash_batch", "finance:approve_cash_batch"],
+};
+const decisionKeys = {
+  approved: "finance.approvals.decision_approved",
+  rejected: "finance.approvals.decision_rejected",
+};
+const errorKeys = {
+  COMPANY_NOT_ALLOWED: "finance.approvals.error_company_not_allowed",
+  SELF_APPROVAL_NOT_ALLOWED: "finance.approvals.error_self_approval",
+  APPROVAL_ALREADY_DECIDED: "finance.approvals.error_already_decided",
 };
 const pageSize = 20;
 const abbreviated = (id) => id ? id.slice(0, 8) : "—";
-const typeLabel = (row) => kinds[row.kind]?.[0] || "Outro tipo";
+const typeLabel = (row, t) => t(kindKeys[row.kind]?.[0] || "finance.approvals.kind_other");
 const detailLink = (row) => APPROVAL_QUEUE + "?id=" + encodeURIComponent(row.approval_id);
 
 export function ApprovalQueue({ ctx, detailId: detailRoute }) {
+  const t = useMessages(messages);
   const user = ctx.session.currentUser?.();
-  if (!user?.effectivePermissions?.includes("finance:read")) return <p role="alert">{denied}</p>;
+  if (!user?.effectivePermissions?.includes("finance:read")) return <p role="alert">{t("finance.approvals.denied")}</p>;
   const scope = accessScope(ctx);
-  if (!scope) return <p role="status">Aguardando a sessão autenticada…</p>;
+  if (!scope) return <p role="status">{t("finance.approvals.waiting")}</p>;
   const params = new URLSearchParams(detailRoute ? "id=" + detailRoute : "");
   return <Queue key={JSON.stringify([scope, detailRoute])} ctx={ctx} user={user} scope={scope}
     detailId={params.get("id")} titleId={params.get("titulo")} />;
 }
 
-function DecisionButtons({ row, user, blocked, onDecision }) {
+function DecisionButtons({ row, user, blocked, onDecision, t }) {
   if (row.status !== "pending") return null;
-  const permission = kinds[row.kind]?.[1];
+  const permission = kindKeys[row.kind]?.[1];
   if (!permission || !user.effectivePermissions.includes(permission)) {
-    return <p class="text-sm">Você não pode decidir este pedido.</p>;
+    return <p class="text-sm">{t("finance.approvals.error_cannot_decide")}</p>;
   }
   const reason = row.requested_by === user.id
-    ? "Você solicitou este pedido e não pode decidi-lo."
-    : row.company_id !== user.companyId ? errors.COMPANY_NOT_ALLOWED : "";
+    ? t("finance.approvals.self_reason")
+    : row.company_id !== user.companyId ? t("finance.approvals.error_company_not_allowed") : "";
   return <div class="flex flex-wrap gap-2">
-    {Object.entries(decisions).map(([value, label]) => (
+    {Object.entries(decisionKeys).map(([value, key]) => (
       <Button key={value} size="sm" variant="outline" aria-disabled={Boolean(reason) || blocked}
         title={reason || undefined} className="aria-disabled:opacity-60" onClick={(event) => {
           if (!reason && !blocked) onDecision(row, value, event.currentTarget);
-        }}>{label}</Button>
+        }}>{t(key)}</Button>
     ))}
     {reason && <span class="text-sm">{reason}</span>}
   </div>;
 }
 
 function Queue({ ctx, user, scope, detailId, titleId }) {
+  const t = useMessages(messages);
   const api = ctx.clientAPI;
   const cache = useQueryClient();
   const [status, setStatus] = useState("pending");
@@ -127,7 +136,7 @@ function Queue({ ctx, user, scope, detailId, titleId }) {
     const active = accessScope(ctx);
     if (sending.current || blocked || !navigator.onLine || !target || target.status !== "pending" ||
         target.company_id !== scope.companyId || target.requested_by === scope.userId ||
-        !ctx.session.currentUser?.()?.effectivePermissions?.includes(kinds[target.kind]?.[1]) ||
+        !ctx.session.currentUser?.()?.effectivePermissions?.includes(kindKeys[target.kind]?.[1]) ||
         active?.tenantId !== scope.tenantId || active?.companyId !== scope.companyId || active?.userId !== scope.userId) return;
     sending.current = true;
     setBusy(true);
@@ -135,13 +144,17 @@ function Queue({ ctx, user, scope, detailId, titleId }) {
     try {
       await api.decideApproval(target.approval_id, { decision: confirmation.value, note: note.trim() || undefined });
       setConfirmation(null);
-      setFeedback(confirmation.value === "approved" ? "Pedido aprovado." : "Pedido rejeitado.");
+      setFeedback(confirmation.value === "approved"
+        ? t("finance.approvals.feedback_approved")
+        : t("finance.approvals.feedback_rejected"));
       await cache.invalidateQueries({ queryKey: prefix });
     } catch (error) {
       if (error.status === 429) throttle(error);
-      setFeedback(errors[error.code] || (error.status === 429 ? limited : error.status === 403
-        ? "Você não tem permissão para decidir este pedido."
-        : error.status === 404 ? "Pedido de aprovação não encontrado." : "Não foi possível registrar a decisão. Tente de novo."));
+      setFeedback(errorKeys[error.code]
+        ? t(errorKeys[error.code])
+        : (error.status === 429 ? t(LIMITED) : error.status === 403
+          ? t("finance.approvals.error_forbidden")
+          : error.status === 404 ? t("finance.approvals.error_not_found") : t("finance.approvals.error_generic")));
       if ([403, 404, 409].includes(error.status)) {
         setConfirmation(null);
         await cache.invalidateQueries({ queryKey: prefix });
@@ -152,7 +165,7 @@ function Queue({ ctx, user, scope, detailId, titleId }) {
     }
   }
 
-  if (list.error?.status === 403) return <p role="alert">{denied}</p>;
+  if (list.error?.status === 403) return <p role="alert">{t("finance.approvals.denied")}</p>;
   const row = detailId && rows.find((item) => item.approval_id === detailId);
   const filtered = rows.filter((item) => (!status || item.status === status) &&
     (!kind || item.kind === kind) && (!activeOnly || item.company_id === scope.companyId));
@@ -165,86 +178,87 @@ function Queue({ ctx, user, scope, detailId, titleId }) {
     setActiveOnly(true);
     setPage(0);
   }
-  const renderActions = (item) => <DecisionButtons row={item} user={user} blocked={blocked} onDecision={openDecision} />;
-  const renderStatus = (item) => <Badge variant={item.status === "approved" ? "default" : "secondary"}>{statuses[item.status] || "Desconhecido"}</Badge>;
+  const renderActions = (item) => <DecisionButtons row={item} user={user} blocked={blocked} onDecision={openDecision} t={t} />;
+  const renderStatus = (item) => <Badge variant={item.status === "approved" ? "default" : "secondary"}>{t(statusKeys[item.status] || "finance.approvals.status_unknown")}</Badge>;
+  const title = t("finance.approvals.title");
 
-  return <section class="grid gap-4 p-4" aria-label="Aprovações financeiras">
-    <h2 tabIndex={-1} class="text-lg font-semibold">{detailId ? "Pedido de aprovação" : "Aprovações financeiras"}</h2>
-    {detailId && <a class="underline" href={APPROVAL_QUEUE}>Voltar para a fila</a>}
-    {!online && <p role="status">{offline}</p>}
+  return <section class="grid gap-4 p-4" aria-label={title}>
+    <h2 tabIndex={-1} class="text-lg font-semibold">{detailId ? t("finance.approvals.title_detail") : title}</h2>
+    {detailId && <a class="underline" href={APPROVAL_QUEUE}>{t("finance.approvals.back_to_queue")}</a>}
+    {!online && <p role="status">{t("finance.approvals.offline")}</p>}
     {feedback && !confirmation && <p role="status" tabIndex={-1}>{feedback}</p>}
     {list.isError && <div role="alert">
-      <p>{list.error.status === 429 ? limited : "Não foi possível carregar os pedidos de aprovação. Tente novamente."}</p>
-      <Button variant="outline" disabled={!online || retryAt > 0 || list.isFetching} onClick={() => list.refetch()}>Tentar de novo</Button>
+      <p>{list.error.status === 429 ? t(LIMITED) : t("finance.approvals.error_load")}</p>
+      <Button variant="outline" disabled={!online || retryAt > 0 || list.isFetching} onClick={() => list.refetch()}>{t("finance.approvals.retry")}</Button>
     </div>}
-    {online && list.isPending && <p class="animate-pulse rounded bg-muted p-3" aria-busy="true">Carregando pedidos…</p>}
+    {online && list.isPending && <p class="animate-pulse rounded bg-muted p-3" aria-busy="true">{t("finance.approvals.loading")}</p>}
     {list.data && !list.isError && (detailId ? row ? <div class="grid gap-3">
       <div>{renderStatus(row)}</div>
       <dl class="grid gap-2 sm:grid-cols-2">
         {[
-          ["Tipo", typeLabel(row)], ["Valor", formatCents(row.amount_cents)],
-          ["Empresa", companyName(row.company_id)], ["Referência", row.subject_id],
-          ["Solicitado por", abbreviated(row.requested_by)], ["Solicitado em", formatPaymentDate(row.requested_at)],
-          ...(row.decided_by ? [["Decidido por", abbreviated(row.decided_by)], ["Decidido em", formatPaymentDate(row.decided_at)]] : []),
-          ...[["Esperado", row.expected_amount_cents], ["Contado", row.counted_amount_cents], ["Diferença", row.difference_amount_cents]]
-            .filter(([, value]) => value != null).map(([label, value]) => [label, formatCents(value)]),
+          [t("finance.approvals.field_type"), typeLabel(row, t)], [t("finance.approvals.field_amount"), formatCents(row.amount_cents)],
+          [t("finance.approvals.field_company"), companyName(row.company_id)], [t("finance.approvals.field_reference"), row.subject_id],
+          [t("finance.approvals.field_requested_by"), abbreviated(row.requested_by)], [t("finance.approvals.field_requested_at"), formatPaymentDate(row.requested_at)],
+          ...(row.decided_by ? [[t("finance.approvals.field_decided_by"), abbreviated(row.decided_by)], [t("finance.approvals.field_decided_at"), formatPaymentDate(row.decided_at)]] : []),
+          ...[["field_expected", row.expected_amount_cents], ["field_counted", row.counted_amount_cents], ["field_difference", row.difference_amount_cents]]
+            .filter(([, value]) => value != null).map(([key, value]) => [t("finance.approvals." + key), formatCents(value)]),
         ].map(([label, value]) => <div key={label}><dt class="font-medium">{label}</dt><dd class="break-all">{value}</dd></div>)}
       </dl>
       {row.subject_type === "installment" && <div>
-        {row.status === "approved" && <p>Repita a baixa manualmente na parcela com o mesmo valor.</p>}
-        {row.status === "rejected" && <p>Uma nova tentativa de baixa exige um novo pedido.</p>}
-        <a class="underline" href={titleId ? TITLE_LIST + "?id=" + encodeURIComponent(titleId) : TITLE_LIST}>{titleId ? "Voltar ao título" : "Ir para Parcelas"}</a>
+        {row.status === "approved" && <p>{t("finance.approvals.approved_hint")}</p>}
+        {row.status === "rejected" && <p>{t("finance.approvals.rejected_hint")}</p>}
+        <a class="underline" href={titleId ? TITLE_LIST + "?id=" + encodeURIComponent(titleId) : TITLE_LIST}>{titleId ? t("finance.approvals.back_to_title") : t("finance.approvals.go_to_installments")}</a>
       </div>}
       {renderActions(row)}
-    </div> : <p>Pedido de aprovação não encontrado.</p> : <>
+    </div> : <p>{t("finance.approvals.not_found")}</p> : <>
       <div class="flex flex-wrap items-center gap-3">
-        <label>Status <select class="rounded border p-1" value={status} onChange={(event) => { setStatus(event.currentTarget.value); setPage(0); }}>
-          <option value="pending">Pendentes</option><option value="approved">Aprovados</option>
-          <option value="rejected">Rejeitados</option><option value="">Todos</option>
+        <label>{t("finance.approvals.filter_status")} <select class="rounded border p-1" value={status} onChange={(event) => { setStatus(event.currentTarget.value); setPage(0); }}>
+          <option value="pending">{t("finance.approvals.filter_pending")}</option><option value="approved">{t("finance.approvals.filter_approved")}</option>
+          <option value="rejected">{t("finance.approvals.filter_rejected")}</option><option value="">{t("finance.approvals.filter_all")}</option>
         </select></label>
-        <label>Tipo <select class="rounded border p-1" value={kind} onChange={(event) => { setKind(event.currentTarget.value); setPage(0); }}>
-          <option value="">Todos os tipos</option>
-          {Object.entries(kinds).map(([value, [label]]) => <option key={value} value={value}>{label}</option>)}
+        <label>{t("finance.approvals.filter_kind")} <select class="rounded border p-1" value={kind} onChange={(event) => { setKind(event.currentTarget.value); setPage(0); }}>
+          <option value="">{t("finance.approvals.filter_all_kinds")}</option>
+          {Object.entries(kindKeys).map(([value, [key]]) => <option key={value} value={value}>{t(key)}</option>)}
         </select></label>
-        <label><input type="checkbox" checked={!activeOnly} onChange={(event) => { setActiveOnly(!event.currentTarget.checked); setPage(0); }} /> Ver de todas as empresas</label>
+        <label><input type="checkbox" checked={!activeOnly} onChange={(event) => { setActiveOnly(!event.currentTarget.checked); setPage(0); }} /> {t("finance.approvals.filter_all_companies")}</label>
       </div>
       {filtered.length ? <Table>
-        <TableHeader><TableRow>{["Tipo", "Valor", "Empresa", "Solicitação", "Status", "Ações"].map((label) =>
-          <TableHead key={label} scope="col">{label}</TableHead>)}</TableRow></TableHeader>
+        <TableHeader><TableRow>{["table_type", "table_amount", "table_company", "table_request", "table_status", "table_actions"].map((key) =>
+          <TableHead key={key} scope="col">{t("finance.approvals." + key)}</TableHead>)}</TableRow></TableHeader>
         <TableBody>{filtered.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map((item) => <TableRow key={item.approval_id}>
-          <TableCell><Badge variant="outline">{typeLabel(item)}</Badge></TableCell>
-          <TableCell>{formatCents(item.amount_cents)}{item.difference_amount_cents != null && <div>Diferença: {formatCents(item.difference_amount_cents)}</div>}</TableCell>
+          <TableCell><Badge variant="outline">{typeLabel(item, t)}</Badge></TableCell>
+          <TableCell>{formatCents(item.amount_cents)}{item.difference_amount_cents != null && <div>{t("finance.approvals.difference_inline", { value: formatCents(item.difference_amount_cents) })}</div>}</TableCell>
           <TableCell>{companyName(item.company_id)}</TableCell>
           <TableCell>{abbreviated(item.requested_by)}<div>{formatPaymentDate(item.requested_at)}</div></TableCell>
           <TableCell>{renderStatus(item)}</TableCell>
-          <TableCell><a class="underline" href={detailLink(item)}>Ver detalhe</a>{renderActions(item)}</TableCell>
+          <TableCell><a class="underline" href={detailLink(item)}>{t("finance.approvals.view_detail")}</a>{renderActions(item)}</TableCell>
         </TableRow>)}</TableBody>
       </Table> : <div>
-        <p>{defaults ? "Nenhum pedido pendente." : "Nenhum pedido encontrado com os filtros atuais."}</p>
-        {!defaults && <Button variant="outline" onClick={reset}>Limpar filtros</Button>}
+        <p>{defaults ? t("finance.approvals.empty_pending") : t("finance.approvals.empty_filtered")}</p>
+        {!defaults && <Button variant="outline" onClick={reset}>{t("finance.approvals.clear_filters")}</Button>}
       </div>}
-      {lastPage > 0 && <nav aria-label="Páginas de pedidos" class="flex items-center gap-2">
-        <Button variant="outline" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>Anterior</Button>
+      {lastPage > 0 && <nav aria-label={t("finance.approvals.pages_label")} class="flex items-center gap-2">
+        <Button variant="outline" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>{t("finance.approvals.prev")}</Button>
         <span>{currentPage + 1} de {lastPage + 1}</span>
-        <Button variant="outline" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>Próxima</Button>
+        <Button variant="outline" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>{t("finance.approvals.next")}</Button>
       </nav>}
     </>)}
     {confirmation && <Dialog open onOpenChange={(open) => { if (!open && !sending.current) setConfirmation(null); }}>
       <DialogContent showCloseButton={false} onCloseAutoFocus={(event) => {
         event.preventDefault();
-        (trigger.current?.isConnected ? trigger.current : document.querySelector('[aria-label="Aprovações financeiras"] h2'))?.focus();
+        (trigger.current?.isConnected ? trigger.current : document.querySelector('[aria-label="' + title + '"] h2'))?.focus();
       }}>
-        <DialogTitle>{decisions[confirmation.value]} pedido</DialogTitle>
-        <DialogDescription>{confirmation.value === "approved" ? "A baixa deverá ser repetida manualmente." : "A rejeição encerra este pedido."}</DialogDescription>
+        <DialogTitle>{confirmation.value === "approved" ? t("finance.approvals.confirm_title_approved") : t("finance.approvals.confirm_title_rejected")}</DialogTitle>
+        <DialogDescription>{confirmation.value === "approved" ? t("finance.approvals.confirm_desc_approved") : t("finance.approvals.confirm_desc_rejected")}</DialogDescription>
         <form class="grid gap-3" onSubmit={submit}>
-          <label class="grid gap-1">Motivo (opcional)
+          <label class="grid gap-1">{t("finance.approvals.confirm_note")}
             <textarea class="rounded border p-2" value={note} disabled={busy} onInput={(event) => setNote(event.currentTarget.value)} />
           </label>
-          {(feedback || !online) && <p role="alert">{!online ? offline : feedback}</p>}
+          {(feedback || !online) && <p role="alert">{!online ? t("finance.approvals.offline") : feedback}</p>}
           <div class="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirmation(null)}>Cancelar</Button>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirmation(null)}>{t("finance.approvals.confirm_cancel")}</Button>
             <Button type="submit" disabled={blocked || !target || target.status !== "pending"}>
-              {busy ? "Enviando…" : "Confirmar " + (confirmation.value === "approved" ? "aprovação" : "rejeição")}
+              {busy ? t("finance.approvals.sending") : (confirmation.value === "approved" ? t("finance.approvals.confirm_button_approved") : t("finance.approvals.confirm_button_rejected"))}
             </Button>
           </div>
         </form>

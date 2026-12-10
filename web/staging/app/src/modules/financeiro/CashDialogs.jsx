@@ -142,7 +142,7 @@ export function OpenCashDialog({ open, onOpenChange, api, user, onOpened, onView
           </DialogHeader>
 
           <div class="grid gap-2">
-            <Label for="cash-opening-point">Ponto de caixa</Label>
+            <Label for="cash-opening-point">{t("finance.cash.point_label")}</Label>
             <select
               id="cash-opening-point"
               class="border-input bg-background min-h-9 rounded-md border px-3 text-sm"
@@ -153,17 +153,17 @@ export function OpenCashDialog({ open, onOpenChange, api, user, onOpened, onView
                 setError(null);
               }}
             >
-              <option value="">Selecione um ponto</option>
+              <option value="">{t("finance.cash.point_placeholder")}</option>
               {points.map((point) => {
                 const occupied = availability.data.occupied.has(point.id);
                 return <option key={point.id} value={point.id} disabled={occupied}>
-                  {point.name} ({point.code}){occupied ? " — caixa já aberto" : ""}
+                  {point.name} ({point.code}){occupied ? t("finance.cash.point_occupied_suffix") : ""}
                 </option>;
               })}
             </select>
-            {availability.isFetching ? <p role="status">Consultando pontos de caixa…</p> : null}
-            {availability.isError ? <p role="alert">Não foi possível consultar os pontos e as sessões. Reabra o formulário para tentar novamente.</p> : null}
-            {availability.isSuccess && !points.length ? <p>Nenhum ponto de caixa ativo nesta empresa.</p> : null}
+            {availability.isFetching ? <p role="status">{t("finance.cash.points_loading")}</p> : null}
+            {availability.isError ? <p role="alert">{t("finance.cash.points_error")}</p> : null}
+            {availability.isSuccess && !points.length ? <p>{t("finance.cash.points_empty")}</p> : null}
           </div>
 
           <div class="grid gap-2">

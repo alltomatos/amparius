@@ -461,6 +461,55 @@ describe("CashSessionDetail", () => {
     );
   });
 
+  it("409 de tolerância: informa o pedido de aprovação criado, mostra a diferença e leva à fila", async () => {
+    const user = userEvent.setup();
+    const api = fakeApi();
+    // Contrato real (cash_session_http.go): approval_id no topo e a sessão
+    // pendente em details, com a diferença que o servidor calculou.
+    api.closeCashSession.mockRejectedValueOnce({
+      status: 409,
+      code: "CASH_TOLERANCE_EXCEEDED",
+      approvalId: "a-9",
+      details: { difference_amount_cents: -1950 },
+    });
+    renderDetail(api);
+
+    await user.click(await screen.findByRole("button", { name: "Fechar caixa" }));
+    const form = within(dialog());
+    await user.type(form.getByLabelText("Valor contado (R$)"), "780,50");
+    await user.click(form.getByRole("button", { name: "Fechar caixa" }));
+    await user.click(form.getByRole("button", { name: "Confirmar fechamento" }));
+
+    expect(await form.findByText("Pedido de aprovação criado")).toBeInTheDocument();
+    expect(form.getByText(/ficou pendente de aprovação/)).toBeInTheDocument();
+    const amount = form.getByText("−R$ 19,50");
+    expect(amount.parentElement).toHaveTextContent(/Faltou/);
+    expect(form.getByRole("link", { name: "Ir para Aprovações" }))
+      .toHaveAttribute("href", "#/m/financeiro/aprovacoes?id=a-9");
+    expect(form.queryByRole("alert")).toBeNull();
+    expect(api.closeCashSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("outro 409 sem pedido de aprovação no corpo continua erro e preserva os campos", async () => {
+    const user = userEvent.setup();
+    const api = fakeApi();
+    // Mesmo código sem approval_id: não há prova de que o pedido foi criado,
+    // então a tela não pode afirmar isso nem oferecer a fila.
+    api.closeCashSession.mockRejectedValueOnce({ status: 409, code: "CASH_TOLERANCE_EXCEEDED" });
+    renderDetail(api);
+
+    await user.click(await screen.findByRole("button", { name: "Fechar caixa" }));
+    const form = within(dialog());
+    await user.type(form.getByLabelText("Valor contado (R$)"), "780,50");
+    await user.click(form.getByRole("button", { name: "Fechar caixa" }));
+    await user.click(form.getByRole("button", { name: "Confirmar fechamento" }));
+
+    expect(await form.findByRole("alert")).toHaveTextContent(/Não foi possível concluir a operação/);
+    expect(form.getByLabelText("Valor contado (R$)")).toHaveValue("780,50");
+    expect(form.queryByText("Pedido de aprovação criado")).toBeNull();
+    expect(form.queryByRole("link", { name: "Ir para Aprovações" })).toBeNull();
+  });
+
   it("campos com erro recebem aria-invalid e apontam para a mensagem (aria-describedby)", async () => {
     const user = userEvent.setup();
     const api = fakeApi();

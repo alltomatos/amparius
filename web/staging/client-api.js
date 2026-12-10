@@ -59,7 +59,13 @@
       err.message = payload.message || payload.code;
       err.traceId = payload.traceId || null;
       err.details = payload.details || {};
-      if (err.code === "APPROVAL_REQUIRED") err.approvalId = payload.approval_id;
+      // Pedido de aprovação aparece em mais de um fluxo: APPROVAL_REQUIRED
+      // (baixa acima do teto) e CASH_TOLERANCE_EXCEEDED (fechamento de caixa
+      // com diferença). Preservar o id sempre que o corpo trouxer evita o
+      // frontend adivinhar pelo status 409 qual dos dois aconteceu.
+      if (typeof payload.approval_id === "string" && payload.approval_id) {
+        err.approvalId = payload.approval_id;
+      }
       return err;
     }
     // Envelope dev do middleware de escopo: { error: { code, message } }.

@@ -47,6 +47,7 @@ export function AppShell({
   onSelectModule,
   onGoHome,
   switcher,
+  restricted,
   client,
   user,
   activeCompanyId,
@@ -66,7 +67,7 @@ export function AppShell({
   const topBar = (
     <ModuleIconBar modules={modules} activeModule={activeModule} mode="top" onSelect={onSelectModule} />
   );
-  const switcherNode = (
+  const switcherNode = restricted ? null : (
     <TenantSwitcher
       controller={switcher}
       client={client}

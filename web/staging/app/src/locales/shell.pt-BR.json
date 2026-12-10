@@ -42,6 +42,7 @@
   "settings.navigation.read_error": "Não foi possível ler sua preferência ({code}).",
   "settings.navigation.save_error": "Não foi possível salvar a preferência ({code}).",
   "settings.page.navigation": "Navegação",
+  "settings.page.company": "Empresa",
   "settings.page.language": "Idioma",
   "settings.page.language_error": "Não foi possível salvar o idioma. Tente novamente.",
   "settings.page.language_loading": "Salvando idioma…",

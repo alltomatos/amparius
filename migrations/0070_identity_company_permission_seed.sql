@@ -179,6 +179,21 @@ END;
 $$;
 -- +goose StatementEnd
 
+-- 1b) Bookkeeping do upgrade: guarda o id de cada group_permission que ESTA
+--     migration inseriu. O down apaga exatamente esses ids; nunca usa
+--     predicado por acao/escopo, entao concessoes manuais preexistentes
+--     (mesmo com a mesma acao) permanecem. Tabela interna do schema identity,
+--     com RLS sem policy e sem grant para amparius_app: a aplicacao nao le
+--     nem escreve aqui.
+CREATE TABLE identity.company_permission_upgrade_log (
+    permission_id uuid PRIMARY KEY,
+    tenant_id uuid NOT NULL,
+    group_id uuid NOT NULL,
+    logged_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE identity.company_permission_upgrade_log ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE identity.company_permission_upgrade_log FROM PUBLIC;
+
 -- 2) Upgrade de tenant EXISTENTE: so as permissoes novas, nos grupos-semente
 --    que ja existem (system_group = true). Nenhuma escrita em user_group e
 --    nenhuma leitura de user_role — vínculo revogado permanece revogado
@@ -222,17 +237,22 @@ BEGIN
             ON g.tenant_id = p_tenant_id AND g.code = p.group_code
            AND g.system_group
     LOOP
-        INSERT INTO identity.group_permission
-            (tenant_id, group_id, module_code, action, company_id, record_scope)
-        SELECT p_tenant_id, v_perm.group_id, v_perm.module_code, v_perm.action, NULL, 'all'
-        WHERE NOT EXISTS (
-            SELECT 1 FROM identity.group_permission AS gp
-            WHERE gp.tenant_id = p_tenant_id AND gp.group_id = v_perm.group_id
-              AND gp.module_code = v_perm.module_code AND gp.action = v_perm.action
-              AND gp.company_id IS NULL AND gp.record_scope = 'all'
+        WITH inserted AS (
+            INSERT INTO identity.group_permission
+                (tenant_id, group_id, module_code, action, company_id, record_scope)
+            SELECT p_tenant_id, v_perm.group_id, v_perm.module_code, v_perm.action, NULL, 'all'
+            WHERE NOT EXISTS (
+                SELECT 1 FROM identity.group_permission AS gp
+                WHERE gp.tenant_id = p_tenant_id AND gp.group_id = v_perm.group_id
+                  AND gp.module_code = v_perm.module_code AND gp.action = v_perm.action
+                  AND gp.company_id IS NULL AND gp.record_scope = 'all'
+            )
+            ON CONFLICT (tenant_id, group_id, module_code, action, company_id, record_scope)
+                DO NOTHING
+            RETURNING id
         )
-        ON CONFLICT (tenant_id, group_id, module_code, action, company_id, record_scope)
-            DO NOTHING;
+        INSERT INTO identity.company_permission_upgrade_log (permission_id, tenant_id, group_id)
+        SELECT inserted.id, p_tenant_id, v_perm.group_id FROM inserted;
     END LOOP;
 END;
 $$;
@@ -258,22 +278,16 @@ $$;
 
 -- +goose Down
 
--- Remove exatamente as permissoes que o Up introduziu: os mesmos grupos-semente
--- (system_group = true, owner/admin/auditor), o mesmo escopo global
--- (company_id NULL, record_scope 'all') e as mesmas cinco combinacoes. Grupo
--- homonimo nao-semente e concessoes com escopo de empresa ficam intactos.
+-- Remove EXATAMENTE as linhas que o Up registrou (autoria por id em
+-- identity.company_permission_upgrade_log). Nao ha predicado por acao/escopo:
+-- concessao manual preexistente com a mesma acao continua intacta, e o down
+-- nunca inventa uma combinacao que o up nao insere (nao existe auditor:write).
 DELETE FROM identity.group_permission AS gp
-USING identity.access_group AS ag
-WHERE gp.tenant_id = ag.tenant_id
-  AND gp.group_id = ag.id
-  AND ag.system_group
-  AND ag.code IN ('owner', 'admin', 'auditor')
-  AND gp.company_id IS NULL
-  AND gp.record_scope = 'all'
-  AND (gp.module_code, gp.action) IN (
-      ('identity.company', 'read'),
-      ('identity.company', 'write')
-  );
+USING identity.company_permission_upgrade_log AS l
+WHERE gp.tenant_id = l.tenant_id
+  AND gp.id = l.permission_id;
+
+DROP TABLE identity.company_permission_upgrade_log;
 
 REVOKE ALL ON FUNCTION identity.grant_company_permissions(uuid) FROM PUBLIC;
 DROP FUNCTION identity.grant_company_permissions(uuid);

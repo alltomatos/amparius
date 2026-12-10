@@ -204,6 +204,8 @@ func writeCompanyAdminError(w http.ResponseWriter, r *http.Request, err error) {
 		writeAuthProductionError(w, r, http.StatusNotFound, "COMPANY_NOT_FOUND", "empresa não encontrada no tenant")
 	case errors.Is(err, ErrCompanyDocumentNotSanitized):
 		writeAuthProductionError(w, r, http.StatusConflict, "COMPANY_DOCUMENT_NOT_SANITIZED", "empresa com documento inválido precisa de saneamento antes de cadastrar filial")
+	case errors.Is(err, ErrCompanyWriteScopeUnsupported):
+		writeAuthProductionError(w, r, http.StatusForbidden, "RECORD_SCOPE_UNSUPPORTED", "escopo de registro não suportado nesta versão")
 	case errors.Is(err, ErrCompanyWriteDenied):
 		writeAuthProductionError(w, r, http.StatusForbidden, "PERMISSION_DENIED", "permissão insuficiente para esta empresa")
 	case errors.Is(err, ErrGroupIdempotencyConflict):

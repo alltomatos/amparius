@@ -186,8 +186,11 @@ Toda escrita administrativa de matriz/filial grava um evento em
   de correlação do cliente.
 - Replay idempotente não gera segundo evento nem altera a identidade do
   evento original; uma negativa de permissão não grava evento nem altera dado.
-- A escrita revalida `identity.company:write` dentro da própria transação; uma
-  revogação concorrente falha com `403 PERMISSION_DENIED`.
+- A escrita revalida `identity.company:write` dentro da própria transação,
+  depois da trava do tenant e com bloqueio compartilhado nas linhas de
+  `user_group`/`group_permission` lidas; uma revogação concorrente espera o
+  commit ou é vista antes do INSERT. O escopo segue o autorizador HTTP
+  (concessão apenas `own` → `403 RECORD_SCOPE_UNSUPPORTED`).
 - O down da 0072 aborta se houver eventos: evidência deve ser exportada antes
   de rollback em ambiente com histórico.
 - A resposta HTTP não mudou; a trilha é server-side.

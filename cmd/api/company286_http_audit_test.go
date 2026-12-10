@@ -231,6 +231,37 @@ func TestCompany286HTTPAuditAndAuthorization(t *testing.T) {
 		t.Fatalf("auditor deveria ser 403 PERMISSION_DENIED: %d %s", status, raw)
 	}
 
+	// Concessão apenas "own": o autorizador HTTP e a transação recusam.
+	ownEmail, ownPassword, ownUserID := company286CreateUser(t, admin, provisioned.TenantID, "auditor", companyA)
+	ownGroupID := uuid.Must(uuid.NewV7())
+	if _, err := admin.Exec(ctx,
+		`INSERT INTO identity.access_group (id, tenant_id, code, name, system_group)
+		 VALUES ($1,$2,$3,'Grupo own',false)`, ownGroupID, provisioned.TenantID, "own_"+uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx,
+		`INSERT INTO identity.group_permission (tenant_id, group_id, module_code, action, company_id, record_scope)
+		 VALUES ($1,$2,'identity.company','write',$3,'own')`,
+		provisioned.TenantID, ownGroupID, companyA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx,
+		`INSERT INTO identity.user_group (tenant_id, user_id, group_id, company_id) VALUES ($1,$2,$3,NULL)`,
+		provisioned.TenantID, ownUserID, ownGroupID); err != nil {
+		t.Fatal(err)
+	}
+	ownToken := company286Login(t, client, server.URL, ownEmail, ownPassword, companyA)
+	status, _, raw = doAuthRequest(t, client, http.MethodPost,
+		server.URL+"/v1/identity/companies/"+companyA+"/establishments",
+		map[string]any{"document": "11.222.333/0006-96", "name": "Filial Own"},
+		ownToken, "company286-filial-own-"+uuid.NewString())
+	if status != http.StatusForbidden || !strings.Contains(string(raw), "RECORD_SCOPE_UNSUPPORTED") {
+		t.Fatalf("concessão own deveria ser 403 RECORD_SCOPE_UNSUPPORTED: %d %s", status, raw)
+	}
+	if got := company286AuditCount(t, admin, provisioned.TenantID, "register_branch"); got != 1 {
+		t.Fatalf("concessão own gerou evento: %d", got)
+	}
+
 	// Revogação respeitada com o mesmo token.
 	if _, err := admin.Exec(ctx,
 		`DELETE FROM identity.group_permission WHERE tenant_id=$1 AND group_id=$2 AND module_code='identity.company' AND action='write'`,

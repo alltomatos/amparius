@@ -33,6 +33,11 @@ var (
 	// ErrCompanyWriteDenied indica que a revalidação transacional de
 	// identity.company:write falhou (revogação entre o handler e a escrita).
 	ErrCompanyWriteDenied = errors.New("identity: sem permissão para escrever empresa")
+	// ErrCompanyWriteScopeUnsupported indica concessão apenas com
+	// record_scope "own": o autorizador HTTP a recusa (403
+	// RECORD_SCOPE_UNSUPPORTED) e a revalidação transacional aplica a mesma
+	// política.
+	ErrCompanyWriteScopeUnsupported = errors.New("identity: record_scope own sem suporte na escrita de empresa")
 )
 
 // Origens aceitas na trilha auditável (#286). São valores do sistema, nunca
@@ -358,7 +363,13 @@ func (r *Repository) RegisterBranch(ctx context.Context, idempotencyKey string, 
 
 	var establishmentID uuid.UUID
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		// #286: revalida a escrita contra a empresa-alvo dentro da transação.
+		// #286 (reteste 49afb94): mesma ordem da matriz — trava do tenant
+		// ANTES de qualquer leitura de autorização. Assim uma revogação que
+		// chegue depois espera o commit ou é vista pela leitura a seguir.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1::text))`, tenantID.String()); err != nil {
+			return fmt.Errorf("travar cadastro de filial do tenant: %w", err)
+		}
+		// Revalida a escrita contra a empresa-alvo dentro da transação.
 		if in.ActingUserID != uuid.Nil {
 			if err := ensureCompanyWritePermissionTx(ctx, tx, tenantID, in.ActingUserID, in.CompanyID); err != nil {
 				return err
@@ -468,38 +479,62 @@ func recordCompanyAudit(ctx context.Context, tx pgx.Tx, tenantID, actorID uuid.U
 
 // ensureCompanyWritePermissionTx revalida identity.company:write dentro da
 // transação da escrita (#286), depois da trava de tenant e antes de qualquer
-// INSERT. Fecha a janela entre a checagem do handler e a transação: uma
-// revogação concorrente faz a escrita falhar com ErrCompanyWriteDenied.
-// targetCompanyID zero exige concessão global (primeira matriz); um UUID exige
-// a concessão global ou específica daquela empresa.
+// INSERT. A leitura usa FOR SHARE nas linhas de user_group/group_permission
+// que fundamentam a decisão: uma revogação concorrente espera o commit ou uma
+// revogação já confirmada é vista aqui. O escopo segue a mesma política do
+// autorizador HTTP: qualquer concessão "all" autoriza; apenas "own" é recusada
+// com ErrCompanyWriteScopeUnsupported. targetCompanyID zero exige concessão
+// global (primeira matriz); um UUID aceita concessão global ou daquela
+// empresa.
 func ensureCompanyWritePermissionTx(ctx context.Context, tx pgx.Tx, tenantID, userID, targetCompanyID uuid.UUID) error {
 	var target any
 	if targetCompanyID != uuid.Nil {
 		target = targetCompanyID
 	}
-	var allowed bool
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1
-			  FROM identity.user_group AS ug
-			  JOIN identity.group_permission AS gp
-			    ON gp.tenant_id = ug.tenant_id AND gp.group_id = ug.group_id
-			 WHERE ug.tenant_id = $1 AND ug.user_id = $2
-			   AND gp.module_code = 'identity.company' AND gp.action = 'write'
-			   AND (
-			       ($3::uuid IS NULL AND ug.company_id IS NULL AND gp.company_id IS NULL)
-			       OR
-			       ($3::uuid IS NOT NULL
-			        AND (ug.company_id IS NULL OR ug.company_id = $3)
-			        AND (gp.company_id IS NULL OR gp.company_id = $3))
-			   )
-		)`, tenantID, userID, target).Scan(&allowed); err != nil {
+	rows, err := tx.Query(ctx, `
+		SELECT gp.record_scope
+		  FROM identity.user_group AS ug
+		  JOIN identity.group_permission AS gp
+		    ON gp.tenant_id = ug.tenant_id AND gp.group_id = ug.group_id
+		 WHERE ug.tenant_id = $1 AND ug.user_id = $2
+		   AND gp.module_code = 'identity.company' AND gp.action = 'write'
+		   AND (
+		       ($3::uuid IS NULL AND ug.company_id IS NULL AND gp.company_id IS NULL)
+		       OR
+		       ($3::uuid IS NOT NULL
+		        AND (ug.company_id IS NULL OR ug.company_id = $3)
+		        AND (gp.company_id IS NULL OR gp.company_id = $3))
+		   )
+		 FOR SHARE OF ug, gp`, tenantID, userID, target)
+	if err != nil {
 		return fmt.Errorf("verificar permissão de escrita de empresa: %w", err)
 	}
-	if !allowed {
-		return ErrCompanyWriteDenied
+	defer rows.Close()
+
+	allowedAll := false
+	sawOwn := false
+	for rows.Next() {
+		var scope string
+		if err := rows.Scan(&scope); err != nil {
+			return fmt.Errorf("ler escopo da permissão de escrita: %w", err)
+		}
+		switch scope {
+		case platformauth.RecordScopeAll:
+			allowedAll = true
+		case platformauth.RecordScopeOwn:
+			sawOwn = true
+		}
 	}
-	return nil
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("ler permissões de escrita de empresa: %w", err)
+	}
+	if allowedAll {
+		return nil
+	}
+	if sawOwn {
+		return ErrCompanyWriteScopeUnsupported
+	}
+	return ErrCompanyWriteDenied
 }
 
 // isPgErrorCode reconhece o ERRCODE emitido pelas funções SECURITY DEFINER

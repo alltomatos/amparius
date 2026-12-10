@@ -38,12 +38,17 @@ de provar que replay não duplica e negativa não altera dado.
 ## Revalidação transacional da autorização
 
 A autorização de `identity.company:write` é revalidada **dentro da transação
-da escrita**, depois da trava de tenant e antes de qualquer INSERT
-(`ensureCompanyWritePermissionTx`). A decisão evita a janela entre a checagem
-do handler e a transação: uma revogação concorrente faz a requisição já
-admitida falhar com `403 PERMISSION_DENIED` e nenhum dado/evento é gravado.
-Teste sincronizado: a escrita é bloqueada na trava do tenant, a concessão é
-revogada e só então a trava é liberada; a escrita falha.
+da escrita**, na mesma ordem nas duas rotas: (1) trava do tenant
+(`pg_advisory_xact_lock`); (2) leitura da permissão efetiva com `FOR SHARE` nas
+linhas de `user_group` e `group_permission` que fundamentam a decisão; (3) só
+então a idempotência e os INSERTs. Uma revogação que confirme antes da leitura
+é vista e a escrita termina em 403 sem empresa, estabelecimento, vínculo,
+evento ou chave; uma revogação concorrente depois da leitura espera o commit.
+Uma reconcessão confirmada antes da leitura vale (o estado confirmado no ponto
+de leitura decide). O escopo é o mesmo do autorizador HTTP: qualquer concessão
+`all` autoriza, apenas `own` é recusada com 403 `RECORD_SCOPE_UNSUPPORTED`.
+Testes sincronizados cobrem revogação antes da leitura, reconcessão na espera,
+revogação durante a escrita, duas filiais concorrentes e `own`.
 
 ## Preservação da trilha no rollback
 

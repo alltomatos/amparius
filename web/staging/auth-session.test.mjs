@@ -912,3 +912,63 @@ test("401 de ativacao e de logout nao aciona onSessionExpired", async () => {
   assert.equal(session.isAuthenticated(), false);
   off();
 });
+
+// hPHaplP7: REFRESH_INVALID/REUSE na troca de empresa encerra a sessao local
+// (mesmo expire da expiracao), com guarda de epoch para nao derrubar a sessao
+// de B por uma recusa tardia de A.
+for (const code of ["REFRESH_INVALID", "REFRESH_REUSE_DETECTED"]) {
+  test(`troca de empresa com ${code} encerra a sessao e notifica uma vez`, async () => {
+    const reasons = [];
+    const clientAPI = fakeClientAPI({
+      login: async () => ({ accessToken: "ta", accessTokenExpiresIn: 600, refreshToken: "ra", user: { id: "a", companyId: "ca" } }),
+      refresh: async () => { throw Object.assign(new Error(code), { code, status: 401 }); },
+      logout: async () => ({}),
+    });
+    const session = createAuthSession({ clientAPI, storage: fakeStorage(), now: () => 0 });
+    session.setOnSessionExpired((reason) => reasons.push(reason));
+    await session.login("a@b.test", "senha");
+
+    await assert.rejects(() => session.switchCompany("c2"), (err) => err.code === "SESSION_CLOSED");
+    assert.deepEqual(reasons, [code]);
+    assert.equal(session.isAuthenticated(), false);
+    assert.equal(session.getAccessToken(), null);
+    assert.equal(session.currentUser(), null);
+  });
+}
+
+test("recusa REFRESH_INVALID de A depois do login de B nao derruba B (hPHaplP7)", async () => {
+  const storage = fakeStorage();
+  let releaseA;
+  const gateA = new Promise((resolve) => { releaseA = resolve; });
+  const refreshCalls = [];
+  const reasons = [];
+  const clientAPI = fakeClientAPI({
+    login: async (email) => ({
+      accessToken: email === "a" ? "ta" : "tb",
+      accessTokenExpiresIn: 600,
+      refreshToken: email === "a" ? "ra" : "rb",
+      user: { id: email, companyId: email === "a" ? "ca" : "cb" },
+    }),
+    refresh: async (token) => {
+      refreshCalls.push(token);
+      await gateA;
+      throw Object.assign(new Error("refresh invalido"), { code: "REFRESH_INVALID", status: 401 });
+    },
+    logout: async () => ({}),
+  });
+  const session = createAuthSession({ clientAPI, storage, now: () => 0 });
+  session.setOnSessionExpired((reason) => reasons.push(reason));
+  await session.login("a", "senha");
+
+  const switching = session.switchCompany("c2"); // refresh de A preso no gate
+  await session.logout();
+  await session.login("b", "senha"); // B assume a mesma aba
+  releaseA();
+
+  await assert.rejects(() => switching, (err) => err.code === "SESSION_CLOSED");
+  assert.deepEqual(refreshCalls, ["ra"], "so a renovacao de A foi chamada");
+  assert.equal(session.getAccessToken(), "tb", "B continua autenticado");
+  assert.equal(storage.getItem(REFRESH_TOKEN_KEY), "rb");
+  assert.equal(session.currentUser().companyId, "cb");
+  assert.deepEqual(reasons, [], "recusa de A nao notifica expiracao na sessao de B");
+});

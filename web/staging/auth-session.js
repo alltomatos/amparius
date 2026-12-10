@@ -12,7 +12,8 @@
  * renovação preventiva NÃO desloga — tenta de novo na próxima janela.
  * REFRESH_INVALID/REFRESH_REUSE_DETECTED deslogam e notificam
  * `onSessionExpired` (tela de sessão expirada, §1.7), sem distinguir os dois
- * motivos no texto exibido ao usuário (anti-enumeração).
+ * motivos no texto exibido ao usuário (anti-enumeração). Vale também para a
+ * troca de empresa (switchCompany), que usa o mesmo refresh com companyId.
  */
 (function (root, factory) {
   const api = factory();
@@ -239,6 +240,12 @@
     // antes de RotateRefreshToken) — então aqui também, como applySession só
     // é chamado no `then` de sucesso, a sessão atual permanece intacta e o
     // erro só precisa ser mostrado pelo chamador, sem deslogar.
+    //
+    // Já REFRESH_INVALID/REFRESH_REUSE_DETECTED (hPHaplP7) significam refresh
+    // token revogado/rotacionado: não há como renovar nem trocar, e a sessão
+    // local encerra pelo mesmo expire() da renovação preventiva. O epoch do
+    // envio é conferido para que a recusa tardia de A não derrube a sessão de
+    // B (logout/login na mesma aba).
     function switchCompany(companyId) {
       const target = String(companyId || "").trim();
       if (!target) {
@@ -246,7 +253,22 @@
         err.code = "VALIDATION_ERROR";
         return Promise.reject(err);
       }
-      return doRefresh(target);
+      const startEpoch = epoch;
+      return doRefresh(target).catch((err) => {
+        if (!err || (err.code !== "REFRESH_INVALID" && err.code !== "REFRESH_REUSE_DETECTED")) throw err;
+        // REFRESH_INVALID/REUSE na troca encerra a sessao como a renovacao
+        // preventiva. Guarda de epoch: a recusa de A nao pode derrubar B, e
+        // nesse caso fica silenciosa (SESSION_CLOSED).
+        if (epoch !== startEpoch) {
+          const stale = new Error("Sessao encerrada antes da troca de empresa.");
+          stale.code = "SESSION_CLOSED";
+          throw stale;
+        }
+        expire(err.code);
+        const closed = new Error("Sessao encerrada na troca de empresa.");
+        closed.code = "SESSION_CLOSED";
+        throw closed;
+      });
     }
 
     async function login(email, password, companyId) {

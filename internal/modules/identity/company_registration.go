@@ -62,6 +62,11 @@ type RegisterCompanyInput struct {
 	// identity.user_company, para a sessão restrita passar a valer com escopo
 	// de empresa após o refresh. Zero em chamadas internas/testes antigos.
 	ActingUserID uuid.UUID
+	// Origin e RequestID alimentam a trilha auditável (#286): origem da
+	// chamada e correlação, sem PII. Vazios em chamadas internas/testes; a
+	// trilha só é gravada quando há ator autenticado.
+	Origin    string
+	RequestID string
 }
 
 // RegisterCompanyResult identifica a empresa e o estabelecimento matriz
@@ -235,6 +240,11 @@ func (r *Repository) RegisterCompany(ctx context.Context, idempotencyKey string,
 				tenantID, in.ActingUserID, result.CompanyID); err != nil {
 				return fmt.Errorf("vincular gestor à empresa: %w", err)
 			}
+			// #286: trilha na mesma transação da escrita, só IDs opacos.
+			if err := recordCompanyAudit(ctx, tx, tenantID, in.ActingUserID, "register_company",
+				in.Origin, in.RequestID, result.CompanyID, result.EstablishmentID); err != nil {
+				return err
+			}
 		}
 
 		encoded, err := json.Marshal(result)
@@ -266,6 +276,12 @@ type RegisterBranchInput struct {
 	City      string
 	State     string
 	Zip       string
+	// ActingUserID/Origin/RequestID alimentam a trilha auditável (#286).
+	// Zero/vazio em chamadas internas/testes: sem ator autenticado a trilha não
+	// é gravada.
+	ActingUserID uuid.UUID
+	Origin       string
+	RequestID    string
 }
 
 // RegisterBranch cadastra uma filial (estabelecimento, is_headquarters=false)
@@ -368,6 +384,14 @@ func (r *Repository) RegisterBranch(ctx context.Context, idempotencyKey string, 
 			return fmt.Errorf("cadastrar filial: %w", err)
 		}
 
+		if in.ActingUserID != uuid.Nil {
+			// #286: mesma transação da escrita; só IDs opacos.
+			if err := recordCompanyAudit(ctx, tx, tenantID, in.ActingUserID, "register_branch",
+				in.Origin, in.RequestID, in.CompanyID, establishmentID); err != nil {
+				return err
+			}
+		}
+
 		encoded, err := json.Marshal(establishmentID)
 		if err != nil {
 			return fmt.Errorf("serializar replay de cadastro de filial: %w", err)
@@ -384,6 +408,29 @@ func (r *Repository) RegisterBranch(ctx context.Context, idempotencyKey string, 
 		return uuid.Nil, err
 	}
 	return establishmentID, nil
+}
+
+// recordCompanyAudit grava a trilha da escrita administrativa na mesma
+// transação da empresa/filial (#286). Só IDs opacos, operação, resultado,
+// origem e correlação: nunca CNPJ, nome, endereço ou corpo bruto.
+func recordCompanyAudit(ctx context.Context, tx pgx.Tx, tenantID, actorID uuid.UUID, operation, origin, requestID string, companyID, establishmentID uuid.UUID) error {
+	if strings.TrimSpace(origin) == "" {
+		origin = "internal"
+	}
+	var requestArg any
+	if trimmed := strings.TrimSpace(requestID); trimmed != "" {
+		requestArg = trimmed
+	}
+	var establishmentArg any
+	if establishmentID != uuid.Nil {
+		establishmentArg = establishmentID
+	}
+	if _, err := tx.Exec(ctx, `
+		SELECT identity.record_company_registration_audit($1, $2, $3, 'created', $4, $5, $6, $7)`,
+		tenantID, actorID, operation, origin, requestArg, companyID, establishmentArg); err != nil {
+		return fmt.Errorf("registrar trilha de cadastro de empresa: %w", err)
+	}
+	return nil
 }
 
 // isPgErrorCode reconhece o ERRCODE emitido pelas funções SECURITY DEFINER
@@ -417,9 +464,16 @@ func RequireTenantCompany(repo *Repository, gate platformauth.Gate, next http.Ha
 		}
 
 		canConfigure := false
-		if principal, err := platformauth.PrincipalFromContext(r.Context()); err == nil {
-			canConfigure = gate.Allows(principal, platformauth.PermissionIdentityCompanyWrite) ||
-				gate.Allows(principal, platformauth.PermissionIdentityWrite)
+		if principal, err := platformauth.PrincipalFromContextAllowRestricted(r.Context()); err == nil {
+			// #286: mensagem e acesso usam a MESMA permissão efetiva
+			// (identity.company:write). Sem gate efetivo, falha fechado: a
+			// mensagem é a de quem não configura, nunca a política estática.
+			if effective, ok := gate.(platformauth.EffectiveGate); ok {
+				ctxTenant := db.WithTenant(r.Context(), principal.TenantID)
+				if eff, err := effective.AllowsEffective(ctxTenant, principal, platformauth.PermissionIdentityCompanyWrite); err == nil {
+					canConfigure = eff.Allowed
+				}
+			}
 		}
 		if canConfigure {
 			writeCompanyGateError(w, http.StatusConflict, "TENANT_COMPANY_NOT_REGISTERED",

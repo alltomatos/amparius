@@ -163,6 +163,34 @@ Login e conclusão de ativação devolvem, nesse estado:
 - Tenant preexistente sem empresa segue a mesma regra (o predicado é
   `TenantHasCompany`, não a origem do provisionamento).
 
+## Trilha auditável das escritas (#286)
+
+Toda escrita administrativa de matriz/filial grava um evento em
+`identity.company_registration_audit` **na mesma transação** da escrita, com:
+
+| Campo | Conteúdo |
+| --- | --- |
+| `tenant_id`, `actor_user_id`, `company_id`, `establishment_id` | IDs opacos (UUID); nunca CNPJ, nome ou endereço |
+| `operation` | `register_company` ou `register_branch` |
+| `result` | `created` |
+| `origin` | origem da chamada (ex.: `api`) |
+| `request_id` | correlação do request (`X-Request-Id`), quando houver |
+| `created_at` | instante UTC |
+
+- A tabela tem RLS por tenant e **não tem grant de escrita para
+  `amparius_app`**; a inserção passa pela função `SECURITY DEFINER`
+  `identity.record_company_registration_audit`, que valida ator/empresa do
+  tenant do contexto.
+- Replay idempotente não gera segundo evento; uma negativa de permissão não
+  grava evento nem altera dado.
+- A resposta HTTP não mudou; a trilha é server-side.
+
+A autorização da rota de filial falha fechado: sem a checagem de permissão
+efetiva contra a empresa-alvo, o handler nega (`403 PERMISSION_DENIED`). A
+mensagem do guard de tenant usa a mesma permissão efetiva
+(`identity.company:write`) para decidir entre "cadastre em Configurações >
+Empresa" e "peça a um administrador".
+
 ## Concorrência
 
 Duas chamadas simultâneas de `POST /v1/identity/companies` no mesmo tenant

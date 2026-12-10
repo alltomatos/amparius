@@ -109,6 +109,8 @@ func (h companyHandler) registerCompany(w http.ResponseWriter, r *http.Request) 
 		State:                 request.State,
 		Zip:                   request.Zip,
 		ActingUserID:          principal.UserID,
+		Origin:                "api",
+		RequestID:             httpserver.RequestIDFromContext(r.Context()),
 	})
 	if err != nil {
 		writeCompanyAdminError(w, r, err)
@@ -140,6 +142,11 @@ func (h companyHandler) registerBranch(w http.ResponseWriter, r *http.Request) {
 		writeAuthProductionError(w, r, http.StatusForbidden, "PERMISSION_DENIED", "permissão insuficiente para esta empresa")
 		return
 	}
+	principal, err := platformauth.PrincipalFromContextAllowRestricted(r.Context())
+	if err != nil {
+		writeAuthProductionError(w, r, http.StatusForbidden, "SCOPE_FORBIDDEN", "escopo não autorizado")
+		return
+	}
 	key, ok := requireIdempotencyKeyValue(w, r)
 	if !ok {
 		return
@@ -150,14 +157,17 @@ func (h companyHandler) registerBranch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	establishmentID, err := h.repository.RegisterBranch(r.Context(), key, RegisterBranchInput{
-		CompanyID: companyID,
-		Document:  request.Document,
-		Name:      request.Name,
-		Street:    request.Street,
-		Number:    request.Number,
-		City:      request.City,
-		State:     request.State,
-		Zip:       request.Zip,
+		CompanyID:    companyID,
+		Document:     request.Document,
+		Name:         request.Name,
+		Street:       request.Street,
+		Number:       request.Number,
+		City:         request.City,
+		State:        request.State,
+		Zip:          request.Zip,
+		ActingUserID: principal.UserID,
+		Origin:       "api",
+		RequestID:    httpserver.RequestIDFromContext(r.Context()),
 	})
 	if err != nil {
 		writeCompanyAdminError(w, r, err)
@@ -167,16 +177,13 @@ func (h companyHandler) registerBranch(w http.ResponseWriter, r *http.Request) {
 }
 
 // authorizedForCompany reautoriza identity.company:write contra a empresa
-// do caminho (companyId), não a empresa da sessão. Sem o gate real (nil ou
-// double de teste sem companyTargetAuthorizer), não bloqueia aqui — o
-// middleware de rota (Require/RequireResolved) já exigiu
-// identity.company:write na empresa da sessão antes de chegar neste handler,
-// então a ausência do checador adicional não abre acesso que o middleware já
-// não tivesse concedido.
+// do caminho (companyId), não a empresa da sessão. #286: falha fechado — um
+// Gate sem a checagem por empresa-alvo NÃO libera a rota (antes retornava
+// true); a mesma permissão efetiva decide o acesso e a mensagem.
 func (h companyHandler) authorizedForCompany(r *http.Request, companyID uuid.UUID) bool {
 	authorizer, ok := h.gate.(companyTargetAuthorizer)
 	if !ok {
-		return true
+		return false
 	}
 	principal, err := platformauth.PrincipalFromContextAllowRestricted(r.Context())
 	if err != nil {

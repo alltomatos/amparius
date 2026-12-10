@@ -197,6 +197,7 @@ func cleanupAuth01D1Tenant(t *testing.T, adminPool *pgxpool.Pool, tenantID uuid.
 		"DELETE FROM identity.credential_token WHERE tenant_id = ANY($1::uuid[])",
 		"DELETE FROM identity.login_audit WHERE tenant_id = ANY($1::uuid[])",
 		"DELETE FROM identity.refresh_token WHERE tenant_id = ANY($1::uuid[])",
+		"DELETE FROM identity.company_registration_audit WHERE tenant_id = ANY($1::uuid[])",
 		"DELETE FROM identity.user_company WHERE tenant_id = ANY($1::uuid[])",
 		"DELETE FROM identity.onboarding_request WHERE tenant_id = ANY($1::uuid[])",
 		"DELETE FROM identity.user_role WHERE tenant_id = ANY($1::uuid[])",

@@ -672,7 +672,8 @@ function UserActions({ model, user }) {
   const pending = user.status === "pending_auth";
   const detail = useQuery(readOptions(model, path, pending));
   const groups = detail.isSuccess && Array.isArray(detail.data.groups) ? detail.data.groups : null;
-  const blocked = pending && groups !== null && groups.length === 0;
+  const blockedKey = groups?.length === 0 ? "access.resend_blocked"
+    : groups?.every((link) => link?.groupId && !link.companyId) ? "access.resend_tenant_only" : null;
   return <div class="flex flex-wrap gap-2">
     {Number.isInteger(user.version) && <Modal label={t("access.edit_user")} title={t("access.edit_title", { name })}>
       <WriteForm model={model} path={path} method="PATCH" label={t("access.save_name")} localized
@@ -692,7 +693,7 @@ function UserActions({ model, user }) {
         destructive={user.status === "active"} />}
     {pending && !detail.isPending &&
       <ConfirmAction model={model} action="resend" path={path + "/resend-invite"}
-        blockedReason={blocked ? t("access.resend_blocked") : undefined}
+        blockedReason={blockedKey ? t(blockedKey) : undefined}
         reasonId={"resend-blocked-" + user.id} />}
     <ConfirmAction model={model} action="revoke" path={path + "/revoke-sessions"} destructive />
   </div>;

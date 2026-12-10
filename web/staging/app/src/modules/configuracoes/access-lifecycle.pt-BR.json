@@ -34,6 +34,7 @@
   "access.deactivate": "Desativar usuário",
   "access.reactivate": "Reativar usuário",
   "access.resend": "Reenviar convite",
+  "access.resend_blocked": "Usuário sem grupo. Atribua um grupo antes de reenviar o convite.",
   "access.revoke": "Revogar sessões",
   "access.archive": "Arquivar grupo",
   "access.delete": "Excluir grupo",

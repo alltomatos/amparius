@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/preact";
 import userEvent from "@testing-library/user-event";
 import AccessAdmin from "@/modules/configuracoes/AccessAdmin.jsx";
+import { Language } from "@/i18n.js";
 import { resetQueryClientForTests } from "@/tenant/query.js";
 
 beforeEach(resetQueryClientForTests);
@@ -9,20 +10,23 @@ const group = { id: "staff", code: "staff", name: "Atendimento", version: 3 };
 const account = { id: "account", name: "Pessoa Exemplo", email: "example@example.test", version: 7 };
 const token = "test." + btoa(JSON.stringify({ tenant_id: "tenant", company_id: "company", sub: "admin" })) + ".test";
 const reply = (status, payload) => new Response(payload ? JSON.stringify(payload) : null, { status });
+const link = { groupId: group.id, groupName: group.name };
 
-function setup({ status = "active", tab = "usuarios", write = () => reply(200, {}) } = {}) {
+function setup({ status = "active", tab = "usuarios", groups = [link], locale, write = () => reply(200, {}) } = {}) {
   const operator = { id: "admin", companyId: "company", effectivePermissions:
     ["group:read", "group:write", "user:read", "user:write", "user_group:read", "user_group:write"].map(p => "identity." + p) };
   const fetchImpl = vi.fn((url, req) => {
     if (req.method !== "GET") return write(url, req);
     if (url.includes("/users?")) return reply(200, { items: [{ ...account, status }] });
-    if (url.endsWith("/users/account/groups")) return reply(200, { items: [{ groupId: group.id, groupName: group.name }] });
+    if (url === "/v1/identity/users/account") return reply(200, { ...account, status, groups });
+    if (url.endsWith("/users/account/groups")) return reply(200, { items: groups });
     if (url.endsWith("/groups/staff")) return reply(200, group);
     return reply(200, { items: [group] });
   });
-  render(<AccessAdmin activeTab={tab} ctx={{ fetchImpl, apiBase: "", session: {
+  const page = <AccessAdmin activeTab={tab} ctx={{ fetchImpl, apiBase: "", session: {
     getAccessToken: () => token, currentUser: () => operator,
-  } }} />);
+  } }} />;
+  render(locale ? <Language.Provider value={{ locale, messages: {} }}>{page}</Language.Provider> : page);
   return { user: userEvent.setup(), writes: () => fetchImpl.mock.calls.filter(([, req]) => req.method !== "GET") };
 }
 
@@ -61,6 +65,33 @@ it.each(actions)("%s exige confirmação, restaura foco no Escape e envia o cont
   } else {
     expect(await dialog.findByText("Alteração salva.")).toBeVisible();
   }
+});
+
+it.each([
+  ["pt-BR", "Reenviar convite", "Usuário sem grupo. Atribua um grupo antes de reenviar o convite."],
+  ["es-419", "Reenviar invitación", "Usuario sin grupo. Asigne un grupo antes de reenviar la invitación."],
+])("bloqueia o reenvio do convite do pendente sem grupo em %s", async (locale, label, reason) => {
+  const { user, writes } = setup({ status: "pending_auth", groups: [], locale });
+  const trigger = await screen.findByRole("button", { name: label });
+  expect(trigger).toHaveAttribute("aria-disabled", "true");
+  expect(trigger).toHaveAccessibleDescription(reason);
+  expect(screen.getByText(reason)).toBeVisible();
+  await user.click(trigger);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(writes()).toHaveLength(0);
+});
+
+it("reenvia o convite do pendente que tem grupo", async () => {
+  const { user, writes } = setup({ status: "pending_auth", write: () => reply(200, { bootstrapToken: "codigo-ficticio" }) });
+  const trigger = await screen.findByRole("button", { name: "Reenviar convite" });
+  expect(trigger).not.toHaveAttribute("aria-disabled");
+  expect(trigger).not.toHaveAttribute("aria-describedby");
+  await user.click(trigger);
+  const dialog = within(await screen.findByRole("dialog", { name: "Reenviar convite" }));
+  await user.click(dialog.getByRole("button", { name: "Confirmar" }));
+  expect(writes()).toHaveLength(1);
+  expect(writes()[0][0]).toBe("/v1/identity/users/account/resend-invite");
+  expect(await dialog.findByLabelText("Código de ativação")).toHaveValue("codigo-ficticio");
 });
 
 it.each([

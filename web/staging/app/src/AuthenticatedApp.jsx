@@ -19,6 +19,7 @@ import { findModule, visibleModules } from "./modules.js";
 import messages from "./locales/shell.pt-BR.json";
 import { HelpButton } from "./help.js";
 import { accessModuleId, legacyAccessRoute } from "./modules/configuracoes/access-route.js";
+import { gateRoute, isRestricted } from "./company-gate.js";
 import { Home } from "./Home.jsx";
 import { ModuleShell } from "./ModuleShell.js";
 import { AppShell } from "./AppShell.jsx";
@@ -32,6 +33,9 @@ function isLegacyAccessRoute(hash) {
 export function parseRoute(hash) {
   const h2 = (isLegacyAccessRoute(hash) ? "#/cadastros/grupos" : hash || "#/").replace(/^#/, "");
   if (h2 === "/" || h2 === "") return { name: "home" };
+  // Configurações > Empresa (#260): a sessão restrita cai aqui e o cadastro
+  // da matriz é o caminho de saída do bloqueio.
+  if (h2 === "/settings/company") return { name: "settings", tab: "company" };
   if (h2 === "/settings/navigation") return { name: "settings" };
   const registry = h2.match(/^\/cadastros(?:\/(usuarios|grupos))?$/);
   if (registry) return { name: "module", moduleId: accessModuleId, tab: registry[1] };
@@ -53,11 +57,20 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut, onSess
   // paineis mostrariam o erro do request que provocou a expiracao antes de o
   // login aparecer. O login entra quando o App troca o estado.
   const [ending, setEnding] = useState(false);
+  // Sessão restrita sem empresa (#260-A2): o servidor só libera configuração
+  // de empresa, ajuda e preferência; a navegação fica presa em
+  // Configurações > Empresa até a promoção da sessão após o cadastro.
+  const currentUser = ctx.session.currentUser?.();
+  const restricted = isRestricted(currentUser);
+  const restrictedRef = useRef(restricted);
+  restrictedRef.current = restricted;
 
   useEffect(() => {
     function onHash() {
       if (isLegacyAccessRoute(location.hash)) history.replaceState(history.state, "", "#/cadastros/grupos");
-      setRoute(parseRoute(location.hash));
+      const target = gateRoute(location.hash, restrictedRef.current);
+      if (target !== location.hash) history.replaceState(history.state, "", target);
+      setRoute(parseRoute(target));
     }
     onHash();
     window.addEventListener("hashchange", onHash);
@@ -66,7 +79,7 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut, onSess
 
   useEffect(() => {
     let cancelled = false;
-    loadVisibleModules(ctx, setModules);
+    loadVisibleModules(ctx, (state) => { if (!cancelled) setModules(state); });
     setNavStatus("loading");
     fetchNavPreference(ctx).then(async (result) => {
       if (cancelled) return;
@@ -91,7 +104,6 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut, onSess
     return () => { document.documentElement.lang = DEFAULT_LOCALE; };
   }, [language.locale]);
 
-  const currentUser = ctx.session.currentUser?.();
   const visible = visibleModules(modules.moduleCodes, currentUser);
   const visibleIds = new Set(visible.map((m) => m.id));
 
@@ -104,6 +116,9 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut, onSess
   function changeTab(tab) {
     location.hash = `#/m/${route.moduleId}/${tab}`;
   }
+  function changeSettingsTab(tab) {
+    location.hash = `#/settings/${tab}`;
+  }
   function currentCompanyId() {
     return ctx.session.currentUser?.()?.companyId || "";
   }
@@ -113,6 +128,13 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut, onSess
     // recarrega o que depende da empresa: visible-modules e a preferência.
     // Mantém a grade em "loading" até a resposta da nova empresa; nunca exibe
     // os módulos da anterior (critério 1 de CW-05).
+    setModules({ status: "loading", moduleCodes: [] });
+    setDataVersion((v) => v + 1);
+  }
+  function handleCompanyPromoted() {
+    // A sessão restrita virou sessão de empresa depois do cadastro da matriz:
+    // relê visible-modules e a preferência da empresa nova, sem novo login.
+    // O seletor de empresa estava escondido e monta agora, já com a lista.
     setModules({ status: "loading", moduleCodes: [] });
     setDataVersion((v) => v + 1);
   }
@@ -159,12 +181,15 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut, onSess
     body = (
       <ModuleShell key="settings"
         moduleId="configuracoes"
+        modulesError={modules.status === "error"}
         activeTab={route.tab}
+        onTabChange={changeSettingsTab}
         allowed
         ctx={ctx}
         navMode={navMode}
         onNavModeChange={setNavMode}
         onLanguageChange={setLanguage}
+        onCompanyPromoted={handleCompanyPromoted}
         preferenceLoading={navStatus === "loading"}
       />
     );
@@ -184,6 +209,7 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut, onSess
           navMode={navMode}
           onNavModeChange={setNavMode}
           onLanguageChange={setLanguage}
+          onCompanyPromoted={handleCompanyPromoted}
           preferenceLoading={navStatus === "loading"}
         />
       );
@@ -209,6 +235,7 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut, onSess
         onSelectModule={selectModule}
         onGoHome={goHome}
         switcher={switcher}
+        restricted={restricted}
         user={{ email: userEmail }}
         activeCompanyId={currentUser && currentUser.companyId}
         currentCompanyId={currentCompanyId}

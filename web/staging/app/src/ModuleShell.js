@@ -11,7 +11,7 @@ import { h } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { findModule } from "./modules.js";
 
-export function ModuleShell({ moduleId, allowed, activeTab, onTabChange, ctx, navMode, onNavModeChange, onLanguageChange, preferenceLoading }) {
+export function ModuleShell({ moduleId, allowed, activeTab, onTabChange, ctx, navMode, onNavModeChange, onLanguageChange, onCompanyPromoted, preferenceLoading, modulesError }) {
   const t = useMessages(messages);
   const [mod, setMod] = useState(null);
   const [error, setError] = useState(null);
@@ -58,5 +58,5 @@ export function ModuleShell({ moduleId, allowed, activeTab, onTabChange, ctx, na
     return h("div", { class: "cw-skeleton", "aria-busy": "true" }, t("shell.module.loading"));
   }
   const Component = mod.default;
-  return h(Component, { ctx, activeTab, onTabChange, navMode, onNavModeChange, onLanguageChange, preferenceLoading });
+  return h(Component, { ctx, activeTab, onTabChange, navMode, onNavModeChange, onLanguageChange, onCompanyPromoted, preferenceLoading, modulesError });
 }

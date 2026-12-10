@@ -2,7 +2,7 @@
 help_id: client-web-navegacao-modulos
 title: Home e navegação por módulos
 locale: pt-BR
-version: 3
+version: 5
 app: erp-web
 module: platform
 screen_id: erp.home
@@ -48,6 +48,21 @@ interface, não de texto solto no código.
   Se a empresa escolhida não estiver liberada para o usuário, a troca é
   recusada, a empresa anterior continua ativa e a mensagem de erro aparece no
   seletor.
+- **Trocar de empresa em sequência, com a troca anterior já concluída** — cada
+  troca é aplicada em ordem e o seletor termina na última empresa escolhida
+  (observado em hml: duas trocas seguidas, dois pedidos de renovação
+  concluídos, sem erro).
+- **Trocar de empresa com a troca anterior ainda em andamento** — se a segunda
+  escolha não gerar pedido (o seletor fica desabilitado enquanto carrega, caso
+  visto em hml, onde só um pedido de renovação partiu), vale a primeira
+  escolha. Se gerar pedido, ele entra na fila da sessão e vale a última
+  escolha. Mesmo assim, confira no seletor a empresa ativa depois de a barra
+  voltar ao normal.
+- **Sair e entrar com outro usuário no meio de uma troca** — a troca pendente da
+  sessão anterior não age na sessão seguinte. A empresa e a sessão de B, o
+  usuário que entrou depois, ficam intactas e a tela não mostra código técnico
+  (observado em hml, conforme `docs/qa/hml-reteste-queued-switch-3b7c345-2026-12-09.md` e
+  `docs/qa/pr229-queued-switch-4d52ffa-parecer.md`).
 - **Preferência de navegação** — alterna entre ícones no topo e menu lateral;
   fica em Configurações e é gravada por usuário e empresa.
 - **Sair** — encerra a sessão, limpa o cache de empresas do seletor e volta ao
@@ -65,6 +80,15 @@ interface, não de texto solto no código.
   de nova tentativa.
 - `troca de empresa`: a barra fica esmaecida e inerte enquanto recarrega, sem
   travar o seletor.
+- `sessão expirada`: se a sessão expirar (por exemplo, o servidor recusa a
+  sessão durante o uso de um módulo), a tela volta ao login com a mensagem
+  "Sessão expirada. Entre novamente.", o e-mail preenchido e a sessão local
+  limpa. Senha errada no login mostra só "E-mail ou senha incorretos." e não
+  conta como expiração.
+
+> **Atenção:** não provado — a reprodução na interface de duas requisições de troca
+> realmente em voo. Em hml a segunda escolha foi coalescida e o seletor final
+> da sessão A não foi registrado.
 
 ## Erros
 

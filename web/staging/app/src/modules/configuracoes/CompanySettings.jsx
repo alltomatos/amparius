@@ -321,6 +321,17 @@ export default function CompanySettings({ ctx, onPromoted, modulesError }) {
   const [matrix, setMatrix] = useState(null);
   const [created, setCreated] = useState(null);
   const [promotion, setPromotion] = useState(null);
+  const promotionAttempt = useRef(null);
+
+  useLayoutEffect(() => {
+    const attempt = promotionAttempt.current;
+    if (attempt && !attempt.done && companyId !== attempt.expectedId) {
+      attempt.changedScope = true;
+      setPromotion(null);
+    }
+  }, [companyId]);
+
+  useLayoutEffect(() => () => { promotionAttempt.current = null; }, []);
 
   useLayoutEffect(() => { if (!companyId) heading.current?.focus(); }, []);
 
@@ -359,19 +370,42 @@ export default function CompanySettings({ ctx, onPromoted, modulesError }) {
 
 
   async function promote(expectedId) {
+    if (promotionAttempt.current) return;
+    const attempt = { expectedId, done: false };
+    promotionAttempt.current = attempt;
     setPromotion({ status: "pending", expectedId });
+
+    let refreshed;
     try {
-      const { user: refreshed } = await ctx.session.refreshNow();
-      // Após remontar, hasCompany não identifica qual matriz foi cadastrada.
-      if (!expectedId || refreshed?.companyId !== expectedId || refreshed.restricted) {
-        setPromotion({ status: "error", expectedId });
-        return;
-      }
-      setPromotion({ status: "done", expectedId });
-      onPromoted?.(expectedId);
+      ({ user: refreshed } = await ctx.session.refreshNow());
     } catch {
-      setPromotion({ status: "error", expectedId });
+      // A tentativa vigente ainda pode ser repetida após falha de rede.
     }
+    if (promotionAttempt.current !== attempt) return;
+
+    const currentId = ctx.session.currentUser?.()?.companyId;
+    // Uma mudança de escopo invalida a promoção. Se o próprio refresh já
+    // instalou um contexto divergente, ainda mostramos a orientação de recuperação.
+    if (attempt.changedScope && (refreshed?.companyId !== currentId || currentId === expectedId)) {
+      promotionAttempt.current = null;
+      return;
+    }
+
+    // Após remontar, hasCompany não identifica qual matriz foi cadastrada.
+    if (!expectedId || refreshed?.companyId !== expectedId || refreshed.restricted) {
+      promotionAttempt.current = null;
+      setPromotion({ status: "error", expectedId });
+      return;
+    }
+    if (currentId !== expectedId) {
+      promotionAttempt.current = null;
+      setPromotion(null);
+      return;
+    }
+
+    attempt.done = true;
+    setPromotion({ status: "done", expectedId });
+    onPromoted?.(expectedId);
   }
 
   function createdMatriz(result, values) {

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { HelpButton } from "../../help.js";
 import { useMessages } from "../../i18n.js";
 import messages from "./company.pt-BR.json";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card.jsx";
@@ -424,7 +425,10 @@ export default function CompanySettings({ ctx, onPromoted, modulesError }) {
 
   return (
     <section class="grid gap-4" aria-label={t("company.title")}>
-      <h1 ref={heading} tabIndex={-1} class="text-xl font-semibold tracking-tight">{t("company.title")}</h1>
+      <div class="flex items-center gap-3">
+        <h1 ref={heading} tabIndex={-1} class="text-xl font-semibold tracking-tight">{t("company.title")}</h1>
+        <HelpButton screen="erp.settings.company" />
+      </div>
 
       {modulesError && <p role="alert">{t("company.modules_error")}</p>}
       {!canRead && <p role="alert">{t("company.no_permission")}</p>}

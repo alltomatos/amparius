@@ -10,7 +10,7 @@ reaproveitado do ADR 0007: `identity.company` é a empresa/entidade legal
 
 | Rota | Permissão | Descrição |
 | --- | --- | --- |
-| `GET /v1/identity/company` | nenhuma (autenticação apenas; não exige `Idempotency-Key`) | `{ "hasCompany": bool }` — reflete o predicado "matriz apta" do ADR 0062, usado pela tela/pelo cliente para decidir se roteia para Configurações > Empresa. |
+| `GET /v1/identity/company` | `identity.company:read` (não exige `Idempotency-Key`) | `{ "hasCompany": bool }` — reflete o predicado "matriz apta" do ADR 0062, usado pela tela/pelo cliente para decidir se roteia para Configurações > Empresa. |
 | `POST /v1/identity/companies` | `identity.company:write` | Cadastra a matriz (empresa + estabelecimento matriz). Só funciona enquanto o tenant não tiver nenhuma empresa (existência simples, não "apta" — ADR 0062). |
 | `POST /v1/identity/companies/{companyId}/establishments` | `identity.company:write`, **validada contra a empresa do path (`companyId`), não a empresa da sessão** | Cadastra uma filial (estabelecimento `is_headquarters=false`) sob uma empresa já existente **no mesmo tenant**. |
 
@@ -24,10 +24,11 @@ mesmo que A seja a empresa ativa da sessão (o middleware HTTP padrão só
 resolve a permissão pela empresa da sessão; esta rota faz uma checagem
 secundária explícita no handler).
 
-Todas exigem `Idempotency-Key` (replay seguro via
+As duas escritas exigem `Idempotency-Key` (replay seguro via
 `identity.group_mutation_idempotency`, a mesma tabela de mutação RBAC —
 reaproveitada porque o formato `(tenant_id, idempotency_key, operation,
-request_hash, result)` já serve qualquer mutação administrativa).
+request_hash, result)` já serve qualquer mutação administrativa). O `GET` não
+exige a chave.
 
 ### `POST /v1/identity/companies`
 
@@ -90,6 +91,9 @@ Respostas:
 - `404 COMPANY_NOT_FOUND` — `companyId` não existe **no tenant da sessão**
   (RLS: não distingue "não existe" de "é de outro tenant" — não vaza
   existência cross-tenant).
+- `409 COMPANY_DOCUMENT_NOT_SANITIZED` — a empresa do `companyId` tem
+  documento legado que não normaliza (ex.: placeholder de hml). A raiz não
+  pode ser provada, então a filial é recusada até o saneamento (fail-closed).
 - `409 IDEMPOTENCY_CONFLICT` (inclui mudança de endereço).
 
 ## Bloqueio de módulos sem empresa (regra 1 do Ronaldo, 10/12/2026)

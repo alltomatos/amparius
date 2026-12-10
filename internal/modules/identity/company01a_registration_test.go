@@ -585,3 +585,40 @@ func TestCompany01EAllowsEffectiveForCompany(t *testing.T) {
 		}
 	})
 }
+
+// TestCompany01FLegacyCompanyDocumentBlocksBranch cobre o parecer de reteste
+// #260-A (P2, fail-closed): quando o documento da empresa legada não
+// normaliza, a raiz da filial não pode ser provada e o cadastro é recusado
+// com erro específico — nunca aceito por omissão da checagem.
+func TestCompany01FLegacyCompanyDocumentBlocksBranch(t *testing.T) {
+	f := newLoginFixture(t)
+	tenant := f.onboardNoCompany(t, "company01f-"+uuid.NewString())
+	ctxTenant := db.WithTenant(f.ctx, tenant.TenantID)
+
+	companyID := uuid.Must(uuid.NewV7())
+	if _, err := f.adminPool.Exec(f.ctx,
+		`INSERT INTO identity.company (id, tenant_id, document, name, kind, status)
+		 VALUES ($1, $2, '00.000.000/0000-HML', 'Empresa Legada', 'funeral', 'active')`,
+		companyID, tenant.TenantID); err != nil {
+		t.Fatalf("inserir empresa legada: %v", err)
+	}
+
+	_, err := f.repo.RegisterBranch(ctxTenant, "key-legado-"+uuid.NewString(), identity.RegisterBranchInput{
+		CompanyID: companyID,
+		Document:  "11.222.333/0002-62",
+		Name:      "Filial Sob Empresa Legada",
+	})
+	if !errors.Is(err, identity.ErrCompanyDocumentNotSanitized) {
+		t.Fatalf("esperava ErrCompanyDocumentNotSanitized, obteve: %v", err)
+	}
+
+	var count int
+	if err := f.adminPool.QueryRow(f.ctx,
+		`SELECT count(*) FROM identity.establishment WHERE tenant_id = $1 AND company_id = $2`,
+		tenant.TenantID, companyID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("nenhuma filial deveria ser criada sob empresa legada, encontrou %d", count)
+	}
+}

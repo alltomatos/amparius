@@ -191,6 +191,8 @@ func writeCompanyAdminError(w http.ResponseWriter, r *http.Request, err error) {
 		writeAuthProductionError(w, r, http.StatusConflict, "COMPANY_ALREADY_REGISTERED", "o tenant já tem empresa cadastrada")
 	case errors.Is(err, ErrEstablishmentCompanyNotFound):
 		writeAuthProductionError(w, r, http.StatusNotFound, "COMPANY_NOT_FOUND", "empresa não encontrada no tenant")
+	case errors.Is(err, ErrCompanyDocumentNotSanitized):
+		writeAuthProductionError(w, r, http.StatusConflict, "COMPANY_DOCUMENT_NOT_SANITIZED", "empresa com documento inválido precisa de saneamento antes de cadastrar filial")
 	case errors.Is(err, ErrGroupIdempotencyConflict):
 		writeAuthProductionError(w, r, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "a mesma Idempotency-Key foi usada com outro corpo")
 	default:

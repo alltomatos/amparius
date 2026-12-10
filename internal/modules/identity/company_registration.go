@@ -26,6 +26,10 @@ var (
 	ErrInvalidCompanyRequest = errors.New("identity: cadastro de empresa inválido")
 	// ErrEstablishmentCompanyNotFound indica companyId inexistente no tenant.
 	ErrEstablishmentCompanyNotFound = errors.New("identity: empresa não encontrada no tenant")
+	// ErrCompanyDocumentNotSanitized indica empresa legada cujo documento não
+	// normaliza: a raiz não pode ser provada, então a filial é recusada até o
+	// saneamento (parecer de reteste #260-A, P2 — fail-closed).
+	ErrCompanyDocumentNotSanitized = errors.New("identity: empresa com documento inválido exige saneamento antes de cadastrar filial")
 )
 
 // registerCompanyFunctionErrCode e registerBranchFunctionErrCode são os
@@ -303,7 +307,15 @@ func (r *Repository) RegisterBranch(ctx context.Context, idempotencyKey string, 
 			}
 			return fmt.Errorf("ler documento da empresa: %w", err)
 		}
-		if normalizedCompanyDoc, err := party.NormalizeCNPJ(companyDoc); err == nil && party.Root(doc) != party.Root(normalizedCompanyDoc) {
+		// Fail-closed (parecer de reteste #260-A, P2): empresa legada com
+		// documento que não normaliza (ex.: placeholder de hml) não permite
+		// provar a raiz. Até o saneamento, a filial é recusada com erro
+		// específico em vez de pular a checagem e aceitar outra entidade legal.
+		normalizedCompanyDoc, err := party.NormalizeCNPJ(companyDoc)
+		if err != nil {
+			return fmt.Errorf("%w: documento da empresa não normaliza", ErrCompanyDocumentNotSanitized)
+		}
+		if party.Root(doc) != party.Root(normalizedCompanyDoc) {
 			return fmt.Errorf("%w: documento da filial tem raiz diferente da empresa", ErrInvalidCompanyRequest)
 		}
 

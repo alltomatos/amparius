@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -374,6 +375,22 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 	// loginService continuam nil e /v1/auth/* respondem 503 (fail-closed),
 	// sem impedir o boot do processo.
 	tenantAuthenticator, loginService := buildTenantAuthentication(cfg, identityRepository, logger)
+
+	// Issue #260 (FIN-UI-00), regra 1 do Ronaldo (10/12/2026): até o tenant
+	// cadastrar a matriz, Financeiro fica bloqueado também na API, nunca só na
+	// UI. RequireTenantCompany nunca envolve as próprias rotas de cadastro de
+	// empresa (identity.CompanyRoutes), senão o tenant nunca sairia do estado
+	// bloqueado. Só aplica quando o autenticador de tenant existe: sem ele,
+	// AuthenticatedRoutes já fica 503 fail-closed (ver httpserver.Options
+	// abaixo), e envolver um Gate nil quebraria o build em vez de proteger.
+	if tenantAuthenticator != nil {
+		for i, route := range authenticatedRoutes {
+			if strings.Contains(route.Pattern, "/v1/finance/") || strings.HasSuffix(route.Pattern, "/v1/finance") {
+				authenticatedRoutes[i].Handler = identity.RequireTenantCompany(identityRepository, tenantAuthenticator, route.Handler)
+			}
+		}
+	}
+	authenticatedRoutes = append(authenticatedRoutes, identity.CompanyRoutes(identityRepository)...)
 	// trustedProxies é compartilhado pelo rate-limit de login (ADR 0048 §6) e
 	// pelo rate-limit geral da API (ADR 0060): a mesma allowlist de proxy
 	// reverso decide quando confiar em X-Forwarded-For em qualquer rota.

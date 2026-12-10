@@ -355,3 +355,68 @@ it("após remontar não confirma promoção sem o ID retornado pelo cadastro", a
   expect(app.onPromoted).not.toHaveBeenCalled();
   expect(app.posts().map(([url]) => url)).toEqual(["/v1/identity/companies"]);
 });
+
+
+it.each(["duplo clique", "retry após sucesso"])("%s confirma a promoção de A uma vez", async (scenario) => {
+  const settlements = [];
+  let refreshes = 0;
+  const app = setup({
+    promote: (user) => {
+      if (++refreshes === 1) return { user };
+      return new Promise((resolve) => {
+        settlements.push(() => {
+          user.companyId = "company";
+          user.restricted = false;
+          resolve({ user });
+        });
+      });
+    },
+  });
+  const events = userEvent.setup();
+  await fillMatriz(events);
+  await events.click(screen.getByRole("button", { name: "Cadastrar matriz" }));
+  const retry = await screen.findByRole("button", { name: "Tentar atualizar a sessão" });
+  act(() => {
+    retry.click();
+    if (scenario === "duplo clique") retry.click();
+  });
+  await act(async () => { settlements.forEach((settle) => settle()); });
+  expect(await screen.findByText(/Sessão atualizada/)).toBeVisible();
+  if (scenario === "retry após sucesso") await act(async () => {
+    retry.click();
+    settlements.slice(1).forEach((settle) => settle());
+  });
+  expect(app.session.refreshNow).toHaveBeenCalledTimes(2);
+  expect(app.onPromoted.mock.calls).toEqual([["company"]]);
+  expect(app.posts()).toHaveLength(1);
+});
+
+it.each([true, false])("ignora a resposta tardia de A com B ativa (created=%s)", async (withCreated) => {
+  let saved = !withCreated;
+  let resolveRefresh;
+  const app = setup({
+    status: () => reply(200, { hasCompany: saved }),
+    write: () => { saved = true; return reply(201, { companyId: "company" }); },
+    companies: [{ id: "B", legalName: "Empresa B" }],
+    promote: () => new Promise((resolve) => { resolveRefresh = resolve; }),
+  });
+  const events = userEvent.setup();
+  if (withCreated) {
+    await fillMatriz(events);
+    await events.click(screen.getByRole("button", { name: "Cadastrar matriz" }));
+  } else {
+    await events.click(await screen.findByRole("button", { name: "Tentar atualizar a sessão" }));
+  }
+  expect(app.session.refreshNow).toHaveBeenCalledTimes(1);
+  app.user.companyId = "B";
+  app.user.restricted = false;
+  app.update();
+  await screen.findByText("Empresa B");
+  await act(async () => {
+    resolveRefresh({ user: { ...app.user, companyId: "company" } });
+    await app.session.refreshNow.mock.results[0].value;
+  });
+  expect(screen.queryByText(/Sessão atualizada|cadastro já está salvo/)).toBeNull();
+  expect(app.onPromoted).toHaveBeenCalledTimes(0);
+  expect(app.posts()).toHaveLength(withCreated ? 1 : 0);
+});

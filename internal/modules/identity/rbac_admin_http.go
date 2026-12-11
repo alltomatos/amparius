@@ -62,6 +62,7 @@ func RBACAdminRoutes(repository *Repository) []httpserver.AuthenticatedRoute {
 		{Pattern: "DELETE /v1/identity/users/{userId}/groups/{groupId}", Permission: platformauth.PermissionIdentityUserGroupWrite, Handler: h.available(h.removeUserGroup)},
 		{Pattern: "GET /v1/identity/users/{userId}/finance-scope", Permission: platformauth.PermissionIdentityUserRead, Handler: h.available(h.getUserFinanceScope)},
 		{Pattern: "PUT /v1/identity/users/{userId}/finance-scope", Permission: platformauth.PermissionIdentityUserWrite, Handler: h.available(h.putUserFinanceScope)},
+		{Pattern: "GET /v1/identity/finance-scope/selectable-companies", Permission: platformauth.PermissionIdentityUserWrite, Handler: h.available(h.listSelectableFinanceCompanies)},
 	}
 }
 
@@ -719,6 +720,34 @@ func (h rbacAdminHandler) putUserFinanceScope(w http.ResponseWriter, r *http.Req
 		return
 	}
 	writeAuthJSON(w, http.StatusOK, financeScopeResponse(scope))
+}
+
+// listSelectableFinanceCompanies devolve as empresas que o gestor autenticado
+// pode atribuir a outro usuário (#259, item 5): a tela monta o seletor com
+// essa lista em vez de descobrir o limite tentando e recebendo 403
+// FINANCE_SCOPE_ESCALATION.
+func (h rbacAdminHandler) listSelectableFinanceCompanies(w http.ResponseWriter, r *http.Request) {
+	principal, err := platformauth.PrincipalFromContext(r.Context())
+	if err != nil || principal.UserID == uuid.Nil {
+		writeAuthProductionError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "autenticação necessária")
+		return
+	}
+	companies, err := h.repository.ListSelectableFinanceCompanies(r.Context(), principal.UserID)
+	if err != nil {
+		writeRBACAdminError(w, r, err)
+		return
+	}
+	items := make([]map[string]any, 0, len(companies))
+	for _, company := range companies {
+		items = append(items, map[string]any{
+			"id":       company.ID.String(),
+			"name":     company.Name,
+			"document": company.Document,
+			"kind":     company.Kind,
+			"status":   company.Status,
+		})
+	}
+	writeAuthJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (h rbacAdminHandler) writeUserGroups(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {

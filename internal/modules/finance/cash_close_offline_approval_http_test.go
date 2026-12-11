@@ -162,7 +162,7 @@ func TestCashCloseOfflineApprovalHTTP_CAIXA02(t *testing.T) {
 	// Aprovador separado, criado pelo convite de acesso (também como
 	// amparius_app). Sem grupos: a autorização do teste é o gate HTTP.
 	approver, err := identities.CreateAccessUserIdempotent(ctxTenant, "caixa02-offline-approver",
-		"aprovador.caixa02@amparius.invalid", "Aprovador Caixa 02", nil, identity.ActorGrantSet{})
+		"aprovador.caixa02@amparius.invalid", "Aprovador Caixa 02", nil, identity.ActorGrantSet{}, uuid.Nil, "", nil)
 	if err != nil {
 		t.Fatalf("criar aprovador: %v", err)
 	}

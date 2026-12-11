@@ -48,6 +48,13 @@ type createAccessUserRequest struct {
 		GroupID   string  `json:"groupId"`
 		CompanyID *string `json:"companyId"`
 	} `json:"groups"`
+	// FinanceScope/FinanceCompanyIDs (#259, item 4): opcionais — ausentes ou
+	// FinanceScope == "" preservam o comportamento anterior (usuário nasce
+	// "global", o default de identity.create_invite). Gravados na mesma
+	// transação da criação quando informados, para fechar a janela "no mesmo
+	// cadastro" (reteste d9e2d9f).
+	FinanceScope      string   `json:"financeScope"`
+	FinanceCompanyIDs []string `json:"financeCompanyIds"`
 }
 
 func parseOptionalUUID(w http.ResponseWriter, r *http.Request, raw *string, field string) (*uuid.UUID, bool) {
@@ -92,7 +99,21 @@ func (h rbacAdminHandler) createUser(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	result, err := h.repository.CreateAccessUserIdempotent(r.Context(), key, request.Email, request.Name, groups, grants)
+	principal, err := platformauth.PrincipalFromContext(r.Context())
+	if err != nil || principal.UserID == uuid.Nil {
+		writeAuthProductionError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "autenticação necessária")
+		return
+	}
+	financeCompanyIDs := make([]uuid.UUID, 0, len(request.FinanceCompanyIDs))
+	for _, raw := range request.FinanceCompanyIDs {
+		parsed, err := uuid.Parse(strings.TrimSpace(raw))
+		if err != nil || parsed == uuid.Nil {
+			writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "financeCompanyIds inválido")
+			return
+		}
+		financeCompanyIDs = append(financeCompanyIDs, parsed)
+	}
+	result, err := h.repository.CreateAccessUserIdempotent(r.Context(), key, request.Email, request.Name, groups, grants, principal.UserID, request.FinanceScope, financeCompanyIDs)
 	if err != nil {
 		writeRBACAdminError(w, r, err)
 		return

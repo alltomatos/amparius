@@ -58,6 +58,35 @@ func TestLoginExposesFinanceScopeCompaniesInSession(t *testing.T) {
 		}
 	})
 
+	t.Run("empresa excluída (deleted_at) não aparece em financeCompanyIds do global (reteste d9e2d9f, M4)", func(t *testing.T) {
+		if _, err := f.adminPool.Exec(context.Background(), `
+			UPDATE identity.company SET deleted_at = now()
+			 WHERE tenant_id = $1 AND id = $2`, owner.TenantID, companyC); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_, _ = f.adminPool.Exec(context.Background(), `
+				UPDATE identity.company SET deleted_at = NULL
+				 WHERE tenant_id = $1 AND id = $2`, owner.TenantID, companyC)
+		})
+
+		rotated, err := f.service.Refresh(f.ctx, session.RefreshToken, nil, "")
+		if err != nil {
+			t.Fatalf("refresh: %v", err)
+		}
+		session = rotated
+		got := map[uuid.UUID]bool{}
+		for _, id := range rotated.FinanceCompanyIDs {
+			got[id] = true
+		}
+		if got[companyC] {
+			t.Fatalf("financeCompanyIds = %v, empresa excluída %s não deveria aparecer", rotated.FinanceCompanyIDs, companyC)
+		}
+		if len(got) != 2 || !got[owner.CompanyID] || !got[companyB] {
+			t.Fatalf("financeCompanyIds = %v, esperado só as 2 empresas não excluídas", rotated.FinanceCompanyIDs)
+		}
+	})
+
 	t.Run("restricted expõe só as empresas explicitamente listadas", func(t *testing.T) {
 		ctxTenant := db.WithTenant(f.ctx, owner.TenantID)
 		if _, err := f.repo.SetUserFinanceScope(ctxTenant, "fin-session-restrict-"+uuid.NewString(),

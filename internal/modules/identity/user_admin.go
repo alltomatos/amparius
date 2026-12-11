@@ -89,7 +89,19 @@ func validateAccessUserName(name string) (string, error) {
 // migration 0055): replay com o mesmo corpo devolve o mesmo usuário e o
 // MESMO bootstrapToken já emitido; replay da mesma chave com corpo diferente
 // falha com ErrGroupIdempotencyConflict, sem criar nada.
-func (r *Repository) CreateAccessUserIdempotent(ctx context.Context, idempotencyKey, email, name string, groups []AccessUserGroupInput, actorGrants ActorGrantSet) (CreateAccessUserResult, error) {
+//
+// financeScope/financeCompanyIDs (#259, item 4 do reteste d9e2d9f, "no mesmo
+// cadastro"): quando financeScope != "", o escopo financeiro é gravado na
+// MESMA transação da criação, fechando a janela em que o usuário nasce
+// "global" (default da migration 0073) e fica assim até um PUT
+// .../finance-scope separado. financeScope == "" preserva o comportamento
+// anterior (compatibilidade com chamadores que não enviam o campo): o
+// usuário nasce com o default da função identity.create_invite ("global").
+// actorUserID é exigido só quando financeScope != "", para aplicar a mesma
+// regra de subconjunto de SetUserFinanceScope/ensureFinanceScopeNoEscalation
+// — o administrador não cria um usuário com escopo financeiro maior que o
+// próprio.
+func (r *Repository) CreateAccessUserIdempotent(ctx context.Context, idempotencyKey, email, name string, groups []AccessUserGroupInput, actorGrants ActorGrantSet, actorUserID uuid.UUID, financeScope string, financeCompanyIDs []uuid.UUID) (CreateAccessUserResult, error) {
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {
 		return CreateAccessUserResult{}, err
@@ -108,6 +120,45 @@ func (r *Repository) CreateAccessUserIdempotent(ctx context.Context, idempotency
 	}
 	if len(groups) > maxAccessUserGroups {
 		return CreateAccessUserResult{}, fmt.Errorf("%w: no máximo %d grupos por usuário", ErrAccessUserInvalid, maxAccessUserGroups)
+	}
+
+	// financeScope opcional (#259, item 4): validado e normalizado ANTES de
+	// qualquer escrita, mesmas regras de SetUserFinanceScope — só que aqui o
+	// "alvo" ainda não existe, então a regra de subconjunto compara direto
+	// contra o alcance do ator (não há escopo atual do alvo a proteger).
+	wantsFinanceScope := strings.TrimSpace(financeScope) != ""
+	var normalizedFinanceCompanyIDs []uuid.UUID
+	if wantsFinanceScope {
+		if financeScope != FinanceScopeGlobal && financeScope != FinanceScopeRestricted {
+			return CreateAccessUserResult{}, fmt.Errorf("%w: financeScope deve ser global ou restricted", ErrFinanceScopeInvalid)
+		}
+		if len(financeCompanyIDs) > maxFinanceScopeCompanies {
+			return CreateAccessUserResult{}, fmt.Errorf("%w: no máximo %d empresas", ErrFinanceScopeInvalid, maxFinanceScopeCompanies)
+		}
+		normalized, err := normalizeFinanceScopeCompanies(financeCompanyIDs)
+		if err != nil {
+			return CreateAccessUserResult{}, err
+		}
+		normalizedFinanceCompanyIDs = normalized
+		for _, companyID := range normalizedFinanceCompanyIDs {
+			if err := r.ensureCompanyInTenant(ctx, tenantID, companyID); err != nil {
+				return CreateAccessUserResult{}, err
+			}
+		}
+		if actorUserID == uuid.Nil {
+			return CreateAccessUserResult{}, fmt.Errorf("administrador sem usuário no contexto para financeScope")
+		}
+		actorScope, err := r.GetUserFinanceScope(ctx, actorUserID)
+		if err != nil {
+			return CreateAccessUserResult{}, err
+		}
+		// Alvo ainda não existe: equivale a um alvo recém-nascido "global" sem
+		// empresa (o default da criação sem financeScope), então a checagem de
+		// "alvo já mais amplo" de ensureFinanceScopeNoEscalation não se aplica
+		// — comparamos só o pedido contra o alcance do ator.
+		if err := ensureFinanceScopeNoEscalation(actorScope, FinanceScope{Scope: FinanceScopeRestricted}, financeScope, normalizedFinanceCompanyIDs); err != nil {
+			return CreateAccessUserResult{}, err
+		}
 	}
 
 	// Regra de subconjunto validada ANTES de qualquer escrita: o
@@ -168,11 +219,17 @@ func (r *Repository) CreateAccessUserIdempotent(ctx context.Context, idempotency
 		}
 		fingerprintGroups = append(fingerprintGroups, fg)
 	}
+	fingerprintFinanceCompanyIDs := make([]string, len(normalizedFinanceCompanyIDs))
+	for i, id := range normalizedFinanceCompanyIDs {
+		fingerprintFinanceCompanyIDs[i] = id.String()
+	}
 	hash := mutationRequestHash(operation, struct {
-		Email  string             `json:"email"`
-		Name   string             `json:"name"`
-		Groups []fingerprintGroup `json:"groups"`
-	}{email, name, fingerprintGroups})
+		Email             string             `json:"email"`
+		Name              string             `json:"name"`
+		Groups            []fingerprintGroup `json:"groups"`
+		FinanceScope      string             `json:"financeScope"`
+		FinanceCompanyIDs []string           `json:"financeCompanyIds"`
+	}{email, name, fingerprintGroups, financeScope, fingerprintFinanceCompanyIDs})
 
 	var result CreateAccessUserResult
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
@@ -237,6 +294,15 @@ func (r *Repository) CreateAccessUserIdempotent(ctx context.Context, idempotency
 				ON CONFLICT (tenant_id, user_id, group_id) DO NOTHING`,
 				tenantID, userID, g.input.GroupID, g.input.CompanyID); err != nil {
 				return fmt.Errorf("vincular grupo do novo usuário: %w", err)
+			}
+		}
+
+		if wantsFinanceScope {
+			if _, err := tx.Exec(ctx, `
+				SELECT out_user_id, out_finance_scope, out_permission_version
+				  FROM identity.set_user_finance_scope($1, $2, $3, $4)`,
+				tenantID, userID, financeScope, normalizedFinanceCompanyIDs); err != nil {
+				return fmt.Errorf("gravar escopo financeiro do novo usuário: %w", err)
 			}
 		}
 

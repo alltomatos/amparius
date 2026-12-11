@@ -70,6 +70,23 @@ empresa vinculada), resposta `200`:
 - é só informação para visibilidade de telas (ex.: Configurações >
   Administração de acessos); não faz parte dos claims do access token.
 
+`user.financeCompanyIds` (#259, FIN-UI-01 — decisão 4 de
+`docs/design/financeiro-decisoes-2026-12-10.md`):
+
+- array de UUIDs de empresa (`identity.company.id`), **nunca `null`**: lista
+  vazia é `[]`, nunca omitido;
+- escopo `global` (default de usuário novo) devolve **todas** as empresas não
+  excluídas do tenant — não só as vinculadas ao login do usuário
+  (`identity.user_company`); escopo `restricted` devolve só a lista explícita
+  configurada via `PUT /v1/identity/users/{userId}/finance-scope`
+  (`docs/contracts/identity-rbac-admin-v1.md`);
+- independente de `user.effectivePermissions` (RBAC, ADR 0056) e de
+  `user.companyId`/`restricted` (vínculo de login, ADR 0048 §5): um usuário
+  pode logar em uma empresa e ver dados financeiros de outra, se o escopo
+  financeiro permitir;
+- presente em toda resposta de sessão: login, refresh, bootstrap/complete e
+  recovery/complete.
+
 ### Sessão restrita sem empresa (#260-A2, ADR 0063)
 
 Tenant sem matriz apta e usuário sem vínculo de empresa:

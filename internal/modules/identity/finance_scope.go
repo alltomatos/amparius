@@ -255,6 +255,32 @@ func ensureFinanceScopeNoEscalation(actor, target FinanceScope, targetScope stri
 	return nil
 }
 
+// ListSelectableFinanceCompanies devolve as empresas que o gestor autenticado
+// (actorUserID) pode atribuir a OUTRO usuário via SetUserFinanceScope/
+// CreateAccessUserIdempotent: todas as empresas do tenant se o gestor é
+// global, ou só a lista explícita do próprio gestor se restricted (#259,
+// item 5 — a tela deixa de descobrir o limite tentando e recebendo 403
+// FINANCE_SCOPE_ESCALATION).
+func (r *Repository) ListSelectableFinanceCompanies(ctx context.Context, actorUserID uuid.UUID) ([]Company, error) {
+	actor, err := r.GetUserFinanceScope(ctx, actorUserID)
+	if err != nil {
+		return nil, err
+	}
+	var allowedIDs []uuid.UUID
+	if actor.Scope == FinanceScopeGlobal {
+		allowedIDs, err = r.ListTenantCompanyIDs(ctx)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		allowedIDs = actor.CompanyIDs
+	}
+	if len(allowedIDs) == 0 {
+		return []Company{}, nil
+	}
+	return r.listCompaniesByID(ctx, allowedIDs)
+}
+
 func normalizeFinanceScopeCompanies(companyIDs []uuid.UUID) ([]uuid.UUID, error) {
 	seen := make(map[uuid.UUID]struct{}, len(companyIDs))
 	normalized := make([]uuid.UUID, 0, len(companyIDs))

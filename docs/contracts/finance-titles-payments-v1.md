@@ -4,7 +4,9 @@ Status: implementado, 26/11/2026 (issue #76 / E2E-01B5, fatia de financeiro
 online autenticado). Atualizado em 11/12/2026 (#263): `Idempotency-Key`
 obrigatória na criação de título, com replay do título e das parcelas.
 Atualizado em 11/12/2026 (#264): validação da contraparte na criação e
-consulta consultiva de duplicata para a tela de contas a pagar.
+consulta consultiva de duplicata para a tela de contas a pagar. Revisão
+pós-parecer (11/12/2026): replay com contraparte removida, causa do
+`503 FINANCE_UNAVAILABLE` e escopo do aviso (pagos entram; só `cancelled` sai).
 
 Base `/v1`. Todas as rotas exigem `Authorization: Bearer <token>`; tenant e
 empresa vêm do principal autenticado e nunca do corpo ou de cabeçalhos. Os
@@ -69,7 +71,19 @@ de escopo continua sendo a da empresa do título, e a contraparte pode ser
 usada por qualquer CNPJ do mesmo tenant. Sem `party_id`, o título continua
 permitido (legado/sem fornecedor). A validação antecede a comparação de
 idempotência: a mesma chave com uma contraparte inválida responde `404`, não
-`IDEMPOTENCY_CONFLICT`. Não há campo de nota fiscal nesta fatia.
+`IDEMPOTENCY_CONFLICT`. Sem o resolvedor do módulo Party configurado, a criação
+com `party_id` falha fechado em `503 FINANCE_UNAVAILABLE` e nada é gravado;
+título sem `party_id` continua aceito. Não há campo de nota fiscal nesta fatia.
+
+**Replay de título cuja contraparte foi removida (decisão de 11/12/2026):**
+repetir a mesma `Idempotency-Key` e o mesmo corpo de um título já gravado cuja
+contraparte deixou de existir também responde
+`404 FINANCE_REFERENCE_NOT_FOUND`, e o título gravado continua único (sem
+duplicar título nem parcela). É decisão, não bug: a validação antecede a
+idempotência para nunca devolver referência não verificada, e hoje `party` não
+tem rota de exclusão — o caso só aparece se a linha for removida por fora da
+aplicação. A ordem não muda nesta fatia; se um dia houver exclusão de
+contraparte, a resposta do replay passa a precisar de decisão própria.
 
 **Criação à vista ou parcelada:** sem `installments`, nasce uma parcela à vista
 com o valor e o vencimento do título. Com `installments`, cada item exige
@@ -153,14 +167,19 @@ Resposta `200` mínima, sem PII:
 - `title_ids` traz até **10** ids opacos, dos mais recentes para os mais
   antigos; `truncated` indica que há mais títulos que os ids devolvidos.
 - A comparação é por contraparte, valor exato em centavos e vencimento, além da
-  direção. Títulos `cancelled` não entram no aviso. A contraparte não é
-  comparada no cliente: a consulta é sempre no servidor.
+  direção. **Só títulos `cancelled` ficam fora do aviso** (decisão de
+  11/12/2026): títulos `open`, `partially_paid` e `paid` entram na contagem e
+  nos ids, porque o aviso é consultivo e inclui obrigação já baixada/paga com o
+  mesmo valor e vencimento. A contraparte não é comparada no cliente: a
+  consulta é sempre no servidor.
 - O escopo segue a #261: global consulta o tenant inteiro (inclusive legado sem
   CNPJ); restrito consulta exatamente os CNPJs permitidos e nunca o legado sem
   CNPJ; restrito vazio devolve `count: 0`; sem escopo resolvido,
-  `503 FINANCE_SCOPE_UNAVAILABLE`. RLS isola o tenant: título de outro tenant
-  não altera `count` nem `title_ids`, e a resposta não revela se algo existe
-  fora do escopo.
+  `503 FINANCE_SCOPE_UNAVAILABLE`. Esse 503 acontece quando o escopo financeiro
+  do usuário não foi resolvido no contexto (pedido sem o middleware da #261 ou
+  principal sem escopo): a rota falha fechada e nunca cai para "tenant inteiro".
+  RLS isola o tenant: título de outro tenant não altera `count` nem `title_ids`,
+  e a resposta não revela se algo existe fora do escopo.
 - Consulta sem `party_id`, `amount_cents` ou `due_date`, valor inválido,
   direção inválida, parâmetro repetido ou desconhecido responde
   `400 VALIDATION_ERROR`. Nenhuma mensagem inclui nome, documento ou outro dado
@@ -330,7 +349,7 @@ Envelope `{code, message, details, traceId}`.
 | `CASH_SESSION_ALREADY_CLOSED` | 409 | nova baixa vinculada a caixa fechado |
 | `IDEMPOTENCY_CONFLICT` | 409 | chave de baixa reutilizada com outro vínculo ou corpo incompatível com uma baixa vinculada; chave de reclassificação reutilizada com outro título ou destino; chave de criação de título reutilizada com título ou parcelas divergentes |
 | `VERSION_CONFLICT` | 409 | `expected_version` diferente da versão atual do título na reclassificação de centro de custo |
-| `FINANCE_UNAVAILABLE` | 503 | repositório indisponível |
+| `FINANCE_UNAVAILABLE` | 503 | repositório indisponível; na criação de título com `party_id`, também a validação de contraparte não configurada (`ErrPartyValidationUnavailable`) — nada é gravado |
 
 Nenhuma mensagem de erro inclui PII.
 

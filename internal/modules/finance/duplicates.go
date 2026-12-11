@@ -42,7 +42,8 @@ type TitleDuplicateResult struct {
 // legado sem CNPJ); restrito consulta exatamente os CNPJs permitidos e nunca
 // o balde sem CNPJ; restrito vazio não encontra nada; sem escopo resolvido a
 // consulta falha fechada. RLS garante que nenhuma linha de outro tenant é
-// considerada. Títulos cancelados não entram no aviso.
+// considerada. Títulos cancelados não entram no aviso; títulos pagos/baixados
+// entram (decisão de 11/12/2026: o aviso é consultivo).
 func (r *Repository) FindDuplicateTitles(ctx context.Context, filter TitleDuplicateFilter) (TitleDuplicateResult, error) {
 	if filter.PartyID == uuid.Nil || filter.AmountCents < 0 || filter.DueDate.IsZero() {
 		return TitleDuplicateResult{}, ErrInvalidDuplicateQuery

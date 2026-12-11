@@ -18,7 +18,8 @@ import (
 // TestFinanceTitleDuplicatesPostgres cobre o aviso consultivo da #264 em
 // PostgreSQL real como amparius_app: mesmo CNPJ, outro CNPJ do mesmo tenant,
 // outro tenant, restrito vazio, legado sem CNPJ, limite de resultado,
-// cancelado e direção divergente. A consulta nunca bloqueia a criação.
+// cancelado (fora), pago/baixado (dentro, decisão de 11/12/2026) e direção
+// divergente. A consulta nunca bloqueia a criação.
 func TestFinanceTitleDuplicatesPostgres(t *testing.T) {
 	dsn, adminDSN := os.Getenv("AMPA_TEST_POSTGRES_DSN"), os.Getenv("AMPA_TEST_POSTGRES_ADMIN_DSN")
 	if dsn == "" || adminDSN == "" {
@@ -102,14 +103,15 @@ func TestFinanceTitleDuplicatesPostgres(t *testing.T) {
 	insertTitle(tenantA, &companyA, partyA, "payable", amountCents+100, due, "open")                   // valor diferente
 	insertTitle(tenantA, &companyA, partyA, "payable", amountCents, due.AddDate(0, 0, 1), "open")      // vencimento diferente
 	insertTitle(tenantA, &companyA, partyA, "payable", amountCents, due, "cancelled")                  // cancelado
+	titlePaid := insertTitle(tenantA, &companyA, partyA, "payable", amountCents, due, "paid")          // pago entra no aviso (decisão 11/12/2026)
 	titleReceivable := insertTitle(tenantA, &companyA, partyA, "receivable", amountCents, due, "open") // direção divergente
 	titleLegacy := insertTitle(tenantA, nil, partyA, "payable", amountCents, due, "open")              // legado sem CNPJ
 	insertTitle(tenantB, &companyD, partyA, "payable", amountCents, due, "open")                       // outro tenant
 	insertTitle(tenantA, &companyA, partyOther, "payable", amountCents, due, "open")                   // outra contraparte
 
 	// Mais 11 duplicatas no CNPJ A para provar o corte de resultado; o total do
-	// CNPJ A passa a 13 títulos elegíveis.
-	limitIDs := map[uuid.UUID]bool{titleA1: true, titleA2: true}
+	// CNPJ A passa a 14 títulos elegíveis (13 + o pago).
+	limitIDs := map[uuid.UUID]bool{titleA1: true, titleA2: true, titlePaid: true}
 	for i := 0; i < 11; i++ {
 		limitIDs[insertTitle(tenantA, &companyA, partyA, "payable", amountCents, due, "open")] = true
 	}
@@ -132,8 +134,8 @@ func TestFinanceTitleDuplicatesPostgres(t *testing.T) {
 	}
 
 	global := find(t, globalCtx)
-	if global.Count != 16 {
-		t.Fatalf("global deveria contar 16 títulos elegíveis (13 em A, B, C e legado), obteve %d", global.Count)
+	if global.Count != 17 {
+		t.Fatalf("global deveria contar 17 títulos elegíveis (14 em A, B, C e legado), obteve %d", global.Count)
 	}
 	if !global.Truncated || len(global.TitleIDs) != 10 {
 		t.Fatalf("global deveria truncar em 10 ids com truncated=true, obteve %d ids truncated=%v", len(global.TitleIDs), global.Truncated)
@@ -144,14 +146,14 @@ func TestFinanceTitleDuplicatesPostgres(t *testing.T) {
 		}
 	}
 
-	if got := find(t, restrictedA); got.Count != 13 || len(got.TitleIDs) != 10 || !got.Truncated {
-		t.Fatalf("restrito a A deveria contar 13 e devolver 10 ids truncados, obteve count=%d ids=%d truncated=%v", got.Count, len(got.TitleIDs), got.Truncated)
+	if got := find(t, restrictedA); got.Count != 14 || len(got.TitleIDs) != 10 || !got.Truncated {
+		t.Fatalf("restrito a A deveria contar 14 e devolver 10 ids truncados, obteve count=%d ids=%d truncated=%v", got.Count, len(got.TitleIDs), got.Truncated)
 	}
 	if got := find(t, restrictedB); got.Count != 1 || len(got.TitleIDs) != 1 || got.TitleIDs[0] != titleB1 {
 		t.Fatalf("restrito a B deveria ver só o título B, obteve %+v", got)
 	}
-	if got := find(t, restrictedAB); got.Count != 14 {
-		t.Fatalf("restrito a A+B deveria contar 14, obteve %d", got.Count)
+	if got := find(t, restrictedAB); got.Count != 15 {
+		t.Fatalf("restrito a A+B deveria contar 15, obteve %d", got.Count)
 	}
 	if got := find(t, restrictedEmpty); got.Count != 0 || len(got.TitleIDs) != 0 || got.Truncated {
 		t.Fatalf("restrito vazio não pode ver nada, obteve %+v", got)
@@ -304,6 +306,156 @@ func TestFinanceTitleCreateValidatesPartyPostgres(t *testing.T) {
 	}
 	if _, err := unwired.CreateTitle(ctxA, base); err != nil {
 		t.Fatalf("sem resolvedor, título sem party_id segue permitido: %v", err)
+	}
+}
+
+// TestFinanceTitleCreateIdempotentValidatesPartyPostgres fecha o P2 do parecer
+// da #264. O POST /v1/finance/titles exige Idempotency-Key, então o caminho real
+// da criação é CreateTitle → CreateTitleIdempotent: é nesta função que a
+// validação de contraparte precisa acontecer. Remover requireExistingParty só
+// de CreateTitleIdempotent mantém toda a suíte anterior verde; este teste falha
+// porque prova, com PostgreSQL real, que nada é gravado (título nem parcela) e
+// que o replay não troca de resultado quando a contraparte do corpo é inválida.
+func TestFinanceTitleCreateIdempotentValidatesPartyPostgres(t *testing.T) {
+	dsn, adminDSN := os.Getenv("AMPA_TEST_POSTGRES_DSN"), os.Getenv("AMPA_TEST_POSTGRES_ADMIN_DSN")
+	if dsn == "" || adminDSN == "" {
+		t.Skip("AMPA_TEST_POSTGRES_DSN e AMPA_TEST_POSTGRES_ADMIN_DSN são necessários")
+	}
+	ctx := context.Background()
+	database, err := db.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(database.Close)
+	admin, err := pgxpool.New(ctx, adminDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parties, err := party.NewRepository(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := finance.NewRepository(database, finance.WithPartyExistenceResolver(parties))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenantA, tenantB := uuid.New(), uuid.New()
+	t.Cleanup(func() { cleanupDuplicateFixture(t, admin, tenantA, tenantB) })
+	for id, name := range map[uuid.UUID]string{tenantA: "FIN264 idem A", tenantB: "FIN264 idem B"} {
+		if _, err := admin.Exec(ctx, `INSERT INTO identity.tenant (id,name,document,regime,status) VALUES ($1,$2,$3,'economic_group','active')`, id, name, "doc-"+id.String()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	companyA := uuid.New()
+	if _, err := admin.Exec(ctx, `INSERT INTO identity.company (id,tenant_id,document,name,kind,status) VALUES ($1,$2,$3,'Empresa A','funeral','active')`, companyA, tenantA, "cnpj-"+companyA.String()); err != nil {
+		t.Fatal(err)
+	}
+	partyA, partyB := uuid.New(), uuid.New()
+	if _, err := admin.Exec(ctx, `INSERT INTO party.party (id,tenant_id,kind,name,status) VALUES ($1,$2,'company','Fornecedor A','active')`, partyA, tenantA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, `INSERT INTO party.party (id,tenant_id,kind,name,status) VALUES ($1,$2,'company','Fornecedor B','active')`, partyB, tenantB); err != nil {
+		t.Fatal(err)
+	}
+
+	ctxA := platformauth.WithFinanceScope(db.WithTenant(ctx, tenantA), platformauth.FinanceCompanyScope{Global: true})
+	counts := func() (titles, installments int) {
+		t.Helper()
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM finance.title WHERE tenant_id=$1`, tenantA).Scan(&titles); err != nil {
+			t.Fatal(err)
+		}
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM finance.installment WHERE tenant_id=$1`, tenantA).Scan(&installments); err != nil {
+			t.Fatal(err)
+		}
+		return titles, installments
+	}
+	titlesForKey := func(key string) int {
+		t.Helper()
+		var n int
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM finance.title WHERE tenant_id=$1 AND idempotency_key=$2`, tenantA, key).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	base := finance.Title{Direction: "payable", AmountCents: 15000, DueDate: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC), Status: "open", Origin: "purchase", CompanyID: companyA}
+	body := base
+	body.PartyID = partyA
+	key := "fin264-idem-" + uuid.NewString()
+	body.IdempotencyKey = key
+
+	// Chave nova com contraparte de outro tenant: ErrNotFound e zero gravação.
+	titlesBefore, installmentsBefore := counts()
+	fromOtherTenant := body
+	fromOtherTenant.IdempotencyKey = key + "-outro-tenant"
+	fromOtherTenant.PartyID = partyB
+	if _, err := repo.CreateTitle(ctxA, fromOtherTenant); !errors.Is(err, finance.ErrNotFound) {
+		t.Fatalf("chave nova com contraparte de outro tenant deveria ser ErrNotFound, obteve %v", err)
+	}
+	if gotTitles, gotInstallments := counts(); gotTitles != titlesBefore || gotInstallments != installmentsBefore {
+		t.Fatalf("contraparte de outro tenant não pode gravar nada: títulos %d->%d parcelas %d->%d", titlesBefore, gotTitles, installmentsBefore, gotInstallments)
+	}
+	if n := titlesForKey(fromOtherTenant.IdempotencyKey); n != 0 {
+		t.Fatalf("chave recusada não pode deixar título gravado, obteve %d", n)
+	}
+
+	// Chave nova com contraparte inexistente: mesmo resultado, nada gravado.
+	unknown := body
+	unknown.IdempotencyKey = key + "-inexistente"
+	unknown.PartyID = uuid.New()
+	if _, err := repo.CreateTitle(ctxA, unknown); !errors.Is(err, finance.ErrNotFound) {
+		t.Fatalf("chave nova com contraparte inexistente deveria ser ErrNotFound, obteve %v", err)
+	}
+	if gotTitles, gotInstallments := counts(); gotTitles != titlesBefore || gotInstallments != installmentsBefore {
+		t.Fatalf("contraparte inexistente não pode gravar nada: títulos %d->%d parcelas %d->%d", titlesBefore, gotTitles, installmentsBefore, gotInstallments)
+	}
+	if n := titlesForKey(unknown.IdempotencyKey); n != 0 {
+		t.Fatalf("chave recusada não pode deixar título gravado, obteve %d", n)
+	}
+
+	// Criação válida no caminho real (Idempotency-Key obrigatória na rota).
+	first, err := repo.CreateTitle(ctxA, body)
+	if err != nil {
+		t.Fatalf("criar título idempotente com contraparte válida: %v", err)
+	}
+	afterCreateTitles, afterCreateInstallments := counts()
+
+	// Replay da chave existente com contraparte inválida no corpo: a validação
+	// antecede a comparação de idempotência, então responde ErrNotFound (404) e
+	// não devolve o título gravado nem grava outro.
+	for name, badParty := range map[string]uuid.UUID{"outro tenant": partyB, "inexistente": uuid.New()} {
+		replayBad := body
+		replayBad.PartyID = badParty
+		if _, err := repo.CreateTitle(ctxA, replayBad); !errors.Is(err, finance.ErrNotFound) {
+			t.Fatalf("replay com contraparte %s deveria ser ErrNotFound, obteve %v", name, err)
+		}
+		if gotTitles, gotInstallments := counts(); gotTitles != afterCreateTitles || gotInstallments != afterCreateInstallments {
+			t.Fatalf("replay com contraparte %s não pode gravar nem ler como criação: títulos %d->%d parcelas %d->%d", name, afterCreateTitles, gotTitles, afterCreateInstallments, gotInstallments)
+		}
+		if n := titlesForKey(key); n != 1 {
+			t.Fatalf("replay com contraparte %s não pode duplicar o título da chave, obteve %d", name, n)
+		}
+	}
+
+	// Replay legítimo continua devolvendo o mesmo título (o caso acima não pode
+	// passar por acidente: o corpo válido da mesma chave é idempotente).
+	replay, err := repo.CreateTitle(ctxA, body)
+	if err != nil || replay.ID != first.ID {
+		t.Fatalf("replay com o mesmo corpo deveria devolver o mesmo título: %s vs %s err=%v", replay.ID, first.ID, err)
+	}
+
+	// Contraparte apagada depois da criação: replay responde 404 (fail-closed) e
+	// o título continua único. Decisão documentada no contrato, não é bug.
+	if _, err := admin.Exec(ctx, `DELETE FROM party.party WHERE id=$1`, partyA); err != nil {
+		t.Fatalf("apagar contraparte: %v", err)
+	}
+	if _, err := repo.CreateTitle(ctxA, body); !errors.Is(err, finance.ErrNotFound) {
+		t.Fatalf("replay com contraparte removida deveria ser ErrNotFound, obteve %v", err)
+	}
+	if n := titlesForKey(key); n != 1 {
+		t.Fatalf("replay com contraparte removida não pode duplicar o título da chave, obteve %d", n)
+	}
+	if gotTitles, gotInstallments := counts(); gotTitles != afterCreateTitles || gotInstallments != afterCreateInstallments {
+		t.Fatalf("replay com contraparte removida não pode gravar: títulos %d->%d parcelas %d->%d", afterCreateTitles, gotTitles, afterCreateInstallments, gotInstallments)
 	}
 }
 

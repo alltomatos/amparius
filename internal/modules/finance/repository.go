@@ -547,7 +547,7 @@ func (r *Repository) GetTitleByID(ctx context.Context, id uuid.UUID) (Title, err
 		if err := requireTitleScope(ctx, tx, tenantID, id); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `SELECT id,tenant_id,COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),COALESCE(cost_center_id,'00000000-0000-0000-0000-000000000000'::uuid),direction,amount::text,due_date,status,origin,COALESCE(description,''),COALESCE(idempotency_key,''),version FROM finance.title WHERE id=$1 AND tenant_id=$2`, id, tenantID).Scan(&result.ID, &result.TenantID, &result.PartyID, &result.CostCenterID, &result.Direction, &amount, &result.DueDate, &result.Status, &result.Origin, &result.Description, &result.IdempotencyKey, &result.Version)
+		return tx.QueryRow(ctx, `SELECT id,tenant_id,COALESCE(company_id,'00000000-0000-0000-0000-000000000000'::uuid),COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),COALESCE(cost_center_id,'00000000-0000-0000-0000-000000000000'::uuid),direction,amount::text,due_date,status,origin,COALESCE(description,''),COALESCE(idempotency_key,''),version FROM finance.title WHERE id=$1 AND tenant_id=$2`, id, tenantID).Scan(&result.ID, &result.TenantID, &result.CompanyID, &result.PartyID, &result.CostCenterID, &result.Direction, &amount, &result.DueDate, &result.Status, &result.Origin, &result.Description, &result.IdempotencyKey, &result.Version)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Title{}, ErrNotFound
@@ -598,7 +598,7 @@ func (r *Repository) ReclassifyTitleCostCenter(ctx context.Context, idempotencyK
 	if !reasonCodePattern.MatchString(reasonCode) {
 		return Title{}, ErrInvalidReasonCode
 	}
-	const titleColumns = `id,tenant_id,COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),COALESCE(cost_center_id,'00000000-0000-0000-0000-000000000000'::uuid),direction,amount::text,due_date,status,origin,COALESCE(description,''),COALESCE(idempotency_key,''),version`
+	const titleColumns = `id,tenant_id,COALESCE(company_id,'00000000-0000-0000-0000-000000000000'::uuid),COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),COALESCE(cost_center_id,'00000000-0000-0000-0000-000000000000'::uuid),direction,amount::text,due_date,status,origin,COALESCE(description,''),COALESCE(idempotency_key,''),version`
 	var result Title
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := lockFinanceKey(ctx, tx, tenantID, "title-cost-center-reclassify", key); err != nil {
@@ -670,7 +670,7 @@ func optionalIDString(id uuid.UUID) string {
 func scanTitle(row pgx.Row) (Title, error) {
 	var item Title
 	var amount string
-	err := row.Scan(&item.ID, &item.TenantID, &item.PartyID, &item.CostCenterID, &item.Direction, &amount, &item.DueDate, &item.Status, &item.Origin, &item.Description, &item.IdempotencyKey, &item.Version)
+	err := row.Scan(&item.ID, &item.TenantID, &item.CompanyID, &item.PartyID, &item.CostCenterID, &item.Direction, &amount, &item.DueDate, &item.Status, &item.Origin, &item.Description, &item.IdempotencyKey, &item.Version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Title{}, ErrNotFound
 	}
@@ -715,7 +715,8 @@ func (r *Repository) listTitles(ctx context.Context, filter TitleListFilter, lim
 			return err
 		}
 		rows, err := tx.Query(ctx, `
-			SELECT id,tenant_id,COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),
+			SELECT id,tenant_id,COALESCE(company_id,'00000000-0000-0000-0000-000000000000'::uuid),
+			       COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),
 			       COALESCE(cost_center_id,'00000000-0000-0000-0000-000000000000'::uuid),
 			       direction,amount::text,due_date,status,origin,COALESCE(description,''),COALESCE(idempotency_key,''),version
 			FROM finance.title
@@ -735,7 +736,7 @@ func (r *Repository) listTitles(ctx context.Context, filter TitleListFilter, lim
 		for rows.Next() {
 			var item Title
 			var amount string
-			if err := rows.Scan(&item.ID, &item.TenantID, &item.PartyID, &item.CostCenterID, &item.Direction, &amount, &item.DueDate, &item.Status, &item.Origin, &item.Description, &item.IdempotencyKey, &item.Version); err != nil {
+			if err := rows.Scan(&item.ID, &item.TenantID, &item.CompanyID, &item.PartyID, &item.CostCenterID, &item.Direction, &amount, &item.DueDate, &item.Status, &item.Origin, &item.Description, &item.IdempotencyKey, &item.Version); err != nil {
 				return err
 			}
 			item.AmountCents, err = numericToCents(amount)

@@ -3,6 +3,7 @@ package finance_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -76,6 +77,7 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 			"DELETE FROM finance.payment WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM finance.installment WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM finance.title WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.cost_center WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.user_company WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.user_role WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.role WHERE tenant_id = ANY($1::uuid[])",
@@ -143,6 +145,33 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 	invalidScope := ownerA
 	invalidScope.CompanyID = ownerB.CompanyID
 	tokens["invalid-scope"] = invalidScope
+
+	// Fixtures da #263: um centro de custo da empresa A (para divergir
+	// cost_center_id no replay) e uma segunda empresa no MESMO tenant de
+	// owner-a com vínculo do usuário (para divergir company_id, que vem do
+	// principal e não do corpo). Sem o vínculo, o token cai em SCOPE_FORBIDDEN.
+	var costCenterA, companyA2, ownerAUser uuid.UUID
+	if err := admin.QueryRow(ctx, `INSERT INTO finance.cost_center (tenant_id, company_id, code, name, status)
+		VALUES ($1,$2,$3,$4,$5) RETURNING id`,
+		ownerA.TenantID, ownerA.CompanyID, "cc-263", "Centro 263", "active").Scan(&costCenterA); err != nil {
+		t.Fatalf("criar centro de custo da empresa A: %v", err)
+	}
+	if err := admin.QueryRow(ctx, `INSERT INTO identity.company (tenant_id, document, name, kind, status)
+		VALUES ($1,$2,$3,$4,$5) RETURNING id`,
+		ownerA.TenantID, "cnpj-263-"+uuid.NewString(), "Empresa 263 (mesmo tenant)", "funeral", "active").Scan(&companyA2); err != nil {
+		t.Fatalf("criar segunda empresa do tenant A: %v", err)
+	}
+	if err := admin.QueryRow(ctx, `SELECT id FROM identity.app_user WHERE tenant_id=$1 AND auth_subject=$2`,
+		ownerA.TenantID, ownerA.Subject).Scan(&ownerAUser); err != nil {
+		t.Fatalf("resolver usuário de owner-a: %v", err)
+	}
+	if _, err := admin.Exec(ctx, `INSERT INTO identity.user_company (tenant_id,user_id,company_id) VALUES ($1,$2,$3)`,
+		ownerA.TenantID, ownerAUser, companyA2); err != nil {
+		t.Fatalf("vincular owner-a à segunda empresa: %v", err)
+	}
+	sameTenantOtherCompany := ownerA
+	sameTenantOtherCompany.CompanyID = companyA2
+	tokens["owner-a-company-2"] = sameTenantOtherCompany
 
 	oidc := auth.OIDCVerifierFunc(func(_ context.Context, token string) (auth.OIDCIdentity, error) {
 		if claims, found := tokens[token]; found {
@@ -586,12 +615,99 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 			}
 		})
 
+		t.Run("cada campo divergente do título e da parcela responde 409 sem nova escrita", func(t *testing.T) {
+			key := "title-field-conflict-" + uuid.NewString()
+			created := decodeTitle(t, postTitle(handler, "owner-a", key, payload))
+			// party_id não tem FK em finance.title; cost_center_id tem, e o
+			// trigger assert_cost_center_company exige centro da empresa do
+			// título — por isso o caso usa o centro real da empresa A.
+			// amount_cents não entra aqui: o handler exige soma das parcelas
+			// igual ao título, então divergir só o valor é impossível pela
+			// rota; esse campo é provado no teste de repositório abaixo.
+			otherParty := uuid.NewString()
+			cases := []struct{ name, token, body string }{
+				{"direction", "owner-a", strings.Replace(payload, `"direction":"payable"`, `"direction":"receivable"`, 1)},
+				{"party_id", "owner-a", strings.Replace(payload, `"direction":"payable",`, `"direction":"payable","party_id":"`+otherParty+`",`, 1)},
+				{"cost_center_id", "owner-a", strings.Replace(payload, `"direction":"payable",`, `"direction":"payable","cost_center_id":"`+costCenterA.String()+`",`, 1)},
+				{"due_date", "owner-a", strings.Replace(payload, `"due_date":"2026-12-20"`, `"due_date":"2026-12-21"`, 1)},
+				{"status", "owner-a", strings.Replace(payload, `"status":"open"`, `"status":"cancelled"`, 1)},
+				{"origin", "owner-a", strings.Replace(payload, `"origin":"purchase"`, `"origin":"manual"`, 1)},
+				{"description", "owner-a", strings.Replace(payload, `"description":"energia"`, `"description":"agua"`, 1)},
+				{"company_id (outro CNPJ do mesmo tenant)", "owner-a-company-2", payload},
+				{"parcela número", "owner-a", strings.Replace(payload, `"number":2`, `"number":3`, 1)},
+				{"parcela valor", "owner-a", strings.Replace(strings.Replace(payload, `"amount_cents":7000`, `"amount_cents":6000`, 1), `"amount_cents":3000`, `"amount_cents":4000`, 1)},
+				{"parcela vencimento", "owner-a", strings.Replace(payload, `"due_date":"2027-01-20"`, `"due_date":"2027-01-21"`, 1)},
+			}
+			for _, tc := range cases {
+				if tc.body == payload && tc.name != "company_id (outro CNPJ do mesmo tenant)" {
+					t.Fatalf("caso %q não alterou o corpo", tc.name)
+				}
+				rec := postTitle(handler, tc.token, key, tc.body)
+				if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "IDEMPOTENCY_CONFLICT") {
+					t.Fatalf("%s divergente deveria ser 409 IDEMPOTENCY_CONFLICT: %d %s", tc.name, rec.Code, rec.Body)
+				}
+				if got := countTitles(t, key); got != 1 {
+					t.Fatalf("%s: conflito não pode criar outro título, total %d", tc.name, got)
+				}
+				if got := countInstallments(t, created.ID); got != 2 {
+					t.Fatalf("%s: conflito não pode criar outra parcela, total %d", tc.name, got)
+				}
+			}
+			// A chave continua com o conteúdo original mesmo após 12 recusas.
+			replay := decodeTitle(t, postTitle(handler, "owner-a", key, payload))
+			if replay.ID != created.ID {
+				t.Fatalf("replay após as divergências devolveu outro título: %s vs %s", replay.ID, created.ID)
+			}
+		})
+
+		t.Run("amount divergente é 409 com parcelas idênticas (comparação do repositório)", func(t *testing.T) {
+			// Pela rota isto não é alcançável: o handler exige que a soma das
+			// parcelas bata com amount_cents. No repositório a comparação é
+			// campo a campo, então mudar só o valor do título precisa dar
+			// conflito mesmo com o conjunto de parcelas igual.
+			due := func(year int, month time.Month, day int) time.Time {
+				return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+			}
+			base := finance.Title{
+				Direction: "payable", AmountCents: 10000, DueDate: due(2026, 12, 20),
+				Status: "open", Origin: "purchase", Description: "energia",
+				CompanyID: ownerA.CompanyID,
+				Installments: []finance.Installment{
+					{Number: 1, AmountCents: 7000, DueDate: due(2026, 12, 20), Status: "open"},
+					{Number: 2, AmountCents: 3000, DueDate: due(2027, 1, 20), Status: "open"},
+				},
+			}
+			repoCtx := testFinanceScope(db.WithTenant(ctx, ownerA.TenantID))
+			key := "title-amount-" + uuid.NewString()
+			created, err := repo.CreateTitleIdempotent(repoCtx, key, base)
+			if err != nil {
+				t.Fatalf("criar título: %v", err)
+			}
+			divergent := base
+			divergent.AmountCents = 10001
+			if _, err := repo.CreateTitleIdempotent(repoCtx, key, divergent); !errors.Is(err, finance.ErrIdempotencyConflict) {
+				t.Fatalf("amount divergente deveria ser ErrIdempotencyConflict, veio %v", err)
+			}
+			replay, err := repo.CreateTitleIdempotent(repoCtx, key, base)
+			if err != nil || replay.ID != created.ID || replay.AmountCents != 10000 {
+				t.Fatalf("replay após conflito de valor: id=%s amount=%d err=%v", replay.ID, replay.AmountCents, err)
+			}
+		})
+
 		t.Run("Idempotency-Key ausente ou acima de 200 caracteres é 400", func(t *testing.T) {
 			if rec := postTitle(handler, "owner-a", "", payload); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "VALIDATION_ERROR") {
 				t.Fatalf("sem chave: %d %s", rec.Code, rec.Body)
 			}
-			if rec := postTitle(handler, "owner-a", strings.Repeat("k", 201), payload); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "VALIDATION_ERROR") {
-				t.Fatalf("chave acima de 200: %d %s", rec.Code, rec.Body)
+			// A mensagem exata distingue a recusa do handler da recusa do
+			// repositório ("dados financeiros inválidos"): sem ela, afrouxar
+			// o limite do handler para 300 passaria despercebido.
+			over := postTitle(handler, "owner-a", strings.Repeat("k", 201), payload)
+			if over.Code != http.StatusBadRequest || !strings.Contains(over.Body.String(), "VALIDATION_ERROR") ||
+				!strings.Contains(over.Body.String(), `"message":"Idempotency-Key inválida"`) {
+				t.Fatalf("chave acima de 200 deveria ser recusada pelo handler com a mensagem própria: %d %s", over.Code, over.Body)
+			}
+			if got := countTitles(t, strings.Repeat("k", 201)); got != 0 {
+				t.Fatalf("chave acima de 200 não pode gravar título, total %d", got)
 			}
 			// 200 caracteres é o limite aceito pelo contrato.
 			key := strings.Repeat("k", 200)
@@ -678,6 +794,96 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 				}
 			}
 		})
+	})
+
+	t.Run("lista e detalhe devolvem o company_id do título (P2 da #263)", func(t *testing.T) {
+		body := request(t, handler, http.MethodPost, titles, "owner-a", `{"direction":"receivable","amount_cents":4200,"due_date":"2026-12-15","status":"open","origin":"sale"}`, 201, "")
+		var created struct {
+			ID        string  `json:"id"`
+			CompanyID *string `json:"company_id"`
+		}
+		if err := json.Unmarshal(body, &created); err != nil || created.ID == "" {
+			t.Fatalf("título criado inválido: %s", body)
+		}
+		if created.CompanyID == nil || *created.CompanyID != ownerA.CompanyID.String() {
+			t.Fatalf("201 deveria devolver company_id %s, veio %v", ownerA.CompanyID, created.CompanyID)
+		}
+
+		detail := request(t, handler, http.MethodGet, titles+"/"+created.ID, "owner-a", "", 200, "")
+		var detailBody struct {
+			ID        string  `json:"id"`
+			CompanyID *string `json:"company_id"`
+		}
+		if err := json.Unmarshal(detail, &detailBody); err != nil {
+			t.Fatalf("detalhe inválido: %s", detail)
+		}
+		if detailBody.CompanyID == nil || *detailBody.CompanyID != ownerA.CompanyID.String() {
+			t.Fatalf("detalhe deveria devolver o mesmo company_id do 201 (%s): %s", ownerA.CompanyID, detail)
+		}
+
+		listOf := func(t *testing.T) struct {
+			Items []struct {
+				ID        string  `json:"id"`
+				CompanyID *string `json:"company_id"`
+			} `json:"items"`
+		} {
+			t.Helper()
+			raw := request(t, handler, http.MethodGet, titles, "owner-a", "", 200, "")
+			var list struct {
+				Items []struct {
+					ID        string  `json:"id"`
+					CompanyID *string `json:"company_id"`
+				} `json:"items"`
+			}
+			if err := json.Unmarshal(raw, &list); err != nil {
+				t.Fatalf("listagem inválida: %s", raw)
+			}
+			return list
+		}
+		found := false
+		for _, item := range listOf(t).Items {
+			if item.ID != created.ID {
+				continue
+			}
+			found = true
+			if item.CompanyID == nil || *item.CompanyID != ownerA.CompanyID.String() {
+				t.Fatalf("item da listagem deveria devolver company_id %s, veio %v", ownerA.CompanyID, item.CompanyID)
+			}
+		}
+		if !found {
+			t.Fatalf("listagem não contém o título %s", created.ID)
+		}
+
+		// Título legado (company_id NULL, migration 0057) continua `null` nas
+		// duas leituras — o preenchimento novo não inventa empresa.
+		var legacyID uuid.UUID
+		if err := admin.QueryRow(ctx, `INSERT INTO finance.title (tenant_id,direction,amount,due_date,status,origin,description)
+			VALUES ($1,'receivable',100,'2020-01-01','open','manual','legado sem cnpj') RETURNING id`,
+			ownerA.TenantID).Scan(&legacyID); err != nil {
+			t.Fatalf("criar título legado: %v", err)
+		}
+		legacyDetail := request(t, handler, http.MethodGet, titles+"/"+legacyID.String(), "owner-a", "", 200, "")
+		var legacy struct {
+			CompanyID *string `json:"company_id"`
+		}
+		if err := json.Unmarshal(legacyDetail, &legacy); err != nil {
+			t.Fatalf("detalhe legado inválido: %s", legacyDetail)
+		}
+		if legacy.CompanyID != nil {
+			t.Fatalf("título legado deveria manter company_id null no detalhe: %s", legacyDetail)
+		}
+		legacyFound := false
+		for _, item := range listOf(t).Items {
+			if item.ID == legacyID.String() {
+				legacyFound = true
+				if item.CompanyID != nil {
+					t.Fatalf("título legado deveria manter company_id null na listagem: %v", item.CompanyID)
+				}
+			}
+		}
+		if !legacyFound {
+			t.Fatalf("listagem não contém o título legado %s", legacyID)
+		}
 	})
 
 	t.Run("referência ausente e entrada inválida têm resultado explícito", func(t *testing.T) {

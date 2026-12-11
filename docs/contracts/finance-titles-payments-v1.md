@@ -34,16 +34,24 @@ detalhe também devolvem `cost_center_id`, `company_id` e `version`.
 
 **Idempotência (11/12/2026, #263):** o título e o conjunto de parcelas são
 gravados na mesma transação. A chave é persistida em
-`finance.title.idempotency_key`, única por tenant pelo índice parcial
+`finance.title.idempotency_key` e é única **por tenant** pelo índice parcial
 `title_tenant_idempotency_uq` (migration `0027`; nenhuma migração nova nesta
-fatia). Repetir a mesma `Idempotency-Key` com o mesmo corpo — título e parcelas
-(número, valor e vencimento) — devolve `201` com o mesmo `id` e o mesmo conjunto
-de parcelas, sem nova gravação. A mesma chave com conteúdo divergente responde
-`409 IDEMPOTENCY_CONFLICT` sem gravar título nem parcela. Requisições
-concorrentes com a mesma chave e o mesmo corpo persistem um único título e um
-único conjunto de parcelas; com corpos divergentes, uma vence e as demais
-respondem conflito. `Idempotency-Key` ausente, vazia ou acima de 200 caracteres
-responde `400 VALIDATION_ERROR` antes de ler o corpo.
+fatia) — não por CNPJ. Reutilizar a mesma chave em outro CNPJ do **mesmo tenant**
+cai no mesmo índice e responde conflito, como qualquer conteúdo divergente.
+Repetir a mesma `Idempotency-Key` com o mesmo corpo — título e parcelas
+(número, valor e vencimento) — devolve `201` com o mesmo `id`, sem nova
+gravação. O corpo do `201` não traz parcelas: o conjunto gravado e devolvido no
+replay se confere por `GET /v1/finance/titles/{id}/installments`. A mesma chave
+com conteúdo divergente responde `409 IDEMPOTENCY_CONFLICT` sem gravar título
+nem parcela. Corpo inválido no domínio (por exemplo `status` fora de
+`identity.domain_value` ou `cost_center_id` de outra empresa) é recusado
+**antes** da comparação de idempotência: `409 FINANCE_CONFLICT` pelo gatilho de
+validação (ou `400 VALIDATION_ERROR` quando o corpo nem é aceito pelo handler),
+nunca `IDEMPOTENCY_CONFLICT`. Requisições concorrentes com a mesma chave e o
+mesmo corpo persistem um único título e um único conjunto de parcelas; com
+corpos divergentes, uma vence e as demais respondem conflito. `Idempotency-Key`
+ausente, vazia ou acima de 200 caracteres responde `400 VALIDATION_ERROR` antes
+de ler o corpo.
 
 **Escopo por CNPJ (#261):** o `company_id` do principal precisa estar no escopo
 financeiro efetivo do usuário. Empresa fora do escopo responde

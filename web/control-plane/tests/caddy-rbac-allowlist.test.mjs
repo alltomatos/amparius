@@ -17,7 +17,7 @@ const open = [
 ];
 const closed = [
   ["PUT", u], ["DELETE", u], ["PATCH", `${u}/groups`], ["GET", `${u}/reset-password`],
-  ["GET", `${u}/x`], ["GET", `${u}/groups/${id}`], ["GET", "/v1/identity/users/not-a-uuid"],
+  ["GET", `${u}/x`], ["POST", `${u}/finance-scope`], ["DELETE", `${u}/finance-scope`], ["PATCH", `${u}/finance-scope`], ["POST", "/v1/identity/finance-scope/selectable-companies"], ["GET", "/v1/identity/finance-scope"], ["GET", `${u}/groups/${id}`], ["GET", "/v1/identity/users/not-a-uuid"],
   ["POST", "/v1/auth/invite"], ["POST", "/v1/identity/recovery/request"], ["POST", "/v1/identity/recovery/complete"],
   ["GET", "/_dev/"], ["POST", `${u}/reset-passwords`],
 ];

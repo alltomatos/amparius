@@ -121,12 +121,16 @@ func TestCashBatchDecisionRBACPostgres(t *testing.T) {
 		}
 		return id
 	}
-	newPendingBatch := func(companyID, sessionID uuid.UUID) uuid.UUID {
+	newPendingBatch := func(companyID, sessionID, destinationID uuid.UUID) uuid.UUID {
 		batchID := uuid.New()
+		var destination any
+		if destinationID != uuid.Nil {
+			destination = destinationID
+		}
 		if _, err := admin.Exec(ctx, `INSERT INTO finance.cash_batch
-			(id,tenant_id,company_id,status,requires_approval,idempotency_key,expected_amount,counted_amount,difference_amount)
-			VALUES ($1,$2,$3,'draft',false,$4,100.00,90.00,-10.00)`,
-			batchID, tenant, companyID, "lote-"+batchID.String()); err != nil {
+			(id,tenant_id,company_id,destination_session_id,status,requires_approval,idempotency_key,expected_amount,counted_amount,difference_amount)
+			VALUES ($1,$2,$3,$4,'draft',false,$5,100.00,90.00,-10.00)`,
+			batchID, tenant, companyID, destination, "lote-"+batchID.String()); err != nil {
 			t.Fatalf("lote: %v", err)
 		}
 		if _, err := admin.Exec(ctx, `INSERT INTO finance.cash_batch_item
@@ -177,7 +181,7 @@ func TestCashBatchDecisionRBACPostgres(t *testing.T) {
 	// resolve a negativa, não um gate simulado): 403 PERMISSION_DENIED.
 	pointA1 := newPoint("ponto-a1", companyA)
 	sessionA1 := newClosedSession(pointA1)
-	batch1 := newPendingBatch(companyA, sessionA1)
+	batch1 := newPendingBatch(companyA, sessionA1, uuid.Nil)
 	approval1 := newApproval(batch1, companyA)
 	decisionsBefore := count(`SELECT count(*) FROM finance.approval_decision WHERE tenant_id=$1`, tenant)
 	res := cashHTTPRequest(ctx, handler, "POST", "/v1/finance/approvals/"+approval1.String()+"/decision", "unauthorized", "", `{"decision":"approved"}`)
@@ -186,27 +190,30 @@ func TestCashBatchDecisionRBACPostgres(t *testing.T) {
 		t.Fatalf("decisão sem permissão real gravou decisão: antes=%d depois=%d", decisionsBefore, got)
 	}
 
-	// Reexame de item/destino: a empresa do ponto da sessão do lote é
-	// alterada para B entre o pedido e a decisão (simula sessão/destino
-	// divergindo do lote). A decisão com RBAC real concedido deve ser negada
-	// pelo reexame (requireCashBatchSessionsScope), sem versionar o lote, sem
-	// decisão, auditoria de sucesso ou outbox.
+	// Reexame de item/destino (P3 do reteste cc0c0e2: "o destino não é
+	// configurado e o teste aceita qualquer status diferente de 200"). O lote
+	// tem um destino explícito na empresa A; entre o pedido e a decisão, a
+	// empresa do PONTO DO DESTINO (não do item) muda para B. A decisão com
+	// RBAC real concedido deve ser negada exatamente por
+	// requireCashBatchSessionsScope reexaminando o destino persistido —
+	// 409 CASH_BATCH_SESSION_INELIGIBLE, sem versionar o lote, sem decisão,
+	// auditoria de sucesso ou outbox.
 	pointA2 := newPoint("ponto-a2", companyA)
 	sessionA2 := newClosedSession(pointA2)
-	batch2 := newPendingBatch(companyA, sessionA2)
+	destinationPointA2 := newPoint("ponto-a2-destino", companyA)
+	destinationA2 := newClosedSession(destinationPointA2)
+	batch2 := newPendingBatch(companyA, sessionA2, destinationA2)
 	approval2 := newApproval(batch2, companyA)
 	if _, err := admin.Exec(ctx, `UPDATE finance.cash_point SET company_id=$3 WHERE tenant_id=$1 AND id=$2`,
-		tenant, pointA2, companyB); err != nil {
-		t.Fatalf("divergir empresa do ponto: %v", err)
+		tenant, destinationPointA2, companyB); err != nil {
+		t.Fatalf("divergir empresa do ponto de destino: %v", err)
 	}
 	versionBefore := count(`SELECT version FROM finance.cash_batch WHERE tenant_id=$1 AND id=$2`, tenant, batch2)
 	decisionsBefore = count(`SELECT count(*) FROM finance.approval_decision WHERE tenant_id=$1`, tenant)
 	auditBefore := count(`SELECT count(*) FROM audit.log WHERE tenant_id=$1 AND action='finance.payment.approval_decided' AND outcome='success'`, tenant)
 	outboxBefore := count(`SELECT count(*) FROM outbox.event WHERE tenant_id=$1 AND event_type='finance.approval.decided'`, tenant)
 	res = cashHTTPRequest(ctx, handler, "POST", "/v1/finance/approvals/"+approval2.String()+"/decision", "decider", "", `{"decision":"approved"}`)
-	if res.Code == 200 {
-		t.Fatalf("decisão com item divergente deveria ser negada pelo reexame: %d %s", res.Code, res.Body)
-	}
+	assertCashHTTP(t, res, 409, "CASH_BATCH_SESSION_INELIGIBLE")
 	if got := count(`SELECT version FROM finance.cash_batch WHERE tenant_id=$1 AND id=$2`, tenant, batch2); got != versionBefore {
 		t.Fatalf("decisão negada versionou o lote: antes=%d depois=%d", versionBefore, got)
 	}
@@ -231,7 +238,7 @@ func TestCashBatchDecisionRBACPostgres(t *testing.T) {
 	// aprova, versiona o lote e fecha.
 	pointA3 := newPoint("ponto-a3", companyA)
 	sessionA3 := newClosedSession(pointA3)
-	batch3 := newPendingBatch(companyA, sessionA3)
+	batch3 := newPendingBatch(companyA, sessionA3, uuid.Nil)
 	approval3 := newApproval(batch3, companyA)
 	res = cashHTTPRequest(ctx, handler, "POST", "/v1/finance/approvals/"+approval3.String()+"/decision", "decider", "", `{"decision":"approved"}`)
 	assertCashHTTP(t, res, 200, "")

@@ -132,8 +132,11 @@ func requireCashBatchScope(ctx context.Context, tx pgx.Tx, tenantID, batchID uui
 }
 
 // requireCashBatchSessionsScope valida todas as sessões referenciadas por um
-// lote (itens ativos e destino) contra o escopo e a empresa do lote. É chamada
-// antes de qualquer efeito.
+// lote (itens ativos e destino persistido) contra o escopo e a empresa do
+// lote. É chamada antes de qualquer efeito, inclusive no replay de criação
+// (#261-A2 item 2): o destino gravado pode ter deixado de ser compatível
+// desde a criação original (mudança de empresa do ponto, por exemplo), e o
+// replay precisa recusar em vez de devolver o lote antigo sem reexaminar.
 func requireCashBatchSessionsScope(ctx context.Context, tx pgx.Tx, tenantID, batchID, companyID uuid.UUID) error {
 	rows, err := tx.Query(ctx, `
 		SELECT session_id FROM finance.cash_batch_item
@@ -157,6 +160,16 @@ func requireCashBatchSessionsScope(ctx context.Context, tx pgx.Tx, tenantID, bat
 	rows.Close()
 	for _, sessionID := range sessions {
 		if err := requireCashSessionInCompany(ctx, tx, tenantID, sessionID, companyID); err != nil {
+			return err
+		}
+	}
+	var destinationID *uuid.UUID
+	if err := tx.QueryRow(ctx, `SELECT destination_session_id FROM finance.cash_batch WHERE tenant_id=$1 AND id=$2`,
+		tenantID, batchID).Scan(&destinationID); err != nil {
+		return err
+	}
+	if destinationID != nil {
+		if err := requireCashSessionInCompany(ctx, tx, tenantID, *destinationID, companyID); err != nil {
 			return err
 		}
 	}

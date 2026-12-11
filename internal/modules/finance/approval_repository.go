@@ -776,7 +776,8 @@ func (r *Repository) SettlePayableInstallment(ctx context.Context, idempotencyKe
 			if err := requirePaymentReferencesScope(ctx, tx, tenantID, existing.CashSessionID, existing.BankAccountID, titleCompany); err != nil {
 				return err
 			}
-			if existing.InstallmentID != installmentID || existing.AmountCents != paymentAmountCents || existing.ApprovalID != approvalID {
+			if existing.InstallmentID != installmentID || existing.AmountCents != paymentAmountCents || existing.ApprovalID != approvalID ||
+				existing.CashSessionID != cashSessionID || existing.BankAccountID != bankAccountID {
 				return ErrIdempotencyConflict
 			}
 			settlementRow, settlementErr := scanSettlement(tx.QueryRow(ctx,

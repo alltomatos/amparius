@@ -228,7 +228,24 @@ mas nenhuma cobre o requisito sem efeito colateral:
   rejeitá-los (sessão/caixa é verdade física) e sem alterá-los — comportamento
   provado por `TestCashAggregatesHistoricalCrossCompanyPostgres`
   (`cash_scope_integration_test.go`), que cobre um pagamento coerente e um
-  pagamento histórico cruzado na conciliação de sessão e nos totais de lote.
+  pagamento histórico cruzado na conciliação de sessão, em escopo global.
+- **Decisão do Líder (relayed 11/12/2026, reteste `cc0c0e2`, NEEDS INPUT
+  fechado):** o Caixa não esconde valor que passou fisicamente pela sessão,
+  mesmo para quem está restrito à empresa da sessão. O usuário restrito vê o
+  agregado em centavos (conciliação e totais de lote) incluindo pagamentos
+  historicamente vinculados a outro CNPJ, mas nunca o detalhe da outra
+  empresa — título, parcela, conta ou identificador do pagamento cruzado.
+  Hoje isso já é garantido pela forma das estruturas expostas
+  (`CashReconciliation.PaymentByMethod`, `CashBatchMethod`), que só trazem
+  somas por método, nunca a lista de pagamentos; um contador/sinalizador
+  explícito de "vínculo histórico de outro CNPJ" na resposta é melhoria de UI
+  registrada aqui como follow-up, não bloqueante desta fatia. Novos
+  pagamentos cruzados continuam proibidos na escrita e no replay
+  (`requirePaymentReferencesScope`, #261/#261-A2). Prova em escopo restrito:
+  `TestCashAggregatesRestrictedScopeHistoricalCrossCompanyPostgres`
+  (`cash_scope_integration_test.go`), que cobre um pagamento coerente e um
+  histórico cruzado tanto na conciliação de sessão quanto nos totais de lote
+  (`CreateCashBatch`/`GetCashBatch`) sob escopo restrito à empresa da sessão.
 
 ## P2-3 — ordem de implantação e reversão da 0074 (reteste `07783d5`)
 

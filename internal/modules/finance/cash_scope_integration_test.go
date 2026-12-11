@@ -585,6 +585,17 @@ func TestCashScopeApprovedSettlementReplayPostgres(t *testing.T) {
 	// testes de mutação com o mesmo título).
 	installmentValid := insertInstallment()
 	installmentHistoric := insertInstallment()
+	installmentSameSession := insertInstallment()
+
+	// Segunda sessão aberta de B, para provar que o replay rejeita a troca de
+	// vínculo mesmo dentro do mesmo CNPJ (item 1 do reteste cc0c0e2).
+	sessionBOpen2 := uuid.New()
+	if _, err := f.pool.Exec(f.ctx, `INSERT INTO finance.cash_session
+		(id,tenant_id,user_id,opening_amount,status,point_id,opened_at)
+		VALUES ($1,$2,NULL,100.00,'open',$3,now())`,
+		sessionBOpen2, f.tenant.TenantID, f.pointB); err != nil {
+		t.Fatalf("segunda sessão aberta de B: %v", err)
+	}
 
 	global := cashCtx(f.tenant.TenantID, f.companyB, platformauth.FinanceCompanyScope{Global: true})
 	restrictedB := cashCtx(f.tenant.TenantID, f.companyB, platformauth.FinanceCompanyScope{CompanyIDs: []uuid.UUID{f.companyB}})
@@ -611,6 +622,79 @@ func TestCashScopeApprovedSettlementReplayPostgres(t *testing.T) {
 	}
 	if got := count(`SELECT count(*) FROM finance.payment WHERE tenant_id=$1`); got != before {
 		t.Fatalf("replay de vínculo válido gravou pagamento novo: %d -> %d", before, got)
+	}
+
+	// Item 1 (reteste cc0c0e2): mesma chave, mesma empresa (B), mas sessão
+	// diferente da gravada — contrato de baixa vinculada
+	// (finance-titles-payments-v1.md) exige conflito, nunca o pagamento
+	// original com outro vínculo implícito.
+	approvalSameSession := insertApproval(installmentSameSession, f.companyB)
+	keySameSession := "a2-settle-session-conflict-" + uuid.NewString()
+	paymentSameSession, _, _, err := f.repo.SettlePayableInstallment(global, keySameSession, installmentSameSession, f.companyB,
+		f.tenant.OwnerUserID, 10000, time.Now(), "pix", "", f.accountB, f.sessionBOpen, approvalSameSession)
+	if err != nil {
+		t.Fatalf("baixa aprovada 3: %v", err)
+	}
+	before = count(`SELECT count(*) FROM finance.payment WHERE tenant_id=$1`)
+	if _, _, _, err := f.repo.SettlePayableInstallment(global, keySameSession, installmentSameSession, f.companyB,
+		f.tenant.OwnerUserID, 10000, time.Now(), "pix", "", f.accountB, sessionBOpen2, approvalSameSession); !errors.Is(err, finance.ErrIdempotencyConflict) {
+		t.Fatalf("replay com sessão divergente deveria ser IDEMPOTENCY_CONFLICT: %v", err)
+	}
+	if got := count(`SELECT count(*) FROM finance.payment WHERE tenant_id=$1`); got != before {
+		t.Fatalf("replay com sessão divergente gravou/alterou pagamento: %d -> %d", before, got)
+	}
+	var persistedSession uuid.UUID
+	if err := f.pool.QueryRow(f.ctx, `SELECT session_id FROM finance.payment WHERE tenant_id=$1 AND id=$2`,
+		f.tenant.TenantID, paymentSameSession.ID).Scan(&persistedSession); err != nil {
+		t.Fatalf("verificar sessão persistida: %v", err)
+	}
+	if persistedSession != f.sessionBOpen {
+		t.Fatalf("replay negado alterou a sessão persistida: %s", persistedSession)
+	}
+
+	// Mesmo cenário pela montagem real de POST /v1/finance/payments, com
+	// Idempotency-Key fixa repetida e corpo com sessão divergente. O
+	// principal precisa de um user_id real (FK de finance.payment/approval),
+	// diferente do uuid.New() opaco de scopeHTTPPrincipal.
+	handlerCompanyBPrincipal := platformauth.Principal{
+		Subject: "scope-http", UserID: f.tenant.OwnerUserID, TenantID: f.tenant.TenantID,
+		CompanyID: f.companyB, MFAAuthenticated: true,
+	}
+	handlerCompanyBResolver := scopeHTTPResolver{scope: platformauth.FinanceCompanyScope{Global: true}}
+	handlerCompanyBGate := scopeHTTPGate{principal: handlerCompanyBPrincipal, token: "token"}
+	handlerCompanyBMux := http.NewServeMux()
+	for _, route := range finance.AuthenticatedRoutes(f.repo) {
+		h := platformauth.RequireFinanceScope(handlerCompanyBResolver)(route.Handler)
+		h = platformauth.Require(handlerCompanyBGate, route.Permission, nil)(h)
+		handlerCompanyBMux.Handle(route.Pattern, h)
+	}
+	handlerCompanyB := handlerCompanyBMux
+	installmentHTTP := insertInstallment()
+	approvalHTTP := insertApproval(installmentHTTP, f.companyB)
+	keyHTTP := "a2-settle-http-session-conflict-" + uuid.NewString()
+	bodyHTTP := fmt.Sprintf(`{"installment_id":%q,"bank_account_id":%q,"amount_cents":10000,"method":"pix","cash_session_id":%q,"approval_id":%q}`,
+		installmentHTTP, f.accountB, f.sessionBOpen, approvalHTTP)
+	reqFirst := httptest.NewRequest(http.MethodPost, "/v1/finance/payments", strings.NewReader(bodyHTTP))
+	reqFirst.Header.Set("Authorization", "Bearer token")
+	reqFirst.Header.Set("Idempotency-Key", keyHTTP)
+	recFirst := httptest.NewRecorder()
+	handlerCompanyB.ServeHTTP(recFirst, reqFirst)
+	if recFirst.Code != http.StatusOK && recFirst.Code != http.StatusCreated {
+		t.Fatalf("POST /payments inicial: %d %s (body=%s)", recFirst.Code, recFirst.Body.String(), bodyHTTP)
+	}
+	before = count(`SELECT count(*) FROM finance.payment WHERE tenant_id=$1`)
+	bodyHTTPDivergent := fmt.Sprintf(`{"installment_id":%q,"bank_account_id":%q,"amount_cents":10000,"method":"pix","cash_session_id":%q,"approval_id":%q}`,
+		installmentHTTP, f.accountB, sessionBOpen2, approvalHTTP)
+	reqReplay := httptest.NewRequest(http.MethodPost, "/v1/finance/payments", strings.NewReader(bodyHTTPDivergent))
+	reqReplay.Header.Set("Authorization", "Bearer token")
+	reqReplay.Header.Set("Idempotency-Key", keyHTTP)
+	recReplay := httptest.NewRecorder()
+	handlerCompanyB.ServeHTTP(recReplay, reqReplay)
+	if recReplay.Code != http.StatusConflict || !strings.Contains(recReplay.Body.String(), "IDEMPOTENCY_CONFLICT") {
+		t.Fatalf("POST /payments replay com sessão divergente deveria ser 409 IDEMPOTENCY_CONFLICT: %d %s", recReplay.Code, recReplay.Body.String())
+	}
+	if got := count(`SELECT count(*) FROM finance.payment WHERE tenant_id=$1`); got != before {
+		t.Fatalf("POST /payments replay divergente gravou pagamento novo: %d -> %d", before, got)
 	}
 
 	// Vínculo histórico fora do alcance: após a baixa, o pagamento gravado
@@ -726,6 +810,84 @@ func TestCashBatchImportReplayDestinationPostgres(t *testing.T) {
 	}
 }
 
+// TestCashBatchCreateReplayDestinationPostgres cobre o item 2 do reteste
+// #261-A2 (cc0c0e2): a criação de lote precisa revalidar o destino
+// persistido antes de devolver um replay compatível, não só comparar o
+// pedido contra o que foi gravado na criação original.
+func TestCashBatchCreateReplayDestinationPostgres(t *testing.T) {
+	f := setupCashA2(t)
+	ctx := cashCtx(f.tenant.TenantID, f.tenant.CompanyID, platformauth.FinanceCompanyScope{Global: true})
+	count := func(query string) int {
+		t.Helper()
+		var n int
+		if err := f.pool.QueryRow(f.ctx, query, f.tenant.TenantID).Scan(&n); err != nil {
+			t.Fatalf("contar: %v", err)
+		}
+		return n
+	}
+
+	destinationPoint := uuid.New()
+	if _, err := f.pool.Exec(f.ctx, `INSERT INTO finance.cash_point (id,tenant_id,company_id,code,name,status)
+		VALUES ($1,$2,$3,'dest-a2','Destino replay A2','active')`,
+		destinationPoint, f.tenant.TenantID, f.tenant.CompanyID); err != nil {
+		t.Fatalf("ponto de destino: %v", err)
+	}
+	destinationSession := uuid.New()
+	if _, err := f.pool.Exec(f.ctx, `INSERT INTO finance.cash_session
+		(id,tenant_id,user_id,opening_amount,status,point_id,opened_at)
+		VALUES ($1,$2,NULL,0,'open',$3,now())`,
+		destinationSession, f.tenant.TenantID, destinationPoint); err != nil {
+		t.Fatalf("sessão de destino: %v", err)
+	}
+
+	sourceSession := uuid.New()
+	if _, err := f.pool.Exec(f.ctx, `INSERT INTO finance.cash_session
+		(id,tenant_id,user_id,opening_amount,status,point_id,opened_at,closed_at,expected_amount,counted_amount,difference_amount)
+		VALUES ($1,$2,NULL,100.00,'closed',$3,now(),now(),100.00,100.00,0)`,
+		sourceSession, f.tenant.TenantID, f.pointA); err != nil {
+		t.Fatalf("sessão de origem: %v", err)
+	}
+	if _, err := f.pool.Exec(f.ctx, `INSERT INTO finance.cash_session_count (tenant_id,session_id,method,counted_amount)
+		VALUES ($1,$2,'cash',100.00)`, f.tenant.TenantID, sourceSession); err != nil {
+		t.Fatalf("contagem da sessão de origem: %v", err)
+	}
+
+	key := "a2-batch-create-destination-" + uuid.NewString()
+	request := finance.CashBatchRequest{SessionIDs: []uuid.UUID{sourceSession}, DestinationSessionID: destinationSession}
+	created, err := f.repo.CreateCashBatch(ctx, key, request)
+	if err != nil {
+		t.Fatalf("criar lote: %v", err)
+	}
+	batchesAfterCreate := count(`SELECT count(*) FROM finance.cash_batch WHERE tenant_id=$1`)
+
+	// Replay válido (mesma chave, mesmo corpo): devolve o mesmo lote, sem
+	// gravar um novo.
+	replay, err := f.repo.CreateCashBatch(ctx, key, request)
+	if err != nil {
+		t.Fatalf("replay válido deveria ser aceito: %v", err)
+	}
+	if replay.ID != created.ID {
+		t.Fatalf("replay válido devolveu outro lote: %s != %s", replay.ID, created.ID)
+	}
+	if got := count(`SELECT count(*) FROM finance.cash_batch WHERE tenant_id=$1`); got != batchesAfterCreate {
+		t.Fatalf("replay válido gravou lote novo: %d -> %d", batchesAfterCreate, got)
+	}
+
+	// O destino gravado deixa de ser compatível (ponto migrado para outra
+	// empresa) — simula dado anterior à A2. O replay precisa recusar, sem
+	// devolver o lote antigo.
+	if _, err := f.pool.Exec(f.ctx, `UPDATE finance.cash_point SET company_id=$2 WHERE tenant_id=$1 AND id=$3`,
+		f.tenant.TenantID, f.companyB, destinationPoint); err != nil {
+		t.Fatalf("corromper empresa do ponto de destino: %v", err)
+	}
+	if _, err := f.repo.CreateCashBatch(ctx, key, request); err == nil {
+		t.Fatalf("replay com destino historicamente incompatível deveria ser recusado")
+	}
+	if got := count(`SELECT count(*) FROM finance.cash_batch WHERE tenant_id=$1`); got != batchesAfterCreate {
+		t.Fatalf("replay com destino incompatível gravou lote novo: %d -> %d", batchesAfterCreate, got)
+	}
+}
+
 // TestCashAggregatesHistoricalCrossCompanyPostgres cobre o P1-2 do reteste da
 // A2: os agregados de Caixa (GetCashReconciliation) somam finance.payment por
 // session_id, que resolve uma única empresa via o ponto da sessão. Um
@@ -785,6 +947,102 @@ func TestCashAggregatesHistoricalCrossCompanyPostgres(t *testing.T) {
 	}
 	if second.PaymentByMethod["pix"] != first.PaymentByMethod["pix"] {
 		t.Fatalf("conciliação não é determinística: %v != %v", second.PaymentByMethod, first.PaymentByMethod)
+	}
+}
+
+// TestCashAggregatesRestrictedScopeHistoricalCrossCompanyPostgres cobre o
+// item 4 do reteste #261-A2 (parecer cc0c0e2, NEEDS EVIDENCE): o teste
+// anterior só provava a conciliação em escopo global; este prova, sob escopo
+// RESTRITO à empresa da sessão, que tanto a conciliação quanto os totais do
+// lote continuam somando um pagamento histórico cruzado (empresa divergente
+// do título) junto com um pagamento coerente — decisão do Líder relayada em
+// 11/12/2026: o Caixa não esconde valor que passou fisicamente pela sessão;
+// o usuário restrito só vê o agregado em centavos, nunca detalhe (título,
+// parcela, conta) da outra empresa — o que já é garantido pela forma dos
+// estruturas CashReconciliation/CashBatchMethod, que expõem apenas somas por
+// método, nunca pagamentos individuais.
+func TestCashAggregatesRestrictedScopeHistoricalCrossCompanyPostgres(t *testing.T) {
+	f := setupCashA2(t)
+	restrictedA := cashCtx(f.tenant.TenantID, f.tenant.CompanyID, platformauth.FinanceCompanyScope{CompanyIDs: []uuid.UUID{f.tenant.CompanyID}})
+
+	session := uuid.New()
+	if _, err := f.pool.Exec(f.ctx, `INSERT INTO finance.cash_session
+		(id,tenant_id,user_id,opening_amount,status,point_id,opened_at)
+		VALUES ($1,$2,NULL,0,'open',$3,now())`,
+		session, f.tenant.TenantID, f.pointA); err != nil {
+		t.Fatalf("sessão restrita: %v", err)
+	}
+
+	titleA := uuid.New()
+	if _, err := f.pool.Exec(f.ctx, `INSERT INTO finance.title (id,tenant_id,direction,amount,due_date,status,origin,company_id)
+		VALUES ($1,$2,'payable',100.00,current_date,'open','manual',$3)`, titleA, f.tenant.TenantID, f.tenant.CompanyID); err != nil {
+		t.Fatalf("título A: %v", err)
+	}
+	installmentA := uuid.New()
+	if _, err := f.pool.Exec(f.ctx, `INSERT INTO finance.installment (id,tenant_id,title_id,number,amount,due_date,status)
+		VALUES ($1,$2,$3,1,100.00,current_date,'open')`, installmentA, f.tenant.TenantID, titleA); err != nil {
+		t.Fatalf("parcela A: %v", err)
+	}
+
+	// Pagamento coerente (empresa A) feito pela aplicação.
+	coherentKey := "a2-restricted-aggregate-coherent-" + uuid.NewString()
+	if _, err := f.repo.CreatePaymentIdempotent(restrictedA, coherentKey, finance.Payment{
+		InstallmentID: installmentA, CashSessionID: session, BankAccountID: f.accountA,
+		AmountCents: 4000, Method: "pix", PaidAt: time.Now(),
+	}); err != nil {
+		t.Fatalf("pagamento coerente: %v", err)
+	}
+
+	// Pagamento histórico cruzado (título de empresa B liquidado na sessão de
+	// A), inserido fora da aplicação simulando dado anterior às correções do
+	// #261/#261-A2 (requirePaymentReferencesScope não o teria permitido hoje).
+	if _, err := f.pool.Exec(f.ctx, `INSERT INTO finance.payment
+		(id,tenant_id,installment_id,bank_account_id,amount,principal_amount,paid_at,method,idempotency_key,session_id)
+		VALUES ($1,$2,$3,$4,20.00,20.00,now(),'pix',$5,$6)`,
+		uuid.New(), f.tenant.TenantID, f.installmentB2, f.accountA, "a2-restricted-aggregate-historic-"+uuid.NewString(), session); err != nil {
+		t.Fatalf("pagamento histórico cruzado: %v", err)
+	}
+
+	if _, err := f.pool.Exec(f.ctx, `UPDATE finance.cash_session SET status='closed', closed_at=now(),
+		expected_amount=0, counted_amount=0, difference_amount=0 WHERE tenant_id=$1 AND id=$2`,
+		f.tenant.TenantID, session); err != nil {
+		t.Fatalf("fechar sessão restrita: %v", err)
+	}
+	if _, err := f.pool.Exec(f.ctx, `INSERT INTO finance.cash_session_count (tenant_id,session_id,method,counted_amount)
+		VALUES ($1,$2,'cash',0)`, f.tenant.TenantID, session); err != nil {
+		t.Fatalf("contagem da sessão restrita: %v", err)
+	}
+
+	wantPix := int64(4000 + 2000)
+
+	reconciliation, err := f.repo.GetCashReconciliation(restrictedA, session)
+	if err != nil {
+		t.Fatalf("conciliação sob escopo restrito: %v", err)
+	}
+	if got := reconciliation.PaymentByMethod["pix"]; got != wantPix {
+		t.Fatalf("total pix da conciliação restrita = %d, esperado %d (coerente + histórico cruzado)", got, wantPix)
+	}
+
+	batchKey := "a2-restricted-batch-" + uuid.NewString()
+	batch, err := f.repo.CreateCashBatch(restrictedA, batchKey, finance.CashBatchRequest{SessionIDs: []uuid.UUID{session}})
+	if err != nil {
+		t.Fatalf("criar lote sob escopo restrito: %v", err)
+	}
+	reloaded, err := f.repo.GetCashBatch(restrictedA, batch.ID)
+	if err != nil {
+		t.Fatalf("reler lote sob escopo restrito: %v", err)
+	}
+	var pixMethod *finance.CashBatchMethod
+	for i := range reloaded.Methods {
+		if reloaded.Methods[i].Method == "pix" {
+			pixMethod = &reloaded.Methods[i]
+		}
+	}
+	if pixMethod == nil {
+		t.Fatalf("lote sob escopo restrito não trouxe forma pix: %+v", reloaded.Methods)
+	}
+	if pixMethod.ExpectedCents != wantPix {
+		t.Fatalf("esperado pix do lote restrito = %d, esperado %d (coerente + histórico cruzado)", pixMethod.ExpectedCents, wantPix)
 	}
 }
 

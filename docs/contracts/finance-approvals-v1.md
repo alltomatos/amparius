@@ -22,9 +22,12 @@ exatamente um dos dois. Ver `finance-titles-payments-v1.md` e
 
 **Escopo (#261-A2):** o pedido por `cash_session_id` resolve a empresa pelo
 ponto da sessão e exige que ela esteja no escopo financeiro efetivo antes de
-criar ou repetir; sessão de outro tenant é `404`, sessão/ponto fora do escopo
-(inclusive legado no restrito) é `403 FINANCE_SCOPE_DENIED`, e o replay
-revalida a empresa. O pedido `cash_batch` criado no fechamento do lote segue a
+criar ou repetir; sessão de outro tenant ou sessão/ponto fora do escopo
+restrito (inclusive legado) é `404 FINANCE_REFERENCE_NOT_FOUND` — mesma
+equivalência de inexistência da seção de decisão abaixo —, e o replay
+revalida a empresa. `403 FINANCE_SCOPE_DENIED` fica só para a empresa ativa da
+sessão estar fora do escopo ou para a coerência entre sessão e empresa já
+resolvidas. O pedido `cash_batch` criado no fechamento do lote segue a
 empresa do lote e as sessões/itens já validados pelo Caixa.
 
 ## `GET /v1/finance/approvals`

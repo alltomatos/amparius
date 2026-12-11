@@ -13,8 +13,14 @@ banco, nunca da sessão do usuário: sessão → `cash_point.company_id`; movime
 destino precisam estar no alcance; importação → lote, origem e destino.
 Listagens filtram pelo escopo (`global` = todo o tenant; `restricted` = a lista;
 `restricted` vazio = nenhuma empresa). Ponto legado sem CNPJ e sessão nele só
-são visíveis/operáveis no escopo global. Alvo explícito fora do escopo responde
-`403 FINANCE_SCOPE_DENIED`; sem escopo resolvido, `503
+são visíveis/operáveis no escopo global. Alvo específico (sessão, ponto,
+lote, movimento, destino) fora do escopo restrito responde `404
+FINANCE_REFERENCE_NOT_FOUND` — equivalência total com a referência
+inexistente, sem revelar que ela existe fora do alcance do usuário. `403
+FINANCE_SCOPE_DENIED` fica só para a empresa ativa da sessão estar fora do
+escopo (checagem de sessão, não de alvo) e para rejeições de coerência entre
+referências já visíveis (empresas divergentes de sessão/conta/destino e
+título/lote). Sem escopo resolvido, `503
 FINANCE_SCOPE_UNAVAILABLE` (fail-closed). A validação ocorre antes de qualquer
 sessão, lote, movimento, lançamento, fechamento, recálculo, versão, auditoria de
 sucesso ou evento de outbox, inclusive no replay. A migration `0074` deixa a RLS
@@ -209,9 +215,9 @@ Erros usam o envelope `{code, message, details, traceId}`.
 | 400 | `VALIDATION_ERROR` | Corpo, parâmetro, UUID, chave ou contagem inválida |
 | 401 | `AUTHENTICATION_REQUIRED` / `UNAUTHENTICATED` | Credencial inválida ou usuário ausente |
 | 403 | `PERMISSION_DENIED` / `SCOPE_FORBIDDEN` | Permissão, papel ou escopo rejeitado |
-| 403 | `FINANCE_SCOPE_DENIED` | Ponto, sessão, movimento, lote ou destino fora do escopo financeiro do usuário (inclui legado no restrito) |
+| 403 | `FINANCE_SCOPE_DENIED` | A empresa ativa da sessão está fora do escopo financeiro do usuário (checagem de sessão, não de alvo específico), ou a operação rejeita a coerência entre referências já visíveis (sessão/conta/destino de empresa diferente do título ou do lote) |
 | 403 | `CASH_SESSION_NOT_OPENER` | Movimento/fechamento por quem não abriu a sessão |
-| 404 | `FINANCE_REFERENCE_NOT_FOUND` | Referência inexistente no tenant |
+| 404 | `FINANCE_REFERENCE_NOT_FOUND` | Referência inexistente no tenant **ou alvo específico (sessão, ponto, lote, conta, parcela, aprovação) fora do escopo restrito do usuário** — equivalência total (código, corpo, cabeçalhos, tempo de resposta) com a referência inexistente, inclusive legado no restrito. Nunca `403` para esse caso: um alvo opaco a quem não pode vê-lo não revela nem a sua existência |
 | 503 | `FINANCE_SCOPE_UNAVAILABLE` | Escopo financeiro não resolvido (fail-closed) |
 | 409 | `CASH_SESSION_ALREADY_OPEN` | Nova abertura no mesmo ponto para quem já tem sessão aberta |
 | 409 | `CASH_SESSION_ALREADY_CLOSED` | Operação em sessão fechada |

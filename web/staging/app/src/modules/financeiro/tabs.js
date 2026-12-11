@@ -11,7 +11,7 @@ export const FINANCEIRO_TABS = [
   { id: "pagamentos", label: "Pagamentos", status: "coming_soon" },
   { id: "aprovacoes", label: "Aprovações", status: "ready" },
   { id: "parcelas", label: "Parcelas", status: "ready" },
-  { id: "contas-a-pagar", label: "Contas a pagar", status: "coming_soon" },
+  { id: "contas-a-pagar", label: "Contas a pagar", status: "ready" },
   { id: "contas-a-receber", label: "Contas a receber", status: "coming_soon" },
 ];
 

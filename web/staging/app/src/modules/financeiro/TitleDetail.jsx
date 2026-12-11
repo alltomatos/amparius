@@ -72,7 +72,7 @@ function saveApprovals(key, approvals) {
   }
 }
 
-function TitleDetailView({ titleId, user, ctx, tenantId, storageKey }) {
+function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = TITLE_LIST }) {
   const { clientAPI: api, session } = ctx;
   const client = useQueryClient();
   const online = useOnline();
@@ -147,9 +147,10 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey }) {
     setSuccess(true);
     void client.invalidateQueries({ queryKey: scope });
     void client.invalidateQueries({ queryKey: ["finance", "titles", user.companyId, user.id] });
+    void client.invalidateQueries({ queryKey: ["finance", "titles", tenantId, user.id, "payable"] });
   }
 
-  const back = <a class="underline" href={TITLE_LIST}>{t("back")}</a>;
+  const back = <a class="underline" href={listHref}>{t("back")}</a>;
   if (status === 403 || status === 404 || unauthorized) {
     return <div class="grid gap-3">{back}<p role="alert">{t(unauthorized ? "loading" : status === 403 ? "denied" : "missing")}</p></div>;
   }

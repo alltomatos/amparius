@@ -1,0 +1,10 @@
+{
+  "finance.payable.loading": "Carregando contas a pagar…",
+  "finance.payable.all": "Todas as situações",
+  "finance.payable.dueFrom": "Vencimento de",
+  "finance.payable.dueTo": "Vencimento até",
+  "finance.payable.invalid_dates": "A data inicial deve ser anterior ou igual à final.",
+  "finance.payable.page_total": "Total da página: {total}",
+  "finance.payable.denied": "Você não tem permissão para consultar contas a pagar.",
+  "finance.titles.refreshing": "atualizando…"
+}

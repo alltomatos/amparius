@@ -141,6 +141,9 @@ func (f *loginFixture) cleanup(t *testing.T) {
 		"DELETE FROM identity.refresh_token WHERE tenant_id = ANY($1::uuid[])",
 		"DELETE FROM identity.company_registration_audit WHERE tenant_id = ANY($1::uuid[])",
 		"DELETE FROM identity.user_company WHERE tenant_id = ANY($1::uuid[])",
+		// user_finance_company (migration 0073, #259) referencia app_user e
+		// company: precisa sair antes dos dois, igual a user_company acima.
+		"DELETE FROM identity.user_finance_company WHERE tenant_id = ANY($1::uuid[])",
 		"DELETE FROM identity.onboarding_request WHERE tenant_id = ANY($1::uuid[])",
 		// user_group/group_permission/access_group referenciam app_user/tenant
 		// (migration 0048, ADR 0056) e precisam sair antes de app_user/role.

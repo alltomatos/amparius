@@ -191,6 +191,7 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
             <Badge variant="outline">{t(title.data.direction)}</Badge>
             <Status value={title.data.status} />
           </div>
+          {title.data.description && <p>{title.data.description}</p>}
           <p>{title.data.party_name ? `${t(title.data.direction === "receivable" ? "customer" : "supplier")}: ${title.data.party_name}` : t("noParty")}</p>
           <p>{t("due")}: {formatDueDate(title.data.due_date)}</p>
           {title.data.cost_center_name && <p>{t("costCenter")}: {title.data.cost_center_name}</p>}

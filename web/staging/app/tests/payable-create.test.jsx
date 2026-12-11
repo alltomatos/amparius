@@ -67,6 +67,7 @@ function save(form) {
 it("avisa sobre duplicatas, cria à vista e reutiliza a chave no retry", async () => {
   const { open, posts, ctx } = setup([503, 201]);
   const form = await open();
+  expect(form.getByRole("button", { name: /Abrir ajuda/ })).toHaveAttribute("data-help", "erp.finance.payables");
   const party = await fillSupplier(form);
   fireEvent.focusOut(party);
   expect(await form.findByRole("link", { name: "Abrir título 1" })).toHaveAttribute("href", "#/m/financeiro/contas-a-pagar?id=existing");
@@ -81,7 +82,39 @@ it("avisa sobre duplicatas, cria à vista e reutiliza a chave no retry", async (
   expect(JSON.parse(posts[0].body)).toMatchObject({ amount_cents: 30, party_id: "supplier",
     installments: [{ number: 1, amount_cents: 30, due_date: "2026-12-22" }] });
   expect(JSON.parse(posts[0].body)).not.toHaveProperty("company_id");
-  expect(ctx.fetchImpl.mock.calls.filter(([url]) => url.includes("/duplicates"))).toHaveLength(3);
+  expect(ctx.fetchImpl.mock.calls.filter(([url]) => url.includes("/duplicates"))).toHaveLength(1);
+});
+
+it("mantém o aviso antes dos campos das parcelas", async () => {
+  const { open } = setup();
+  const form = await open();
+  const party = await fillSupplier(form);
+  fireEvent.focusOut(party);
+  fireEvent.change(form.getByLabelText("Parcelamento"), { target: { value: "split" } });
+  const warning = await form.findByRole("status");
+  const installment = form.getByLabelText("Valor da parcela 1");
+  expect(warning.compareDocumentPosition(installment) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("consulta duplicatas sem blur e não repete o mesmo estado", async () => {
+  const { open, ctx } = setup();
+  const form = await open();
+  await fillSupplier(form);
+  const calls = () => ctx.fetchImpl.mock.calls.filter(([url]) => url.includes("/duplicates"));
+  expect(calls()).toHaveLength(0);
+  await form.findByRole("status");
+  expect(calls()).toHaveLength(1);
+  const amount = form.getByLabelText("Valor (R$)");
+  fireEvent.focusOut(amount);
+  expect(calls()).toHaveLength(1);
+  fireEvent.input(amount, { target: { value: "0,31" } });
+  fireEvent.input(form.getByLabelText("Vencimento"), { target: { value: "2026-12-23" } });
+  expect(calls()).toHaveLength(1);
+  await form.findByRole("status");
+  expect(calls()).toHaveLength(2);
+  expect(calls()[1][0]).toContain("amount_cents=31&due_date=2026-12-23");
+  fireEvent.focusOut(amount);
+  expect(calls()).toHaveLength(2);
 });
 
 it("cria dois títulos com o mesmo corpo e chaves distintas ao reabrir", async () => {
@@ -141,7 +174,12 @@ it("recusa parcelas com diferença e aceita a soma exata em centavos", async () 
   const form = await open();
   fill(form);
   fireEvent.change(form.getByLabelText("Parcelamento"), { target: { value: "split" } });
-  const [, first, second] = form.getAllByLabelText("Valor (R$)");
+  expect(form.getByLabelText("Valor total (R$)")).toHaveValue("0,30");
+  expect(form.getByLabelText("1º vencimento")).toHaveValue("2026-12-22");
+  expect(form.getByLabelText("Vencimento da parcela 1")).toHaveValue("2026-12-22");
+  expect(form.getByLabelText("Vencimento da parcela 2")).toHaveValue("2026-12-22");
+  const first = form.getByLabelText("Valor da parcela 1");
+  const second = form.getByLabelText("Valor da parcela 2");
   fireEvent.input(first, { target: { value: "0,10" } });
   fireEvent.input(second, { target: { value: "0,19" } });
   save(form);

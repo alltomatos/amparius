@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -49,6 +50,47 @@ func TestFinanceScopeWiringBothHandlerMounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cleanupAuth01D1Tenant(t, admin, provisioned.TenantID) })
+	// Roda antes do cleanup de identidade (LIFO): as FKs de finance.title
+	// impedem apagar o tenant com títulos ainda presentes.
+	t.Cleanup(func() {
+		cleanupCtx := context.Background()
+		disable := []string{
+			"ALTER TABLE finance.installment DISABLE TRIGGER installment_history_preserve",
+			"ALTER TABLE finance.title DISABLE TRIGGER title_history_preserve",
+		}
+		enable := []string{
+			"ALTER TABLE finance.installment ENABLE TRIGGER installment_history_preserve",
+			"ALTER TABLE finance.title ENABLE TRIGGER title_history_preserve",
+		}
+		for _, statement := range disable {
+			if _, err := admin.Exec(cleanupCtx, statement); err != nil {
+				t.Logf("desabilitar trigger: %v", err)
+			}
+		}
+		tx, err := admin.Begin(cleanupCtx)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = tx.Rollback(cleanupCtx) }()
+		for _, statement := range []string{
+			"DELETE FROM finance.installment WHERE tenant_id=$1",
+			"DELETE FROM finance.title WHERE tenant_id=$1",
+		} {
+			if _, err := tx.Exec(cleanupCtx, statement, provisioned.TenantID); err != nil {
+				t.Errorf("cleanup finance %q: %v", statement, err)
+				return
+			}
+		}
+		if err := tx.Commit(cleanupCtx); err != nil {
+			t.Error(err)
+		}
+		for _, statement := range enable {
+			if _, err := admin.Exec(cleanupCtx, statement); err != nil {
+				t.Logf("reabilitar trigger: %v", err)
+			}
+		}
+	})
 
 	_, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -113,5 +155,104 @@ func TestFinanceScopeWiringBothHandlerMounts(t *testing.T) {
 		if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), `"code":"AUTHENTICATION_REQUIRED"`) {
 			t.Fatalf("montagem %s sem auth = %d %s", name, rec.Code, rec.Body.String())
 		}
+	}
+
+	// P2 dev (#261): as rotas /_dev/finance só existem na montagem dev, e
+	// precisam do escopo global da própria composição dev. Produção continua
+	// 404; o marcador não vem da requisição.
+	devRequestFor := func(handler http.Handler, tenantID uuid.UUID, method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("X-Amparius-Development-Tenant-ID", tenantID.String())
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	devRequest := func(handler http.Handler, method, path, body string) *httptest.ResponseRecorder {
+		return devRequestFor(handler, provisioned.TenantID, method, path, body)
+	}
+	readObjectID := func(rec *httptest.ResponseRecorder, key string) string {
+		t.Helper()
+		var envelope map[string]json.RawMessage
+		if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
+			t.Fatalf("resposta não JSON: %s", rec.Body.String())
+		}
+		var object struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(envelope[key], &object); err != nil || object.ID == "" {
+			t.Fatalf("objeto %s inválido: %s", key, rec.Body.String())
+		}
+		return object.ID
+	}
+	titleBody := `{"direction":"receivable","amount_cents":10000,"due_date":"2026-11-24","status":"open","origin":"manual"}`
+
+	if rec := devRequest(standard, http.MethodGet, "/_dev/finance/titles", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("produção GET /_dev/finance/titles = %d, esperava 404", rec.Code)
+	}
+	if rec := devRequest(standard, http.MethodPost, "/_dev/finance/titles", titleBody); rec.Code != http.StatusNotFound {
+		t.Fatalf("produção POST /_dev/finance/titles = %d, esperava 404", rec.Code)
+	}
+	if rec := devRequest(dev, http.MethodGet, "/_dev/finance/titles", ""); rec.Code != http.StatusOK {
+		t.Fatalf("dev GET /_dev/finance/titles = %d %s", rec.Code, rec.Body.String())
+	}
+	created := devRequest(dev, http.MethodPost, "/_dev/finance/titles", titleBody)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("dev POST /_dev/finance/titles = %d %s", created.Code, created.Body.String())
+	}
+	titleID := readObjectID(created, "title")
+	installment := devRequest(dev, http.MethodPost, "/_dev/finance/titles/"+titleID+"/installments",
+		`{"number":2,"amount_cents":10000,"due_date":"2026-11-24","status":"open"}`)
+	if installment.Code != http.StatusCreated {
+		t.Fatalf("dev POST parcela = %d %s", installment.Code, installment.Body.String())
+	}
+	if detail := devRequest(dev, http.MethodGet, "/_dev/finance/titles/"+titleID, ""); detail.Code != http.StatusOK {
+		t.Fatalf("dev GET título = %d %s", detail.Code, detail.Body.String())
+	}
+
+	// P3-2 (#261): isolamento entre tenants no handler dev efetivamente
+	// montado. Um segundo tenant não vê o título nem a lista do primeiro.
+	tenantB := uuid.New()
+	if _, err := admin.Exec(ctx, `
+		INSERT INTO identity.tenant (id,name,document,regime,status)
+		VALUES ($1,$2,$3,'economic_group','active')`,
+		tenantB, "Tenant dev B "+tenantB.String(), "devb-"+tenantB.String()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec(context.Background(), `DELETE FROM identity.tenant WHERE id=$1`, tenantB); err != nil {
+			t.Errorf("cleanup tenant dev B: %v", err)
+		}
+	})
+	if rec := devRequestFor(dev, tenantB, http.MethodGet, "/_dev/finance/titles/"+titleID, ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("dev: tenant B viu título do tenant A: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := devRequestFor(dev, tenantB, http.MethodGet, "/_dev/finance/titles", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"titles":[]`) {
+		t.Fatalf("dev: lista do tenant B deveria ser vazia: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// O escopo global do marcador dev não pode vazar para a rota autenticada.
+	// Com o dono restrito a nenhum CNPJ, /v1/finance nega a sessão; o handler
+	// dev continua funcionando com o escopo da própria composição.
+	if _, err := repo.SetUserFinanceScope(ctxTenant, "fin261-dev-noleak-"+uuid.NewString(),
+		provisioned.OwnerUserID, provisioned.OwnerUserID, identity.FinanceScopeRestricted, nil); err != nil {
+		t.Fatalf("restringir escopo do dono: %v", err)
+	}
+	// A mudança de escopo incrementa a versão de permissão; renove a sessão
+	// para o middleware avaliar o escopo novo, como o cliente faria.
+	status, body, raw = doAuthRequest(t, server.Client(), http.MethodPost, server.URL+"/v1/auth/login",
+		map[string]any{"email": "owner.dev@amparius.invalid", "password": password}, "", "")
+	if status != http.StatusOK {
+		t.Fatalf("login após restringir escopo = %d: %s", status, raw)
+	}
+	token = asString(t, body, "accessToken")
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/v1/finance/titles", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	dev.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), `"code":"FINANCE_SCOPE_DENIED"`) {
+		t.Fatalf("escopo dev vazou para /v1/finance: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := devRequest(dev, http.MethodGet, "/_dev/finance/titles", ""); rec.Code != http.StatusOK {
+		t.Fatalf("dev deixou de funcionar após restringir /v1/finance: %d %s", rec.Code, rec.Body.String())
 	}
 }

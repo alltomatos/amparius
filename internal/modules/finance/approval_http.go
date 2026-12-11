@@ -19,16 +19,24 @@ type ApprovalOperationalService interface {
 	RequestCashCloseApproval(ctx context.Context, idempotencyKey string, sessionID, requestedBy uuid.UUID) (Approval, error)
 	DecideApproval(ctx context.Context, approvalID, decidedBy, decidedByCompanyID uuid.UUID, decision, note string) (Approval, ApprovalDecision, error)
 	ListApprovals(ctx context.Context, status string) ([]ApprovalWithDecision, error)
-	ApprovalKind(ctx context.Context, id, activeCompanyID uuid.UUID) (string, error)
+	ApprovalKind(ctx context.Context, id uuid.UUID, scope auth.FinanceCompanyScope) (string, error)
 }
 
-type approvalHandler struct{ service ApprovalOperationalService }
+type approvalHandler struct {
+	service       ApprovalOperationalService
+	scopeResolver auth.FinanceScopeResolver
+}
 
 // ApprovalAuthenticatedRoutes monta as rotas de aprovação (ADR 0058 §8):
 // criar/repetir pedido (finance:write), decidir (permissão resolvida pelo
-// `kind` do pedido — L4) e listar a fila (finance:read).
-func ApprovalAuthenticatedRoutes(service ApprovalOperationalService) []httpserver.AuthenticatedRoute {
+// `kind` do pedido — L4) e listar a fila (finance:read). O resolvedor de
+// escopo é usado apenas na resolução da permissão dinâmica, que roda antes do
+// middleware de escopo; a decisão continua revalidando o escopo no handler.
+func ApprovalAuthenticatedRoutes(service ApprovalOperationalService, resolvers ...auth.FinanceScopeResolver) []httpserver.AuthenticatedRoute {
 	h := approvalHandler{service: service}
+	if len(resolvers) > 0 {
+		h.scopeResolver = resolvers[0]
+	}
 	return []httpserver.AuthenticatedRoute{
 		{Pattern: "POST /v1/finance/approvals", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.requestApproval)},
 		{Pattern: "POST /v1/finance/approvals/{id}/decision", PermissionFunc: h.decisionPermission, Handler: h.available(h.decideApproval)},
@@ -37,18 +45,27 @@ func ApprovalAuthenticatedRoutes(service ApprovalOperationalService) []httpserve
 }
 
 // decisionPermission resolve a permissão exigida pela decisão conforme o
-// `kind` do pedido (ADR 0058 §8/L4). Pedido inexistente volta como
-// approve_payment para o handler responder 404 sem vazar existência.
+// `kind` do pedido (ADR 0058 §8/L4). O lookup usa o escopo financeiro efetivo:
+// pedido fora do escopo (ou inexistente) volta como approve_payment para o
+// handler responder 404 sem vazar existência; pedido visível de outra empresa
+// resolve o `kind` real e o handler devolve 403 COMPANY_NOT_ALLOWED.
 func (h approvalHandler) decisionPermission(r *http.Request, ctx context.Context, principal auth.Principal) (auth.Permission, error) {
 	id, err := uuid.Parse(strings.TrimSpace(r.PathValue("id")))
 	if err != nil || id == uuid.Nil {
 		return auth.PermissionFinanceApprovePayment, nil
 	}
-	kind, err := h.service.ApprovalKind(ctx, id, principal.CompanyID)
+	if h.scopeResolver == nil {
+		return "", auth.ErrAuthenticationUnavailable
+	}
+	scope, err := h.scopeResolver.ResolveFinanceCompanyScope(ctx, principal.TenantID, principal.UserID)
 	if err != nil {
-		// Somente "pedido inexistente" cai no fallback de approve_payment para
-		// o handler responder 404 sem vazar existência. Qualquer outro erro
-		// (banco indisponível, timeout) falha fechado com 503.
+		return "", err
+	}
+	kind, err := h.service.ApprovalKind(ctx, id, scope)
+	if err != nil {
+		// Somente "pedido inexistente ou fora do escopo" cai no fallback de
+		// approve_payment para o handler responder 404 sem vazar existência.
+		// Qualquer outro erro (banco indisponível, timeout) falha fechado 503.
 		if errors.Is(err, ErrNotFound) {
 			return auth.PermissionFinanceApprovePayment, nil
 		}

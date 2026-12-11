@@ -7,6 +7,7 @@ import (
 	"github.com/alltomatos/amparius/internal/modules/finance"
 	platformauth "github.com/alltomatos/amparius/internal/platform/auth"
 	httpserver "github.com/alltomatos/amparius/internal/platform/http"
+	"github.com/google/uuid"
 )
 
 // testFinanceScope injeta um escopo global explícito nos testes que chamam o
@@ -39,5 +40,14 @@ func scopedAuthenticatedRoutes(service finance.FinanceOperationalService, grants
 }
 
 func scopedApprovalRoutes(service finance.ApprovalOperationalService) []httpserver.AuthenticatedRoute {
-	return scopedRoutes(finance.ApprovalAuthenticatedRoutes(service))
+	return scopedRoutes(finance.ApprovalAuthenticatedRoutes(service, testFinanceScopeResolver{}))
+}
+
+// testFinanceScopeResolver devolve o mesmo escopo global que o fixture injeta
+// nas rotas; cobre a resolução da permissão dinâmica nos testes que montam as
+// rotas de aprovação diretamente.
+type testFinanceScopeResolver struct{}
+
+func (testFinanceScopeResolver) ResolveFinanceCompanyScope(context.Context, uuid.UUID, uuid.UUID) (platformauth.FinanceCompanyScope, error) {
+	return platformauth.FinanceCompanyScope{Global: true}, nil
 }

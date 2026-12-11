@@ -43,28 +43,32 @@ Permissão resolvida dinamicamente pelo `kind` do pedido (ADR 0058 §8, L4):
 `decision` é `approved` ou `rejected`; `note` é opcional e nunca entra no
 payload do outbox nem no `audit.log`.
 
-**Checagem de empresa (SEC-APPROVAL-COMPANY, decisão do Ronaldo 06/12/2026):**
-o decisor só decide pedidos cuja `company_id` é igual à sua empresa ativa
-(`principal.company_id`, ADR 0056 §1) — o mesmo princípio que já resolve
-`finance:approve_*` por empresa. Divergência devolve `403 COMPANY_NOT_ALLOWED`,
-sem gravar `approval_decision`, antes de qualquer outra checagem de negócio.
-Isto é independente de tenant: dois tenants diferentes já davolviam
-`404 NOT_FOUND` por RLS (inalterado); a novidade é a mesma empresa vs. outra
-empresa **do mesmo tenant**.
+**Checagem de empresa (SEC-APPROVAL-COMPANY, decisão do Ronaldo 06/12/2026) e
+escopo financeiro (#261):** o servidor verifica primeiro a **visibilidade pelo
+escopo financeiro efetivo** do ator (ADR 0065). Pedido cuja `company_id` está
+fora do escopo — inclusive `restricted` vazio — responde exatamente como
+inexistente: `404 FINANCE_REFERENCE_NOT_FOUND`, mesmo corpo, sem revelar
+existência. Somente para pedido **visível** pelo escopo a `company_id` precisa
+ser igual à empresa ativa do decisor (`principal.company_id`, ADR 0056 §1) — o
+mesmo princípio que já resolve `finance:approve_*` por empresa. Divergência
+nesse caso devolve `403 COMPANY_NOT_ALLOWED`, sem gravar `approval_decision`,
+antes das demais checagens de negócio. Isto é independente de tenant: dois
+tenants diferentes já davam `404 NOT_FOUND` por RLS (inalterado).
 
 Erros:
 
 | Status | Código | Causa |
 | --- | --- | --- |
 | `400` | `VALIDATION_ERROR` | `decision` ausente ou fora do domínio. |
-| `403` | `COMPANY_NOT_ALLOWED` | `company_id` do pedido diverge da empresa ativa do decisor. |
+| `403` | `COMPANY_NOT_ALLOWED` | Pedido visível pelo escopo financeiro cuja `company_id` diverge da empresa ativa do decisor. |
 | `403` | `SELF_APPROVAL_NOT_ALLOWED` | `requested_by` do pedido é o próprio decisor. |
-| `404` | não encontrado | Pedido inexistente ou de outro tenant (RLS). |
+| `404` | `FINANCE_REFERENCE_NOT_FOUND` | Pedido inexistente, de outro tenant (RLS) ou fora do escopo financeiro do ator (inclusive escopo restrito vazio). |
 | `409` | `APPROVAL_ALREADY_DECIDED` | Já existe uma decisão para este pedido. |
 
-A ordem de checagem no servidor é: existência (404) → empresa
-(`COMPANY_NOT_ALLOWED`) → autoaprovação (`SELF_APPROVAL_NOT_ALLOWED`) →
-decisão já registrada (`APPROVAL_ALREADY_DECIDED`).
+A ordem de checagem no servidor é: existência/visibilidade pelo escopo (404) →
+empresa ativa (`COMPANY_NOT_ALLOWED`, só para pedido visível) →
+autoaprovação (`SELF_APPROVAL_NOT_ALLOWED`) → decisão já registrada
+(`APPROVAL_ALREADY_DECIDED`).
 
 Resposta `200 OK` com o pedido e a decisão (mesmo formato de
 `GET /v1/finance/approvals`, acrescido de `decided_by`, `decided_at` e

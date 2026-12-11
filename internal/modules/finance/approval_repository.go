@@ -8,6 +8,7 @@ import (
 
 	"github.com/alltomatos/amparius/internal/modules/outbox"
 	"github.com/alltomatos/amparius/internal/platform/audit"
+	platformauth "github.com/alltomatos/amparius/internal/platform/auth"
 	"github.com/alltomatos/amparius/internal/platform/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -308,25 +309,34 @@ func (r *Repository) RequestCashCloseApproval(ctx context.Context, idempotencyKe
 // permissão exigida (`finance:approve_payment`/`approve_cash`/
 // `approve_cash_batch`) antes de chamar o handler (ADR 0058 §8).
 //
-// O PermissionFunc roda antes do middleware de escopo, então este lookup não
-// pode depender do escopo resolvido. Ele filtra pela empresa ativa do
-// principal, que é a mesma empresa exigida por DecideApproval (segregação de
-// funções e regra de empresa do aprovador). Pedido de outra empresa responde
-// igual a pedido inexistente (ErrNotFound → fallback approve_payment), sem
-// revelar existência nem `kind` de pedido inacessível.
-func (r *Repository) ApprovalKind(ctx context.Context, id, activeCompanyID uuid.UUID) (string, error) {
+// O PermissionFunc roda antes do middleware de escopo, então o handler resolve
+// o escopo efetivo e o passa por valor. O lookup filtra pela visibilidade
+// financeira: global vê todo o tenant; restrito vê somente a lista (lista
+// vazia = nenhum pedido). Pedido invisível responde igual a inexistente
+// (ErrNotFound → fallback approve_payment), sem revelar existência nem `kind`.
+// A empresa ativa e a segregação de funções continuam sendo checadas na
+// decisão (DecideApproval); um pedido visível de outra empresa mantém o 403.
+func (r *Repository) ApprovalKind(ctx context.Context, id uuid.UUID, scope platformauth.FinanceCompanyScope) (string, error) {
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {
 		return "", err
 	}
-	if activeCompanyID == uuid.Nil {
-		return "", ErrNotFound
-	}
 	var kind string
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if scope.Global {
+			return tx.QueryRow(ctx,
+				`SELECT kind FROM finance.approval WHERE tenant_id=$1 AND id=$2`,
+				tenantID, id).Scan(&kind)
+		}
+		companyIDs := make([]uuid.UUID, 0, len(scope.CompanyIDs))
+		for _, companyID := range scope.CompanyIDs {
+			if companyID != uuid.Nil {
+				companyIDs = append(companyIDs, companyID)
+			}
+		}
 		return tx.QueryRow(ctx,
-			`SELECT kind FROM finance.approval WHERE tenant_id=$1 AND id=$2 AND company_id=$3`,
-			tenantID, id, activeCompanyID).Scan(&kind)
+			`SELECT kind FROM finance.approval WHERE tenant_id=$1 AND id=$2 AND company_id = ANY($3)`,
+			tenantID, id, companyIDs).Scan(&kind)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNotFound
@@ -349,12 +359,15 @@ func centsToNumericMust(cents int64) string {
 // 0058 §3, AC-08). Segregação de funções: decidedBy == approval.requested_by
 // é recusado em código (ErrSelfApprovalNotAllowed) e, como backstop, pelo
 // gatilho approval_decision_reject_self. decidedByCompanyID é a empresa ativa
-// do decisor (ADR 0056 §1); approval.CompanyID diferente é ErrCompanyNotAllowed
-// (decisão do Ronaldo 06/12/2026, Q1 do desenho da fila de aprovação): o
-// aprovador só decide pedidos da empresa onde tem a permissão. Uma segunda
-// decisão sobre o mesmo pedido é ErrApprovalAlreadyDecided. Publica
-// finance.approval.decided v1 via outbox na mesma transação (ADR §9); nota de
-// decisão nunca entra no payload nem no audit.log.
+// do decisor (ADR 0056 §1). A ordem é: visibilidade pelo escopo financeiro
+// efetivo (#261) e depois empresa ativa. Pedido fora do escopo responde como
+// inexistente (ErrNotFound), sem revelar existência; pedido visível de outra
+// empresa é ErrCompanyNotAllowed (decisão do Ronaldo 06/12/2026, Q1 do desenho
+// da fila de aprovação): o aprovador só decide pedidos da empresa onde tem a
+// permissão. Uma segunda decisão sobre o mesmo pedido é
+// ErrApprovalAlreadyDecided. Publica finance.approval.decided v1 via outbox na
+// mesma transação (ADR §9); nota de decisão nunca entra no payload nem no
+// audit.log.
 func (r *Repository) DecideApproval(ctx context.Context, approvalID, decidedBy, decidedByCompanyID uuid.UUID, decision, note string) (Approval, ApprovalDecision, error) {
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {
@@ -380,11 +393,19 @@ func (r *Repository) DecideApproval(ctx context.Context, approvalID, decidedBy, 
 			}
 			return err
 		}
+		// Ordem da política (#261, P2): primeiro a visibilidade pelo escopo
+		// financeiro efetivo, depois a empresa ativa. Pedido invisível ao
+		// escopo responde exatamente como inexistente (inclui restrito vazio),
+		// sem distinguir existência; pedido visível mas de outra empresa
+		// mantém o 403 COMPANY_NOT_ALLOWED já previsto no contrato.
+		if err := requireFinanceCompany(ctx, approval.CompanyID); err != nil {
+			if errors.Is(err, ErrFinanceScopeDenied) {
+				return ErrNotFound
+			}
+			return err
+		}
 		if approval.CompanyID != decidedByCompanyID {
 			return ErrCompanyNotAllowed
-		}
-		if err := requireFinanceCompany(ctx, approval.CompanyID); err != nil {
-			return err
 		}
 		if approval.RequestedBy == decidedBy {
 			return ErrSelfApprovalNotAllowed

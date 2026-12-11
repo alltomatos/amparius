@@ -56,7 +56,7 @@ func (s *cashBatchStub) CloseCashBatch(context.Context, uuid.UUID, int, uuid.UUI
 	return s.batch, finance.Approval{}, nil
 }
 
-func (s *cashBatchStub) ApprovalKind(context.Context, uuid.UUID, uuid.UUID) (string, error) {
+func (s *cashBatchStub) ApprovalKind(context.Context, uuid.UUID, auth.FinanceCompanyScope) (string, error) {
 	return s.kind, nil
 }
 

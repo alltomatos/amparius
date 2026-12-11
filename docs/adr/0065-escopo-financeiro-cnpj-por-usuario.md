@@ -138,10 +138,15 @@ mas nenhuma cobre o requisito sem efeito colateral:
     também; consultas sem alvo filtram o resultado. O pedido de aprovação de
     baixa resolve parcela → título → empresa antes do replay e do INSERT,
     exige coerência com a empresa declarada e mantém a regra de legado
-    (título sem CNPJ só no escopo global). Na decisão, o lookup de `kind` roda
-    antes do middleware e filtra pela empresa ativa do principal, de modo que
-    pedido inacessível responde igual a pedido inexistente, sem revelar
-    existência nem `kind`.
+    (título sem CNPJ só no escopo global). Na decisão de aprovação, a ordem é
+    **visibilidade pelo escopo financeiro e depois empresa ativa**: o lookup de
+    `kind` roda antes do middleware e usa o escopo efetivo resolvido para a
+    requisição. Pedido invisível ao escopo — inclusive `restricted` vazio —
+    responde exatamente como inexistente (`404 FINANCE_REFERENCE_NOT_FOUND`,
+    mesmo corpo), sem revelar existência nem `kind`; pedido visível pelo escopo
+    mas de empresa diferente da ativa mantém `403 COMPANY_NOT_ALLOWED`, já
+    previsto no contrato. A permissão dinâmica por `kind` e a segregação de
+    funções são preservadas.
     **Cobertura efetiva desta fatia:** títulos (lista/detalhe/parcelas/baixas/
     reclassificação), aprovações (lista/pedido/decisão), projeção de caixa e
     tetos de aprovação. **Fora da fatia, pendente na #261-A2:** as 19 rotas de
@@ -187,3 +192,6 @@ mas nenhuma cobre o requisito sem efeito colateral:
   Caixa em aprovações/pagamentos ficam explicitamente pendentes na #261-A2,
   que precisa de joins por `cash_point`/`payment` e contrato próprio para
   legado e visibilidade multicompanhia. Publicação em hml só depois da A2.
+- Limite do teste versionado: a equivalência 404 de `TestApprovalDecisionScopeHTTP`
+  usa gate de permissões simulado; a prova com RBAC persistido e login real é
+  do reteste do Analista, não da suíte.

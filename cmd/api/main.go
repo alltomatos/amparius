@@ -206,7 +206,7 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 			closeAll()
 			return nil, func() {}, fmt.Errorf("criar repositório financeiro: %w", err)
 		}
-		financeHandler = finance.NewDevelopmentHTTPHandler(financeRepository)
+		financeHandler = withDevelopmentFinanceScope(finance.NewDevelopmentHTTPHandler(financeRepository))
 		authenticatedRoutes = append(authenticatedRoutes, financeAuthenticatedRoutes(financeRepository, identityRepository)...)
 		funeralRepository, err := funeral.NewRepository(database, outboxRepository)
 		if err != nil {
@@ -608,5 +608,16 @@ func withFinanceScope(resolver platformauth.FinanceScopeResolver, routes []https
 func financeAuthenticatedRoutes(repository *finance.Repository, identities *identity.Repository) []httpserver.AuthenticatedRoute {
 	resolver := financeScopeResolver(identities)
 	routes := withFinanceScope(resolver, finance.AuthenticatedRoutes(repository, identities))
-	return append(routes, withFinanceScope(resolver, finance.ApprovalAuthenticatedRoutes(repository))...)
+	return append(routes, withFinanceScope(resolver, finance.ApprovalAuthenticatedRoutes(repository, resolver))...)
+}
+
+// withDevelopmentFinanceScope injeta o escopo global apenas na composição dev
+// do Financeiro (#261). As rotas /_dev/finance nunca são montadas em produção;
+// o marcador é fixo no wiring dev e não vem da requisição nem de configuração
+// de produção. Qualquer outro caminho continua fail-closed no repositório.
+func withDevelopmentFinanceScope(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		scope := platformauth.FinanceCompanyScope{Global: true}
+		next.ServeHTTP(w, r.WithContext(platformauth.WithFinanceScope(r.Context(), scope)))
+	})
 }

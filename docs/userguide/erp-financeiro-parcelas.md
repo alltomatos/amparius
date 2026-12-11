@@ -2,13 +2,13 @@
 help_id: erp-financeiro-parcelas
 title: Parcelas e títulos
 locale: pt-BR
-version: 4
+version: 5
 app: erp-web
 module: finance
 screen_id: erp.finance.titles
 kind: screen
 status: published
-updated_at: 2026-12-10
+updated_at: 2026-12-11
 keywords: [parcelas, títulos, vencimento, contraparte, situação, paginação, detalhe, histórico de baixas, baixa, aprovação]
 related: [erp-financeiro, caixa-sessoes-e-conciliacao]
 ---
@@ -39,15 +39,16 @@ A lista e o detalhe respeitam o escopo financeiro de CNPJs do usuário
 |---|---|---|---|
 | Vencimento | não (exibição) | data | 10/12/2026 |
 | Descrição | não (exibição) | texto; é o link para o detalhe | Serviço de velório |
-| Contraparte | não (exibição) | nome; se não vier, "Contraparte não resolvida" | Funerária Exemplo |
+| Contraparte | não (exibição) | nome; sem nome, "Sem contraparte" | Funerária Exemplo |
 | Situação | não (exibição) | Em aberto, Parcialmente pago, Baixado ou Cancelado | Em aberto |
 | Valor | não (exibição) | reais, alinhado à direita | R$ 1.250,00 |
 | Tipo do título | não (exibição, detalhe) | "A receber" ou "A pagar" | A receber |
 | Total, pago e saldo | não (exibição, detalhe) | reais | R$ 1.200,00 / R$ 300,00 / R$ 900,00 |
 | Histórico de baixas | não (exibição, detalhe) | data, parcela, valor, forma, referência, conta e sessão de caixa | 06/12/2026 · Pix · COMP-1234 |
 
-A API devolve a referência da contraparte, não o nome; por isso a lista pode
-mostrar "Contraparte não resolvida". Isso é contrato, não erro de tela.
+A coluna mostra o nome da contraparte resolvida no tenant. Quando o título não
+tem contraparte vinculada, a lista mostra "Sem contraparte": é título lançado
+sem parte vinculada, não erro de tela.
 
 ## Ações
 

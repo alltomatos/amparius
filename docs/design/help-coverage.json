@@ -189,7 +189,7 @@
       "kind": "screen",
       "status": "published",
       "specRef": "CW-03",
-      "note": "Aba Contas a pagar: lista somente títulos a pagar do escopo de CNPJs, com filtros de situação e vencimento, paginação por cursor, total da página e detalhe com saldo e parcelas."
+      "note": "Aba Contas a pagar: lista somente títulos a pagar do escopo de CNPJs, com filtros de situação e vencimento, paginação por cursor, total da página, detalhe com saldo e parcelas e o diálogo Nova conta (à vista ou parcelado, contraparte opcional, aviso consultivo de duplicata e idempotência no envio)."
     },
     {
       "app": "erp-web",

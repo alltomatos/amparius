@@ -63,7 +63,7 @@ describe("TitlesTable", () => {
     setup(api);
 
     await screen.findByText("Título 1");
-    expect(screen.getByText("Contraparte não resolvida")).toBeInTheDocument();
+    expect(screen.getByText("Sem contraparte")).toBeInTheDocument();
   });
 
   it("vazio: nenhum título mostra o estado vazio sem esqueleto residual", async () => {

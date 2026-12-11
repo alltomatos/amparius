@@ -91,7 +91,7 @@
   "finance.titles.due_date": "Vencimento",
   "finance.titles.description": "Descrição",
   "finance.titles.counterparty": "Contraparte",
-  "finance.titles.counterparty_unknown": "Contraparte não resolvida",
+  "finance.titles.counterparty_unknown": "Sem contraparte",
   "finance.titles.status": "Situação",
   "finance.titles.amount": "Valor",
   "finance.titles.list": "Títulos do Financeiro",

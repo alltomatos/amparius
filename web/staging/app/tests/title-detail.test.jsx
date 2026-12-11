@@ -56,8 +56,17 @@ afterEach(() => {
 it("1 e 15: mostra totais e saldo em reais, e habilita a baixa", async () => {
   mount();
   expect(await screen.findByText("Cliente: Cliente fictício")).toBeVisible();
+  expect(screen.getAllByText("Em aberto")).toHaveLength(2);
   expect(screen.getAllByText(/R\$\s1\.500,00/)).toHaveLength(4);
   expect(screen.getByRole("button", { name: "Baixar parcela" })).toBeEnabled();
+});
+
+it.each(["Compra de material", null])("exibe a descrição somente quando preenchida (%s)", async (description) => {
+  mount({ title: { description } });
+  const header = (await screen.findByRole("heading", { name: /Título #/ })).closest("header");
+  const paragraphs = Array.from(header.querySelectorAll("p"), (paragraph) => paragraph.textContent);
+  expect(paragraphs[0]).toBe(description ?? "Cliente: Cliente fictício");
+  expect(paragraphs).not.toContain("");
 });
 
 it.each([

@@ -1,4 +1,8 @@
 {
+  "total": "Valor total (R$)",
+  "firstDue": "1º vencimento",
+  "rowAmount": "Valor da parcela ",
+  "rowDue": "Vencimento da parcela ",
   "title": "Nova conta",
   "intro": "Cadastre uma obrigação na empresa ativa.",
   "party": "Buscar contraparte",

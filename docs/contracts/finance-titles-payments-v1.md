@@ -128,6 +128,14 @@ O replay de uma baixa vinculada já registrada continua disponível após
 o fechamento. Alterar o vínculo em uma chave já usada gera conflito.
 [Contrato de sessões de caixa](finance-cash-sessions-v2.md).
 
+**Escopo financeiro (#261-A2):** a empresa da sessão vem do ponto e a da conta
+de `bank_account.company_id`; ambas precisam estar no escopo efetivo e ser
+coerentes com a empresa do título (título legado sem CNPJ só no global; conta
+sem empresa é legado e só no global). Sessão/conta fora do escopo ou de empresa
+diferente da do título respondem `403 FINANCE_SCOPE_DENIED` antes de qualquer
+gravação; o replay revalida as referências do pagamento já gravado, mesmo após
+revogação de escopo. Sem escopo resolvido, `503 FINANCE_SCOPE_UNAVAILABLE`.
+
 O gatilho `finance.validate_payment_balance` rejeita quando a soma dos
 pagamentos da parcela excede o valor dela (`409 FINANCE_CONFLICT`), com o lock
 `SELECT ... FOR UPDATE` serializando escritores concorrentes. Repetir a mesma
@@ -205,6 +213,8 @@ Envelope `{code, message, details, traceId}`.
 | `AUTHENTICATION_REQUIRED` | 401 | credencial ausente ou inválida |
 | `SCOPE_FORBIDDEN` | 403 | empresa/tenant fora do escopo do principal |
 | `PERMISSION_DENIED` | 403 | papel sem `finance:read`/`finance:write` |
+| `FINANCE_SCOPE_DENIED` | 403 | título, sessão de caixa ou conta fora do escopo financeiro do usuário |
+| `FINANCE_SCOPE_UNAVAILABLE` | 503 | escopo financeiro não resolvido (fail-closed) |
 | `VALIDATION_ERROR` | 400 | corpo, campo ou filtro inválido, `Idempotency-Key` ausente/inválida |
 | `FINANCE_REFERENCE_NOT_FOUND` | 404 | título, parcela ou referência inexistente/outro tenant |
 | `FINANCE_CONFLICT` | 409 | domínio rejeitado, sobrepagamento ou duplicidade |

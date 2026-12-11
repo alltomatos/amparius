@@ -1,0 +1,195 @@
+package finance
+
+import (
+	"context"
+	"errors"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// cashPointCompanyID resolve a empresa do ponto; nil é o ponto legado do
+// tenant, visível/operável apenas no escopo global.
+func cashPointCompanyID(ctx context.Context, tx pgx.Tx, tenantID, pointID uuid.UUID) (*uuid.UUID, error) {
+	var companyID *uuid.UUID
+	err := tx.QueryRow(ctx,
+		`SELECT company_id FROM finance.cash_point WHERE tenant_id=$1 AND id=$2`,
+		tenantID, pointID).Scan(&companyID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return companyID, nil
+}
+
+// requireCashPointScope resolve a empresa do ponto e aplica o escopo
+// financeiro. Ponto sem CNPJ (legado) só é acessível no escopo global.
+func requireCashPointScope(ctx context.Context, tx pgx.Tx, tenantID, pointID uuid.UUID) (*uuid.UUID, error) {
+	if _, err := resolvedFinanceScope(ctx); err != nil {
+		return nil, err
+	}
+	companyID, err := cashPointCompanyID(ctx, tx, tenantID, pointID)
+	if err != nil {
+		return nil, err
+	}
+	if companyID == nil {
+		return nil, requireFinanceCompany(ctx, uuid.Nil)
+	}
+	return companyID, requireFinanceCompany(ctx, *companyID)
+}
+
+// cashSessionCompanyID resolve sessão → ponto → empresa. O ponteiro nil é o
+// ponto legado (só global).
+func cashSessionCompanyID(ctx context.Context, tx pgx.Tx, tenantID, sessionID uuid.UUID) (*uuid.UUID, error) {
+	var companyID *uuid.UUID
+	err := tx.QueryRow(ctx, `
+		SELECT p.company_id
+		FROM finance.cash_session s
+		JOIN finance.cash_point p ON p.tenant_id=s.tenant_id AND p.id=s.point_id
+		WHERE s.tenant_id=$1 AND s.id=$2`,
+		tenantID, sessionID).Scan(&companyID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return companyID, nil
+}
+
+// requireCashSessionScope valida a visibilidade da sessão pelo escopo
+// financeiro antes de qualquer leitura ou efeito.
+func requireCashSessionScope(ctx context.Context, tx pgx.Tx, tenantID, sessionID uuid.UUID) (*uuid.UUID, error) {
+	if _, err := resolvedFinanceScope(ctx); err != nil {
+		return nil, err
+	}
+	companyID, err := cashSessionCompanyID(ctx, tx, tenantID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if companyID == nil {
+		return nil, requireFinanceCompany(ctx, uuid.Nil)
+	}
+	return companyID, requireFinanceCompany(ctx, *companyID)
+}
+
+// requireCashSessionInCompany exige que a sessão esteja no escopo e pertença à
+// empresa informada (referência cruzada de lote/pagamento).
+func requireCashSessionInCompany(ctx context.Context, tx pgx.Tx, tenantID, sessionID, companyID uuid.UUID) error {
+	actual, err := requireCashSessionScope(ctx, tx, tenantID, sessionID)
+	if err != nil {
+		return err
+	}
+	if actual == nil || *actual != companyID {
+		return ErrCashBatchSessionIneligible
+	}
+	return nil
+}
+
+func cashBatchCompanyID(ctx context.Context, tx pgx.Tx, tenantID, batchID uuid.UUID) (uuid.UUID, error) {
+	var companyID uuid.UUID
+	err := tx.QueryRow(ctx,
+		`SELECT company_id FROM finance.cash_batch WHERE tenant_id=$1 AND id=$2`,
+		tenantID, batchID).Scan(&companyID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, ErrNotFound
+	}
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return companyID, nil
+}
+
+// requireCashBatchScope valida a visibilidade do lote pelo escopo financeiro.
+func requireCashBatchScope(ctx context.Context, tx pgx.Tx, tenantID, batchID uuid.UUID) (uuid.UUID, error) {
+	if _, err := resolvedFinanceScope(ctx); err != nil {
+		return uuid.Nil, err
+	}
+	companyID, err := cashBatchCompanyID(ctx, tx, tenantID, batchID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return companyID, requireFinanceCompany(ctx, companyID)
+}
+
+// requireCashBatchSessionsScope valida todas as sessões referenciadas por um
+// lote (itens ativos e destino) contra o escopo e a empresa do lote. É chamada
+// antes de qualquer efeito.
+func requireCashBatchSessionsScope(ctx context.Context, tx pgx.Tx, tenantID, batchID, companyID uuid.UUID) error {
+	rows, err := tx.Query(ctx, `
+		SELECT session_id FROM finance.cash_batch_item
+		WHERE tenant_id=$1 AND batch_id=$2 AND released_at IS NULL`, tenantID, batchID)
+	if err != nil {
+		return err
+	}
+	sessions := []uuid.UUID{}
+	for rows.Next() {
+		var sessionID uuid.UUID
+		if err := rows.Scan(&sessionID); err != nil {
+			rows.Close()
+			return err
+		}
+		sessions = append(sessions, sessionID)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, sessionID := range sessions {
+		if err := requireCashSessionInCompany(ctx, tx, tenantID, sessionID, companyID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// requireBankAccountInCompany aplica o escopo à conta bancária referenciada e
+// exige coerência com a empresa do título quando o título tem CNPJ. Conta sem
+// company_id é legado: só global.
+func requireBankAccountInCompany(ctx context.Context, tx pgx.Tx, tenantID, accountID uuid.UUID, titleCompany *uuid.UUID) error {
+	var accountCompany *uuid.UUID
+	err := tx.QueryRow(ctx,
+		`SELECT company_id FROM finance.bank_account WHERE tenant_id=$1 AND id=$2`,
+		tenantID, accountID).Scan(&accountCompany)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if accountCompany == nil {
+		if err := requireFinanceCompany(ctx, uuid.Nil); err != nil {
+			return err
+		}
+	} else if err := requireFinanceCompany(ctx, *accountCompany); err != nil {
+		return err
+	}
+	if titleCompany != nil && (accountCompany == nil || *accountCompany != *titleCompany) {
+		return ErrFinanceScopeDenied
+	}
+	return nil
+}
+
+// requirePaymentReferencesScope valida sessão de caixa e conta bancária
+// referenciadas por uma baixa, inclusive no replay. A empresa do recurso vem
+// do banco; a empresa do título é a referência de coerência.
+func requirePaymentReferencesScope(ctx context.Context, tx pgx.Tx, tenantID, cashSessionID, bankAccountID uuid.UUID, titleCompany *uuid.UUID) error {
+	if cashSessionID != uuid.Nil {
+		sessionCompany, err := requireCashSessionScope(ctx, tx, tenantID, cashSessionID)
+		if err != nil {
+			return err
+		}
+		if titleCompany != nil && (sessionCompany == nil || *sessionCompany != *titleCompany) {
+			return ErrFinanceScopeDenied
+		}
+	}
+	if bankAccountID != uuid.Nil {
+		if err := requireBankAccountInCompany(ctx, tx, tenantID, bankAccountID, titleCompany); err != nil {
+			return err
+		}
+	}
+	return nil
+}

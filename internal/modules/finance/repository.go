@@ -920,9 +920,18 @@ func (r *Repository) CreatePaymentIdempotent(ctx context.Context, key string, pa
 		if err := lockFinanceKey(ctx, tx, tenantID, "payment", key); err != nil {
 			return err
 		}
-		var err error
+		if err := requireInstallmentScope(ctx, tx, tenantID, payment.InstallmentID); err != nil {
+			return err
+		}
+		titleCompany, err := installmentCompanyID(ctx, tx, tenantID, payment.InstallmentID)
+		if err != nil {
+			return err
+		}
 		result, err = paymentByKey(ctx, tx, tenantID, key)
 		if err == nil {
+			if err := requirePaymentReferencesScope(ctx, tx, tenantID, result.CashSessionID, result.BankAccountID, titleCompany); err != nil {
+				return err
+			}
 			if payment.CashSessionID != result.CashSessionID ||
 				(payment.CashSessionID != uuid.Nil && !matchesLinkedPayment(payment, result)) {
 				return ErrIdempotencyConflict
@@ -930,6 +939,9 @@ func (r *Repository) CreatePaymentIdempotent(ctx context.Context, key string, pa
 			return nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err := requirePaymentReferencesScope(ctx, tx, tenantID, payment.CashSessionID, payment.BankAccountID, titleCompany); err != nil {
 			return err
 		}
 		if payment.CashSessionID != uuid.Nil {
@@ -1041,6 +1053,9 @@ func (r *Repository) CreateCashSession(ctx context.Context, item CashSession) (C
 				return lookupErr
 			}
 		}
+		if _, err := requireCashPointScope(ctx, tx, tenantID, pointID); err != nil {
+			return err
+		}
 		item, err = scanCashSession(tx.QueryRow(ctx, `INSERT INTO finance.cash_session
 			(tenant_id,user_id,opening_amount,status,point_id,closed_at,expected_amount,counted_amount,difference_amount)
 			VALUES ($1,$2,$3::numeric,$4,$5,CASE WHEN $4='closed' THEN now() END,
@@ -1061,6 +1076,9 @@ func (r *Repository) GetCashSessionByID(ctx context.Context, id uuid.UUID) (Cash
 	}
 	var item CashSession
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := requireCashSessionScope(ctx, tx, tenantID, id); err != nil {
+			return err
+		}
 		var err error
 		item, err = scanCashSession(tx.QueryRow(ctx, `SELECT `+cashSessionColumns+
 			` FROM finance.cash_session WHERE id=$1 AND tenant_id=$2`, id, tenantID))
@@ -1110,12 +1128,18 @@ func (r *Repository) recordCashMovement(ctx context.Context, key string, item Ca
 	item.IdempotencyKey = key
 	var result CashMovement
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := requireCashSessionScope(ctx, tx, tenantID, item.SessionID); err != nil {
+			return err
+		}
 		if err := lockFinanceKey(ctx, tx, tenantID, "cash-movement", key); err != nil {
 			return err
 		}
 		var err error
 		result, err = cashMovementByKey(ctx, tx, tenantID, key)
 		if err == nil {
+			if _, err := requireCashSessionScope(ctx, tx, tenantID, result.SessionID); err != nil {
+				return err
+			}
 			return checkCashMovementReplay(ctx, tx, tenantID, item, result, strictReplay)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -1132,6 +1156,9 @@ func (r *Repository) recordCashMovement(ctx context.Context, key string, item Ca
 		if errors.Is(err, pgx.ErrNoRows) {
 			result, err = cashMovementByKey(ctx, tx, tenantID, key)
 			if err == nil {
+				if _, err := requireCashSessionScope(ctx, tx, tenantID, result.SessionID); err != nil {
+					return err
+				}
 				return checkCashMovementReplay(ctx, tx, tenantID, item, result, strictReplay)
 			}
 		}
@@ -1219,6 +1246,9 @@ func (r *Repository) ListCashMovements(ctx context.Context, sessionID uuid.UUID,
 	}
 	result := []CashMovement{}
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := requireCashSessionScope(ctx, tx, tenantID, sessionID); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT `+cashMovementColumns+` FROM finance.cash_movement WHERE tenant_id=$1 AND session_id=$2 ORDER BY occurred_at,id LIMIT $3`, tenantID, sessionID, listLimit(limit))
 		if err != nil {
 			return err

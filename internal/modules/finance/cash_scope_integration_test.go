@@ -1,0 +1,631 @@
+package finance_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/alltomatos/amparius/internal/modules/finance"
+	"github.com/alltomatos/amparius/internal/modules/identity"
+	"github.com/alltomatos/amparius/internal/modules/outbox"
+	platformauth "github.com/alltomatos/amparius/internal/platform/auth"
+	"github.com/alltomatos/amparius/internal/platform/db"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type cashA2Fixture struct {
+	tenant, other                  identity.OnboardingResult
+	companyB, companyC             uuid.UUID
+	pointA, pointB, pointC, legacy uuid.UUID
+	sessionAOpen                   uuid.UUID
+	sessionAClosed                 uuid.UUID
+	sessionAClosed2                uuid.UUID
+	sessionBOpen                   uuid.UUID
+	sessionBClosed                 uuid.UUID
+	sessionCClosed                 uuid.UUID
+	sessionLegacy                  uuid.UUID
+	sessionAApproval               uuid.UUID
+	batchA, batchB, batchC         uuid.UUID
+	batchAClosed                   uuid.UUID
+	titleB, installmentB           uuid.UUID
+	installmentB2                  uuid.UUID
+	accountA, accountB             uuid.UUID
+	crossPaymentKey                string
+	pool                           *pgxpool.Pool
+	database                       *db.DB
+	ctx                            context.Context
+	repo                           *finance.Repository
+}
+
+func money(cents int64) string {
+	sign := ""
+	if cents < 0 {
+		sign = "-"
+		cents = -cents
+	}
+	return fmt.Sprintf("%s%d.%02d", sign, cents/100, cents%100)
+}
+
+func setupCashA2(t *testing.T) *cashA2Fixture {
+	t.Helper()
+	dsn, adminDSN := os.Getenv("AMPA_TEST_POSTGRES_DSN"), os.Getenv("AMPA_TEST_POSTGRES_ADMIN_DSN")
+	if dsn == "" || adminDSN == "" {
+		t.Skip("AMPA_TEST_POSTGRES_DSN e AMPA_TEST_POSTGRES_ADMIN_DSN são necessários")
+	}
+	ctx := context.Background()
+	database, err := db.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(database.Close)
+	admin, err := pgxpool.New(ctx, adminDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(admin.Close)
+	identities, err := identity.NewRepository(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenant, err := identities.Onboard(ctx, identity.DevelopmentRequest("fin261-a2-"+uuid.NewString()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := identities.Onboard(ctx, identity.DevelopmentRequest("fin261-a2-other-"+uuid.NewString()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanupCashA2(t, admin, []uuid.UUID{tenant.TenantID, other.TenantID})
+	outboxRepository, err := outbox.NewRepository(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := finance.NewRepository(database, finance.WithOutboxEvents(outboxRepository))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &cashA2Fixture{
+		tenant: tenant, other: other, companyB: uuid.New(), companyC: uuid.New(),
+		pool: admin, database: database, ctx: ctx, repo: repo,
+	}
+	for _, c := range []struct {
+		id, tenantID uuid.UUID
+		doc, name    string
+	}{
+		{f.companyB, tenant.TenantID, "11.222.333/0401-60", "Empresa B caixa"},
+		{f.companyC, other.TenantID, "11.444.777/0401-90", "Empresa C caixa externa"},
+	} {
+		if _, err := admin.Exec(ctx, `INSERT INTO identity.company (id,tenant_id,document,name,kind,status)
+			VALUES ($1,$2,$3,$4,'funeral','active')`, c.id, c.tenantID, c.doc, c.name); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	insertPoint := func(tenantID uuid.UUID, company *uuid.UUID, code, name string) uuid.UUID {
+		id := uuid.New()
+		if _, err := admin.Exec(ctx, `INSERT INTO finance.cash_point (id,tenant_id,company_id,code,name,status)
+			VALUES ($1,$2,$3,$4,$5,'active')`, id, tenantID, company, code, name); err != nil {
+			t.Fatalf("ponto %s: %v", code, err)
+		}
+		return id
+	}
+	f.pointA = insertPoint(tenant.TenantID, &tenant.CompanyID, "pa", "Ponto A")
+	f.pointB = insertPoint(tenant.TenantID, &f.companyB, "pb", "Ponto B")
+	f.pointC = insertPoint(other.TenantID, &f.companyC, "pc", "Ponto C")
+	f.legacy = insertPoint(tenant.TenantID, nil, "legacy", "Caixa legado")
+
+	insertSession := func(tenantID, userID, pointID uuid.UUID, status string, requiresApproval bool, counted int64) uuid.UUID {
+		id := uuid.New()
+		var user any = userID
+		if userID == uuid.Nil {
+			user = nil
+		}
+		if _, err := admin.Exec(ctx, `INSERT INTO finance.cash_session
+			(id,tenant_id,user_id,opening_amount,status,point_id,opened_at,closed_at,expected_amount,counted_amount,difference_amount,requires_approval)
+			VALUES ($1,$2,$3,100.00,$4,$5,now(),
+				CASE WHEN $4='closed' THEN now() END,
+				CASE WHEN $4='closed' THEN 100.00 END,
+				CASE WHEN $4='closed' THEN $6::numeric END,
+				CASE WHEN $4='closed' THEN $6::numeric - 100.00 END,
+				$7)`,
+			id, tenantID, user, status, pointID, money(counted), requiresApproval); err != nil {
+			t.Fatalf("sessão %s: %v", status, err)
+		}
+		if status == "closed" {
+			if _, err := admin.Exec(ctx, `INSERT INTO finance.cash_session_count (tenant_id,session_id,method,counted_amount)
+				VALUES ($1,$2,'cash',$3::numeric)`, tenantID, id, money(counted)); err != nil {
+				t.Fatalf("contagem da sessão: %v", err)
+			}
+		}
+		return id
+	}
+	f.sessionAOpen = insertSession(tenant.TenantID, tenant.OwnerUserID, f.pointA, "open", false, 0)
+	f.sessionAClosed = insertSession(tenant.TenantID, tenant.OwnerUserID, f.pointA, "closed", false, 100)
+	f.sessionAClosed2 = insertSession(tenant.TenantID, tenant.OwnerUserID, f.pointA, "closed", false, 100)
+	f.sessionBOpen = insertSession(tenant.TenantID, uuid.Nil, f.pointB, "open", false, 0)
+	f.sessionBClosed = insertSession(tenant.TenantID, tenant.OwnerUserID, f.pointB, "closed", false, 100)
+	f.sessionCClosed = insertSession(other.TenantID, other.OwnerUserID, f.pointC, "closed", false, 100)
+	f.sessionLegacy = insertSession(tenant.TenantID, tenant.OwnerUserID, f.legacy, "closed", false, 100)
+	f.sessionAApproval = insertSession(tenant.TenantID, tenant.OwnerUserID, f.pointA, "closed", true, 90)
+
+	insertBatch := func(tenantID, companyID, sessionID uuid.UUID, suffix string, closed bool) uuid.UUID {
+		id := uuid.New()
+		if _, err := admin.Exec(ctx, `INSERT INTO finance.cash_batch
+			(id,tenant_id,company_id,status,expected_amount,counted_amount,difference_amount,idempotency_key)
+			VALUES ($1,$2,$3,'draft',100.00,100.00,0.00,$4)`, id, tenantID, companyID, "a2-batch-"+suffix); err != nil {
+			t.Fatalf("lote %s: %v", suffix, err)
+		}
+		if _, err := admin.Exec(ctx, `INSERT INTO finance.cash_batch_item
+			(tenant_id,batch_id,session_id,expected_amount,counted_amount,difference_amount)
+			VALUES ($1,$2,$3,100.00,100.00,0.00)`, tenantID, id, sessionID); err != nil {
+			t.Fatalf("item do lote %s: %v", suffix, err)
+		}
+		if _, err := admin.Exec(ctx, `INSERT INTO finance.cash_batch_method
+			(tenant_id,batch_id,method,expected_amount,counted_amount,difference_amount)
+			VALUES ($1,$2,'cash',100.00,100.00,0.00)`, tenantID, id); err != nil {
+			t.Fatalf("método do lote %s: %v", suffix, err)
+		}
+		if closed {
+			if _, err := admin.Exec(ctx, `UPDATE finance.cash_batch SET status='closed', closed_at=now(),
+				closed_by=$3 WHERE tenant_id=$1 AND id=$2`, tenantID, id, uuid.New()); err != nil {
+				t.Fatalf("fechar lote %s: %v", suffix, err)
+			}
+		}
+		return id
+	}
+	f.batchA = insertBatch(tenant.TenantID, tenant.CompanyID, f.sessionAClosed, "a", false)
+	f.batchAClosed = insertBatch(tenant.TenantID, tenant.CompanyID, f.sessionAClosed2, "a-closed", true)
+	f.batchB = insertBatch(tenant.TenantID, f.companyB, f.sessionBClosed, "b", true)
+	f.batchC = insertBatch(other.TenantID, f.companyC, f.sessionCClosed, "c", false)
+
+	f.titleB = uuid.New()
+	if _, err := admin.Exec(ctx, `INSERT INTO finance.title (id,tenant_id,direction,amount,due_date,status,origin,company_id)
+		VALUES ($1,$2,'payable',100.00,current_date,'open','manual',$3)`, f.titleB, tenant.TenantID, f.companyB); err != nil {
+		t.Fatal(err)
+	}
+	f.installmentB = uuid.New()
+	if _, err := admin.Exec(ctx, `INSERT INTO finance.installment (id,tenant_id,title_id,number,amount,due_date,status)
+		VALUES ($1,$2,$3,1,100.00,current_date,'open')`, f.installmentB, tenant.TenantID, f.titleB); err != nil {
+		t.Fatal(err)
+	}
+	f.installmentB2 = uuid.New()
+	if _, err := admin.Exec(ctx, `INSERT INTO finance.installment (id,tenant_id,title_id,number,amount,due_date,status)
+		VALUES ($1,$2,$3,2,100.00,current_date,'open')`, f.installmentB2, tenant.TenantID, f.titleB); err != nil {
+		t.Fatal(err)
+	}
+	insertAccount := func(tenantID, companyID uuid.UUID, name string) uuid.UUID {
+		id := uuid.New()
+		if _, err := admin.Exec(ctx, `INSERT INTO finance.bank_account (id,tenant_id,company_id,name,kind,status)
+			VALUES ($1,$2,$3,$4,'checking','active')`, id, tenantID, companyID, name); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	f.accountA = insertAccount(tenant.TenantID, tenant.CompanyID, "Conta A")
+	f.accountB = insertAccount(tenant.TenantID, f.companyB, "Conta B")
+	// Pagamento inconsistente criado fora da aplicação (título B com sessão e
+	// conta de A) para provar que o replay revalida as referências.
+	f.crossPaymentKey = "a2-cross-replay-" + uuid.NewString()
+	if _, err := admin.Exec(ctx, `INSERT INTO finance.payment
+		(id,tenant_id,installment_id,bank_account_id,amount,principal_amount,paid_at,method,idempotency_key,session_id)
+		VALUES ($1,$2,$3,$4,100.00,100.00,now(),'pix',$5,$6)`,
+		uuid.New(), tenant.TenantID, f.installmentB, f.accountA, f.crossPaymentKey, f.sessionAOpen); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func cashCtx(tenantID, companyID uuid.UUID, scope platformauth.FinanceCompanyScope) context.Context {
+	return platformauth.WithFinanceScope(db.WithCompany(db.WithTenant(context.Background(), tenantID), companyID), scope)
+}
+
+func cashScopeHTTP(t *testing.T, repo *finance.Repository, tenantID, companyID uuid.UUID, scope platformauth.FinanceCompanyScope) http.Handler {
+	t.Helper()
+	resolver := scopeHTTPResolver{scope: scope}
+	gate := scopeHTTPGate{principal: scopeHTTPPrincipal(tenantID, companyID), token: "token"}
+	mux := http.NewServeMux()
+	for _, route := range finance.AuthenticatedRoutes(repo) {
+		handler := platformauth.RequireFinanceScope(resolver)(route.Handler)
+		handler = platformauth.Require(gate, route.Permission, nil)(handler)
+		mux.Handle(route.Pattern, handler)
+	}
+	return mux
+}
+
+func cashDo(t *testing.T, handler http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer token")
+	req.Header.Set("Idempotency-Key", uuid.NewString())
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func cashListIDs(t *testing.T, rec *httptest.ResponseRecorder) map[string]bool {
+	t.Helper()
+	var envelope struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("lista não JSON: %s", rec.Body.String())
+	}
+	ids := map[string]bool{}
+	for _, item := range envelope.Items {
+		ids[fmt.Sprint(item["id"])] = true
+	}
+	return ids
+}
+
+func TestCashScopeHTTPPostgres(t *testing.T) {
+	f := setupCashA2(t)
+	global := platformauth.FinanceCompanyScope{Global: true}
+	restrictedB := platformauth.FinanceCompanyScope{CompanyIDs: []uuid.UUID{f.companyB}}
+	restrictedAB := platformauth.FinanceCompanyScope{CompanyIDs: []uuid.UUID{f.tenant.CompanyID, f.companyB}}
+	empty := platformauth.FinanceCompanyScope{CompanyIDs: []uuid.UUID{}}
+
+	handlerB := cashScopeHTTP(t, f.repo, f.tenant.TenantID, f.companyB, restrictedB)
+	if rec := cashDo(t, handlerB, http.MethodGet, "/v1/finance/cash-sessions", ""); rec.Code != http.StatusOK {
+		t.Fatalf("sessões restrito B: %d %s", rec.Code, rec.Body.String())
+	} else if ids := cashListIDs(t, rec); !ids[f.sessionBClosed.String()] || ids[f.sessionAClosed.String()] || ids[f.sessionLegacy.String()] || ids[f.sessionCClosed.String()] {
+		t.Fatalf("sessões restrito B: %v", ids)
+	}
+	if rec := cashDo(t, handlerB, http.MethodGet, "/v1/finance/cash-sessions/"+f.sessionAClosed.String(), ""); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "FINANCE_SCOPE_DENIED") {
+		t.Fatalf("detalhe A no restrito B: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := cashDo(t, handlerB, http.MethodGet, "/v1/finance/cash-sessions/"+f.sessionLegacy.String(), ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("legado no restrito B: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := cashDo(t, handlerB, http.MethodGet, "/v1/finance/cash-sessions/"+f.sessionCClosed.String(), ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("tenant externo: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := cashDo(t, handlerB, http.MethodGet, "/v1/finance/cash-sessions/"+f.sessionAClosed.String()+"/movements", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("movimentos A no restrito B: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := cashDo(t, handlerB, http.MethodGet, "/v1/finance/cash-sessions/"+f.sessionAClosed.String()+"/reconciliation", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("conciliação A no restrito B: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := cashDo(t, handlerB, http.MethodGet, "/v1/finance/cash-points", ""); rec.Code != http.StatusOK {
+		t.Fatalf("pontos restrito B: %d %s", rec.Code, rec.Body.String())
+	} else if ids := cashListIDs(t, rec); !ids[f.pointB.String()] || ids[f.pointA.String()] || ids[f.legacy.String()] {
+		t.Fatalf("pontos restrito B: %v", ids)
+	}
+	if rec := cashDo(t, handlerB, http.MethodPatch, "/v1/finance/cash-points/"+f.pointA.String(), `{"status":"inactive","expected_version":1}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("PATCH ponto A no restrito B: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := cashDo(t, handlerB, http.MethodGet, "/v1/finance/cash-batches", ""); rec.Code != http.StatusOK {
+		t.Fatalf("lotes restrito B: %d %s", rec.Code, rec.Body.String())
+	} else if ids := cashListIDs(t, rec); !ids[f.batchB.String()] || ids[f.batchA.String()] || ids[f.batchC.String()] {
+		t.Fatalf("lotes restrito B: %v", ids)
+	}
+	if rec := cashDo(t, handlerB, http.MethodGet, "/v1/finance/cash-batches/"+f.batchA.String(), ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("lote A no restrito B: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Escritas negadas antes de qualquer efeito.
+	if rec := cashDo(t, handlerB, http.MethodPost, "/v1/finance/cash-sessions", `{"opening_amount_cents":100,"point_id":"`+f.pointA.String()+`"}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("abrir sessão em A no restrito B: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := cashDo(t, handlerB, http.MethodPost, "/v1/finance/cash-movements", `{"session_id":"`+f.sessionAOpen.String()+`","kind":"in","amount_cents":10,"reason":"teste"}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("movimento em A no restrito B: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := cashDo(t, handlerB, http.MethodPost, "/v1/finance/cash-sessions/"+f.sessionAOpen.String()+"/close", `{"counted_amount_cents":100}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("fechar A no restrito B: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := cashDo(t, handlerB, http.MethodPost, "/v1/finance/cash-batches", `{"session_ids":["`+f.sessionAClosed.String()+`"]}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("lote com sessão A no restrito B: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Restrito A+B enxerga A e B, não o legado nem o tenant externo.
+	handlerAB := cashScopeHTTP(t, f.repo, f.tenant.TenantID, f.tenant.CompanyID, restrictedAB)
+	if rec := cashDo(t, handlerAB, http.MethodGet, "/v1/finance/cash-sessions", ""); rec.Code != http.StatusOK {
+		t.Fatalf("sessões A+B: %d %s", rec.Code, rec.Body.String())
+	} else if ids := cashListIDs(t, rec); !ids[f.sessionAClosed.String()] || !ids[f.sessionBClosed.String()] || ids[f.sessionLegacy.String()] || ids[f.sessionCClosed.String()] {
+		t.Fatalf("sessões A+B: %v", ids)
+	}
+	if rec := cashDo(t, handlerAB, http.MethodGet, "/v1/finance/cash-points", ""); rec.Code != http.StatusOK {
+		t.Fatalf("pontos A+B: %d %s", rec.Code, rec.Body.String())
+	} else if ids := cashListIDs(t, rec); !ids[f.pointA.String()] || !ids[f.pointB.String()] || ids[f.legacy.String()] {
+		t.Fatalf("pontos A+B: %v", ids)
+	}
+
+	// Global enxerga todo o tenant, inclusive o legado, nunca outro tenant.
+	handlerGlobal := cashScopeHTTP(t, f.repo, f.tenant.TenantID, f.companyB, global)
+	if rec := cashDo(t, handlerGlobal, http.MethodGet, "/v1/finance/cash-sessions", ""); rec.Code != http.StatusOK {
+		t.Fatalf("sessões global: %d %s", rec.Code, rec.Body.String())
+	} else if ids := cashListIDs(t, rec); !ids[f.sessionAClosed.String()] || !ids[f.sessionLegacy.String()] || ids[f.sessionCClosed.String()] {
+		t.Fatalf("sessões global: %v", ids)
+	}
+	if rec := cashDo(t, handlerGlobal, http.MethodGet, "/v1/finance/cash-sessions/"+f.sessionLegacy.String(), ""); rec.Code != http.StatusOK {
+		t.Fatalf("detalhe legado global: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := cashDo(t, handlerGlobal, http.MethodGet, "/v1/finance/cash-points", ""); rec.Code != http.StatusOK {
+		t.Fatalf("pontos global: %d %s", rec.Code, rec.Body.String())
+	} else if ids := cashListIDs(t, rec); !ids[f.pointA.String()] || !ids[f.pointB.String()] || !ids[f.legacy.String()] {
+		t.Fatalf("pontos global: %v", ids)
+	}
+
+	// Restrito vazio: o middleware nega a sessão (empresa ativa fora do
+	// escopo) e o repositório devolve listas vazias.
+	handlerEmpty := cashScopeHTTP(t, f.repo, f.tenant.TenantID, f.companyB, empty)
+	for _, path := range []string{"/v1/finance/cash-sessions", "/v1/finance/cash-points", "/v1/finance/cash-batches"} {
+		if rec := cashDo(t, handlerEmpty, http.MethodGet, path, ""); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "FINANCE_SCOPE_DENIED") {
+			t.Fatalf("restrito vazio %s: %d %s", path, rec.Code, rec.Body.String())
+		}
+	}
+	if items, _, err := f.repo.ListCashSessionPage(cashCtx(f.tenant.TenantID, f.companyB, empty), finance.CashSessionFilter{}); err != nil || len(items) != 0 {
+		t.Fatalf("repositório restrito vazio: %v (%v)", items, err)
+	}
+	if points, err := f.repo.ListCashPoints(cashCtx(f.tenant.TenantID, f.companyB, empty)); err != nil || len(points) != 0 {
+		t.Fatalf("pontos restrito vazio: %v (%v)", points, err)
+	}
+	if batches, err := f.repo.ListCashBatches(cashCtx(f.tenant.TenantID, f.companyB, empty), "", 0); err != nil || len(batches) != 0 {
+		t.Fatalf("lotes restrito vazio: %v (%v)", batches, err)
+	}
+}
+
+func TestCashScopeMutationsPostgres(t *testing.T) {
+	f := setupCashA2(t)
+	globalB := cashCtx(f.tenant.TenantID, f.companyB, platformauth.FinanceCompanyScope{Global: true})
+	restrictedB := cashCtx(f.tenant.TenantID, f.companyB, platformauth.FinanceCompanyScope{CompanyIDs: []uuid.UUID{f.companyB}})
+	restrictedA := cashCtx(f.tenant.TenantID, f.tenant.CompanyID, platformauth.FinanceCompanyScope{CompanyIDs: []uuid.UUID{f.tenant.CompanyID}})
+
+	count := func(query string) int {
+		t.Helper()
+		var n int
+		if err := f.pool.QueryRow(f.ctx, query, f.tenant.TenantID).Scan(&n); err != nil {
+			t.Fatalf("contar: %v", err)
+		}
+		return n
+	}
+	before := map[string]int{
+		"batches":   count(`SELECT count(*) FROM finance.cash_batch WHERE tenant_id=$1`),
+		"movements": count(`SELECT count(*) FROM finance.cash_movement WHERE tenant_id=$1`),
+		"approvals": count(`SELECT count(*) FROM finance.approval WHERE tenant_id=$1`),
+		"payments":  count(`SELECT count(*) FROM finance.payment WHERE tenant_id=$1`),
+		"audit":     count(`SELECT count(*) FROM audit.log WHERE tenant_id=$1 AND outcome='success'`),
+		"outbox":    count(`SELECT count(*) FROM outbox.event WHERE tenant_id=$1`),
+	}
+
+	// Lote com sessão de outra empresa: rejeitado, sem lote novo.
+	if _, err := f.repo.CreateCashBatch(globalB, "a2-cross-batch-"+uuid.NewString(), finance.CashBatchRequest{
+		SessionIDs: []uuid.UUID{f.sessionAClosed},
+	}); err == nil {
+		t.Fatal("lote com sessão de A deveria ser recusado")
+	}
+	// Importação com destino fora da empresa do lote: rejeitada.
+	if _, err := f.repo.ImportCashBatch(globalB, f.batchB, f.sessionAOpen, f.tenant.OwnerUserID); err == nil {
+		t.Fatal("importação com destino de A deveria ser recusada")
+	}
+	// Pagamento com sessão de A e conta de B: rejeitado antes de gravar.
+	if _, _, _, err := f.repo.SettlePayableInstallment(globalB, "a2-cross-pay-"+uuid.NewString(), f.installmentB,
+		f.companyB, f.tenant.OwnerUserID, 10000, time.Now(), "pix", "", f.accountB, f.sessionAOpen, uuid.Nil); err == nil {
+		t.Fatal("pagamento com sessão de A deveria ser recusado")
+	}
+	// Pagamento com sessão de B e conta de A: rejeitado.
+	if _, _, _, err := f.repo.SettlePayableInstallment(globalB, "a2-cross-pay2-"+uuid.NewString(), f.installmentB,
+		f.companyB, f.tenant.OwnerUserID, 10000, time.Now(), "pix", "", f.accountA, f.sessionBOpen, uuid.Nil); err == nil {
+		t.Fatal("pagamento com conta de A deveria ser recusado")
+	}
+	// Pedido de aprovação cash_close de A no restrito B: negado.
+	if _, err := f.repo.RequestCashCloseApproval(restrictedB, "a2-close-approval-"+uuid.NewString(), f.sessionAApproval, f.tenant.OwnerUserID); err == nil {
+		t.Fatal("aprovação de fechamento de A no restrito B deveria ser negada")
+	}
+	// Demais alvos de Caixa de A no restrito B: negados antes de qualquer
+	// leitura/escrita.
+	if _, err := f.repo.GetCashSessionByID(restrictedB, f.sessionAClosed); err == nil {
+		t.Fatal("detalhe de sessão A no restrito B deveria ser negado")
+	}
+	if _, err := f.repo.GetCashReconciliation(restrictedB, f.sessionAClosed); err == nil {
+		t.Fatal("conciliação de A no restrito B deveria ser negada")
+	}
+	if _, err := f.repo.ListCashMovements(restrictedB, f.sessionAClosed, 0); err == nil {
+		t.Fatal("movimentos de A no restrito B deveriam ser negados")
+	}
+	if _, err := f.repo.GetCashBatch(restrictedB, f.batchA); err == nil {
+		t.Fatal("lote A no restrito B deveria ser negado")
+	}
+	if _, err := f.repo.AddCashBatchSession(restrictedB, f.batchA, 1, f.sessionAClosed, uuid.Nil); err == nil {
+		t.Fatal("adicionar sessão ao lote A no restrito B deveria ser negado")
+	}
+	if _, err := f.repo.ReleaseCashBatchSession(restrictedB, f.batchA, 1, f.sessionAClosed); err == nil {
+		t.Fatal("liberar sessão do lote A no restrito B deveria ser negado")
+	}
+	if _, err := f.repo.CountCashBatch(restrictedB, f.batchA, 1, nil, nil); err == nil {
+		t.Fatal("contar lote A no restrito B deveria ser negado")
+	}
+	if _, _, err := f.repo.CloseCashBatch(restrictedB, f.batchA, 1, f.tenant.OwnerUserID); err == nil {
+		t.Fatal("fechar lote A no restrito B deveria ser negado")
+	}
+	if _, err := f.repo.CancelCashBatch(restrictedB, f.batchA, 1); err == nil {
+		t.Fatal("cancelar lote A no restrito B deveria ser negado")
+	}
+	if _, err := f.repo.ImportCashBatch(restrictedB, f.batchA, uuid.Nil, f.tenant.OwnerUserID); err == nil {
+		t.Fatal("importar lote A no restrito B deveria ser negado")
+	}
+	if _, err := f.repo.ImportCashBatch(restrictedB, f.batchAClosed, f.sessionAOpen, f.tenant.OwnerUserID); err == nil {
+		t.Fatal("importar lote A fechado no restrito B deveria ser negado")
+	}
+	if _, _, err := f.repo.CloseCashSession(restrictedB, f.sessionAOpen, "a2-close-"+uuid.NewString(), finance.CashClosure{CountedCents: 100, UserID: f.tenant.OwnerUserID}); err == nil {
+		t.Fatal("fechar sessão A no restrito B deveria ser negado")
+	}
+	if _, err := f.repo.RecordCashMovement(restrictedB, "a2-move-"+uuid.NewString(), finance.CashMovement{
+		SessionID: f.sessionAOpen, Kind: "in", AmountCents: 10, Reason: "teste", ActorUserID: f.tenant.OwnerUserID,
+	}); err == nil {
+		t.Fatal("movimento em A no restrito B deveria ser negado")
+	}
+	if _, err := f.repo.OpenCashSession(restrictedB, "a2-open-"+uuid.NewString(), finance.CashSession{
+		UserID: f.tenant.OwnerUserID, PointID: f.pointA,
+	}); err == nil {
+		t.Fatal("abrir sessão em A no restrito B deveria ser negado")
+	}
+	if _, err := f.repo.CreateCashPoint(restrictedB, finance.CashPoint{
+		CompanyID: f.tenant.CompanyID, Code: "a2-neg", Name: "Negado", Status: "active",
+	}); err == nil {
+		t.Fatal("criar ponto de A no restrito B deveria ser negado")
+	}
+	// Replay de pagamento cujo registro referencia sessão/conta de A: o
+	// escopo restrito B revalida o recurso e nega o replay.
+	if _, err := f.repo.CreatePaymentIdempotent(restrictedB, f.crossPaymentKey, finance.Payment{
+		InstallmentID: f.installmentB, CashSessionID: f.sessionAOpen, BankAccountID: f.accountA,
+		AmountCents: 10000, Method: "pix", PaidAt: time.Time{},
+	}); err == nil {
+		t.Fatal("replay de pagamento com sessão/conta de A no restrito B deveria ser negado")
+	}
+
+	after := map[string]int{
+		"batches":   count(`SELECT count(*) FROM finance.cash_batch WHERE tenant_id=$1`),
+		"movements": count(`SELECT count(*) FROM finance.cash_movement WHERE tenant_id=$1`),
+		"approvals": count(`SELECT count(*) FROM finance.approval WHERE tenant_id=$1`),
+		"payments":  count(`SELECT count(*) FROM finance.payment WHERE tenant_id=$1`),
+		"audit":     count(`SELECT count(*) FROM audit.log WHERE tenant_id=$1 AND outcome='success'`),
+		"outbox":    count(`SELECT count(*) FROM outbox.event WHERE tenant_id=$1`),
+	}
+	for key, value := range before {
+		if after[key] != value {
+			t.Fatalf("negativa alterou %s: antes=%d depois=%d", key, value, after[key])
+		}
+	}
+
+	// Aprovação global do fechamento de A é permitida e o replay no escopo
+	// restrito a B é negado sem novo pedido.
+	key := "a2-close-global-" + uuid.NewString()
+	approval, err := f.repo.RequestCashCloseApproval(globalB, key, f.sessionAApproval, f.tenant.OwnerUserID)
+	if err != nil {
+		t.Fatalf("aprovação global de A: %v", err)
+	}
+	approvalsAfter := count(`SELECT count(*) FROM finance.approval WHERE tenant_id=$1`)
+	if _, err := f.repo.RequestCashCloseApproval(restrictedB, key, f.sessionAApproval, f.tenant.OwnerUserID); err == nil {
+		t.Fatal("replay no restrito B deveria ser negado")
+	}
+	if got := count(`SELECT count(*) FROM finance.approval WHERE tenant_id=$1`); got != approvalsAfter {
+		t.Fatalf("replay negado criou aprovação: %d -> %d", approvalsAfter, got)
+	}
+	_ = approval
+
+	// Criação de pagamento no global e replay após revogação para A: negado
+	// e sem novo pagamento.
+	payKey := "a2-pay-revoke-" + uuid.NewString()
+	if _, err := f.repo.CreatePaymentIdempotent(globalB, payKey, finance.Payment{
+		InstallmentID: f.installmentB2, CashSessionID: f.sessionBOpen, BankAccountID: f.accountB,
+		AmountCents: 10000, Method: "pix", PaidAt: time.Now(),
+	}); err != nil {
+		t.Fatalf("pagamento global: %v", err)
+	}
+	paymentsAfter := count(`SELECT count(*) FROM finance.payment WHERE tenant_id=$1`)
+	if _, err := f.repo.CreatePaymentIdempotent(restrictedA, payKey, finance.Payment{
+		InstallmentID: f.installmentB2, CashSessionID: f.sessionBOpen, BankAccountID: f.accountB,
+		AmountCents: 10000, Method: "pix", PaidAt: time.Now(),
+	}); err == nil {
+		t.Fatal("replay após revogação deveria ser negado")
+	}
+	if got := count(`SELECT count(*) FROM finance.payment WHERE tenant_id=$1`); got != paymentsAfter {
+		t.Fatalf("replay negado criou pagamento: %d -> %d", paymentsAfter, got)
+	}
+}
+
+func cleanupCashA2(t *testing.T, admin *pgxpool.Pool, tenantIDs []uuid.UUID) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		disable := []string{
+			"ALTER TABLE finance.cash_batch_method DISABLE TRIGGER cash_batch_method_history_preserve",
+			"ALTER TABLE finance.cash_batch_item DISABLE TRIGGER cash_batch_item_history_preserve",
+			"ALTER TABLE finance.cash_batch DISABLE TRIGGER cash_batch_history_preserve",
+			"ALTER TABLE finance.cash_session_count DISABLE TRIGGER cash_session_count_history_preserve",
+			"ALTER TABLE finance.cash_session DISABLE TRIGGER cash_session_history_preserve",
+			"ALTER TABLE finance.cash_movement DISABLE TRIGGER cash_movement_append_only",
+			"ALTER TABLE finance.cash_point DISABLE TRIGGER cash_point_history_preserve",
+			"ALTER TABLE finance.payment DISABLE TRIGGER payment_append_only",
+			"ALTER TABLE finance.settlement DISABLE TRIGGER settlement_append_only",
+			"ALTER TABLE finance.installment DISABLE TRIGGER installment_history_preserve",
+			"ALTER TABLE finance.title DISABLE TRIGGER title_history_preserve",
+			"ALTER TABLE finance.approval DISABLE TRIGGER approval_append_only",
+			"ALTER TABLE finance.approval_decision DISABLE TRIGGER approval_decision_append_only",
+			"ALTER TABLE audit.log DISABLE TRIGGER audit_log_append_only",
+			"ALTER TABLE outbox.event DISABLE TRIGGER event_history_preserve",
+		}
+		enable := []string{
+			"ALTER TABLE finance.cash_batch_method ENABLE TRIGGER cash_batch_method_history_preserve",
+			"ALTER TABLE finance.cash_batch_item ENABLE TRIGGER cash_batch_item_history_preserve",
+			"ALTER TABLE finance.cash_batch ENABLE TRIGGER cash_batch_history_preserve",
+			"ALTER TABLE finance.cash_session_count ENABLE TRIGGER cash_session_count_history_preserve",
+			"ALTER TABLE finance.cash_session ENABLE TRIGGER cash_session_history_preserve",
+			"ALTER TABLE finance.cash_movement ENABLE TRIGGER cash_movement_append_only",
+			"ALTER TABLE finance.cash_point ENABLE TRIGGER cash_point_history_preserve",
+			"ALTER TABLE finance.payment ENABLE TRIGGER payment_append_only",
+			"ALTER TABLE finance.settlement ENABLE TRIGGER settlement_append_only",
+			"ALTER TABLE finance.installment ENABLE TRIGGER installment_history_preserve",
+			"ALTER TABLE finance.title ENABLE TRIGGER title_history_preserve",
+			"ALTER TABLE finance.approval ENABLE TRIGGER approval_append_only",
+			"ALTER TABLE finance.approval_decision ENABLE TRIGGER approval_decision_append_only",
+			"ALTER TABLE audit.log ENABLE TRIGGER audit_log_append_only",
+			"ALTER TABLE outbox.event ENABLE TRIGGER event_history_preserve",
+		}
+		for _, statement := range disable {
+			if _, err := admin.Exec(ctx, statement); err != nil {
+				t.Logf("desabilitar trigger: %v", err)
+			}
+		}
+		tx, err := admin.Begin(ctx)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		statements := []string{
+			"DELETE FROM finance.cash_batch_method WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.cash_batch_item WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.cash_batch WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.cash_movement WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.cash_session_count WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.settlement WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.payment WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.cash_session WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.cash_point WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.installment WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.title WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.approval_decision WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.approval WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.payment_threshold WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.bank_account WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.account WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM outbox.event WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM audit.log WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.user_finance_company WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.user_company WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.user_role WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.role WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.onboarding_request WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.user_group WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.group_permission WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.access_group WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.app_user WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.establishment WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.company WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.tenant WHERE id = ANY($1::uuid[])",
+		}
+		for _, statement := range statements {
+			if _, err := tx.Exec(ctx, statement, tenantIDs); err != nil {
+				t.Errorf("cleanup %q: %v", statement, err)
+				return
+			}
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Error(err)
+		}
+		for _, statement := range enable {
+			if _, err := admin.Exec(ctx, statement); err != nil {
+				t.Logf("reabilitar trigger: %v", err)
+			}
+		}
+	})
+}

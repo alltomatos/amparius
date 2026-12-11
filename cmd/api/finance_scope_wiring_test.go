@@ -145,6 +145,17 @@ func TestFinanceScopeWiringBothHandlerMounts(t *testing.T) {
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"items"`) {
 			t.Fatalf("montagem %s: GET /v1/finance/titles = %d %s; esperava 200 com escopo resolvido", name, rec.Code, rec.Body.String())
 		}
+		// As rotas de Caixa também passam pelo middleware de escopo nas duas
+		// montagens; sem ele o repositório fail-closed responderia 503.
+		for _, path := range []string{"/v1/finance/cash-sessions", "/v1/finance/cash-points", "/v1/finance/cash-batches"} {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"items"`) {
+				t.Fatalf("montagem %s: GET %s = %d %s; esperava 200 com escopo resolvido", name, path, rec.Code, rec.Body.String())
+			}
+		}
 	}
 
 	// Sem o Bearer o middleware de autenticação responde antes; a rota existe

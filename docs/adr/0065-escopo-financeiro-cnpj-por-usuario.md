@@ -148,15 +148,20 @@ mas nenhuma cobre o requisito sem efeito colateral:
     previsto no contrato. A permissão dinâmica por `kind` e a segregação de
     funções são preservadas.
     **Cobertura efetiva desta fatia:** títulos (lista/detalhe/parcelas/baixas/
-    reclassificação), aprovações (lista/pedido/decisão), projeção de caixa e
-    tetos de aprovação. **Fora da fatia, pendente na #261-A2:** as 19 rotas de
-    Caixa (sessões, movimentos, pontos, lotes), os caminhos de Caixa em
-    `POST /approvals`, a decisão `cash_close`/`cash_batch` e o `POST /payments`
-    por sessão/conta bancária; a empresa dessas superfícies vem de
-    `cash_point`/`payment` e exige joins próprios. As rotas dev
-    `/_dev/finance` não são montadas na entrada de produção e não fazem parte
-    da cobertura. Título legado sem CNPJ continua visível apenas no escopo
-    global.
+    reclassificação), aprovações (lista/pedido/decisão), projeção de caixa,
+    tetos de aprovação e, na #261-A2, o Caixa completo: as 19 rotas de sessão,
+    movimento, ponto e lote, os caminhos de Caixa em `POST /approvals`, a
+    decisão `cash_close`/`cash_batch` e o `POST /payments` por sessão/conta
+    bancária. A A2 resolve a empresa do recurso no banco (sessão → ponto;
+    movimento → sessão; lote → empresa do lote + sessões/itens/destino;
+    pagamento → sessão e `bank_account.company_id`), valida antes de qualquer
+    efeito e no replay, e mantém ponto legado sem CNPJ visível/operável só no
+    escopo global. A migration `0074` deixa a RLS de ponto/lote apenas por
+    tenant (a visibilidade por empresa é filtrada no código, como em títulos);
+    sessões/movimentos já eram só por tenant. As rotas dev `/_dev/finance` não
+    são montadas na entrada de produção e não fazem parte da cobertura. Título
+    legado sem CNPJ continua visível apenas no escopo global. A #261 só fecha
+    com o smoke em hml após o aceite desta fatia.
 
 ## Alternativas consideradas
 
@@ -188,10 +193,11 @@ mas nenhuma cobre o requisito sem efeito colateral:
 - Defesa em profundidade: o middleware resolve e nega a sessão fora do escopo,
   e o repositório repete a política. Sem escopo resolvido ele falha fechado
   (`FINANCE_SCOPE_UNAVAILABLE`), então esquecer o middleware não libera dado.
-- A #261 cobre títulos, aprovações, projeção e tetos; o Caixa e os caminhos de
-  Caixa em aprovações/pagamentos ficam explicitamente pendentes na #261-A2,
-  que precisa de joins por `cash_point`/`payment` e contrato próprio para
-  legado e visibilidade multicompanhia. Publicação em hml só depois da A2.
+- A #261 cobre títulos, aprovações, projeção, tetos e, com a #261-A2, todo o
+  Caixa e os caminhos de Caixa em aprovações/pagamentos. A RLS de
+  ponto/lote passou a ser só por tenant (0074) e a visibilidade por empresa é
+  aplicada no código com o escopo resolvido. Publicação em hml e fechamento da
+  #261 dependem do smoke após esta fatia.
 - Limite do teste versionado: a equivalência 404 de `TestApprovalDecisionScopeHTTP`
   usa gate de permissões simulado; a prova com RBAC persistido e login real é
   do reteste do Analista, não da suíte.

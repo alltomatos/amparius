@@ -238,6 +238,10 @@ func (r *Repository) RequestCashCloseApproval(ctx context.Context, idempotencyKe
 
 	var result Approval
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		sessionCompany, err := requireCashSessionScope(ctx, tx, tenantID, sessionID)
+		if err != nil {
+			return err
+		}
 		if err := lockFinanceKey(ctx, tx, tenantID, "cash-close-approval", key); err != nil {
 			return err
 		}
@@ -245,6 +249,9 @@ func (r *Repository) RequestCashCloseApproval(ctx context.Context, idempotencyKe
 		if err == nil {
 			if existing.Kind != "cash_close" || existing.SubjectID != sessionID {
 				return ErrIdempotencyConflict
+			}
+			if sessionCompany == nil || existing.CompanyID != *sessionCompany {
+				return ErrFinanceScopeDenied
 			}
 			result = existing
 			return nil
@@ -279,6 +286,9 @@ func (r *Repository) RequestCashCloseApproval(ctx context.Context, idempotencyKe
 		}
 		if pointCompany == uuid.Nil {
 			return ErrCashPointCompanyRequired
+		}
+		if sessionCompany == nil || pointCompany != *sessionCompany {
+			return ErrFinanceScopeDenied
 		}
 
 		approval, err := requestCashCloseApproval(ctx, tx, tenantID, pointCompany, sessionID, requestedBy, key,
@@ -499,6 +509,9 @@ func applyCashCloseDecision(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, 
 	if decision != "approved" {
 		return nil
 	}
+	if _, err := requireCashSessionScope(ctx, tx, tenantID, approval.SubjectID); err != nil {
+		return err
+	}
 	var status string
 	var requiresApproval bool
 	var linkedApproval uuid.UUID
@@ -682,6 +695,20 @@ func (r *Repository) SettlePayableInstallment(ctx context.Context, idempotencyKe
 
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := requireInstallmentScope(ctx, tx, tenantID, installmentID); err != nil {
+			return err
+		}
+		titleCompany, err := installmentCompanyID(ctx, tx, tenantID, installmentID)
+		if err != nil {
+			return err
+		}
+		if titleCompany == nil {
+			if err := requireFinanceCompany(ctx, uuid.Nil); err != nil {
+				return err
+			}
+		} else if *titleCompany != companyID {
+			return ErrFinanceScopeDenied
+		}
+		if err := requirePaymentReferencesScope(ctx, tx, tenantID, cashSessionID, bankAccountID, titleCompany); err != nil {
 			return err
 		}
 		var direction string

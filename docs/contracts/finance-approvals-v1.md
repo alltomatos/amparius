@@ -20,15 +20,20 @@ teto) ou `cash_session_id` (fechamento de caixa fora da tolerância) —
 exatamente um dos dois. Ver `finance-titles-payments-v1.md` e
 `finance-cash-sessions-v2.md` para os fluxos que criam estes pedidos.
 
+**Escopo (#261-A2):** o pedido por `cash_session_id` resolve a empresa pelo
+ponto da sessão e exige que ela esteja no escopo financeiro efetivo antes de
+criar ou repetir; sessão de outro tenant é `404`, sessão/ponto fora do escopo
+(inclusive legado no restrito) é `403 FINANCE_SCOPE_DENIED`, e o replay
+revalida a empresa. O pedido `cash_batch` criado no fechamento do lote segue a
+empresa do lote e as sessões/itens já validados pelo Caixa.
+
 ## `GET /v1/finance/approvals`
 
-Exige `finance:read`. Lista os pedidos do tenant, mais recentes primeiro,
-com `status` opcional (`pending`/`approved`/`rejected`; omitido lista todos).
-**Não filtra por `company_id` nem por `kind`** — devolve pedidos de qualquer
-empresa do tenant; o filtro por empresa ativa é responsabilidade do cliente
-(mitigação de exibição, não de segurança — ver `docs/design/fin-approval-queue-screen.md`
-§3.2). Cada item traz `company_id`, permitindo ao cliente aplicar esse
-filtro.
+Exige `finance:read`. Lista os pedidos **visíveis pelo escopo financeiro** do
+ator (global = todo o tenant; restrito = a lista; restrito vazio = nenhum),
+mais recentes primeiro, com `status` opcional (`pending`/`approved`/`rejected`;
+omitido lista todos). Não usa a empresa ativa como filtro de segurança; a
+coluna `company_id` continua em cada item para a UI.
 
 ## `POST /v1/finance/approvals/{id}/decision`
 
@@ -54,6 +59,10 @@ mesmo princípio que já resolve `finance:approve_*` por empresa. Divergência
 nesse caso devolve `403 COMPANY_NOT_ALLOWED`, sem gravar `approval_decision`,
 antes das demais checagens de negócio. Isto é independente de tenant: dois
 tenants diferentes já davam `404 NOT_FOUND` por RLS (inalterado).
+
+Para `cash_close` e `cash_batch`, a decisão revalida o recurso de Caixa
+(sessão → ponto, lote → empresa e sessões/itens) no escopo antes de aplicar a
+transição; a negativa não grava decisão, auditoria de sucesso nem outbox.
 
 Erros:
 

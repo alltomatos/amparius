@@ -1082,6 +1082,12 @@ func (r *Repository) ImportCashBatch(ctx context.Context, id, destinationID, use
 			return err
 		}
 		if status == "imported" {
+			if err := requireCashSessionInCompany(ctx, tx, tenantID, batchDestination, batchCompany); err != nil {
+				return err
+			}
+			if destinationID != uuid.Nil && destinationID != batchDestination {
+				return ErrIdempotencyConflict
+			}
 			result, err = r.getCashBatchTx(ctx, tx, tenantID, id)
 			return err
 		}

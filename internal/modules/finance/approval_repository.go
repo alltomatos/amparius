@@ -769,6 +769,13 @@ func (r *Repository) SettlePayableInstallment(ctx context.Context, idempotencyKe
 		}
 		existing, lookupErr := paymentByKey(ctx, tx, tenantID, key)
 		if lookupErr == nil {
+			titleCompany, titleErr := installmentCompanyID(ctx, tx, tenantID, installmentID)
+			if titleErr != nil {
+				return titleErr
+			}
+			if err := requirePaymentReferencesScope(ctx, tx, tenantID, existing.CashSessionID, existing.BankAccountID, titleCompany); err != nil {
+				return err
+			}
 			if existing.InstallmentID != installmentID || existing.AmountCents != paymentAmountCents || existing.ApprovalID != approvalID {
 				return ErrIdempotencyConflict
 			}

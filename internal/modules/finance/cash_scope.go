@@ -24,6 +24,23 @@ func cashPointCompanyID(ctx context.Context, tx pgx.Tx, tenantID, pointID uuid.U
 	return companyID, nil
 }
 
+// requireFinanceVisibility aplica o escopo a uma empresa-alvo tratando a
+// negativa como visibilidade: fora do escopo responde como inexistente
+// (ErrNotFound), igual à referência ausente, sem revelar existência (mesma
+// equivalência 404 do #261 na decisão de aprovação). Usar só para resolver se
+// o recurso é visível ao chamador; checagens de coerência entre referências
+// (lote/sessão/conta de empresas divergentes) continuam ErrFinanceScopeDenied
+// (403), documentadas como exceção no contrato de Caixa.
+func requireFinanceVisibility(ctx context.Context, companyID uuid.UUID) error {
+	if err := requireFinanceCompany(ctx, companyID); err != nil {
+		if errors.Is(err, ErrFinanceScopeDenied) {
+			return ErrNotFound
+		}
+		return err
+	}
+	return nil
+}
+
 // requireCashPointScope resolve a empresa do ponto e aplica o escopo
 // financeiro. Ponto sem CNPJ (legado) só é acessível no escopo global.
 func requireCashPointScope(ctx context.Context, tx pgx.Tx, tenantID, pointID uuid.UUID) (*uuid.UUID, error) {
@@ -35,9 +52,9 @@ func requireCashPointScope(ctx context.Context, tx pgx.Tx, tenantID, pointID uui
 		return nil, err
 	}
 	if companyID == nil {
-		return nil, requireFinanceCompany(ctx, uuid.Nil)
+		return nil, requireFinanceVisibility(ctx, uuid.Nil)
 	}
-	return companyID, requireFinanceCompany(ctx, *companyID)
+	return companyID, requireFinanceVisibility(ctx, *companyID)
 }
 
 // cashSessionCompanyID resolve sessão → ponto → empresa. O ponteiro nil é o
@@ -70,9 +87,9 @@ func requireCashSessionScope(ctx context.Context, tx pgx.Tx, tenantID, sessionID
 		return nil, err
 	}
 	if companyID == nil {
-		return nil, requireFinanceCompany(ctx, uuid.Nil)
+		return nil, requireFinanceVisibility(ctx, uuid.Nil)
 	}
-	return companyID, requireFinanceCompany(ctx, *companyID)
+	return companyID, requireFinanceVisibility(ctx, *companyID)
 }
 
 // requireCashSessionInCompany exige que a sessão esteja no escopo e pertença à
@@ -111,7 +128,7 @@ func requireCashBatchScope(ctx context.Context, tx pgx.Tx, tenantID, batchID uui
 	if err != nil {
 		return uuid.Nil, err
 	}
-	return companyID, requireFinanceCompany(ctx, companyID)
+	return companyID, requireFinanceVisibility(ctx, companyID)
 }
 
 // requireCashBatchSessionsScope valida todas as sessões referenciadas por um
@@ -161,10 +178,10 @@ func requireBankAccountInCompany(ctx context.Context, tx pgx.Tx, tenantID, accou
 		return err
 	}
 	if accountCompany == nil {
-		if err := requireFinanceCompany(ctx, uuid.Nil); err != nil {
+		if err := requireFinanceVisibility(ctx, uuid.Nil); err != nil {
 			return err
 		}
-	} else if err := requireFinanceCompany(ctx, *accountCompany); err != nil {
+	} else if err := requireFinanceVisibility(ctx, *accountCompany); err != nil {
 		return err
 	}
 	if titleCompany != nil && (accountCompany == nil || *accountCompany != *titleCompany) {

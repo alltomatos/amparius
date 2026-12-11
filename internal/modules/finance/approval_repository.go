@@ -155,23 +155,28 @@ func (r *Repository) RequestPaymentApproval(ctx context.Context, idempotencyKeyV
 		if err := lockFinanceKey(ctx, tx, tenantID, "payment-approval", key); err != nil {
 			return err
 		}
-		if err := requireFinanceCompany(ctx, companyID); err != nil {
-			return err
-		}
-		// Resolve parcela → título → empresa antes do replay e do INSERT. O
-		// pedido de aprovação precisa apontar para a empresa dona do registro,
-		// não apenas para a empresa declarada no corpo. Título legado sem CNPJ
-		// só é aprovado sob escopo global (mesma regra de requireTitleScope).
+		// Resolve parcela → título → empresa e autoriza a visibilidade antes
+		// da coerência (#261-A2, parecer 88af8d8 P2): parcela inexistente ou
+		// existente fora do escopo responde igual — 404 ErrNotFound — e só a
+		// referência visível é então checada quanto à coerência com a
+		// empresa pedida no corpo (403 ErrFinanceScopeDenied). Título legado
+		// sem CNPJ só é visível sob escopo global (mesma regra de
+		// requireTitleScope).
 		titleCompanyID, err := installmentCompanyID(ctx, tx, tenantID, installmentID)
 		if err != nil {
 			return err
 		}
 		if titleCompanyID == nil {
-			if err := requireFinanceCompany(ctx, uuid.Nil); err != nil {
+			if err := requireFinanceVisibility(ctx, uuid.Nil); err != nil {
 				return err
 			}
-		} else if *titleCompanyID != companyID {
-			return ErrFinanceScopeDenied
+		} else {
+			if err := requireFinanceVisibility(ctx, *titleCompanyID); err != nil {
+				return err
+			}
+			if *titleCompanyID != companyID {
+				return ErrFinanceScopeDenied
+			}
 		}
 		existing, err := approvalByKey(ctx, tx, tenantID, key)
 		if err == nil {
@@ -238,6 +243,10 @@ func (r *Repository) RequestCashCloseApproval(ctx context.Context, idempotencyKe
 
 	var result Approval
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		sessionCompany, err := requireCashSessionScope(ctx, tx, tenantID, sessionID)
+		if err != nil {
+			return err
+		}
 		if err := lockFinanceKey(ctx, tx, tenantID, "cash-close-approval", key); err != nil {
 			return err
 		}
@@ -245,6 +254,9 @@ func (r *Repository) RequestCashCloseApproval(ctx context.Context, idempotencyKe
 		if err == nil {
 			if existing.Kind != "cash_close" || existing.SubjectID != sessionID {
 				return ErrIdempotencyConflict
+			}
+			if sessionCompany == nil || existing.CompanyID != *sessionCompany {
+				return ErrFinanceScopeDenied
 			}
 			result = existing
 			return nil
@@ -279,6 +291,9 @@ func (r *Repository) RequestCashCloseApproval(ctx context.Context, idempotencyKe
 		}
 		if pointCompany == uuid.Nil {
 			return ErrCashPointCompanyRequired
+		}
+		if sessionCompany == nil || pointCompany != *sessionCompany {
+			return ErrFinanceScopeDenied
 		}
 
 		approval, err := requestCashCloseApproval(ctx, tx, tenantID, pointCompany, sessionID, requestedBy, key,
@@ -499,6 +514,9 @@ func applyCashCloseDecision(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, 
 	if decision != "approved" {
 		return nil
 	}
+	if _, err := requireCashSessionScope(ctx, tx, tenantID, approval.SubjectID); err != nil {
+		return err
+	}
 	var status string
 	var requiresApproval bool
 	var linkedApproval uuid.UUID
@@ -684,6 +702,20 @@ func (r *Repository) SettlePayableInstallment(ctx context.Context, idempotencyKe
 		if err := requireInstallmentScope(ctx, tx, tenantID, installmentID); err != nil {
 			return err
 		}
+		titleCompany, err := installmentCompanyID(ctx, tx, tenantID, installmentID)
+		if err != nil {
+			return err
+		}
+		if titleCompany == nil {
+			if err := requireFinanceCompany(ctx, uuid.Nil); err != nil {
+				return err
+			}
+		} else if *titleCompany != companyID {
+			return ErrFinanceScopeDenied
+		}
+		if err := requirePaymentReferencesScope(ctx, tx, tenantID, cashSessionID, bankAccountID, titleCompany); err != nil {
+			return err
+		}
 		var direction string
 		row := tx.QueryRow(ctx, `SELECT t.direction FROM finance.installment i JOIN finance.title t ON t.tenant_id=i.tenant_id AND t.id=i.title_id WHERE i.tenant_id=$1 AND i.id=$2`, tenantID, installmentID)
 		if scanErr := row.Scan(&direction); scanErr != nil {
@@ -742,7 +774,15 @@ func (r *Repository) SettlePayableInstallment(ctx context.Context, idempotencyKe
 		}
 		existing, lookupErr := paymentByKey(ctx, tx, tenantID, key)
 		if lookupErr == nil {
-			if existing.InstallmentID != installmentID || existing.AmountCents != paymentAmountCents || existing.ApprovalID != approvalID {
+			titleCompany, titleErr := installmentCompanyID(ctx, tx, tenantID, installmentID)
+			if titleErr != nil {
+				return titleErr
+			}
+			if err := requirePaymentReferencesScope(ctx, tx, tenantID, existing.CashSessionID, existing.BankAccountID, titleCompany); err != nil {
+				return err
+			}
+			if existing.InstallmentID != installmentID || existing.AmountCents != paymentAmountCents || existing.ApprovalID != approvalID ||
+				existing.CashSessionID != cashSessionID || existing.BankAccountID != bankAccountID {
 				return ErrIdempotencyConflict
 			}
 			settlementRow, settlementErr := scanSettlement(tx.QueryRow(ctx,

@@ -49,6 +49,11 @@ type CashBatch struct {
 	Version                 int
 	Items                   []CashBatchItem
 	Methods                 []CashBatchMethod
+	// CrossCompanyHistoricalCount é a contagem de baixas dos itens ativos do
+	// lote vinculadas a um título de outro CNPJ (decisão do Líder, #261-A2,
+	// parecer 8a570be P2): os totais do lote continuam somando esse valor;
+	// só a contagem é exposta, nunca o título/parcela/conta da outra empresa.
+	CrossCompanyHistoricalCount int64
 }
 
 type CashBatchItem struct {
@@ -212,6 +217,9 @@ func (r *Repository) CreateCashBatch(ctx context.Context, key string, request Ca
 	if request.CompanyID != uuid.Nil && request.CompanyID != companyID {
 		return CashBatch{}, ErrTenantMismatch
 	}
+	if err := requireFinanceCompany(ctx, companyID); err != nil {
+		return CashBatch{}, err
+	}
 	if len(request.SessionIDs) == 0 {
 		return CashBatch{}, ErrCashBatchNoItems
 	}
@@ -227,6 +235,12 @@ func (r *Repository) CreateCashBatch(ctx context.Context, key string, request Ca
 		existingBatch, lookupErr := scanCashBatch(tx.QueryRow(ctx, `SELECT `+cashBatchColumns+
 			` FROM finance.cash_batch WHERE tenant_id=$1 AND idempotency_key=$2`, tenantID, key))
 		if lookupErr == nil {
+			if _, err := requireCashBatchScope(ctx, tx, tenantID, existingBatch.ID); err != nil {
+				return err
+			}
+			if err := requireCashBatchSessionsScope(ctx, tx, tenantID, existingBatch.ID, existingBatch.CompanyID); err != nil {
+				return err
+			}
 			// Repetir a mesma chave com o mesmo conjunto de sessões devolve o
 			// mesmo lote; corpo diferente é conflito de idempotência.
 			same, err := cashBatchMatchesRequest(ctx, tx, tenantID, existingBatch.ID, request)
@@ -251,8 +265,16 @@ func (r *Repository) CreateCashBatch(ctx context.Context, key string, request Ca
 			return fmt.Errorf("inserir lote de caixa: %w", err)
 		}
 		for _, sessionID := range request.SessionIDs {
+			if err := requireCashSessionInCompany(ctx, tx, tenantID, sessionID, companyID); err != nil {
+				return err
+			}
 			if err := insertCashBatchItem(ctx, tx, tenantID, batch.ID, sessionID); err != nil {
 				return fmt.Errorf("incluir sessão %s no lote: %w", sessionID, err)
+			}
+		}
+		if request.DestinationSessionID != uuid.Nil {
+			if err := requireCashSessionInCompany(ctx, tx, tenantID, request.DestinationSessionID, companyID); err != nil {
+				return err
 			}
 		}
 		result, err = r.recalcCashBatchTx(ctx, tx, tenantID, batch.ID)
@@ -453,6 +475,10 @@ func (r *Repository) recalcCashBatchTx(ctx context.Context, tx pgx.Tx, tenantID,
 	}
 	batch.Items = items
 	batch.Methods = methods
+	batch.CrossCompanyHistoricalCount, err = crossCompanyHistoricalPaymentCount(ctx, tx, tenantID, activeCashBatchSessionIDs(items), &batch.CompanyID)
+	if err != nil {
+		return CashBatch{}, err
+	}
 	return batch, nil
 }
 
@@ -472,7 +498,23 @@ func (r *Repository) getCashBatchTx(ctx context.Context, tx pgx.Tx, tenantID, ba
 	}
 	batch.Items = items
 	batch.Methods = methods
+	batch.CrossCompanyHistoricalCount, err = crossCompanyHistoricalPaymentCount(ctx, tx, tenantID, activeCashBatchSessionIDs(items), &batch.CompanyID)
+	if err != nil {
+		return CashBatch{}, err
+	}
 	return batch, nil
+}
+
+// activeCashBatchSessionIDs devolve as sessões dos itens ainda ativos
+// (não liberados) de um lote.
+func activeCashBatchSessionIDs(items []CashBatchItem) []uuid.UUID {
+	sessions := make([]uuid.UUID, 0, len(items))
+	for _, item := range items {
+		if item.ReleasedAt == nil {
+			sessions = append(sessions, item.SessionID)
+		}
+	}
+	return sessions
 }
 
 func cashBatchItems(ctx context.Context, tx pgx.Tx, tenantID, batchID uuid.UUID) ([]CashBatchItem, error) {
@@ -568,6 +610,9 @@ func (r *Repository) GetCashBatch(ctx context.Context, id uuid.UUID) (CashBatch,
 	}
 	var result CashBatch
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := requireCashBatchScope(ctx, tx, tenantID, id); err != nil {
+			return err
+		}
 		result, err = r.getCashBatchTx(ctx, tx, tenantID, id)
 		return err
 	})
@@ -584,9 +629,14 @@ func (r *Repository) ListCashBatches(ctx context.Context, status string, limit i
 	}
 	result := []CashBatch{}
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		scopeCompanyIDs, err := financeScopeFilter(ctx)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT `+cashBatchColumns+`
 			FROM finance.cash_batch WHERE tenant_id=$1 AND ($2='' OR status=$2)
-			ORDER BY created_at DESC, id DESC LIMIT $3`, tenantID, status, listLimit(limit))
+			  AND ($4::uuid[] IS NULL OR company_id = ANY($4))
+			ORDER BY created_at DESC, id DESC LIMIT $3`, tenantID, status, listLimit(limit), scopeCompanyIDs)
 		if err != nil {
 			return err
 		}
@@ -598,12 +648,62 @@ func (r *Repository) ListCashBatches(ctx context.Context, status string, limit i
 			}
 			result = append(result, item)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(result) == 0 {
+			return nil
+		}
+		ids := make([]uuid.UUID, len(result))
+		for i, batch := range result {
+			ids[i] = batch.ID
+		}
+		counts, err := crossCompanyHistoricalCountsByBatch(ctx, tx, tenantID, ids)
+		if err != nil {
+			return err
+		}
+		for i := range result {
+			result[i].CrossCompanyHistoricalCount = counts[result[i].ID]
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	return result, nil
+}
+
+// crossCompanyHistoricalCountsByBatch calcula, em uma única consulta
+// agregada (sem N+1), a contagem de baixas históricas de outra empresa por
+// lote — mesma regra de crossCompanyHistoricalPaymentCount, aplicada aos
+// itens ativos (não liberados) de cada lote da lista (#261-A2, parecer
+// 88af8d8 P2: a listagem deve expor a mesma contagem que o detalhe do mesmo
+// lote, nunca ID de pagamento/título/parcela).
+func crossCompanyHistoricalCountsByBatch(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, batchIDs []uuid.UUID) (map[uuid.UUID]int64, error) {
+	result := make(map[uuid.UUID]int64, len(batchIDs))
+	rows, err := tx.Query(ctx, `
+		SELECT it.batch_id, count(DISTINCT pay.id)
+		FROM finance.cash_batch_item it
+		JOIN finance.cash_batch b ON b.tenant_id=it.tenant_id AND b.id=it.batch_id
+		JOIN finance.payment pay ON pay.tenant_id=it.tenant_id AND pay.session_id=it.session_id
+		JOIN finance.installment i ON i.tenant_id=pay.tenant_id AND i.id=pay.installment_id
+		JOIN finance.title t ON t.tenant_id=i.tenant_id AND t.id=i.title_id
+		WHERE it.tenant_id=$1 AND it.batch_id = ANY($2) AND it.released_at IS NULL
+		  AND t.company_id IS NOT NULL AND t.company_id <> b.company_id
+		GROUP BY it.batch_id`, tenantID, batchIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var batchID uuid.UUID
+		var count int64
+		if err := rows.Scan(&batchID, &count); err != nil {
+			return nil, err
+		}
+		result[batchID] = count
+	}
+	return result, rows.Err()
 }
 
 func (r *Repository) AddCashBatchSession(ctx context.Context, id uuid.UUID, expectedVersion int, sessionID, userID uuid.UUID) (CashBatch, error) {
@@ -613,9 +713,16 @@ func (r *Repository) AddCashBatchSession(ctx context.Context, id uuid.UUID, expe
 	}
 	var result CashBatch
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		batchCompany, err := requireCashBatchScope(ctx, tx, tenantID, id)
+		if err != nil {
+			return err
+		}
+		if err := requireCashSessionInCompany(ctx, tx, tenantID, sessionID, batchCompany); err != nil {
+			return err
+		}
 		var status string
 		var version int
-		err := tx.QueryRow(ctx, `SELECT status, version FROM finance.cash_batch
+		err = tx.QueryRow(ctx, `SELECT status, version FROM finance.cash_batch
 			WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenantID, id).Scan(&status, &version)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -652,9 +759,16 @@ func (r *Repository) ReleaseCashBatchSession(ctx context.Context, id uuid.UUID, 
 	}
 	var result CashBatch
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		batchCompany, err := requireCashBatchScope(ctx, tx, tenantID, id)
+		if err != nil {
+			return err
+		}
+		if err := requireCashSessionInCompany(ctx, tx, tenantID, sessionID, batchCompany); err != nil {
+			return err
+		}
 		var status string
 		var version int
-		err := tx.QueryRow(ctx, `SELECT status, version FROM finance.cash_batch
+		err = tx.QueryRow(ctx, `SELECT status, version FROM finance.cash_batch
 			WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenantID, id).Scan(&status, &version)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -701,9 +815,16 @@ func (r *Repository) CountCashBatch(ctx context.Context, id uuid.UUID, expectedV
 	}
 	var result CashBatch
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		batchCompany, err := requireCashBatchScope(ctx, tx, tenantID, id)
+		if err != nil {
+			return err
+		}
+		if err := requireCashBatchSessionsScope(ctx, tx, tenantID, id, batchCompany); err != nil {
+			return err
+		}
 		var status string
 		var version int
-		err := tx.QueryRow(ctx, `SELECT status, version FROM finance.cash_batch
+		err = tx.QueryRow(ctx, `SELECT status, version FROM finance.cash_batch
 			WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenantID, id).Scan(&status, &version)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -778,11 +899,18 @@ func (r *Repository) CloseCashBatch(ctx context.Context, id uuid.UUID, expectedV
 	var approval Approval
 	var needsApproval bool
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		batchCompany, err := requireCashBatchScope(ctx, tx, tenantID, id)
+		if err != nil {
+			return err
+		}
+		if err := requireCashBatchSessionsScope(ctx, tx, tenantID, id, batchCompany); err != nil {
+			return err
+		}
 		var status string
 		var version int
 		var companyID, approvalID, destinationID uuid.UUID
 		var requiresApproval bool
-		err := tx.QueryRow(ctx, `SELECT status, version, company_id,
+		err = tx.QueryRow(ctx, `SELECT status, version, company_id,
 			COALESCE(approval_id, '00000000-0000-0000-0000-000000000000'::uuid), requires_approval,
 			COALESCE(destination_session_id, '00000000-0000-0000-0000-000000000000'::uuid)
 			FROM finance.cash_batch WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenantID, id).
@@ -944,9 +1072,16 @@ func (r *Repository) CancelCashBatch(ctx context.Context, id uuid.UUID, expected
 	}
 	var result CashBatch
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		batchCompany, err := requireCashBatchScope(ctx, tx, tenantID, id)
+		if err != nil {
+			return err
+		}
+		if err := requireCashBatchSessionsScope(ctx, tx, tenantID, id, batchCompany); err != nil {
+			return err
+		}
 		var status string
 		var version int
-		err := tx.QueryRow(ctx, `SELECT status, version FROM finance.cash_batch
+		err = tx.QueryRow(ctx, `SELECT status, version FROM finance.cash_batch
 			WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenantID, id).Scan(&status, &version)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -1001,10 +1136,17 @@ func (r *Repository) ImportCashBatch(ctx context.Context, id, destinationID, use
 	}
 	var result CashBatch
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		batchCompany, err := requireCashBatchScope(ctx, tx, tenantID, id)
+		if err != nil {
+			return err
+		}
+		if err := requireCashBatchSessionsScope(ctx, tx, tenantID, id, batchCompany); err != nil {
+			return err
+		}
 		var status string
 		var version int
 		var companyID, batchDestination uuid.UUID
-		err := tx.QueryRow(ctx, `SELECT status, version, company_id,
+		err = tx.QueryRow(ctx, `SELECT status, version, company_id,
 			COALESCE(destination_session_id, '00000000-0000-0000-0000-000000000000'::uuid)
 			FROM finance.cash_batch WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenantID, id).
 			Scan(&status, &version, &companyID, &batchDestination)
@@ -1015,6 +1157,12 @@ func (r *Repository) ImportCashBatch(ctx context.Context, id, destinationID, use
 			return err
 		}
 		if status == "imported" {
+			if err := requireCashSessionInCompany(ctx, tx, tenantID, batchDestination, batchCompany); err != nil {
+				return err
+			}
+			if destinationID != uuid.Nil && destinationID != batchDestination {
+				return ErrIdempotencyConflict
+			}
 			result, err = r.getCashBatchTx(ctx, tx, tenantID, id)
 			return err
 		}
@@ -1027,6 +1175,9 @@ func (r *Repository) ImportCashBatch(ctx context.Context, id, destinationID, use
 		}
 		if destination == uuid.Nil {
 			return ErrCashBatchInvalidState
+		}
+		if err := requireCashSessionInCompany(ctx, tx, tenantID, destination, batchCompany); err != nil {
+			return err
 		}
 		var destinationStatus string
 		var destinationCompany uuid.UUID
@@ -1127,8 +1278,15 @@ func (r *Repository) ImportCashBatch(ctx context.Context, id, destinationID, use
 // lote: aprova��o fecha; rejei��o volta a rascunho, limpa a aprova��o e
 // libera as sess�es para outro lote, sem apagar itens (AC-34).
 func applyCashBatchDecision(ctx context.Context, tx pgx.Tx, tenantID, batchID, decidedBy uuid.UUID, decision string) error {
+	batchCompany, err := requireCashBatchScope(ctx, tx, tenantID, batchID)
+	if err != nil {
+		return err
+	}
+	if err := requireCashBatchSessionsScope(ctx, tx, tenantID, batchID, batchCompany); err != nil {
+		return err
+	}
 	var status string
-	err := tx.QueryRow(ctx, `SELECT status FROM finance.cash_batch
+	err = tx.QueryRow(ctx, `SELECT status FROM finance.cash_batch
 		WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenantID, batchID).Scan(&status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("lote %s da aprovação não visível no tenant/empresa: %w", batchID, ErrNotFound)

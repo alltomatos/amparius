@@ -7,6 +7,26 @@ autenticado e a empresa do principal (nunca `company_id` do corpo). Leitura usa
 permissão do `kind` (L4): `finance:approve_payment`, `finance:approve_cash` ou
 `finance:approve_cash_batch`.
 
+**Escopo financeiro de CNPJ (#261-A2, ADR 0065).** A empresa do recurso vem do
+banco, nunca da sessão do usuário: sessão → `cash_point.company_id`; movimento
+→ sessão → ponto; lote → `cash_batch.company_id`, e todas as sessões/itens e o
+destino precisam estar no alcance; importação → lote, origem e destino.
+Listagens filtram pelo escopo (`global` = todo o tenant; `restricted` = a lista;
+`restricted` vazio = nenhuma empresa). Ponto legado sem CNPJ e sessão nele só
+são visíveis/operáveis no escopo global. Alvo específico (sessão, ponto,
+lote, movimento, destino) fora do escopo restrito responde `404
+FINANCE_REFERENCE_NOT_FOUND` — equivalência total com a referência
+inexistente, sem revelar que ela existe fora do alcance do usuário. `403
+FINANCE_SCOPE_DENIED` fica só para a empresa ativa da sessão estar fora do
+escopo (checagem de sessão, não de alvo) e para rejeições de coerência entre
+referências já visíveis (empresas divergentes de sessão/conta/destino e
+título/lote). Sem escopo resolvido, `503
+FINANCE_SCOPE_UNAVAILABLE` (fail-closed). A validação ocorre antes de qualquer
+sessão, lote, movimento, lançamento, fechamento, recálculo, versão, auditoria de
+sucesso ou evento de outbox, inclusive no replay. A migration `0074` deixa a RLS
+de ponto/lote apenas por tenant; a visibilidade por empresa é filtrada no
+código.
+
 > **Versão.** Este é o contrato v2 do caixa (ADR 0058 §6/§8). Ele substitui
 > `finance-cash-sessions-v1.md`: a abertura de sessão passa a exigir `point_id`;
 > o fechamento aceita contagem por forma de pagamento, `approval_id` e pode
@@ -145,7 +165,16 @@ Regras:
   tabela, cadastro separado). Sem linha vigente, limite 0 e qualquer diferença
   exige aprovação. Acima do limite, o lote vai a `pending_approval` com
   `expected/counted/difference` com sinal em `finance.approval` (`kind=cash_batch`);
-  a decisão exige `finance:approve_cash_batch` e segregação. Aprovação fecha
+  a decisão exige `finance:approve_cash_batch` e segregação. **A decisão
+  reexamina as sessões e o destino persistidos do lote no momento de decidir,
+  não só no momento do pedido** (`requireCashBatchSessionsScope`,
+  parecer `8a570be` P2): se a empresa de qualquer sessão ativa ou do destino
+  explícito do lote divergir da empresa do lote entre o pedido e a decisão —
+  por exemplo o ponto do destino mudar de empresa —, a decisão responde
+  `409 CASH_BATCH_SESSION_INELIGIBLE`, sem versionar o lote, sem gravar
+  decisão, auditoria de sucesso ou outbox (prova:
+  `TestCashBatchDecisionRBACPostgres`, sub-teste de reexame de destino).
+  Aprovação fecha
   (gravando `closed_by` com quem decidiu); rejeição volta a `draft`, limpa
   `approval_id`/`requires_approval`, marca `released_at` nos itens, anula os
   totais de cabeçalho/métodos e preserva o histórico.
@@ -195,8 +224,10 @@ Erros usam o envelope `{code, message, details, traceId}`.
 | 400 | `VALIDATION_ERROR` | Corpo, parâmetro, UUID, chave ou contagem inválida |
 | 401 | `AUTHENTICATION_REQUIRED` / `UNAUTHENTICATED` | Credencial inválida ou usuário ausente |
 | 403 | `PERMISSION_DENIED` / `SCOPE_FORBIDDEN` | Permissão, papel ou escopo rejeitado |
+| 403 | `FINANCE_SCOPE_DENIED` | A empresa ativa da sessão está fora do escopo financeiro do usuário (checagem de sessão, não de alvo específico), ou a operação rejeita a coerência entre referências já visíveis (sessão/conta/destino de empresa diferente do título ou do lote) |
 | 403 | `CASH_SESSION_NOT_OPENER` | Movimento/fechamento por quem não abriu a sessão |
-| 404 | `FINANCE_REFERENCE_NOT_FOUND` | Referência inexistente no tenant |
+| 404 | `FINANCE_REFERENCE_NOT_FOUND` | Referência inexistente no tenant **ou alvo específico (sessão, ponto, lote, conta, parcela, aprovação) fora do escopo restrito do usuário** — equivalência total (código, corpo, cabeçalhos) com a referência inexistente, inclusive legado no restrito — provada por teste, sem reivindicar equivalência de tempo de resposta (não medida). Nunca `403` para esse caso: um alvo opaco a quem não pode vê-lo não revela nem a sua existência |
+| 503 | `FINANCE_SCOPE_UNAVAILABLE` | Escopo financeiro não resolvido (fail-closed) |
 | 409 | `CASH_SESSION_ALREADY_OPEN` | Nova abertura no mesmo ponto para quem já tem sessão aberta |
 | 409 | `CASH_SESSION_ALREADY_CLOSED` | Operação em sessão fechada |
 | 409 | `CASH_SESSION_APPROVAL_NOT_PENDING` | Pedido `cash_close` para sessão que não está `closed` com `requires_approval=true` e sem `approval_id` |

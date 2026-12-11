@@ -74,8 +74,10 @@ func requireFinanceCompany(ctx context.Context, companyID uuid.UUID) error {
 	return nil
 }
 
-// requireTitleScope resolve a empresa do título e aplica o escopo. Título sem
-// CNPJ (company_id NULL) é visível apenas ao escopo global.
+// requireTitleScope resolve a empresa do título e aplica o escopo como
+// visibilidade: título existente fora do escopo responde 404, igual ao
+// título ausente (#261-A2, parecer 8a570be P2 — alvo opaco do recorte).
+// Título sem CNPJ (company_id NULL) é visível apenas ao escopo global.
 func requireTitleScope(ctx context.Context, tx pgx.Tx, tenantID, titleID uuid.UUID) error {
 	if _, err := resolvedFinanceScope(ctx); err != nil {
 		return err
@@ -91,9 +93,9 @@ func requireTitleScope(ctx context.Context, tx pgx.Tx, tenantID, titleID uuid.UU
 		return err
 	}
 	if companyID == nil {
-		return requireFinanceCompany(ctx, uuid.Nil)
+		return requireFinanceVisibility(ctx, uuid.Nil)
 	}
-	return requireFinanceCompany(ctx, *companyID)
+	return requireFinanceVisibility(ctx, *companyID)
 }
 
 // requireTitleScopeOrEmpty é a variante para listagens: título inexistente no
@@ -140,7 +142,9 @@ func installmentCompanyID(ctx context.Context, tx pgx.Tx, tenantID, installmentI
 	return companyID, nil
 }
 
-// requireInstallmentScope resolve a empresa pelo título da parcela.
+// requireInstallmentScope resolve a empresa pelo título da parcela e aplica o
+// escopo como visibilidade (404 para parcela existente fora do escopo,
+// #261-A2 parecer 8a570be P2).
 func requireInstallmentScope(ctx context.Context, tx pgx.Tx, tenantID, installmentID uuid.UUID) error {
 	if _, err := resolvedFinanceScope(ctx); err != nil {
 		return err
@@ -150,12 +154,14 @@ func requireInstallmentScope(ctx context.Context, tx pgx.Tx, tenantID, installme
 		return err
 	}
 	if companyID == nil {
-		return requireFinanceCompany(ctx, uuid.Nil)
+		return requireFinanceVisibility(ctx, uuid.Nil)
 	}
-	return requireFinanceCompany(ctx, *companyID)
+	return requireFinanceVisibility(ctx, *companyID)
 }
 
-// requireApprovalScope resolve a empresa da aprovação.
+// requireApprovalScope resolve a empresa da aprovação e aplica o escopo como
+// visibilidade (404 para aprovação existente fora do escopo, #261-A2 parecer
+// 8a570be P2).
 func requireApprovalScope(ctx context.Context, tx pgx.Tx, tenantID, approvalID uuid.UUID) error {
 	if _, err := resolvedFinanceScope(ctx); err != nil {
 		return err
@@ -170,7 +176,7 @@ func requireApprovalScope(ctx context.Context, tx pgx.Tx, tenantID, approvalID u
 	if err != nil {
 		return err
 	}
-	return requireFinanceCompany(ctx, companyID)
+	return requireFinanceVisibility(ctx, companyID)
 }
 
 // requireThresholdScope resolve a empresa do teto; teto global (company_id

@@ -121,12 +121,33 @@ Registra uma baixa (pagamento) sobre uma parcela existente.
 `paid_at`, `reference` e `cash_session_id` são opcionais. `method` aceita `cash`, `pix`,
 `bank_transfer`, `card` ou `boleto`.
 
+**Escopo da parcela (#261-A2, parecer `8a570be` P2):** antes de resolver a
+direção do título (a pagar/a receber) e processar a baixa, a rota verifica o
+escopo da parcela pelo título (`GetInstallmentDirection` →
+`requireInstallmentScope`). Parcela existente fora do escopo do usuário
+responde `404 FINANCE_REFERENCE_NOT_FOUND`, igual a parcela inexistente —
+nunca `403`, que fica reservado à sessão/conta de empresa divergente da do
+título (coerência, não visibilidade), descrito abaixo.
+
 Quando informado, `cash_session_id` vincula a baixa a uma sessão de caixa
 aberta do mesmo tenant. Uma baixa vinculada em dinheiro compõe o esperado
 no caixa. Os demais métodos aparecem no detalhamento da conciliação.
 O replay de uma baixa vinculada já registrada continua disponível após
 o fechamento. Alterar o vínculo em uma chave já usada gera conflito.
 [Contrato de sessões de caixa](finance-cash-sessions-v2.md).
+
+**Escopo financeiro (#261-A2):** a empresa da sessão vem do ponto e a da conta
+de `bank_account.company_id`; ambas precisam estar no escopo efetivo e ser
+coerentes com a empresa do título (título legado sem CNPJ só no global; conta
+sem empresa é legado e só no global). Sessão/conta fora do escopo restrito do
+usuário respondem `404 FINANCE_REFERENCE_NOT_FOUND` — equivalência de
+inexistência, sem revelar que a referência existe fora do alcance. Sessão/conta
+visível, mas de empresa diferente da do título, responde
+`403 FINANCE_SCOPE_DENIED` (rejeição de coerência, não de visibilidade), antes
+de qualquer gravação; o replay revalida as referências do pagamento já
+gravado, mesmo após revogação de escopo — inclusive trocando a chave para
+sessão/conta divergente da gravada, que é `409 IDEMPOTENCY_CONFLICT`. Sem
+escopo resolvido, `503 FINANCE_SCOPE_UNAVAILABLE`.
 
 O gatilho `finance.validate_payment_balance` rejeita quando a soma dos
 pagamentos da parcela excede o valor dela (`409 FINANCE_CONFLICT`), com o lock
@@ -205,8 +226,10 @@ Envelope `{code, message, details, traceId}`.
 | `AUTHENTICATION_REQUIRED` | 401 | credencial ausente ou inválida |
 | `SCOPE_FORBIDDEN` | 403 | empresa/tenant fora do escopo do principal |
 | `PERMISSION_DENIED` | 403 | papel sem `finance:read`/`finance:write` |
+| `FINANCE_SCOPE_DENIED` | 403 | empresa ativa da sessão fora do escopo financeiro do usuário, ou sessão de caixa/conta visível com empresa divergente da do título (coerência) |
+| `FINANCE_SCOPE_UNAVAILABLE` | 503 | escopo financeiro não resolvido (fail-closed) |
 | `VALIDATION_ERROR` | 400 | corpo, campo ou filtro inválido, `Idempotency-Key` ausente/inválida |
-| `FINANCE_REFERENCE_NOT_FOUND` | 404 | título, parcela ou referência inexistente/outro tenant |
+| `FINANCE_REFERENCE_NOT_FOUND` | 404 | título, parcela ou referência inexistente, de outro tenant, **ou alvo (título, sessão, conta) fora do escopo restrito do usuário** — mesma equivalência de inexistente |
 | `FINANCE_CONFLICT` | 409 | domínio rejeitado, sobrepagamento ou duplicidade |
 | `CASH_SESSION_ALREADY_CLOSED` | 409 | nova baixa vinculada a caixa fechado |
 | `IDEMPOTENCY_CONFLICT` | 409 | chave de baixa reutilizada com outro vínculo ou corpo incompatível com uma baixa vinculada; chave de reclassificação reutilizada com outro título ou destino |

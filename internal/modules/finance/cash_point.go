@@ -36,6 +36,9 @@ func (r *Repository) CreateCashPoint(ctx context.Context, point CashPoint) (Cash
 	if err != nil {
 		return CashPoint{}, err
 	}
+	if err := requireFinanceCompany(ctx, point.CompanyID); err != nil {
+		return CashPoint{}, err
+	}
 	point.TenantID = tenantID
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `
@@ -69,9 +72,15 @@ func (r *Repository) ListCashPoints(ctx context.Context) ([]CashPoint, error) {
 	}
 	result := []CashPoint{}
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		scopeCompanyIDs, err := financeScopeFilter(ctx)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `
 			SELECT id, tenant_id, COALESCE(company_id, '00000000-0000-0000-0000-000000000000'::uuid), code, name, status, version
-			FROM finance.cash_point WHERE tenant_id=$1 ORDER BY company_id NULLS FIRST, code, id`, tenantID)
+			FROM finance.cash_point WHERE tenant_id=$1
+			  AND ($2::uuid[] IS NULL OR company_id = ANY($2))
+			ORDER BY company_id NULLS FIRST, code, id`, tenantID, scopeCompanyIDs)
 		if err != nil {
 			return err
 		}
@@ -103,6 +112,9 @@ func (r *Repository) UpdateCashPointStatus(ctx context.Context, id uuid.UUID, st
 	}
 	var point CashPoint
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := requireCashPointScope(ctx, tx, tenantID, id); err != nil {
+			return err
+		}
 		scanErr := tx.QueryRow(ctx, `
 			UPDATE finance.cash_point SET status=$3, version=version+1, updated_at=statement_timestamp()
 			WHERE tenant_id=$1 AND id=$2 AND version=$4
@@ -135,6 +147,9 @@ func (r *Repository) UpdateCashPointStatus(ctx context.Context, id uuid.UUID, st
 // existe, está ativo e tem CNPJ. Devolve a empresa do ponto (fonte confiável
 // para a aprovação de fechamento).
 func requireActiveCashPoint(ctx context.Context, tx pgx.Tx, tenantID, pointID uuid.UUID) (uuid.UUID, error) {
+	if _, err := requireCashPointScope(ctx, tx, tenantID, pointID); err != nil {
+		return uuid.Nil, err
+	}
 	var companyID *uuid.UUID
 	var status string
 	err := tx.QueryRow(ctx, `SELECT company_id, status FROM finance.cash_point WHERE tenant_id=$1 AND id=$2`,

@@ -324,18 +324,19 @@ func cashBatchResponse(batch CashBatch) map[string]any {
 		}
 	}
 	response := map[string]any{
-		"id":                     batch.ID,
-		"company_id":             batch.CompanyID,
-		"destination_session_id": optionalID(batch.DestinationSessionID),
-		"status":                 batch.Status,
-		"version":                batch.Version,
-		"requires_approval":      batch.RequiresApproval,
-		"approval_id":            optionalID(batch.ApprovalID),
-		"note":                   optionalString(batch.CloseNote),
-		"closed_by":              optionalID(batch.ClosedBy),
-		"closed_at":              cashBatchTime(batch.ClosedAt),
-		"imported_at":            cashBatchTime(batch.ImportedAt),
-		"counting":               !allCounted,
+		"id":                             batch.ID,
+		"company_id":                     batch.CompanyID,
+		"destination_session_id":         optionalID(batch.DestinationSessionID),
+		"status":                         batch.Status,
+		"version":                        batch.Version,
+		"requires_approval":              batch.RequiresApproval,
+		"approval_id":                    optionalID(batch.ApprovalID),
+		"note":                           optionalString(batch.CloseNote),
+		"closed_by":                      optionalID(batch.ClosedBy),
+		"closed_at":                      cashBatchTime(batch.ClosedAt),
+		"imported_at":                    cashBatchTime(batch.ImportedAt),
+		"counting":                       !allCounted,
+		"cross_company_historical_count": batch.CrossCompanyHistoricalCount,
 	}
 	if allCounted {
 		response["expected_amount_cents"] = batch.ExpectedCents

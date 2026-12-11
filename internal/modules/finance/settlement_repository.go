@@ -286,8 +286,15 @@ func (r *Repository) SettleInstallment(ctx context.Context, idempotencyKeyValue 
 		if err := requireInstallmentScope(ctx, tx, tenantID, installmentID); err != nil {
 			return err
 		}
+		titleCompany, err := installmentCompanyID(ctx, tx, tenantID, installmentID)
+		if err != nil {
+			return err
+		}
 		existing, err := paymentByKey(ctx, tx, tenantID, key)
 		if err == nil {
+			if err := requirePaymentReferencesScope(ctx, tx, tenantID, existing.CashSessionID, existing.BankAccountID, titleCompany); err != nil {
+				return err
+			}
 			resultPayment = existing
 			settlementRow, settlementErr := scanSettlement(tx.QueryRow(ctx,
 				`SELECT `+settlementColumns+` FROM finance.settlement WHERE tenant_id=$1 AND payment_id=$2`, tenantID, existing.ID))
@@ -304,6 +311,9 @@ func (r *Repository) SettleInstallment(ctx context.Context, idempotencyKeyValue 
 			return err
 		}
 
+		if err := requirePaymentReferencesScope(ctx, tx, tenantID, cashSessionID, bankAccountID, titleCompany); err != nil {
+			return err
+		}
 		if cashSessionID != uuid.Nil {
 			if err := requireOpenCashSession(ctx, tx, tenantID, cashSessionID); err != nil {
 				return err
@@ -398,20 +408,6 @@ func (r *Repository) SettleInstallment(ctx context.Context, idempotencyKeyValue 
 		if convErr != nil {
 			return convErr
 		}
-		if bankAccountID != uuid.Nil {
-			// Método eletrônico: a conta bancária precisa ser do mesmo tenant
-			// (AC-03); a FK composta de finance.payment já garante isso, mas o
-			// SELECT explícito devolve 404 em vez de erro genérico de FK.
-			var exists bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM finance.bank_account WHERE tenant_id=$1 AND id=$2)`,
-				tenantID, bankAccountID).Scan(&exists); err != nil {
-				return err
-			}
-			if !exists {
-				return ErrNotFound
-			}
-		}
-
 		payment, err := scanPayment(tx.QueryRow(ctx, `
 			INSERT INTO finance.payment (tenant_id,installment_id,bank_account_id,amount,principal_amount,paid_at,method,reference,idempotency_key,session_id,approval_id)
 			VALUES ($1,$2,$3,$4::numeric,$5::numeric,$6,$7,$8,$9,$10,$11)

@@ -133,9 +133,18 @@ mas nenhuma cobre o requisito sem efeito colateral:
     incompleta ou chamador direto) nega leitura e escrita com `503
     FINANCE_SCOPE_UNAVAILABLE`, nunca libera; o wiring de produção sempre
     resolve via middleware em todas as rotas financeiras, nas duas montagens
-    de `cmd/api`. Sessão apontando para empresa fora do escopo é negada com
-    `403 FINANCE_SCOPE_DENIED`; alvo explícito (path/ID/corpo) fora do escopo
-    também; consultas sem alvo filtram o resultado. O pedido de aprovação de
+    de `cmd/api`. Sessão apontando para empresa fora do escopo, ou empresa
+    explicitamente pedida (ex.: corpo de `POST /payment-thresholds`) fora do
+    escopo, é negada com `403 FINANCE_SCOPE_DENIED`. **Correção (reteste
+    `8a570be`, parecer P2):** alvo opaco referenciado por ID — título,
+    parcela ou aprovação, incluindo a parcela resolvida em `POST /payments`
+    (`GetInstallmentDirection`) e a aprovação referenciada no fechamento de
+    caixa — responde como inexistente (`404 FINANCE_REFERENCE_NOT_FOUND`)
+    quando existe fora do escopo, nunca `403`: o 403 fica reservado à
+    empresa ativa/pedida da própria sessão, nunca a uma referência cruzada
+    opaca (`requireTitleScope`/`requireInstallmentScope`/
+    `requireApprovalScope`, todos via `requireFinanceVisibility`); consultas
+    sem alvo filtram o resultado. O pedido de aprovação de
     baixa resolve parcela → título → empresa antes do replay e do INSERT,
     exige coerência com a empresa declarada e mantém a regra de legado
     (título sem CNPJ só no escopo global). Na decisão de aprovação, a ordem é
@@ -148,15 +157,20 @@ mas nenhuma cobre o requisito sem efeito colateral:
     previsto no contrato. A permissão dinâmica por `kind` e a segregação de
     funções são preservadas.
     **Cobertura efetiva desta fatia:** títulos (lista/detalhe/parcelas/baixas/
-    reclassificação), aprovações (lista/pedido/decisão), projeção de caixa e
-    tetos de aprovação. **Fora da fatia, pendente na #261-A2:** as 19 rotas de
-    Caixa (sessões, movimentos, pontos, lotes), os caminhos de Caixa em
-    `POST /approvals`, a decisão `cash_close`/`cash_batch` e o `POST /payments`
-    por sessão/conta bancária; a empresa dessas superfícies vem de
-    `cash_point`/`payment` e exige joins próprios. As rotas dev
-    `/_dev/finance` não são montadas na entrada de produção e não fazem parte
-    da cobertura. Título legado sem CNPJ continua visível apenas no escopo
-    global.
+    reclassificação), aprovações (lista/pedido/decisão), projeção de caixa,
+    tetos de aprovação e, na #261-A2, o Caixa completo: as 19 rotas de sessão,
+    movimento, ponto e lote, os caminhos de Caixa em `POST /approvals`, a
+    decisão `cash_close`/`cash_batch` e o `POST /payments` por sessão/conta
+    bancária. A A2 resolve a empresa do recurso no banco (sessão → ponto;
+    movimento → sessão; lote → empresa do lote + sessões/itens/destino;
+    pagamento → sessão e `bank_account.company_id`), valida antes de qualquer
+    efeito e no replay, e mantém ponto legado sem CNPJ visível/operável só no
+    escopo global. A migration `0074` deixa a RLS de ponto/lote apenas por
+    tenant (a visibilidade por empresa é filtrada no código, como em títulos);
+    sessões/movimentos já eram só por tenant. As rotas dev `/_dev/finance` não
+    são montadas na entrada de produção e não fazem parte da cobertura. Título
+    legado sem CNPJ continua visível apenas no escopo global. A #261 só fecha
+    com o smoke em hml após o aceite desta fatia.
 
 ## Alternativas consideradas
 
@@ -188,10 +202,95 @@ mas nenhuma cobre o requisito sem efeito colateral:
 - Defesa em profundidade: o middleware resolve e nega a sessão fora do escopo,
   e o repositório repete a política. Sem escopo resolvido ele falha fechado
   (`FINANCE_SCOPE_UNAVAILABLE`), então esquecer o middleware não libera dado.
-- A #261 cobre títulos, aprovações, projeção e tetos; o Caixa e os caminhos de
-  Caixa em aprovações/pagamentos ficam explicitamente pendentes na #261-A2,
-  que precisa de joins por `cash_point`/`payment` e contrato próprio para
-  legado e visibilidade multicompanhia. Publicação em hml só depois da A2.
+- A #261 cobre títulos, aprovações, projeção, tetos e, com a #261-A2, todo o
+  Caixa e os caminhos de Caixa em aprovações/pagamentos. A RLS de
+  ponto/lote passou a ser só por tenant (0074) e a visibilidade por empresa é
+  aplicada no código com o escopo resolvido. Publicação em hml e fechamento da
+  #261 dependem do smoke após esta fatia.
 - Limite do teste versionado: a equivalência 404 de `TestApprovalDecisionScopeHTTP`
   usa gate de permissões simulado; a prova com RBAC persistido e login real é
   do reteste do Analista, não da suíte.
+
+## P1-2 — política para pagamentos nos agregados de Caixa (reteste `07783d5`)
+
+- Decisão: os agregados de Caixa (`cashTotalsSQL` em `cash_session.go`,
+  `loadSessionCashAmounts` em `cash_batch.go`) continuam somando
+  `finance.payment` por `session_id`. Isso é correto por construção: a
+  sessão resolve uma única empresa via `cash_point.company_id`
+  (`cashSessionCompanyID`), então o agregado de uma sessão é sempre
+  mono-empresa do ponto de vista da sessão — reflete o dinheiro que entrou
+  fisicamente naquele caixa, não a empresa do título liquidado.
+- O risco real não é o agregado somar empresas misturadas (não soma), é um
+  pagamento referenciar sessão/conta de uma empresa diferente da do
+  título/parcela que ele liquida — produzindo uma baixa cujo caixa é da
+  empresa X mas cujo título é da empresa Y. Isso é a falha de coerência que
+  os fixes P1-1 desta rodada e os de #261 (`869aead`/`1eecea9`) passam a
+  impedir na escrita e no replay (`requirePaymentReferencesScope`).
+- Dados anteriores a essas correções podem já ter esse desalinhamento.
+  Tratamento: não alterar silenciosamente o histórico. Entregue um script de
+  inventário somente leitura, `scripts/finance/inventory_cash_payment_incoherence.sql`,
+  que lista pagamentos cujo `session_id` ou `bank_account_id` resolvido para
+  uma empresa diverge da empresa do título da parcela liquidada. Qualquer
+  remediação desses registros é uma decisão de produto/operação separada,
+  não parte deste fix.
+- Os agregados devem continuar a incluir esses pagamentos históricos sem
+  rejeitá-los (sessão/caixa é verdade física) e sem alterá-los — comportamento
+  provado por `TestCashAggregatesHistoricalCrossCompanyPostgres`
+  (`cash_scope_integration_test.go`), que cobre um pagamento coerente e um
+  pagamento histórico cruzado na conciliação de sessão, em escopo global.
+- **Decisão do Líder (relayed 11/12/2026, reteste `cc0c0e2`, NEEDS INPUT
+  fechado):** o Caixa não esconde valor que passou fisicamente pela sessão,
+  mesmo para quem está restrito à empresa da sessão. O usuário restrito vê o
+  agregado em centavos (conciliação e totais de lote) incluindo pagamentos
+  historicamente vinculados a outro CNPJ, mas nunca o detalhe da outra
+  empresa — título, parcela, conta ou identificador do pagamento cruzado.
+  Isso já era garantido pela forma das estruturas expostas
+  (`CashReconciliation.PaymentByMethod`, `CashBatchMethod`), que só trazem
+  somas por método, nunca a lista de pagamentos. **Correção (reteste
+  `8a570be`, parecer P2 — o sinalizador deixou de ser follow-up e foi
+  implementado nesta fatia):** `CashReconciliation` e `CashBatch` agora
+  expõem `CrossCompanyHistoricalCount` (`cross_company_historical_count` no
+  JSON), uma contagem — nunca ID de pagamento, título, parcela ou conta — de
+  pagamentos daquela sessão/lote cujo título resolve para empresa diferente
+  da própria sessão/lote (`crossCompanyHistoricalPaymentCount`,
+  `cash_session.go`/`cash_batch.go`). Novos pagamentos cruzados continuam
+  proibidos na escrita e no replay (`requirePaymentReferencesScope`,
+  #261/#261-A2). Prova em escopo restrito — presença (contagem > 0) e
+  ausência (contagem 0 quando não há histórico cruzado), tanto na
+  conciliação quanto no detalhe e na listagem HTTP do lote:
+  `TestCashAggregatesRestrictedScopeHistoricalCrossCompanyPostgres` e
+  `TestCashAggregatesRestrictedScopeNoCrossCompanyHistoryPostgres`
+  (`cash_scope_integration_test.go`).
+
+## P2-3 — ordem de implantação e reversão da 0074 (reteste `07783d5`)
+
+- Risco: a 0074 troca a RLS de `cash_point`/`cash_batch`/`cash_batch_item`/
+  `cash_batch_method` de "tenant+empresa ativa" para "só tenant", porque a
+  partir desta fatia a barreira por empresa passa a ser aplicada no código
+  (`requireFinanceVisibility`/`cash_scope.go`), não mais só no banco. Um
+  binário anterior a esta fatia (sem esse código) rodando sobre o esquema já
+  migrado para a 0074 perde a barreira de empresa em `ListCashPoints` e
+  `ListCashBatches`, porque ele confia na política antiga e ela não existe
+  mais.
+- Procedimento de implantação (obrigatório, nesta ordem): 1) implantar o
+  binário da aplicação com este fix (código de escopo em `cash_scope.go`)
+  antes de, ou no mesmo lançamento que, a migração 0074 subir — nunca depois.
+  2) Confirmar que nenhuma instância antiga continua recebendo tráfego
+  (readiness/health do deploy, sem instância antiga residual) antes de
+  liberar tráfego de produção sobre o esquema novo. 3) Só então considerar a
+  migração "aplicada" para efeitos de tráfego real.
+- Procedimento de rollback (esquema + aplicação, testado nesta rodada):
+  reverter primeiro o binário da aplicação para a versão anterior a esta
+  fatia enquanto o esquema ainda está na 0074 só é seguro se nenhuma
+  instância antiga atender tráfego de Caixa nesse intervalo (mesma lacuna do
+  parágrafo acima, agora em sentido inverso) — por isso o rollback de
+  aplicação e o de esquema são uma unidade: `goose -dir migrations down`
+  (volta a RLS por tenant+empresa ativa) só deve rodar depois que o binário
+  novo parar de atender tráfego, e o binário antigo só deve voltar a atender
+  tráfego depois que o `down` terminar. Rehearsal local nesta rodada:
+  `goose -dir migrations down` seguido de `goose -dir migrations up` a partir
+  da versão 74, ambos `OK` (sem erro), confirmando que a transição de esquema
+  em si é reversível. A prova de que nenhuma instância antiga atende tráfego
+  durante a troca é operacional (orquestração de deploy), fora do alcance
+  deste repositório, e continua não comprovada por este fix — fica como
+  verificação de implantação, não de código.

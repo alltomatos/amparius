@@ -174,6 +174,7 @@ func (h productionHandler) getCashReconciliation(w http.ResponseWriter, r *http.
 	response["movement_in_cents"] = totals.MovementInCents
 	response["movement_out_cents"] = totals.MovementOutCents
 	response["payments_by_method_cents"] = totals.PaymentByMethod
+	response["cross_company_historical_count"] = totals.CrossCompanyHistoricalCount
 	writeFinanceProductionJSON(w, http.StatusOK, response)
 }
 

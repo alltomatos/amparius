@@ -51,6 +51,32 @@ type CashReconciliation struct {
 	MovementInCents  int64
 	MovementOutCents int64
 	PaymentByMethod  map[string]int64
+	// CrossCompanyHistoricalCount é a contagem de baixas da sessão vinculadas
+	// a um título de outro CNPJ (decisão do Líder, #261-A2, parecer 8a570be
+	// P2): o Caixa não esconde o valor histórico dos totais, mas também não
+	// expõe qual título/parcela/conta é — só a contagem, sem nenhum ID da
+	// outra empresa.
+	CrossCompanyHistoricalCount int64
+}
+
+// crossCompanyHistoricalPaymentCount conta, sem devolver nenhum identificador
+// da outra empresa, quantas baixas da(s) sessão(ões) informadas estão
+// vinculadas a um título cuja empresa diverge da empresa informada (nil
+// quando a sessão é do balde legado sem CNPJ — nesse caso a contagem é 0,
+// pois não há empresa própria para comparar).
+func crossCompanyHistoricalPaymentCount(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, sessionIDs []uuid.UUID, ownCompany *uuid.UUID) (int64, error) {
+	if ownCompany == nil || len(sessionIDs) == 0 {
+		return 0, nil
+	}
+	var count int64
+	err := tx.QueryRow(ctx, `
+		SELECT count(DISTINCT pay.id)
+		FROM finance.payment pay
+		JOIN finance.installment i ON i.tenant_id=pay.tenant_id AND i.id=pay.installment_id
+		JOIN finance.title t ON t.tenant_id=i.tenant_id AND t.id=i.title_id
+		WHERE pay.tenant_id=$1 AND pay.session_id = ANY($2) AND t.company_id IS NOT NULL AND t.company_id <> $3`,
+		tenantID, sessionIDs, *ownCompany).Scan(&count)
+	return count, err
 }
 
 const cashSessionColumns = `id, tenant_id, COALESCE(user_id, '00000000-0000-0000-0000-000000000000'::uuid),
@@ -103,6 +129,9 @@ func (r *Repository) OpenCashSession(ctx context.Context, key string, item CashS
 	}
 	var result CashSession
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := requireCashPointScope(ctx, tx, tenantID, item.PointID); err != nil {
+			return err
+		}
 		if err := lockFinanceKey(ctx, tx, tenantID, "cash-open", key); err != nil {
 			return err
 		}
@@ -137,6 +166,9 @@ func (r *Repository) OpenCashSession(ctx context.Context, key string, item CashS
 		if openErr == nil {
 			if openPoint == item.PointID {
 				return ErrCashSessionAlreadyOpen
+			}
+			if _, err := requireCashSessionScope(ctx, tx, tenantID, openID); err != nil {
+				return err
 			}
 			closed, closeErr := scanCashSession(tx.QueryRow(ctx, cashTotalsSQL+`
 				UPDATE finance.cash_session SET
@@ -193,10 +225,17 @@ func (r *Repository) ListCashSessionPage(ctx context.Context, filter CashSession
 	}
 	result := []CashSession{}
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		scopeCompanyIDs, err := financeScopeFilter(ctx)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT `+cashSessionColumns+`
 			FROM finance.cash_session WHERE tenant_id=$1 AND ($2='' OR status=$2)
 			AND ($3::timestamptz IS NULL OR (opened_at,id) > ($3,$4::uuid))
-			ORDER BY opened_at,id LIMIT $5`, tenantID, filter.Status, afterTime, afterID, limit+1)
+			AND ($6::uuid[] IS NULL OR point_id IN (
+				SELECT id FROM finance.cash_point WHERE tenant_id=$1 AND company_id = ANY($6)
+			))
+			ORDER BY opened_at,id LIMIT $5`, tenantID, filter.Status, afterTime, afterID, limit+1, scopeCompanyIDs)
 		if err != nil {
 			return err
 		}
@@ -311,6 +350,15 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 	var approval Approval
 	var closedNow, needsApproval bool
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		sessionCompany, err := requireCashSessionScope(ctx, tx, tenantID, id)
+		if err != nil {
+			return err
+		}
+		if closure.ApprovalID != uuid.Nil {
+			if err := requireApprovalScope(ctx, tx, tenantID, closure.ApprovalID); err != nil {
+				return err
+			}
+		}
 		if err := lockFinanceKey(ctx, tx, tenantID, "cash-close", key); err != nil {
 			return err
 		}
@@ -402,6 +450,9 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 				return err
 			}
 			if approval.Kind != "cash_close" || approval.SubjectID != id {
+				return ErrApprovalNotGranted
+			}
+			if sessionCompany == nil || approval.CompanyID != *sessionCompany {
 				return ErrApprovalNotGranted
 			}
 			decision, err := approvalDecisionByApprovalID(ctx, tx, tenantID, approval.ID)
@@ -625,6 +676,10 @@ func (r *Repository) GetCashReconciliation(ctx context.Context, id uuid.UUID) (C
 	}
 	var result CashReconciliation
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		sessionCompany, err := requireCashSessionScope(ctx, tx, tenantID, id)
+		if err != nil {
+			return err
+		}
 		row := tx.QueryRow(ctx, cashTotalsSQL+`SELECT `+cashSessionColumns+`,
 			(COALESCE(expected_amount, opening_amount + movements.total_in - movements.total_out + payments.cash) * 100)::bigint,
 			(movements.total_in * 100)::bigint, (movements.total_out * 100)::bigint, payments.by_method
@@ -635,6 +690,10 @@ func (r *Repository) GetCashReconciliation(ctx context.Context, id uuid.UUID) (C
 			&item.DifferenceAmountCents, &item.ClosedBy, &item.CloseNote,
 			&item.PointID, &item.RequiresApproval, &item.ApprovalID,
 			&result.ExpectedCents, &result.MovementInCents, &result.MovementOutCents, &result.PaymentByMethod); err != nil {
+			return err
+		}
+		result.CrossCompanyHistoricalCount, err = crossCompanyHistoricalPaymentCount(ctx, tx, tenantID, []uuid.UUID{id}, sessionCompany)
+		if err != nil {
 			return err
 		}
 		var nameErr error

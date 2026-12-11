@@ -33,6 +33,13 @@ var (
 	ErrIdempotencyConflict   = errors.New("chave de idempotencia reutilizada com conteudo diferente")
 	ErrVersionConflict       = errors.New("versao do titulo divergente: recarregue e tente novamente")
 	ErrInvalidReasonCode     = errors.New("motivo de reclassificacao invalido")
+	// ErrInvalidDuplicateQuery recusa a consulta de duplicata sem os campos
+	// mínimos (contraparte, valor e vencimento) ou com valor inválido.
+	ErrInvalidDuplicateQuery = errors.New("consulta de duplicata invalida")
+	// ErrPartyValidationUnavailable indica que a criação recebeu party_id sem
+	// resolvedor de contraparte configurado; falha fechado em vez de gravar
+	// referência não validada.
+	ErrPartyValidationUnavailable = errors.New("finance: validação de contraparte não configurada")
 )
 
 // reasonCodePattern restringe o motivo da reclassificação a um código de
@@ -147,12 +154,21 @@ type PartyNameResolver interface {
 	Names(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error)
 }
 
+// PartyExistenceResolver é o contrato que Financeiro usa para validar, no
+// tenant do contexto, a contraparte informada na criação do título. O modelo
+// atual de party é tenant-wide (não tem CNPJ); a validação de escopo continua
+// sendo a da empresa do título. Implementado por *party.Repository.
+type PartyExistenceResolver interface {
+	Exists(ctx context.Context, id uuid.UUID) (bool, error)
+}
+
 type Repository struct {
 	database     *db.DB
 	logger       *slog.Logger
 	metrics      *observability.Metrics
 	userNames    AppUserNameResolver
 	partyNames   PartyNameResolver
+	partyExists  PartyExistenceResolver
 	outboxEvents *outbox.Repository
 }
 
@@ -179,6 +195,16 @@ func WithAppUserNameResolver(resolver AppUserNameResolver) RepositoryOption {
 func WithPartyNameResolver(resolver PartyNameResolver) RepositoryOption {
 	return func(repo *Repository) {
 		repo.partyNames = resolver
+	}
+}
+
+// WithPartyExistenceResolver injeta o serviço público do módulo Party usado
+// para validar party_id na criação de título. Sem essa opção, criar título
+// com party_id falha fechado (ErrPartyValidationUnavailable); título sem
+// contraparte continua permitido.
+func WithPartyExistenceResolver(resolver PartyExistenceResolver) RepositoryOption {
+	return func(repo *Repository) {
+		repo.partyExists = resolver
 	}
 }
 
@@ -392,6 +418,27 @@ func (r *Repository) ListAccounts(ctx context.Context, limit int) ([]Account, er
 	return result, nil
 }
 
+// requireExistingParty valida a contraparte informada dentro do tenant do
+// contexto via serviço público do módulo Party. Sem party_id não há o que
+// validar. Sem resolvedor configurado, a criação com party_id falha fechado:
+// o módulo nunca persiste referência de contraparte não verificada.
+func (r *Repository) requireExistingParty(ctx context.Context, partyID uuid.UUID) error {
+	if partyID == uuid.Nil {
+		return nil
+	}
+	if r.partyExists == nil {
+		return ErrPartyValidationUnavailable
+	}
+	exists, err := r.partyExists.Exists(ctx, partyID)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (r *Repository) CreateTitle(ctx context.Context, title Title) (Title, error) {
 	if strings.TrimSpace(title.IdempotencyKey) != "" {
 		return r.CreateTitleIdempotent(ctx, title.IdempotencyKey, title)
@@ -401,6 +448,9 @@ func (r *Repository) CreateTitle(ctx context.Context, title Title) (Title, error
 	}
 	tenantID, err := tenantFor(ctx, title.TenantID)
 	if err != nil {
+		return Title{}, err
+	}
+	if err := r.requireExistingParty(ctx, title.PartyID); err != nil {
 		return Title{}, err
 	}
 	amount, err := centsToNumeric(title.AmountCents)
@@ -432,6 +482,9 @@ func (r *Repository) CreateTitleIdempotent(ctx context.Context, key string, titl
 	}
 	tenantID, err := tenantFor(ctx, title.TenantID)
 	if err != nil {
+		return Title{}, err
+	}
+	if err := r.requireExistingParty(ctx, title.PartyID); err != nil {
 		return Title{}, err
 	}
 	key, err = idempotencyKey(key)

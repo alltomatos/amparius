@@ -24,6 +24,7 @@ type FinanceOperationalService interface {
 	GetTitleByID(context.Context, uuid.UUID) (Title, error)
 	GetTitleBalance(context.Context, uuid.UUID) (TitleBalance, error)
 	ListTitlePage(context.Context, TitleListFilter) ([]Title, *TitleListPosition, error)
+	FindDuplicateTitles(context.Context, TitleDuplicateFilter) (TitleDuplicateResult, error)
 	ReclassifyTitleCostCenter(ctx context.Context, idempotencyKey string, titleID, newCostCenterID uuid.UUID, expectedVersion int, reasonCode string) (Title, error)
 	ListInstallmentBalances(context.Context, uuid.UUID, int) ([]InstallmentBalance, error)
 	GetInstallmentDirection(ctx context.Context, installmentID uuid.UUID) (string, error)
@@ -72,6 +73,7 @@ func AuthenticatedRoutes(service FinanceOperationalService, grants ...auth.Effec
 	return []httpserver.AuthenticatedRoute{
 		{Pattern: "POST /v1/finance/titles", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.createTitle)},
 		{Pattern: "GET /v1/finance/titles", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listTitles)},
+		{Pattern: "GET /v1/finance/titles/duplicates", Permission: auth.PermissionFinanceRead, Handler: h.available(h.findDuplicateTitles)},
 		{Pattern: "GET /v1/finance/titles/{id}", Permission: auth.PermissionFinanceRead, Handler: h.available(h.getTitle)},
 		{Pattern: "GET /v1/finance/titles/{id}/installments", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listInstallments)},
 		{Pattern: "GET /v1/finance/titles/{id}/settlements", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listTitleSettlements)},
@@ -439,8 +441,10 @@ func writeFinanceProductionServiceError(w http.ResponseWriter, r *http.Request, 
 		writeFinanceProductionError(w, r, http.StatusConflict, "APPROVAL_ALREADY_DECIDED", "aprovação já decidida")
 	case errors.Is(err, ErrSelfApprovalNotAllowed):
 		writeFinanceProductionError(w, r, http.StatusForbidden, "SELF_APPROVAL_NOT_ALLOWED", "quem solicitou a aprovação não pode decidi-la")
-	case errors.Is(err, ErrInvalidAmount), errors.Is(err, ErrInvalidIdempotencyKey), errors.Is(err, ErrTenantMismatch), errors.Is(err, ErrInvalidHTTPFinanceRequest), errors.Is(err, ErrInvalidReasonCode):
+	case errors.Is(err, ErrInvalidAmount), errors.Is(err, ErrInvalidIdempotencyKey), errors.Is(err, ErrTenantMismatch), errors.Is(err, ErrInvalidHTTPFinanceRequest), errors.Is(err, ErrInvalidReasonCode), errors.Is(err, ErrInvalidDuplicateQuery):
 		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "dados financeiros inválidos")
+	case errors.Is(err, ErrPartyValidationUnavailable):
+		writeFinanceProductionError(w, r, http.StatusServiceUnavailable, "FINANCE_UNAVAILABLE", "financeiro indisponível")
 	case errors.Is(err, ErrVersionConflict):
 		writeFinanceProductionError(w, r, http.StatusConflict, "VERSION_CONFLICT", "versão do título divergente: recarregue e tente novamente")
 	case errors.Is(err, ErrPaymentThresholdOverlap):

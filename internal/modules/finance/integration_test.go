@@ -408,7 +408,7 @@ func TestRepositoryFinanceTitlePartyNameTenantIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repository, err := finance.NewRepository(database, finance.WithPartyNameResolver(partyRepository))
+	repository, err := finance.NewRepository(database, finance.WithPartyNameResolver(partyRepository), finance.WithPartyExistenceResolver(partyRepository))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -499,9 +499,19 @@ func TestRepositoryFinanceTitlePartyNameTenantIsolation(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("criar parte do tenant B: %v", err)
 	}
-	titleCrossTenant, err := repository.CreateTitle(ctxA, finance.Title{PartyID: partyB, Direction: "receivable", AmountCents: 7000, DueDate: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), Status: "open", Origin: "manual"})
-	if err != nil {
-		t.Fatalf("criar título com party_id de outro tenant: %v", err)
+	// #264: a criação valida a contraparte no tenant do contexto e recusa a
+	// parte de outro tenant como referência inexistente. O dado legado com
+	// esse vínculo é inserido pelo papel administrativo para provar que a
+	// leitura continua sem resolver nome de outro tenant.
+	if _, err := repository.CreateTitle(ctxA, finance.Title{PartyID: partyB, Direction: "receivable", AmountCents: 7000, DueDate: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), Status: "open", Origin: "manual"}); !errors.Is(err, finance.ErrNotFound) {
+		t.Fatalf("criar título com party_id de outro tenant deveria ser ErrNotFound, obteve %v", err)
+	}
+	titleCrossTenantID := uuid.New()
+	if _, err := adminPool.Exec(ctx, `
+		INSERT INTO finance.title (id,tenant_id,party_id,direction,amount,due_date,status,origin)
+		VALUES ($1,$2,$3,'receivable',70.00,'2026-12-03','open','manual')`,
+		titleCrossTenantID, tenantA, partyB); err != nil {
+		t.Fatalf("inserir título legado cross-tenant: %v", err)
 	}
 
 	rows, _, err := repository.ListTitlePage(ctxA, finance.TitleListFilter{Limit: 100})
@@ -520,7 +530,7 @@ func TestRepositoryFinanceTitlePartyNameTenantIsolation(t *testing.T) {
 	if !ok || noParty.PartyName != "" {
 		t.Fatalf("party_name deveria ficar vazio sem party_id, obtido %q ok=%v", noParty.PartyName, ok)
 	}
-	crossTenant, ok := byID[titleCrossTenant.ID]
+	crossTenant, ok := byID[titleCrossTenantID]
 	if !ok || crossTenant.PartyName != "" {
 		t.Fatalf("party_name nunca deveria resolver parte de outro tenant, obtido %q ok=%v", crossTenant.PartyName, ok)
 	}
@@ -545,7 +555,7 @@ func TestRepositoryFinanceGetTitleByIDPartyNameTenantIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repository, err := finance.NewRepository(database, finance.WithPartyNameResolver(partyRepository))
+	repository, err := finance.NewRepository(database, finance.WithPartyNameResolver(partyRepository), finance.WithPartyExistenceResolver(partyRepository))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -635,9 +645,18 @@ func TestRepositoryFinanceGetTitleByIDPartyNameTenantIsolation(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("criar parte do tenant B: %v", err)
 	}
-	titleCrossTenant, err := repository.CreateTitle(ctxA, finance.Title{PartyID: partyB, Direction: "receivable", AmountCents: 7000, DueDate: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), Status: "open", Origin: "manual"})
-	if err != nil {
-		t.Fatalf("criar título com party_id de outro tenant: %v", err)
+	// #264: a criação recusa a contraparte de outro tenant; o vínculo legado
+	// é inserido pelo papel administrativo para provar que a leitura não
+	// resolve nome fora do tenant.
+	if _, err := repository.CreateTitle(ctxA, finance.Title{PartyID: partyB, Direction: "receivable", AmountCents: 7000, DueDate: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), Status: "open", Origin: "manual"}); !errors.Is(err, finance.ErrNotFound) {
+		t.Fatalf("criar título com party_id de outro tenant deveria ser ErrNotFound, obteve %v", err)
+	}
+	titleCrossTenantID := uuid.New()
+	if _, err := adminPool.Exec(ctx, `
+		INSERT INTO finance.title (id,tenant_id,party_id,direction,amount,due_date,status,origin)
+		VALUES ($1,$2,$3,'receivable',70.00,'2026-12-03','open','manual')`,
+		titleCrossTenantID, tenantA, partyB); err != nil {
+		t.Fatalf("inserir título legado cross-tenant: %v", err)
 	}
 
 	resolved, err := repository.GetTitleByID(ctxA, titleResolved.ID)
@@ -656,7 +675,7 @@ func TestRepositoryFinanceGetTitleByIDPartyNameTenantIsolation(t *testing.T) {
 		t.Fatalf("detalhe deveria ficar com party_name vazio sem party_id, obtido %q", noParty.PartyName)
 	}
 
-	crossTenant, err := repository.GetTitleByID(ctxA, titleCrossTenant.ID)
+	crossTenant, err := repository.GetTitleByID(ctxA, titleCrossTenantID)
 	if err != nil {
 		t.Fatalf("buscar título com party_id de outro tenant: %v", err)
 	}
@@ -680,7 +699,7 @@ func TestRepositoryFinanceGetTitleByIDPartyNameTenantIsolation(t *testing.T) {
 			if row.PartyName != noParty.PartyName {
 				t.Fatalf("party_name da listagem (%q) difere do detalhe (%q) para título sem parte", row.PartyName, noParty.PartyName)
 			}
-		case titleCrossTenant.ID:
+		case titleCrossTenantID:
 			if row.PartyName != crossTenant.PartyName {
 				t.Fatalf("party_name da listagem (%q) difere do detalhe (%q) para título cross-tenant", row.PartyName, crossTenant.PartyName)
 			}

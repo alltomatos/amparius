@@ -17,6 +17,7 @@ import (
 
 	"github.com/alltomatos/amparius/internal/modules/finance"
 	"github.com/alltomatos/amparius/internal/modules/identity"
+	"github.com/alltomatos/amparius/internal/modules/party"
 	"github.com/alltomatos/amparius/internal/platform/auth"
 	"github.com/alltomatos/amparius/internal/platform/db"
 	httpserver "github.com/alltomatos/amparius/internal/platform/http"
@@ -88,6 +89,7 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 			"DELETE FROM identity.group_permission WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.access_group WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM audit.log WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM party.party WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.app_user WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.establishment WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.company WHERE tenant_id = ANY($1::uuid[])",
@@ -108,7 +110,11 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 		}
 	})
 
-	repo, err := finance.NewRepository(database)
+	parties, err := party.NewRepository(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := finance.NewRepository(database, finance.WithPartyNameResolver(parties), finance.WithPartyExistenceResolver(parties))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -624,10 +630,16 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 			// amount_cents não entra aqui: o handler exige soma das parcelas
 			// igual ao título, então divergir só o valor é impossível pela
 			// rota; esse campo é provado no teste de repositório abaixo.
-			otherParty := uuid.NewString()
+			// #264: party_id agora é validado no tenant; a divergência usa uma
+			// contraparte real do tenant A para chegar à comparação de
+			// idempotência em vez de 404.
+			otherParty := uuid.New()
+			if _, err := admin.Exec(ctx, `INSERT INTO party.party (id,tenant_id,kind,name,status) VALUES ($1,$2,'company','Fornecedor conflito','active')`, otherParty, ownerA.TenantID); err != nil {
+				t.Fatal(err)
+			}
 			cases := []struct{ name, token, body string }{
 				{"direction", "owner-a", strings.Replace(payload, `"direction":"payable"`, `"direction":"receivable"`, 1)},
-				{"party_id", "owner-a", strings.Replace(payload, `"direction":"payable",`, `"direction":"payable","party_id":"`+otherParty+`",`, 1)},
+				{"party_id", "owner-a", strings.Replace(payload, `"direction":"payable",`, `"direction":"payable","party_id":"`+otherParty.String()+`",`, 1)},
 				{"cost_center_id", "owner-a", strings.Replace(payload, `"direction":"payable",`, `"direction":"payable","cost_center_id":"`+costCenterA.String()+`",`, 1)},
 				{"due_date", "owner-a", strings.Replace(payload, `"due_date":"2026-12-20"`, `"due_date":"2026-12-21"`, 1)},
 				{"status", "owner-a", strings.Replace(payload, `"status":"open"`, `"status":"cancelled"`, 1)},

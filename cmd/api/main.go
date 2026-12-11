@@ -207,8 +207,7 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 			return nil, func() {}, fmt.Errorf("criar repositório financeiro: %w", err)
 		}
 		financeHandler = finance.NewDevelopmentHTTPHandler(financeRepository)
-		authenticatedRoutes = append(authenticatedRoutes, withFinanceScope(financeScopeResolver(identityRepository), finance.AuthenticatedRoutes(financeRepository, identityRepository))...)
-		authenticatedRoutes = append(authenticatedRoutes, withFinanceScope(financeScopeResolver(identityRepository), finance.ApprovalAuthenticatedRoutes(financeRepository))...)
+		authenticatedRoutes = append(authenticatedRoutes, financeAuthenticatedRoutes(financeRepository, identityRepository)...)
 		funeralRepository, err := funeral.NewRepository(database, outboxRepository)
 		if err != nil {
 			closeAll()
@@ -336,8 +335,7 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 			closeAll()
 			return nil, func() {}, fmt.Errorf("criar repositório financeiro: %w", err)
 		}
-		authenticatedRoutes = append(authenticatedRoutes, withFinanceScope(financeScopeResolver(identityRepository), finance.AuthenticatedRoutes(financeRepository, identityRepository))...)
-		authenticatedRoutes = append(authenticatedRoutes, withFinanceScope(financeScopeResolver(identityRepository), finance.ApprovalAuthenticatedRoutes(financeRepository))...)
+		authenticatedRoutes = append(authenticatedRoutes, financeAuthenticatedRoutes(financeRepository, identityRepository)...)
 
 		funeralRepository, err := funeral.NewRepository(database, outboxRepository)
 		if err != nil {
@@ -600,4 +598,15 @@ func withFinanceScope(resolver platformauth.FinanceScopeResolver, routes []https
 		routes[i].Handler = platformauth.RequireFinanceScope(resolver)(routes[i].Handler)
 	}
 	return routes
+}
+
+// financeAuthenticatedRoutes é o único ponto de montagem das rotas do
+// Financeiro, usado tanto pela montagem com onboarding dev quanto pela padrão.
+// Manter as duas montagens passando por aqui evita que uma delas esqueça o
+// middleware de escopo; o teste de wiring em main_test.go falha fechado quando
+// o resolvedor não existe.
+func financeAuthenticatedRoutes(repository *finance.Repository, identities *identity.Repository) []httpserver.AuthenticatedRoute {
+	resolver := financeScopeResolver(identities)
+	routes := withFinanceScope(resolver, finance.AuthenticatedRoutes(repository, identities))
+	return append(routes, withFinanceScope(resolver, finance.ApprovalAuthenticatedRoutes(repository))...)
 }

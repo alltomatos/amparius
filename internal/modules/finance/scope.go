@@ -13,23 +13,59 @@ import (
 // financeiro efetivo do usuário (#261, FIN-UI-02).
 var ErrFinanceScopeDenied = errors.New("finance: empresa fora do escopo financeiro do usuário")
 
-// financeScopeCompanyIDs devolve nil quando o escopo é global (ou ausente em
-// montagens diretas de teste): nil significa "sem filtro de empresa". Em
-// restricted devolve exatamente a lista do escopo.
-func financeScopeCompanyIDs(ctx context.Context) []uuid.UUID {
+// ErrFinanceScopeUnavailable indica que nenhum escopo financeiro foi resolvido
+// para a requisição. O wiring de produção sempre resolve (middleware
+// RequireFinanceScope); a defesa aqui garante que chamador direto, montagem
+// incompleta ou configuração errada falhe fechado em vez de ler/gravar sem
+// escopo. Nunca é uma decisão vinda da requisição.
+var ErrFinanceScopeUnavailable = errors.New("finance: escopo financeiro não resolvido")
+
+// resolvedFinanceScope devolve o escopo somente quando ele foi resolvido para
+// esta requisição. A presença no contexto é a marcação explícita: global só
+// vale com Global=true; restrito vale pela lista, e lista nula/vazia vale por
+// nenhum CNPJ.
+func resolvedFinanceScope(ctx context.Context) (platformauth.FinanceCompanyScope, error) {
 	scope, ok := platformauth.FinanceScopeFromContext(ctx)
-	if !ok || scope.Global {
-		return nil
+	if !ok {
+		return platformauth.FinanceCompanyScope{}, ErrFinanceScopeUnavailable
 	}
-	return scope.CompanyIDs
+	return scope, nil
 }
 
-// requireFinanceCompany aplica o escopo a uma empresa-alvo explícita. A
-// ausência de escopo no contexto (chamada direta de teste) preserva o
-// comportamento anterior; o wiring de produção sempre resolve o escopo.
+// financeScopeFilter devolve o predicado de empresa das listagens:
+//   - global: nil (sem filtro de empresa);
+//   - restrito: slice não nulo, possivelmente vazio (nenhum CNPJ);
+//   - sem escopo: ErrFinanceScopeUnavailable.
+//
+// O slice restrito nunca é nil, para que o SQL receba `{}` (nenhuma linha) e
+// não `NULL` (filtro desligado).
+func financeScopeFilter(ctx context.Context) ([]uuid.UUID, error) {
+	scope, err := resolvedFinanceScope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if scope.Global {
+		return nil, nil
+	}
+	ids := make([]uuid.UUID, 0, len(scope.CompanyIDs))
+	for _, companyID := range scope.CompanyIDs {
+		if companyID != uuid.Nil {
+			ids = append(ids, companyID)
+		}
+	}
+	return ids, nil
+}
+
+// requireFinanceCompany aplica o escopo a uma empresa-alvo explícita. Sem
+// escopo resolvido a operação é negada; global autoriza qualquer empresa
+// (inclusive o balde legado sem CNPJ, identificado por uuid.Nil); restrito
+// autoriza exatamente a lista.
 func requireFinanceCompany(ctx context.Context, companyID uuid.UUID) error {
-	scope, ok := platformauth.FinanceScopeFromContext(ctx)
-	if !ok || scope.Global {
+	scope, err := resolvedFinanceScope(ctx)
+	if err != nil {
+		return err
+	}
+	if scope.Global {
 		return nil
 	}
 	if !scope.Allows(companyID) {
@@ -41,6 +77,9 @@ func requireFinanceCompany(ctx context.Context, companyID uuid.UUID) error {
 // requireTitleScope resolve a empresa do título e aplica o escopo. Título sem
 // CNPJ (company_id NULL) é visível apenas ao escopo global.
 func requireTitleScope(ctx context.Context, tx pgx.Tx, tenantID, titleID uuid.UUID) error {
+	if _, err := resolvedFinanceScope(ctx); err != nil {
+		return err
+	}
 	var companyID *uuid.UUID
 	err := tx.QueryRow(ctx,
 		`SELECT company_id FROM finance.title WHERE tenant_id=$1 AND id=$2`,
@@ -59,8 +98,12 @@ func requireTitleScope(ctx context.Context, tx pgx.Tx, tenantID, titleID uuid.UU
 
 // requireTitleScopeOrEmpty é a variante para listagens: título inexistente no
 // tenant preserva o comportamento anterior (lista vazia), enquanto título
-// existente fora do escopo é negado.
+// existente fora do escopo é negado. Sem escopo resolvido a negação vem antes
+// da consulta, para não serializar nem tocar dado.
 func requireTitleScopeOrEmpty(ctx context.Context, tx pgx.Tx, tenantID, titleID uuid.UUID) error {
+	if _, err := resolvedFinanceScope(ctx); err != nil {
+		return err
+	}
 	var companyID *uuid.UUID
 	err := tx.QueryRow(ctx,
 		`SELECT company_id FROM finance.title WHERE tenant_id=$1 AND id=$2`,
@@ -77,23 +120,46 @@ func requireTitleScopeOrEmpty(ctx context.Context, tx pgx.Tx, tenantID, titleID 
 	return requireFinanceCompany(ctx, *companyID)
 }
 
+// installmentCompanyID resolve parcela → título → empresa. Devolve ErrNotFound
+// para parcela inexistente no tenant (mesmo erro do caminho de leitura) e nil
+// quando o título é legado sem CNPJ.
+func installmentCompanyID(ctx context.Context, tx pgx.Tx, tenantID, installmentID uuid.UUID) (*uuid.UUID, error) {
+	var companyID *uuid.UUID
+	err := tx.QueryRow(ctx, `
+		SELECT t.company_id
+		FROM finance.installment i
+		JOIN finance.title t ON t.tenant_id=i.tenant_id AND t.id=i.title_id
+		WHERE i.tenant_id=$1 AND i.id=$2`,
+		tenantID, installmentID).Scan(&companyID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return companyID, nil
+}
+
 // requireInstallmentScope resolve a empresa pelo título da parcela.
 func requireInstallmentScope(ctx context.Context, tx pgx.Tx, tenantID, installmentID uuid.UUID) error {
-	var titleID uuid.UUID
-	err := tx.QueryRow(ctx,
-		`SELECT title_id FROM finance.installment WHERE tenant_id=$1 AND id=$2`,
-		tenantID, installmentID).Scan(&titleID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrNotFound
+	if _, err := resolvedFinanceScope(ctx); err != nil {
+		return err
 	}
+	companyID, err := installmentCompanyID(ctx, tx, tenantID, installmentID)
 	if err != nil {
 		return err
 	}
-	return requireTitleScope(ctx, tx, tenantID, titleID)
+	if companyID == nil {
+		return requireFinanceCompany(ctx, uuid.Nil)
+	}
+	return requireFinanceCompany(ctx, *companyID)
 }
 
 // requireApprovalScope resolve a empresa da aprovação.
 func requireApprovalScope(ctx context.Context, tx pgx.Tx, tenantID, approvalID uuid.UUID) error {
+	if _, err := resolvedFinanceScope(ctx); err != nil {
+		return err
+	}
 	var companyID uuid.UUID
 	err := tx.QueryRow(ctx,
 		`SELECT company_id FROM finance.approval WHERE tenant_id=$1 AND id=$2`,
@@ -110,6 +176,9 @@ func requireApprovalScope(ctx context.Context, tx pgx.Tx, tenantID, approvalID u
 // requireThresholdScope resolve a empresa do teto; teto global (company_id
 // NULL) só pode ser encerrado por escopo global.
 func requireThresholdScope(ctx context.Context, tx pgx.Tx, tenantID, thresholdID uuid.UUID) error {
+	if _, err := resolvedFinanceScope(ctx); err != nil {
+		return err
+	}
 	var companyID *uuid.UUID
 	err := tx.QueryRow(ctx,
 		`SELECT company_id FROM finance.payment_threshold WHERE tenant_id=$1 AND id=$2`,

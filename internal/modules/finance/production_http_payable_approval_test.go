@@ -157,7 +157,7 @@ func TestFinancePaymentsHTTP_PayableApprovalGate(t *testing.T) {
 		}
 	})
 
-	ctxA := db.WithTenant(ctx, tenantA)
+	ctxA := testFinanceScope(db.WithTenant(ctx, tenantA))
 	requesterID, deciderID := uuid.New(), uuid.New()
 	for id, email := range map[uuid.UUID]string{requesterID: "requester@fin03c.teste", deciderID: "decider@fin03c.teste"} {
 		if _, err := adminPool.Exec(ctx, `INSERT INTO identity.app_user (id,tenant_id,email,name,status) VALUES ($1,$2,$3,$3,'active')`,
@@ -204,7 +204,7 @@ func TestFinancePaymentsHTTP_PayableApprovalGate(t *testing.T) {
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	handler := httpserver.New(logger, httpserver.Options{
 		Authenticator:       gate,
-		AuthenticatedRoutes: append(finance.AuthenticatedRoutes(repository, identities), finance.ApprovalAuthenticatedRoutes(repository)...),
+		AuthenticatedRoutes: append(scopedAuthenticatedRoutes(repository, identities), scopedApprovalRoutes(repository)...),
 	}).Handler()
 	const thresholds = "/v1/finance/payment-thresholds"
 	createThreshold := func(token, from string, status int, code string) string {
@@ -280,7 +280,7 @@ func TestFinancePaymentsHTTP_PayableApprovalGate(t *testing.T) {
 		t.Fatalf("teto vigente: %s (%v)", res.Body, err)
 	}
 	endThreshold("outsider", active.ID.String(), "2000-02-01", 403, "PERMISSION_DENIED")
-	if _, err := repository.EndPaymentThreshold(db.WithTenant(ctx, tenantB), active.ID, time.Date(2000, 2, 1, 0, 0, 0, 0, time.UTC), 1); !errors.Is(err, finance.ErrNotFound) {
+	if _, err := repository.EndPaymentThreshold(testFinanceScope(db.WithTenant(ctx, tenantB)), active.ID, time.Date(2000, 2, 1, 0, 0, 0, 0, time.UTC), 1); !errors.Is(err, finance.ErrNotFound) {
 		t.Fatalf("alteração de teto de outro tenant: %v", err)
 	}
 	if err := database.WithTenantTx(db.WithTenant(ctx, tenantB), func(ctx context.Context, tx pgx.Tx) error {

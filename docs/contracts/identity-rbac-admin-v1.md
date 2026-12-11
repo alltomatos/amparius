@@ -212,8 +212,18 @@ ator **a cada requisição** (sem confiar em `financeCompanyIds` da sessão e se
 cache). `global` vale para todas as empresas não excluídas do tenant;
 `restricted` vale exatamente pela lista (`restricted` vazio = nenhum CNPJ).
 Empresa-alvo explícita fora do escopo responde `403 FINANCE_SCOPE_DENIED`,
-inclusive a empresa ativa da sessão; consultas sem alvo já vêm filtradas. A
-fonte da resposta é o mesmo `finance_scope`/`user_finance_company` acima.
+inclusive a empresa ativa da sessão; consultas sem alvo já vêm filtradas. Sem
+escopo resolvido (montagem incompleta ou chamador direto) o Financeiro falha
+fechado com `503 FINANCE_SCOPE_UNAVAILABLE`; nunca trata ausência como
+`global`. As duas montagens de `cmd/api` usam o mesmo ponto de wiring. A fonte
+da resposta é o mesmo `finance_scope`/`user_finance_company` acima.
+
+Cobertura desta fatia: títulos, aprovações, projeção de caixa e tetos de
+aprovação. As rotas de Caixa (sessões, movimentos, pontos e lotes), os
+caminhos de Caixa em `POST /approvals`, a decisão `cash_close`/`cash_batch` e
+`POST /payments` por sessão/conta dependem da #261-A2. Título legado sem CNPJ
+(`company_id` nulo) só é visível no escopo `global`. As rotas dev
+`/_dev/finance` não são montadas na entrada de produção.
 
 ### `GET /v1/identity/users/{userId}/finance-scope`
 

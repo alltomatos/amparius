@@ -157,9 +157,25 @@ func (r *Repository) RequestPaymentApproval(ctx context.Context, idempotencyKeyV
 		if err := requireFinanceCompany(ctx, companyID); err != nil {
 			return err
 		}
+		// Resolve parcela → título → empresa antes do replay e do INSERT. O
+		// pedido de aprovação precisa apontar para a empresa dona do registro,
+		// não apenas para a empresa declarada no corpo. Título legado sem CNPJ
+		// só é aprovado sob escopo global (mesma regra de requireTitleScope).
+		titleCompanyID, err := installmentCompanyID(ctx, tx, tenantID, installmentID)
+		if err != nil {
+			return err
+		}
+		if titleCompanyID == nil {
+			if err := requireFinanceCompany(ctx, uuid.Nil); err != nil {
+				return err
+			}
+		} else if *titleCompanyID != companyID {
+			return ErrFinanceScopeDenied
+		}
 		existing, err := approvalByKey(ctx, tx, tenantID, key)
 		if err == nil {
-			if existing.SubjectID != installmentID || existing.AmountCents != amountCents {
+			if existing.SubjectType != "installment" || existing.SubjectID != installmentID ||
+				existing.AmountCents != amountCents || existing.CompanyID != companyID {
 				return ErrIdempotencyConflict
 			}
 			result = existing
@@ -291,14 +307,26 @@ func (r *Repository) RequestCashCloseApproval(ctx context.Context, idempotencyKe
 // ApprovalKind devolve o `kind` do pedido para a rota de decisão resolver a
 // permissão exigida (`finance:approve_payment`/`approve_cash`/
 // `approve_cash_batch`) antes de chamar o handler (ADR 0058 §8).
-func (r *Repository) ApprovalKind(ctx context.Context, id uuid.UUID) (string, error) {
+//
+// O PermissionFunc roda antes do middleware de escopo, então este lookup não
+// pode depender do escopo resolvido. Ele filtra pela empresa ativa do
+// principal, que é a mesma empresa exigida por DecideApproval (segregação de
+// funções e regra de empresa do aprovador). Pedido de outra empresa responde
+// igual a pedido inexistente (ErrNotFound → fallback approve_payment), sem
+// revelar existência nem `kind` de pedido inacessível.
+func (r *Repository) ApprovalKind(ctx context.Context, id, activeCompanyID uuid.UUID) (string, error) {
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {
 		return "", err
 	}
+	if activeCompanyID == uuid.Nil {
+		return "", ErrNotFound
+	}
 	var kind string
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT kind FROM finance.approval WHERE tenant_id=$1 AND id=$2`, tenantID, id).Scan(&kind)
+		return tx.QueryRow(ctx,
+			`SELECT kind FROM finance.approval WHERE tenant_id=$1 AND id=$2 AND company_id=$3`,
+			tenantID, id, activeCompanyID).Scan(&kind)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNotFound
@@ -530,7 +558,10 @@ func (r *Repository) ListApprovals(ctx context.Context, status string) ([]Approv
 	}
 	result := []ApprovalWithDecision{}
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		scopeCompanyIDs := financeScopeCompanyIDs(ctx)
+		scopeCompanyIDs, err := financeScopeFilter(ctx)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `
 			SELECT a.id,a.tenant_id,a.company_id,a.kind,a.subject_type,a.subject_id,(a.amount*100)::bigint,
 				(a.expected_amount*100)::bigint,(a.counted_amount*100)::bigint,(a.difference_amount*100)::bigint,

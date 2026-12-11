@@ -91,6 +91,7 @@ func TestFinanceScopeRepositoryPostgres(t *testing.T) {
 		"C":      {uuid.Must(uuid.NewV7()), &companyC},
 		"legacy": {uuid.Must(uuid.NewV7()), nil},
 	}
+	installments := map[string]uuid.UUID{}
 	for name, item := range titles {
 		tenantID := tenant.TenantID
 		if name == "D" {
@@ -106,18 +107,27 @@ func TestFinanceScopeRepositoryPostgres(t *testing.T) {
 			item.id, tenantID, time.Now().UTC().Format("2006-01-02"), company); err != nil {
 			t.Fatalf("título %s: %v", name, err)
 		}
-		if _, err := admin.Exec(ctx, `
+		var installmentID uuid.UUID
+		if err := admin.QueryRow(ctx, `
 			INSERT INTO finance.installment (tenant_id, title_id, number, amount, due_date, status)
-			VALUES ($1,$2,1,100.00,$3,'open')`,
-			tenantID, item.id, time.Now().UTC().Format("2006-01-02")); err != nil {
+			VALUES ($1,$2,1,100.00,$3,'open') RETURNING id`,
+			tenantID, item.id, time.Now().UTC().Format("2006-01-02")).Scan(&installmentID); err != nil {
 			t.Fatalf("parcela %s: %v", name, err)
 		}
+		installments[name] = installmentID
 	}
 	externalTitle := uuid.Must(uuid.NewV7())
 	if _, err := admin.Exec(ctx, `
 		INSERT INTO finance.title (id, tenant_id, direction, amount, due_date, status, origin, company_id)
 		VALUES ($1,$2,'receivable',100.00,$3,'open','manual',$4)`,
 		externalTitle, other.TenantID, time.Now().UTC().Format("2006-01-02"), companyD); err != nil {
+		t.Fatal(err)
+	}
+	externalInstallment := uuid.Must(uuid.NewV7())
+	if _, err := admin.Exec(ctx, `
+		INSERT INTO finance.installment (id, tenant_id, title_id, number, amount, due_date, status)
+		VALUES ($1,$2,$3,1,100.00,$4,'open')`,
+		externalInstallment, other.TenantID, externalTitle, time.Now().UTC().Format("2006-01-02")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -146,6 +156,11 @@ func TestFinanceScopeRepositoryPostgres(t *testing.T) {
 	globalCtx := platformauth.WithFinanceScope(baseCtx, platformauth.FinanceCompanyScope{Global: true})
 	restrictedB := platformauth.WithFinanceScope(baseCtx, platformauth.FinanceCompanyScope{CompanyIDs: []uuid.UUID{companyB}})
 	restrictedBC := platformauth.WithFinanceScope(baseCtx, platformauth.FinanceCompanyScope{CompanyIDs: []uuid.UUID{companyB, companyC}})
+	// P1-A: restrito com slice vazio e com slice nulo são negações reais, não
+	// "global". Ausência de escopo no contexto também nega.
+	restrictedEmpty := platformauth.WithFinanceScope(baseCtx, platformauth.FinanceCompanyScope{CompanyIDs: []uuid.UUID{}})
+	restrictedNil := platformauth.WithFinanceScope(baseCtx, platformauth.FinanceCompanyScope{})
+	absentScope := baseCtx
 
 	titleIDs := func(f filter) map[uuid.UUID]bool {
 		items, _, err := repo.ListTitlePage(f.ctx, finance.TitleListFilter{})
@@ -178,6 +193,12 @@ func TestFinanceScopeRepositoryPostgres(t *testing.T) {
 	if _, err := repo.GetTitleByID(globalCtx, titles["A"].id); err != nil {
 		t.Fatalf("global deveria ler o título A: %v", err)
 	}
+	if _, err := repo.GetTitleByID(restrictedB, titles["legacy"].id); !errors.Is(err, finance.ErrFinanceScopeDenied) {
+		t.Fatalf("detalhe do título legado no restrito deveria ser negado, obteve %v", err)
+	}
+	if _, err := repo.GetTitleByID(globalCtx, titles["legacy"].id); err != nil {
+		t.Fatalf("global deveria ler o título legado: %v", err)
+	}
 	if _, err := repo.ListInstallmentBalances(restrictedB, titles["A"].id, 0); !errors.Is(err, finance.ErrFinanceScopeDenied) {
 		t.Fatalf("parcelas do título A no escopo B deveriam ser negadas, obteve %v", err)
 	}
@@ -208,6 +229,157 @@ func TestFinanceScopeRepositoryPostgres(t *testing.T) {
 	}
 	if _, err := repo.CreatePaymentThreshold(restrictedB, tenant.CompanyID, 1000, time.Now().UTC(), nil); !errors.Is(err, finance.ErrFinanceScopeDenied) {
 		t.Fatalf("criar teto em A no escopo B deveria ser negado, obteve %v", err)
+	}
+
+	// P1-A — restrito vazio/nulo não pode virar "global": listas vazias e
+	// qualquer alvo negado.
+	for _, tc := range []filter{
+		{"restrito vazio", restrictedEmpty},
+		{"restrito nulo", restrictedNil},
+	} {
+		items, _, err := repo.ListTitlePage(tc.ctx, finance.TitleListFilter{})
+		if err != nil {
+			t.Fatalf("%s: listar títulos: %v", tc.name, err)
+		}
+		if len(items) != 0 {
+			t.Fatalf("%s: lista de títulos deveria ser vazia, obteve %d", tc.name, len(items))
+		}
+		approvals, err := repo.ListApprovals(tc.ctx, "")
+		if err != nil {
+			t.Fatalf("%s: listar aprovações: %v", tc.name, err)
+		}
+		if len(approvals) != 0 {
+			t.Fatalf("%s: lista de aprovações deveria ser vazia, obteve %d", tc.name, len(approvals))
+		}
+		if _, err := repo.GetTitleByID(tc.ctx, titles["A"].id); !errors.Is(err, finance.ErrFinanceScopeDenied) {
+			t.Fatalf("%s: detalhe de A deveria ser negado, obteve %v", tc.name, err)
+		}
+		if _, err := repo.CreatePaymentThreshold(tc.ctx, companyB, 1000, time.Now().UTC(), nil); !errors.Is(err, finance.ErrFinanceScopeDenied) {
+			t.Fatalf("%s: criar teto deveria ser negado, obteve %v", tc.name, err)
+		}
+	}
+
+	// P1-A — ausência de escopo nega leitura e escrita, nunca libera.
+	if _, _, err := repo.ListTitlePage(absentScope, finance.TitleListFilter{}); !errors.Is(err, finance.ErrFinanceScopeUnavailable) {
+		t.Fatalf("sem escopo: listar títulos deveria falhar fechado, obteve %v", err)
+	}
+	if _, err := repo.ListApprovals(absentScope, ""); !errors.Is(err, finance.ErrFinanceScopeUnavailable) {
+		t.Fatalf("sem escopo: listar aprovações deveria falhar fechado, obteve %v", err)
+	}
+	if _, err := repo.GetTitleByID(absentScope, titles["A"].id); !errors.Is(err, finance.ErrFinanceScopeUnavailable) {
+		t.Fatalf("sem escopo: detalhe deveria falhar fechado, obteve %v", err)
+	}
+	if _, err := repo.ProjectCashFlow(absentScope, companyB, nil); !errors.Is(err, finance.ErrFinanceScopeUnavailable) {
+		t.Fatalf("sem escopo: projeção deveria falhar fechado, obteve %v", err)
+	}
+	if _, err := repo.CreatePaymentThreshold(absentScope, companyB, 1000, time.Now().UTC(), nil); !errors.Is(err, finance.ErrFinanceScopeUnavailable) {
+		t.Fatalf("sem escopo: criar teto deveria falhar fechado, obteve %v", err)
+	}
+	if _, err := repo.EndPaymentThreshold(absentScope, uuid.New(), time.Now().UTC(), 1); !errors.Is(err, finance.ErrFinanceScopeUnavailable) {
+		t.Fatalf("sem escopo: encerrar teto deveria falhar fechado, obteve %v", err)
+	}
+	if _, err := repo.CreateTitle(absentScope, finance.Title{
+		Direction: "receivable", AmountCents: 100, DueDate: time.Now().UTC(), Status: "open",
+		Origin: "manual", CompanyID: companyB,
+	}); !errors.Is(err, finance.ErrFinanceScopeUnavailable) {
+		t.Fatalf("sem escopo: criar título deveria falhar fechado, obteve %v", err)
+	}
+	if _, err := repo.RequestPaymentApproval(absentScope, "fin261-absent-"+uuid.NewString(), installments["B"], companyB, tenant.OwnerUserID, 10000); !errors.Is(err, finance.ErrFinanceScopeUnavailable) {
+		t.Fatalf("sem escopo: pedido de aprovação deveria falhar fechado, obteve %v", err)
+	}
+
+	// P1-B — o pedido de aprovação precisa da empresa real da parcela, não só
+	// da empresa declarada.
+	count := func(query string, args ...any) int {
+		t.Helper()
+		var n int
+		if err := admin.QueryRow(ctx, query, args...).Scan(&n); err != nil {
+			t.Fatalf("contar (%s): %v", query, err)
+		}
+		return n
+	}
+	titlesBefore := count(`SELECT count(*) FROM finance.title WHERE tenant_id=$1`, tenant.TenantID)
+	installmentsBefore := count(`SELECT count(*) FROM finance.installment WHERE tenant_id=$1`, tenant.TenantID)
+	approvalsBefore := count(`SELECT count(*) FROM finance.approval WHERE tenant_id=$1`, tenant.TenantID)
+	paymentsBefore := count(`SELECT count(*) FROM finance.payment WHERE tenant_id=$1`, tenant.TenantID)
+	auditBefore := count(`SELECT count(*) FROM audit.log WHERE tenant_id=$1 AND action='finance.payment.approval_requested' AND outcome='success'`, tenant.TenantID)
+	outboxBefore := count(`SELECT count(*) FROM outbox.event WHERE tenant_id=$1`, tenant.TenantID)
+
+	for _, tc := range []struct {
+		name              string
+		ctx               context.Context
+		installmentID     uuid.UUID
+		declaredCompanyID uuid.UUID
+		want              error
+	}{
+		{"parcela A declarada B no escopo B", restrictedB, installments["A"], companyB, finance.ErrFinanceScopeDenied},
+		{"parcela A declarada B no global", globalCtx, installments["A"], companyB, finance.ErrFinanceScopeDenied},
+		{"parcela de outro tenant", restrictedB, externalInstallment, companyB, finance.ErrNotFound},
+		{"parcela inexistente", restrictedB, uuid.New(), companyB, finance.ErrNotFound},
+		{"parcela legada no escopo restrito", restrictedB, installments["legacy"], companyB, finance.ErrFinanceScopeDenied},
+	} {
+		key := "fin261-deny-" + uuid.NewString()
+		if _, err := repo.RequestPaymentApproval(tc.ctx, key, tc.installmentID, tc.declaredCompanyID, tenant.OwnerUserID, 10000); !errors.Is(err, tc.want) {
+			t.Fatalf("%s: esperava %v, obteve %v", tc.name, tc.want, err)
+		}
+	}
+
+	// Negativa não pode deixar aprovação, evento, auditoria de sucesso,
+	// pagamento, título ou parcela novos.
+	if got := count(`SELECT count(*) FROM finance.title WHERE tenant_id=$1`, tenant.TenantID); got != titlesBefore {
+		t.Fatalf("negativa alterou títulos: antes=%d depois=%d", titlesBefore, got)
+	}
+	if got := count(`SELECT count(*) FROM finance.installment WHERE tenant_id=$1`, tenant.TenantID); got != installmentsBefore {
+		t.Fatalf("negativa alterou parcelas: antes=%d depois=%d", installmentsBefore, got)
+	}
+	if got := count(`SELECT count(*) FROM finance.approval WHERE tenant_id=$1`, tenant.TenantID); got != approvalsBefore {
+		t.Fatalf("negativa criou aprovação: antes=%d depois=%d", approvalsBefore, got)
+	}
+	if got := count(`SELECT count(*) FROM finance.payment WHERE tenant_id=$1`, tenant.TenantID); got != paymentsBefore {
+		t.Fatalf("negativa criou pagamento: antes=%d depois=%d", paymentsBefore, got)
+	}
+	if got := count(`SELECT count(*) FROM audit.log WHERE tenant_id=$1 AND action='finance.payment.approval_requested' AND outcome='success'`, tenant.TenantID); got != auditBefore {
+		t.Fatalf("negativa gravou auditoria de sucesso: antes=%d depois=%d", auditBefore, got)
+	}
+	if got := count(`SELECT count(*) FROM outbox.event WHERE tenant_id=$1`, tenant.TenantID); got != outboxBefore {
+		t.Fatalf("negativa publicou evento: antes=%d depois=%d", outboxBefore, got)
+	}
+
+	// Título legado (sem CNPJ) só é aprovado no escopo global; a empresa do
+	// pedido é a declarada e o replay exige a mesma empresa e o mesmo escopo.
+	legacyKey := "fin261-legacy-" + uuid.NewString()
+	legacyApproval, err := repo.RequestPaymentApproval(globalCtx, legacyKey, installments["legacy"], companyB, tenant.OwnerUserID, 10000)
+	if err != nil {
+		t.Fatalf("legado no global deveria ser aprovado: %v", err)
+	}
+	if legacyApproval.CompanyID != companyB || legacyApproval.SubjectID != installments["legacy"] {
+		t.Fatalf("aprovação inesperada do legado: %+v", legacyApproval)
+	}
+	replayed, err := repo.RequestPaymentApproval(globalCtx, legacyKey, installments["legacy"], companyB, tenant.OwnerUserID, 10000)
+	if err != nil || replayed.ID != legacyApproval.ID {
+		t.Fatalf("replay do legado deveria devolver o mesmo pedido: %+v (%v)", replayed, err)
+	}
+	if _, err := repo.RequestPaymentApproval(globalCtx, legacyKey, installments["legacy"], companyC, tenant.OwnerUserID, 10000); !errors.Is(err, finance.ErrIdempotencyConflict) {
+		t.Fatalf("replay do legado com outra empresa declarada deveria conflitar, obteve %v", err)
+	}
+	if _, err := repo.RequestPaymentApproval(restrictedB, legacyKey, installments["legacy"], companyB, tenant.OwnerUserID, 10000); !errors.Is(err, finance.ErrFinanceScopeDenied) {
+		t.Fatalf("replay do legado com escopo restrito deveria ser negado, obteve %v", err)
+	}
+
+	// Parcela com empresa: replay dentro do mesmo escopo devolve o mesmo
+	// pedido; escopo que não cobre a empresa declarada nega antes do replay.
+	boundKey := "fin261-bound-" + uuid.NewString()
+	boundApproval, err := repo.RequestPaymentApproval(globalCtx, boundKey, installments["B"], companyB, tenant.OwnerUserID, 10000)
+	if err != nil {
+		t.Fatalf("parcela B declarada B no global deveria ser aprovada: %v", err)
+	}
+	boundReplay, err := repo.RequestPaymentApproval(restrictedB, boundKey, installments["B"], companyB, tenant.OwnerUserID, 10000)
+	if err != nil || boundReplay.ID != boundApproval.ID {
+		t.Fatalf("replay no mesmo escopo deveria devolver o mesmo pedido: %+v (%v)", boundReplay, err)
+	}
+	restrictedA := platformauth.WithFinanceScope(baseCtx, platformauth.FinanceCompanyScope{CompanyIDs: []uuid.UUID{tenant.CompanyID}})
+	if _, err := repo.RequestPaymentApproval(restrictedA, boundKey, installments["B"], companyB, tenant.OwnerUserID, 10000); !errors.Is(err, finance.ErrFinanceScopeDenied) {
+		t.Fatalf("replay com escopo alterado deveria ser negado, obteve %v", err)
 	}
 
 	assertFinanceScopeHTTP(t, repo, tenant.TenantID, tenant.CompanyID, companyB, titles["A"].id, titles["B"].id)

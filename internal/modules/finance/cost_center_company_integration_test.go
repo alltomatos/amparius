@@ -54,7 +54,7 @@ func TestCostCenterCompanyIsolation(t *testing.T) {
 	}
 
 	tenantID := uuid.New()
-	tenantScope := db.WithTenant(ctx, tenantID)
+	tenantScope := testFinanceScope(db.WithTenant(ctx, tenantID))
 	// amparius_app s? tem GRANT SELECT em identity.tenant/identity.company
 	// (migration 0009): o fixture usa o pool admin para criar os dois, como
 	// em cash_session_http_test.go.
@@ -110,8 +110,8 @@ func TestCostCenterCompanyIsolation(t *testing.T) {
 		}
 	})
 
-	ctxA := db.WithCompany(tenantScope, companyA)
-	ctxB := db.WithCompany(tenantScope, companyB)
+	ctxA := testFinanceScope(db.WithCompany(tenantScope, companyA))
+	ctxB := testFinanceScope(db.WithCompany(tenantScope, companyB))
 
 	createCostCenter := func(tenantCtx context.Context, code string) uuid.UUID {
 		var id uuid.UUID

@@ -114,10 +114,10 @@ func TestSettleInstallment_FIN03B(t *testing.T) {
 		}
 	})
 
-	ctxA := db.WithTenant(ctx, tenantA)
-	ctxB := db.WithTenant(ctx, tenantB)
-	ctxC := db.WithTenant(ctx, tenantC)
-	ctxD := db.WithTenant(ctx, tenantD)
+	ctxA := testFinanceScope(db.WithTenant(ctx, tenantA))
+	ctxB := testFinanceScope(db.WithTenant(ctx, tenantB))
+	ctxC := testFinanceScope(db.WithTenant(ctx, tenantC))
+	ctxD := testFinanceScope(db.WithTenant(ctx, tenantD))
 
 	// AC-30: regra 2% multa, 0,1%/dia juros, sem carência; parcela de
 	// R$1.000,00 paga de uma vez com R$1.030,00 fecha exatamente a conta.

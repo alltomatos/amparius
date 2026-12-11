@@ -19,7 +19,7 @@ type ApprovalOperationalService interface {
 	RequestCashCloseApproval(ctx context.Context, idempotencyKey string, sessionID, requestedBy uuid.UUID) (Approval, error)
 	DecideApproval(ctx context.Context, approvalID, decidedBy, decidedByCompanyID uuid.UUID, decision, note string) (Approval, ApprovalDecision, error)
 	ListApprovals(ctx context.Context, status string) ([]ApprovalWithDecision, error)
-	ApprovalKind(ctx context.Context, id uuid.UUID) (string, error)
+	ApprovalKind(ctx context.Context, id, activeCompanyID uuid.UUID) (string, error)
 }
 
 type approvalHandler struct{ service ApprovalOperationalService }
@@ -39,12 +39,12 @@ func ApprovalAuthenticatedRoutes(service ApprovalOperationalService) []httpserve
 // decisionPermission resolve a permissão exigida pela decisão conforme o
 // `kind` do pedido (ADR 0058 §8/L4). Pedido inexistente volta como
 // approve_payment para o handler responder 404 sem vazar existência.
-func (h approvalHandler) decisionPermission(r *http.Request, ctx context.Context, _ auth.Principal) (auth.Permission, error) {
+func (h approvalHandler) decisionPermission(r *http.Request, ctx context.Context, principal auth.Principal) (auth.Permission, error) {
 	id, err := uuid.Parse(strings.TrimSpace(r.PathValue("id")))
 	if err != nil || id == uuid.Nil {
 		return auth.PermissionFinanceApprovePayment, nil
 	}
-	kind, err := h.service.ApprovalKind(ctx, id)
+	kind, err := h.service.ApprovalKind(ctx, id, principal.CompanyID)
 	if err != nil {
 		// Somente "pedido inexistente" cai no fallback de approve_payment para
 		// o handler responder 404 sem vazar existência. Qualquer outro erro
@@ -230,6 +230,8 @@ func writeApprovalServiceError(w http.ResponseWriter, r *http.Request, err error
 	switch {
 	case errors.Is(err, ErrFinanceScopeDenied):
 		writeFinanceProductionError(w, r, http.StatusForbidden, "FINANCE_SCOPE_DENIED", "empresa fora do escopo financeiro do usuário")
+	case errors.Is(err, ErrFinanceScopeUnavailable):
+		writeFinanceProductionError(w, r, http.StatusServiceUnavailable, "FINANCE_SCOPE_UNAVAILABLE", "escopo financeiro indisponível")
 	case errors.Is(err, ErrApprovalNotGranted):
 		writeFinanceProductionError(w, r, http.StatusConflict, "APPROVAL_NOT_GRANTED", "aprovação não concedida para esta baixa")
 	case errors.Is(err, ErrCashSessionApprovalNotPending):

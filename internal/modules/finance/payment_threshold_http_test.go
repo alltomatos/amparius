@@ -181,7 +181,7 @@ func TestFinancePaymentThresholdsHTTP_FIN03G(t *testing.T) {
 		}
 	})
 
-	ctxA := db.WithTenant(ctx, tenantA)
+	ctxA := testFinanceScope(db.WithTenant(ctx, tenantA))
 	requesterID, approverID, configurerID, outsiderID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	if _, err := adminPool.Exec(ctx, `INSERT INTO identity.app_user (id,tenant_id,email,name,status) VALUES
 		($1,$2,'requester@fin03g.teste','requester','active'),
@@ -266,7 +266,7 @@ func TestFinancePaymentThresholdsHTTP_FIN03G(t *testing.T) {
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	handler := httpserver.New(logger, httpserver.Options{
 		Authenticator:       gate,
-		AuthenticatedRoutes: append(finance.AuthenticatedRoutes(repository, identities), finance.ApprovalAuthenticatedRoutes(repository)...),
+		AuthenticatedRoutes: append(scopedAuthenticatedRoutes(repository, identities), scopedApprovalRoutes(repository)...),
 	}).Handler()
 	const thresholds = "/v1/finance/payment-thresholds"
 

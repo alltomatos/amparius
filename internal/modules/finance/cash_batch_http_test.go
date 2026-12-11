@@ -56,7 +56,7 @@ func (s *cashBatchStub) CloseCashBatch(context.Context, uuid.UUID, int, uuid.UUI
 	return s.batch, finance.Approval{}, nil
 }
 
-func (s *cashBatchStub) ApprovalKind(context.Context, uuid.UUID) (string, error) {
+func (s *cashBatchStub) ApprovalKind(context.Context, uuid.UUID, uuid.UUID) (string, error) {
 	return s.kind, nil
 }
 
@@ -69,7 +69,7 @@ func (s *cashBatchStub) DecideApproval(context.Context, uuid.UUID, uuid.UUID, uu
 func cashBatchHTTPHandler(t *testing.T, service *cashBatchStub, gate permissionGate) http.Handler {
 	t.Helper()
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
-	routes := append(finance.AuthenticatedRoutes(service), finance.ApprovalAuthenticatedRoutes(service)...)
+	routes := append(scopedAuthenticatedRoutes(service), scopedApprovalRoutes(service)...)
 	return httpserver.New(logger, httpserver.Options{
 		Authenticator: gate, AuthenticatedRoutes: routes,
 	}).Handler()

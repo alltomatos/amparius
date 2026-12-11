@@ -88,7 +88,10 @@ empresa vinculada), resposta `200`:
   recovery/complete;
 - **informativo para a UI**: o servidor do Financeiro revalida o escopo a cada
   requisição (#261, FIN-UI-02) e nega `403 FINANCE_SCOPE_DENIED` quando a
-  empresa-alvo está fora do escopo; uma sessão velha não amplia acesso.
+  empresa-alvo está fora do escopo; uma sessão velha não amplia acesso. Sem
+  escopo resolvido no servidor a resposta é `503 FINANCE_SCOPE_UNAVAILABLE`
+  (fail-closed). Esta fatia cobre títulos, aprovações, projeção e tetos; Caixa
+  fica para a #261-A2.
 
 ### Sessão restrita sem empresa (#260-A2, ADR 0063)
 

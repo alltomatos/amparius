@@ -393,6 +393,8 @@ func writeFinanceProductionServiceError(w http.ResponseWriter, r *http.Request, 
 	switch {
 	case errors.Is(err, ErrFinanceScopeDenied):
 		writeFinanceProductionError(w, r, http.StatusForbidden, "FINANCE_SCOPE_DENIED", "empresa fora do escopo financeiro do usuário")
+	case errors.Is(err, ErrFinanceScopeUnavailable):
+		writeFinanceProductionError(w, r, http.StatusServiceUnavailable, "FINANCE_SCOPE_UNAVAILABLE", "escopo financeiro indisponível")
 	case errors.Is(err, ErrNotFound):
 		writeFinanceProductionError(w, r, http.StatusNotFound, "FINANCE_REFERENCE_NOT_FOUND", "referência financeira não encontrada neste tenant")
 	case errors.Is(err, ErrIdempotencyConflict):

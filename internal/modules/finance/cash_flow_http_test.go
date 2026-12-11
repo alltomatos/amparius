@@ -156,7 +156,7 @@ func TestCashFlowProjectionHTTP(t *testing.T) {
 	}
 	handler := httpserver.New(logger, httpserver.Options{
 		Authenticator:       gate,
-		AuthenticatedRoutes: finance.AuthenticatedRoutes(repo),
+		AuthenticatedRoutes: scopedAuthenticatedRoutes(repo),
 	}).Handler()
 
 	// O horizonte do fluxo começa no dia civil de America/Sao_Paulo
@@ -348,7 +348,7 @@ func TestCashFlowProjectionHTTP(t *testing.T) {
 	// CNPJ entra no saldo inicial do horizonte, e título sem CNPJ não pode ser
 	// somado à projeção de nenhuma empresa (balde "sem CNPJ", AC-19/§7).
 	t.Run("CAIXA-02: saldo de sessão aberta entra no saldo inicial; sem CNPJ fica fora", func(t *testing.T) {
-		ctxA := db.WithCompany(db.WithTenant(ctx, tenantID), companyA)
+		ctxA := testFinanceScope(db.WithCompany(db.WithTenant(ctx, tenantID), companyA))
 		point, err := repo.CreateCashPoint(ctxA, finance.CashPoint{
 			CompanyID: companyA, Code: "fluxo", Name: "Fluxo", Status: "active"})
 		if err != nil {
@@ -365,7 +365,7 @@ func TestCashFlowProjectionHTTP(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Título sem empresa (balde "sem CNPJ"): nunca entra na projeção de A.
-		noCompanyCtx := db.WithTenant(ctx, tenantID)
+		noCompanyCtx := testFinanceScope(db.WithTenant(ctx, tenantID))
 		title, err := repo.CreateTitle(noCompanyCtx, finance.Title{
 			Direction: "receivable", AmountCents: 777, DueDate: today, Status: "open", Origin: "manual"})
 		if err != nil {

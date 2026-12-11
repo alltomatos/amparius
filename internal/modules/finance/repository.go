@@ -393,6 +393,9 @@ func (r *Repository) CreateTitle(ctx context.Context, title Title) (Title, error
 	if strings.TrimSpace(title.IdempotencyKey) != "" {
 		return r.CreateTitleIdempotent(ctx, title.IdempotencyKey, title)
 	}
+	if err := requireFinanceCompany(ctx, title.CompanyID); err != nil {
+		return Title{}, err
+	}
 	tenantID, err := tenantFor(ctx, title.TenantID)
 	if err != nil {
 		return Title{}, err
@@ -419,6 +422,9 @@ func (r *Repository) CreateTitle(ctx context.Context, title Title) (Title, error
 // A comparação impede que uma chave de evento seja reutilizada para outra
 // cobrança.
 func (r *Repository) CreateTitleIdempotent(ctx context.Context, key string, title Title) (Title, error) {
+	if err := requireFinanceCompany(ctx, title.CompanyID); err != nil {
+		return Title{}, err
+	}
 	tenantID, err := tenantFor(ctx, title.TenantID)
 	if err != nil {
 		return Title{}, err
@@ -646,7 +652,10 @@ func (r *Repository) listTitles(ctx context.Context, filter TitleListFilter, lim
 		afterDate, afterID = &filter.After.DueDate, &filter.After.ID
 	}
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		scopeCompanyIDs := financeScopeCompanyIDs(ctx)
+		scopeCompanyIDs, err := financeScopeFilter(ctx)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `
 			SELECT id,tenant_id,COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),
 			       COALESCE(cost_center_id,'00000000-0000-0000-0000-000000000000'::uuid),
@@ -715,6 +724,9 @@ func (r *Repository) CreateInstallment(ctx context.Context, item Installment) (I
 	}
 	item.TenantID = tenantID
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := requireTitleScope(ctx, tx, tenantID, item.TitleID); err != nil {
+			return err
+		}
 		return tx.QueryRow(ctx, `INSERT INTO finance.installment (tenant_id,title_id,number,amount,due_date,status) VALUES ($1,$2,$3,$4::numeric,$5,$6) RETURNING id`, tenantID, item.TitleID, item.Number, amount, item.DueDate, item.Status).Scan(&item.ID)
 	})
 	if err != nil {

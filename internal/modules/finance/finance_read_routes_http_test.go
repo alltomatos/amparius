@@ -151,10 +151,10 @@ func TestFinanceReadRoutesHTTP(t *testing.T) {
 	}
 	handler := httpserver.New(logger, httpserver.Options{
 		Authenticator:       gate,
-		AuthenticatedRoutes: finance.AuthenticatedRoutes(repo),
+		AuthenticatedRoutes: scopedAuthenticatedRoutes(repo),
 	}).Handler()
 
-	ctxA := db.WithTenant(ctx, ownerA.TenantID)
+	ctxA := testFinanceScope(db.WithTenant(ctx, ownerA.TenantID))
 	expiredTo := time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC)
 	if _, err := repo.CreatePaymentThreshold(ctxA, ownerA.CompanyID, 100000,
 		time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), &expiredTo); err != nil {

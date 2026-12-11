@@ -143,6 +143,7 @@ func TestDevelopmentFinanceHTTPPostgresTenantIsolationAndCleanup(t *testing.T) {
 
 	request := func(method, path string, tenant uuid.UUID, body, key string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req = req.WithContext(testFinanceScope(req.Context()))
 		req.Header.Set("X-Amparius-Development-Tenant-ID", tenant.String())
 		if key != "" {
 			req.Header.Set("Idempotency-Key", key)

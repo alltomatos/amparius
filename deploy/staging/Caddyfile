@@ -145,7 +145,7 @@
 	# FIN-03 e CAIXA-02: rotas autenticadas e cadastro de contrapartes.
 	@finance_list {
 		method GET
-		path /v1/finance/payment-thresholds /v1/finance/titles /v1/finance/approvals /v1/finance/cash-flow /v1/finance/cash-points /v1/finance/cash-batches /v1/parties
+		path /v1/finance/payment-thresholds /v1/finance/titles /v1/finance/titles/duplicates /v1/finance/approvals /v1/finance/cash-flow /v1/finance/cash-points /v1/finance/cash-batches /v1/parties
 	}
 	handle @finance_list {
 		reverse_proxy 127.0.0.1:18082 {

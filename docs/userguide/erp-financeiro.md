@@ -2,23 +2,24 @@
 help_id: erp-financeiro
 title: Módulo Financeiro e abas
 locale: pt-BR
-version: 1
+version: 2
 app: erp-web
 module: finance
 screen_id: erp.finance
 kind: screen
 status: published
-updated_at: 2026-12-04
+updated_at: 2026-12-11
 keywords: [financeiro, abas, caixa, parcelas, pagamentos, contas]
-related: [caixa-sessoes-e-conciliacao, erp-financeiro-parcelas, erp-financeiro-caixa-abrir]
+related: [caixa-sessoes-e-conciliacao, erp-financeiro-parcelas, erp-financeiro-caixa-abrir, erp-financeiro-contas-a-pagar]
 ---
 
 ## Propósito
 
 Apresenta o módulo Financeiro e organiza o trabalho em abas: Caixa/sessões,
-Pagamentos, Parcelas, Contas a pagar e Contas a receber. Caixa/sessões e
-Parcelas estão funcionais; as outras três são placeholders "em breve" e não
-fazem chamada de rede.
+Pagamentos, Aprovações, Parcelas, Contas a pagar e Contas a receber.
+Caixa/sessões, Aprovações, Parcelas e Contas a pagar estão funcionais;
+Pagamentos e Contas a receber são placeholders "em breve" e não fazem chamada
+de rede.
 
 ## Quando usar
 
@@ -70,4 +71,5 @@ aba por conta própria: a API decide.
 
 - [caixa-sessoes-e-conciliacao](caixa-sessoes-e-conciliacao.md)
 - [erp-financeiro-parcelas](erp-financeiro-parcelas.md)
+- [erp-financeiro-contas-a-pagar](erp-financeiro-contas-a-pagar.md)
 - [erp-financeiro-caixa-abrir](erp-financeiro-caixa-abrir.md)

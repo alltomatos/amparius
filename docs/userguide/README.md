@@ -48,6 +48,7 @@ Telas planejadas sem página: `cp.login`, `cp.ai`, `cp.users`.
 | [erp-financeiro-caixa-movimento](erp-financeiro-caixa-movimento.md) | `erp.finance.cash.movement` | published |
 | [erp-financeiro-caixa-fechar](erp-financeiro-caixa-fechar.md) | `erp.finance.cash.close` | published |
 | [erp-financeiro-parcelas](erp-financeiro-parcelas.md) | `erp.finance.titles` | published |
+| [erp-financeiro-contas-a-pagar](erp-financeiro-contas-a-pagar.md) | `erp.finance.payables` | published |
 | [erp-funerario](erp-funerario.md) | `erp.funeral` | partial |
 | [erp-catalogo](erp-catalogo.md) | `erp.catalog` | partial |
 | [erp-estoque](erp-estoque.md) | `erp.inventory` | partial |
@@ -63,7 +64,7 @@ Telas planejadas sem página: `cp.login`, `cp.ai`, `cp.users`.
 | [reclassificacao-centro-custo-titulo](reclassificacao-centro-custo-titulo.md) | — (flow) | published |
 
 Telas planejadas sem página: `erp-financeiro-pagamentos`,
-`erp-financeiro-contas-a-pagar`, `erp-financeiro-contas-a-receber`.
+`erp-financeiro-contas-a-receber`.
 
 ### Desktop (`client/src/ui`)
 

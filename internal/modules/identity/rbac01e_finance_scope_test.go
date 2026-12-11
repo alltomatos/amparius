@@ -420,6 +420,52 @@ func TestRBAC01EFinanceScope(t *testing.T) {
 		}
 	})
 
+	t.Run("POST de criação sem financeScope por gestor restrito nasce restricted vazio (fail-closed, #259 P1)", func(t *testing.T) {
+		manager := createUser(t, "gestor-create-omisso-"+uuid.NewString()+"@rbac01e.invalid")
+		restrict := h.do(http.MethodPut, "/v1/identity/users/"+manager.String()+"/finance-scope", map[string]any{
+			"scope":      "restricted",
+			"companyIds": []string{companyB.String()},
+		}, "fin-gestor-create-omisso-"+manager.String())
+		if restrict.Code != http.StatusOK {
+			t.Fatalf("restringir gestor: %d %s", restrict.Code, restrict.Body.String())
+		}
+
+		email := "atomico-omisso-" + uuid.NewString() + "@rbac01e.invalid"
+		rec := h.doAs(manager, http.MethodPost, "/v1/identity/users", map[string]any{
+			"email": email, "name": "Usuário Sem Campo",
+		}, "create-atomic-omisso-"+email)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("gestor restrito criando sem financeScope: %d %s", rec.Code, rec.Body.String())
+		}
+		created := decodeLifecycleBody(t, rec)
+		target := uuid.MustParse(created["id"].(string))
+
+		getRec := h.do(http.MethodGet, "/v1/identity/users/"+target.String()+"/finance-scope", nil, "")
+		if getRec.Code != http.StatusOK {
+			t.Fatalf("GET finance-scope: %d %s", getRec.Code, getRec.Body.String())
+		}
+		body := decodeLifecycleBody(t, getRec)
+		if body["scope"] != "restricted" {
+			t.Fatalf("scope = %v, esperado restricted (gestor restrito não produz usuário global por omissão)", body["scope"])
+		}
+		ids, _ := body["companyIds"].([]any)
+		if len(ids) != 0 {
+			t.Fatalf("companyIds = %v, esperado lista vazia (fail-closed)", ids)
+		}
+	})
+
+	t.Run("POST de criação sem financeScope por gestor global continua global (compatibilidade)", func(t *testing.T) {
+		target := createUser(t, "gestor-global-omisso-"+uuid.NewString()+"@rbac01e.invalid")
+		getRec := h.do(http.MethodGet, "/v1/identity/users/"+target.String()+"/finance-scope", nil, "")
+		if getRec.Code != http.StatusOK {
+			t.Fatalf("GET finance-scope: %d %s", getRec.Code, getRec.Body.String())
+		}
+		body := decodeLifecycleBody(t, getRec)
+		if body["scope"] != "global" {
+			t.Fatalf("scope = %v, esperado global (gestor global omitindo financeScope)", body["scope"])
+		}
+	})
+
 	t.Run("lista vazia de empresas é válida (fail-closed)", func(t *testing.T) {
 		target := createUser(t, "vazio-"+uuid.NewString()+"@rbac01e.invalid")
 		put := h.do(http.MethodPut, "/v1/identity/users/"+target.String()+"/finance-scope", map[string]any{
@@ -505,6 +551,47 @@ func TestRBAC01EFinanceScope(t *testing.T) {
 		}
 		if len(items) != 0 {
 			t.Fatalf("selectable-companies deveria ser vazio (fail-closed), veio %v", items)
+		}
+	})
+
+	t.Run("GET selectable-companies do gestor restrito não lista empresa excluída (reteste r3, M5)", func(t *testing.T) {
+		manager := createUser(t, "gestor-selectable-excluida-"+uuid.NewString()+"@rbac01e.invalid")
+		restrict := h.do(http.MethodPut, "/v1/identity/users/"+manager.String()+"/finance-scope", map[string]any{
+			"scope":      "restricted",
+			"companyIds": []string{companyB.String(), companyC.String()},
+		}, "fin-gestor-selectable-excluida-"+manager.String())
+		if restrict.Code != http.StatusOK {
+			t.Fatalf("restringir gestor: %d %s", restrict.Code, restrict.Body.String())
+		}
+
+		if _, err := h.fixture.adminPool.Exec(context.Background(), `
+			UPDATE identity.company SET deleted_at = now()
+			 WHERE tenant_id = $1 AND id = $2`, h.tenant, companyC); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_, _ = h.fixture.adminPool.Exec(context.Background(), `
+				UPDATE identity.company SET deleted_at = NULL
+				 WHERE tenant_id = $1 AND id = $2`, h.tenant, companyC)
+		})
+
+		rec := h.doAs(manager, http.MethodGet, "/v1/identity/finance-scope/selectable-companies", nil, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET selectable-companies (gestor restrito, empresa excluída): %d %s", rec.Code, rec.Body.String())
+		}
+		body := decodeLifecycleBody(t, rec)
+		items, ok := body["items"].([]any)
+		if !ok {
+			t.Fatalf("items ausente ou não é lista: %#v", body["items"])
+		}
+		for _, raw := range items {
+			item := raw.(map[string]any)
+			if item["id"] == companyC.String() {
+				t.Fatalf("selectable-companies = %v, empresa excluída %s não deveria aparecer", items, companyC)
+			}
+		}
+		if len(items) != 1 || items[0].(map[string]any)["id"] != companyB.String() {
+			t.Fatalf("selectable-companies = %v, esperado só companyB (companyC excluída)", items)
 		}
 	})
 }

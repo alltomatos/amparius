@@ -101,6 +101,25 @@ mas nenhuma cobre o requisito sem efeito colateral:
    consultas/telas do Financeiro (RLS ou filtro explícito por CNPJ em cada
    query) é a #261, que depende desta. Esta ADR não cria nenhuma permissão ou
    política nova nos módulos de Financeiro — só persiste e expõe o dado.
+9. **POST atômico de criação (`POST /v1/identity/users`) e `financeScope`
+   omitido (correção pós-reteste r4, política decidida pelo Líder Amparius,
+   10/12/2026).** `CreateAccessUserIdempotent` grava `financeScope`/
+   `financeCompanyIds` na MESMA transação de `identity.create_invite`, fechando
+   a janela em que o usuário nasceria `global` (default do item 2) e ficaria
+   assim até um `PUT .../finance-scope` separado; a regra de subconjunto do
+   item 4 se aplica ao pedido comparado contra o alcance do próprio ator
+   (o alvo ainda não existe, não há "escopo atual do alvo" a proteger).
+   Quando o chamador **omite** `financeScope` (compatibilidade com código
+   anterior a esta fatia), o default do item 2 só se aplica quando o próprio
+   ator é `global`: um gestor **restrito** que cria sem informar o campo não
+   produz mais um usuário `global` por omissão — fail-closed, nasce
+   `restricted` com lista vazia, a mesma política do item 3. Isto fecha uma
+   escalada de privilégio (o gestor restrito não podia pedir `global`
+   explícito, mas conseguia obtê-lo só omitindo o campo). `GET
+   /v1/identity/finance-scope/selectable-companies` devolve as empresas que o
+   próprio ator pode atribuir (`global` → todo o tenant não excluído;
+   `restricted` → só a própria lista, `deleted_at IS NULL` em ambos os casos),
+   alimentando o seletor de CNPJs na tela de criação/edição.
 
 ## Alternativas consideradas
 

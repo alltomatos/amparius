@@ -250,11 +250,18 @@ empresa configurada recebe `items: []`.
 Corpo aceita, opcionalmente: `{"financeScope":"restricted",
 "financeCompanyIds":["uuid"]}`, gravado na **mesma transação** da criação do
 usuário — fecha a janela em que o usuário fica `"global"` entre a criação e
-um `PUT .../finance-scope` separado. Ausente ou `financeScope` vazio preserva
-o comportamento anterior (usuário nasce `"global"`, default de
-`identity.create_invite`); chamadores existentes não precisam mudar. Mesma
-regra de subconjunto do `PUT` acima, avaliada contra o administrador
-autenticado antes de criar o usuário.
+um `PUT .../finance-scope` separado. Mesma regra de subconjunto do `PUT`
+acima, avaliada contra o administrador autenticado antes de criar o usuário.
+
+`financeScope` ausente ou vazio (política fail-closed decidida pelo Líder
+Amparius, 10/12/2026, corrigindo o furo apontado no reteste r4): um
+administrador com escopo `global` continua criando o usuário `"global"`
+(default de `identity.create_invite`, compatibilidade com chamadores
+anteriores a esta fatia); um administrador `restricted` cria o usuário
+`"restricted"` com lista **vazia**, nunca `"global"` — omitir o campo não é
+mais um caminho para contornar a regra de subconjunto acima (um
+administrador restrito não podia pedir `global` explícito e não pode mais
+obtê-lo só omitindo `financeScope`).
 
 ## Controle de versão (concorrência otimista)
 

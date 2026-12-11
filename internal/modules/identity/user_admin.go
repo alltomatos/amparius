@@ -127,6 +127,24 @@ func (r *Repository) CreateAccessUserIdempotent(ctx context.Context, idempotency
 	// "alvo" ainda não existe, então a regra de subconjunto compara direto
 	// contra o alcance do ator (não há escopo atual do alvo a proteger).
 	wantsFinanceScope := strings.TrimSpace(financeScope) != ""
+
+	// Política fail-closed decidida pelo Líder (#259, reteste r4, P1): quando
+	// financeScope vem omitido, o gestor restrito não pode mais produzir um
+	// usuário global pelo default da migration 0073. Gestor global omitindo
+	// continua criando global (comportamento antigo preservado). Gestor
+	// restrito omitindo grava explicitamente restricted com lista vazia.
+	if !wantsFinanceScope && actorUserID != uuid.Nil {
+		actorScope, err := r.GetUserFinanceScope(ctx, actorUserID)
+		if err != nil {
+			return CreateAccessUserResult{}, err
+		}
+		if actorScope.Scope != FinanceScopeGlobal {
+			wantsFinanceScope = true
+			financeScope = FinanceScopeRestricted
+			financeCompanyIDs = nil
+		}
+	}
+
 	var normalizedFinanceCompanyIDs []uuid.UUID
 	if wantsFinanceScope {
 		if financeScope != FinanceScopeGlobal && financeScope != FinanceScopeRestricted {

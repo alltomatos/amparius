@@ -686,7 +686,8 @@ type putUserFinanceScopeRequest struct {
 }
 
 func (h rbacAdminHandler) putUserFinanceScope(w http.ResponseWriter, r *http.Request) {
-	if !requireIdempotencyKey(w, r) {
+	idempotencyKey, ok := requireIdempotencyKeyValue(w, r)
+	if !ok {
 		return
 	}
 	userID, ok := rbacUserID(w, r)
@@ -712,7 +713,7 @@ func (h rbacAdminHandler) putUserFinanceScope(w http.ResponseWriter, r *http.Req
 		writeAuthProductionError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "autenticação necessária")
 		return
 	}
-	scope, err := h.repository.SetUserFinanceScope(r.Context(), principal.UserID, userID, request.Scope, companyIDs)
+	scope, err := h.repository.SetUserFinanceScope(r.Context(), idempotencyKey, principal.UserID, userID, request.Scope, companyIDs)
 	if err != nil {
 		writeRBACAdminError(w, r, err)
 		return

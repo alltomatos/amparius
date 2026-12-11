@@ -2,9 +2,11 @@ package identity
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/alltomatos/amparius/internal/platform/db"
 	"github.com/google/uuid"
@@ -99,10 +101,21 @@ func (r *Repository) GetUserFinanceScope(ctx context.Context, userID uuid.UUID) 
 // empresa que ele próprio alcança (ou qualquer empresa do tenant, se global).
 // CNPJ fora do tenant falha com ErrCompanyNotAllowed, igual ao login e à
 // atribuição de grupo (fatia 1 da fila RBAC/Financeiro, 07/12/2026).
-func (r *Repository) SetUserFinanceScope(ctx context.Context, actorUserID, targetUserID uuid.UUID, scope string, companyIDs []uuid.UUID) (FinanceScope, error) {
+//
+// idempotencyKey segue o mesmo contrato de CreateAccessGroupIdempotent/
+// CreateAccessUserIdempotent (rework #146): o fingerprint do pedido fica em
+// identity.group_mutation_idempotency; replay com o MESMO corpo devolve o
+// mesmo resultado sem repetir a escrita, replay da MESMA chave com corpo
+// DIFERENTE falha com ErrGroupIdempotencyConflict (409) em vez de aplicar o
+// novo corpo em silêncio (decisão do Líder, 10/12/2026).
+func (r *Repository) SetUserFinanceScope(ctx context.Context, idempotencyKey string, actorUserID, targetUserID uuid.UUID, scope string, companyIDs []uuid.UUID) (FinanceScope, error) {
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {
 		return FinanceScope{}, err
+	}
+	key := strings.TrimSpace(idempotencyKey)
+	if key == "" || len([]rune(key)) > 200 {
+		return FinanceScope{}, fmt.Errorf("%w: idempotencyKey obrigatória", ErrFinanceScopeInvalid)
 	}
 	if scope != FinanceScopeGlobal && scope != FinanceScopeRestricted {
 		return FinanceScope{}, fmt.Errorf("%w: scope deve ser global ou restricted", ErrFinanceScopeInvalid)
@@ -131,20 +144,73 @@ func (r *Repository) SetUserFinanceScope(ctx context.Context, actorUserID, targe
 		return FinanceScope{}, err
 	}
 
+	const operation = "set_user_finance_scope"
+	fingerprintCompanyIDs := make([]string, len(normalized))
+	for i, id := range normalized {
+		fingerprintCompanyIDs[i] = id.String()
+	}
+	hash := mutationRequestHash(operation, struct {
+		TargetUserID string   `json:"targetUserId"`
+		Scope        string   `json:"scope"`
+		CompanyIDs   []string `json:"companyIds"`
+	}{targetUserID.String(), scope, fingerprintCompanyIDs})
+
 	var result FinanceScope
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO identity.group_mutation_idempotency (tenant_id, idempotency_key, operation, request_hash)
+			VALUES ($1, $2, $3, $4)
+			ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+			tenantID, key, operation, hash); err != nil {
+			return fmt.Errorf("reservar idempotência de escopo financeiro: %w", err)
+		}
+
+		var storedOperation, storedHash string
+		var cachedResult []byte
+		if err := tx.QueryRow(ctx, `
+			SELECT operation, request_hash, result
+			  FROM identity.group_mutation_idempotency
+			 WHERE tenant_id = $1 AND idempotency_key = $2
+			 FOR UPDATE`, tenantID, key).Scan(&storedOperation, &storedHash, &cachedResult); err != nil {
+			return fmt.Errorf("ler idempotência de escopo financeiro: %w", err)
+		}
+		if storedOperation != operation || storedHash != hash {
+			return ErrGroupIdempotencyConflict
+		}
+		if cachedResult != nil {
+			return json.Unmarshal(cachedResult, &result)
+		}
+
+		if err := tx.QueryRow(ctx, `
 			SELECT out_user_id, out_finance_scope, out_permission_version
 			  FROM identity.set_user_finance_scope($1, $2, $3, $4)`,
 			tenantID, targetUserID, scope, normalized).
-			Scan(&result.UserID, &result.Scope, &result.PermissionVersion)
+			Scan(&result.UserID, &result.Scope, &result.PermissionVersion); err != nil {
+			return fmt.Errorf("definir escopo financeiro: %w", err)
+		}
+		result.CompanyIDs = normalized
+		if scope == FinanceScopeGlobal {
+			result.CompanyIDs = nil
+		}
+
+		encoded, err := json.Marshal(result)
+		if err != nil {
+			return fmt.Errorf("serializar replay de escopo financeiro: %w", err)
+		}
+		command, err := tx.Exec(ctx, `
+			UPDATE identity.group_mutation_idempotency
+			   SET result = $3
+			 WHERE tenant_id = $1 AND idempotency_key = $2`, tenantID, key, encoded)
+		if err != nil || command.RowsAffected() != 1 {
+			if err == nil {
+				err = errors.New("registro de idempotência de escopo financeiro ausente")
+			}
+			return fmt.Errorf("gravar replay de escopo financeiro: %w", err)
+		}
+		return nil
 	})
 	if err != nil {
-		return FinanceScope{}, fmt.Errorf("definir escopo financeiro: %w", err)
-	}
-	result.CompanyIDs = normalized
-	if scope == FinanceScopeGlobal {
-		result.CompanyIDs = nil
+		return FinanceScope{}, err
 	}
 	return result, nil
 }

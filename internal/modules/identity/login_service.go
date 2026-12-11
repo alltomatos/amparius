@@ -93,6 +93,14 @@ type SessionResult struct {
 	// permissões da empresa de origem (critério de aceite da extensão RBAC do
 	// contrato auth-login-http-v1).
 	Permissions []string
+	// FinanceCompanyIDs são as empresas financeiramente acessíveis ao usuário
+	// nesta sessão, segundo identity.app_user.finance_scope (#259, FIN-UI-01):
+	// 'global' expõe todas as empresas que o usuário alcança no login
+	// (identity.user_company); 'restricted' expõe só as listadas em
+	// identity.user_finance_company. Não altera a seleção/troca de empresa da
+	// sessão (CompanyID) nem o enforcement das consultas do Financeiro — isso
+	// é a #261. Vazio na sessão restrita (#260-A2, sem empresa nenhuma ainda).
+	FinanceCompanyIDs []uuid.UUID
 }
 
 // LoginService orquestra a autenticação de tenant: resolução de candidato,
@@ -269,7 +277,7 @@ func (s *LoginService) afterPasswordMatch(ctxTenant context.Context, matched Log
 		return SessionResult{}, err
 	}
 
-	return s.issueSession(ctxTenant, matched.TenantID, matched.UserID, companyID, subject.Roles)
+	return s.issueSession(ctxTenant, matched.TenantID, matched.UserID, companyID, subject.Roles, subject.CompanyIDs)
 }
 
 // restrictedSession emite a sessão sem empresa do estado inicial (#260-A2).
@@ -298,11 +306,33 @@ func (s *LoginService) restrictedSession(ctxTenant context.Context, matched Logi
 	if err := s.repo.WriteLoginAudit(ctxTenant, matched.UserID, LoginAuditSuccess); err != nil {
 		return SessionResult{}, err
 	}
-	return s.issueSession(ctxTenant, matched.TenantID, matched.UserID, uuid.Nil, roles)
+	return s.issueSession(ctxTenant, matched.TenantID, matched.UserID, uuid.Nil, roles, nil)
 }
 
-func (s *LoginService) issueSession(ctxTenant context.Context, tenantID, userID, companyID uuid.UUID, roles []string) (SessionResult, error) {
+// financeAccessibleCompanies resolve a lista de empresas financeiramente
+// acessíveis (#259) para a sessão: 'global' expõe linkedCompanyIDs (as
+// mesmas empresas que o login já alcança via identity.user_company —
+// decisão do Líder de 10/12/2026, ADR 00XX-escopo-financeiro-cnpj); 'restricted'
+// expõe só o que está em identity.user_finance_company, mesmo que o conjunto
+// não coincida com linkedCompanyIDs (as duas dimensões são independentes por
+// desenho).
+func (s *LoginService) financeAccessibleCompanies(ctxTenant context.Context, userID uuid.UUID, linkedCompanyIDs []uuid.UUID) ([]uuid.UUID, error) {
+	scope, err := s.repo.GetUserFinanceScope(ctxTenant, userID)
+	if err != nil {
+		return nil, err
+	}
+	if scope.Scope == FinanceScopeGlobal {
+		return linkedCompanyIDs, nil
+	}
+	return scope.CompanyIDs, nil
+}
+
+func (s *LoginService) issueSession(ctxTenant context.Context, tenantID, userID, companyID uuid.UUID, roles []string, linkedCompanyIDs []uuid.UUID) (SessionResult, error) {
 	pver, err := s.repo.PermissionVersion(ctxTenant, tenantID, userID)
+	if err != nil {
+		return SessionResult{}, err
+	}
+	financeCompanyIDs, err := s.financeAccessibleCompanies(ctxTenant, userID, linkedCompanyIDs)
 	if err != nil {
 		return SessionResult{}, err
 	}
@@ -333,6 +363,7 @@ func (s *LoginService) issueSession(ctxTenant context.Context, tenantID, userID,
 		Roles:                 roles,
 		CompanyID:             companyID,
 		Permissions:           permissions,
+		FinanceCompanyIDs:     financeCompanyIDs,
 	}, nil
 }
 
@@ -473,6 +504,14 @@ func (s *LoginService) Refresh(ctx context.Context, rawToken string, companyID *
 	if err != nil {
 		return SessionResult{}, err
 	}
+	linkedForFinance := subject.CompanyIDs
+	if finalCompanyID == uuid.Nil {
+		linkedForFinance = nil
+	}
+	financeCompanyIDs, err := s.financeAccessibleCompanies(ctxTenant, record.UserID, linkedForFinance)
+	if err != nil {
+		return SessionResult{}, err
+	}
 	if finalCompanyID == uuid.Nil {
 		// Mesmo filtro do login/ativação: refresh que segue restrito anuncia
 		// somente identity.company:read/write (#260-A2 / parecer 7bed51d).
@@ -495,6 +534,7 @@ func (s *LoginService) Refresh(ctx context.Context, rawToken string, companyID *
 		Roles:                 subject.Roles,
 		CompanyID:             finalCompanyID,
 		Permissions:           permissions,
+		FinanceCompanyIDs:     financeCompanyIDs,
 	}
 	if idempotencyKey != "" {
 		s.idempotency.Put(idempotencyKey, tokenHash, result)
@@ -665,5 +705,9 @@ func (s *LoginService) completeCredential(ctx context.Context, rawToken, purpose
 	if err := s.repo.WriteLoginAudit(ctxTenant, userID, LoginAuditSuccess); err != nil {
 		return SessionResult{}, err
 	}
-	return s.issueSession(ctxTenant, tenantID, userID, companyID, subject.Roles)
+	linkedForFinance := subject.CompanyIDs
+	if restricted {
+		linkedForFinance = nil
+	}
+	return s.issueSession(ctxTenant, tenantID, userID, companyID, subject.Roles, linkedForFinance)
 }

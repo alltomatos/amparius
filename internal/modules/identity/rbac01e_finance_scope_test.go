@@ -194,6 +194,55 @@ func TestRBAC01EFinanceScope(t *testing.T) {
 		}
 	})
 
+	t.Run("Idempotency-Key: replay com mesmo corpo não repete escrita, corpo diferente conflita", func(t *testing.T) {
+		target := createUser(t, "idem-"+uuid.NewString()+"@rbac01e.invalid")
+		key := "fin-idem-" + target.String()
+
+		first := h.do(http.MethodPut, "/v1/identity/users/"+target.String()+"/finance-scope", map[string]any{
+			"scope":      "restricted",
+			"companyIds": []string{companyB.String()},
+		}, key)
+		if first.Code != http.StatusOK {
+			t.Fatalf("primeira chamada: %d %s", first.Code, first.Body.String())
+		}
+		firstBody := decodeLifecycleBody(t, first)
+		firstVersion := firstBody["permissionVersion"]
+
+		replay := h.do(http.MethodPut, "/v1/identity/users/"+target.String()+"/finance-scope", map[string]any{
+			"scope":      "restricted",
+			"companyIds": []string{companyB.String()},
+		}, key)
+		if replay.Code != http.StatusOK {
+			t.Fatalf("replay com mesmo corpo: %d %s", replay.Code, replay.Body.String())
+		}
+		replayBody := decodeLifecycleBody(t, replay)
+		if replayBody["permissionVersion"] != firstVersion {
+			t.Fatalf("replay repetiu a escrita: permissionVersion mudou de %v para %v", firstVersion, replayBody["permissionVersion"])
+		}
+
+		conflict := h.do(http.MethodPut, "/v1/identity/users/"+target.String()+"/finance-scope", map[string]any{
+			"scope":      "restricted",
+			"companyIds": []string{companyC.String()},
+		}, key)
+		if conflict.Code != http.StatusConflict {
+			t.Fatalf("mesma chave com corpo diferente deveria ser 409, veio %d %s", conflict.Code, conflict.Body.String())
+		}
+		conflictBody := decodeLifecycleBody(t, conflict)
+		if conflictBody["code"] != "IDEMPOTENCY_CONFLICT" {
+			t.Fatalf("code = %v, esperado IDEMPOTENCY_CONFLICT", conflictBody["code"])
+		}
+
+		var rows int
+		if err := h.fixture.adminPool.QueryRow(context.Background(), `
+			SELECT count(*) FROM identity.user_finance_company
+			 WHERE tenant_id = $1 AND user_id = $2`, h.tenant, target).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		if rows != 1 {
+			t.Fatalf("conflito de idempotência não deveria alterar o estado: linhas = %d, esperado 1 (só B)", rows)
+		}
+	})
+
 	t.Run("lista vazia de empresas é válida (fail-closed)", func(t *testing.T) {
 		target := createUser(t, "vazio-"+uuid.NewString()+"@rbac01e.invalid")
 		put := h.do(http.MethodPut, "/v1/identity/users/"+target.String()+"/finance-scope", map[string]any{

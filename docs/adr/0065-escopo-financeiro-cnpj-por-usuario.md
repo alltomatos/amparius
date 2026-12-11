@@ -257,7 +257,7 @@ mas nenhuma cobre o requisito sem efeito colateral:
   proibidos na escrita e no replay (`requirePaymentReferencesScope`,
   #261/#261-A2). Prova em escopo restrito — presença (contagem > 0) e
   ausência (contagem 0 quando não há histórico cruzado), tanto na
-  conciliação quanto no lote:
+  conciliação quanto no detalhe e na listagem HTTP do lote:
   `TestCashAggregatesRestrictedScopeHistoricalCrossCompanyPostgres` e
   `TestCashAggregatesRestrictedScopeNoCrossCompanyHistoryPostgres`
   (`cash_scope_integration_test.go`).

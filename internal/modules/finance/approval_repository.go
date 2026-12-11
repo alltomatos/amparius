@@ -155,23 +155,28 @@ func (r *Repository) RequestPaymentApproval(ctx context.Context, idempotencyKeyV
 		if err := lockFinanceKey(ctx, tx, tenantID, "payment-approval", key); err != nil {
 			return err
 		}
-		if err := requireFinanceCompany(ctx, companyID); err != nil {
-			return err
-		}
-		// Resolve parcela → título → empresa antes do replay e do INSERT. O
-		// pedido de aprovação precisa apontar para a empresa dona do registro,
-		// não apenas para a empresa declarada no corpo. Título legado sem CNPJ
-		// só é aprovado sob escopo global (mesma regra de requireTitleScope).
+		// Resolve parcela → título → empresa e autoriza a visibilidade antes
+		// da coerência (#261-A2, parecer 88af8d8 P2): parcela inexistente ou
+		// existente fora do escopo responde igual — 404 ErrNotFound — e só a
+		// referência visível é então checada quanto à coerência com a
+		// empresa pedida no corpo (403 ErrFinanceScopeDenied). Título legado
+		// sem CNPJ só é visível sob escopo global (mesma regra de
+		// requireTitleScope).
 		titleCompanyID, err := installmentCompanyID(ctx, tx, tenantID, installmentID)
 		if err != nil {
 			return err
 		}
 		if titleCompanyID == nil {
-			if err := requireFinanceCompany(ctx, uuid.Nil); err != nil {
+			if err := requireFinanceVisibility(ctx, uuid.Nil); err != nil {
 				return err
 			}
-		} else if *titleCompanyID != companyID {
-			return ErrFinanceScopeDenied
+		} else {
+			if err := requireFinanceVisibility(ctx, *titleCompanyID); err != nil {
+				return err
+			}
+			if *titleCompanyID != companyID {
+				return ErrFinanceScopeDenied
+			}
 		}
 		existing, err := approvalByKey(ctx, tx, tenantID, key)
 		if err == nil {

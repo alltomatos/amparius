@@ -648,12 +648,62 @@ func (r *Repository) ListCashBatches(ctx context.Context, status string, limit i
 			}
 			result = append(result, item)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(result) == 0 {
+			return nil
+		}
+		ids := make([]uuid.UUID, len(result))
+		for i, batch := range result {
+			ids[i] = batch.ID
+		}
+		counts, err := crossCompanyHistoricalCountsByBatch(ctx, tx, tenantID, ids)
+		if err != nil {
+			return err
+		}
+		for i := range result {
+			result[i].CrossCompanyHistoricalCount = counts[result[i].ID]
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	return result, nil
+}
+
+// crossCompanyHistoricalCountsByBatch calcula, em uma única consulta
+// agregada (sem N+1), a contagem de baixas históricas de outra empresa por
+// lote — mesma regra de crossCompanyHistoricalPaymentCount, aplicada aos
+// itens ativos (não liberados) de cada lote da lista (#261-A2, parecer
+// 88af8d8 P2: a listagem deve expor a mesma contagem que o detalhe do mesmo
+// lote, nunca ID de pagamento/título/parcela).
+func crossCompanyHistoricalCountsByBatch(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, batchIDs []uuid.UUID) (map[uuid.UUID]int64, error) {
+	result := make(map[uuid.UUID]int64, len(batchIDs))
+	rows, err := tx.Query(ctx, `
+		SELECT it.batch_id, count(DISTINCT pay.id)
+		FROM finance.cash_batch_item it
+		JOIN finance.cash_batch b ON b.tenant_id=it.tenant_id AND b.id=it.batch_id
+		JOIN finance.payment pay ON pay.tenant_id=it.tenant_id AND pay.session_id=it.session_id
+		JOIN finance.installment i ON i.tenant_id=pay.tenant_id AND i.id=pay.installment_id
+		JOIN finance.title t ON t.tenant_id=i.tenant_id AND t.id=i.title_id
+		WHERE it.tenant_id=$1 AND it.batch_id = ANY($2) AND it.released_at IS NULL
+		  AND t.company_id IS NOT NULL AND t.company_id <> b.company_id
+		GROUP BY it.batch_id`, tenantID, batchIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var batchID uuid.UUID
+		var count int64
+		if err := rows.Scan(&batchID, &count); err != nil {
+			return nil, err
+		}
+		result[batchID] = count
+	}
+	return result, rows.Err()
 }
 
 func (r *Repository) AddCashBatchSession(ctx context.Context, id uuid.UUID, expectedVersion int, sessionID, userID uuid.UUID) (CashBatch, error) {

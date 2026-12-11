@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1053,6 +1054,9 @@ func TestCashAggregatesRestrictedScopeHistoricalCrossCompanyPostgres(t *testing.
 	if pixMethod.ExpectedCents != wantPix {
 		t.Fatalf("esperado pix do lote restrito = %d, esperado %d (coerente + histórico cruzado)", pixMethod.ExpectedCents, wantPix)
 	}
+
+	assertCashBatchListHTTP(t, f, batch.ID, reloaded.CrossCompanyHistoricalCount)
+
 }
 
 // TestCashAggregatesRestrictedScopeNoCrossCompanyHistoryPostgres prova a
@@ -1124,6 +1128,43 @@ func TestCashAggregatesRestrictedScopeNoCrossCompanyHistoryPostgres(t *testing.T
 	if reloaded.CrossCompanyHistoricalCount != 0 {
 		t.Fatalf("lote sem histórico cruzado (get): CrossCompanyHistoricalCount = %d, esperado 0", reloaded.CrossCompanyHistoricalCount)
 	}
+
+	assertCashBatchListHTTP(t, f, batch.ID, reloaded.CrossCompanyHistoricalCount)
+
+}
+
+func assertCashBatchListHTTP(t *testing.T, f *cashA2Fixture, id uuid.UUID, want int64) {
+	t.Helper()
+	company := f.tenant.CompanyID
+	scope := platformauth.FinanceCompanyScope{CompanyIDs: []uuid.UUID{company}}
+	handler := cashScopeHTTP(t, f.repo, f.tenant.TenantID, company, scope)
+	rec := cashDo(t, handler, http.MethodGet, "/v1/finance/cash-batches", "")
+	var result struct {
+		Items []struct {
+			ID    uuid.UUID `json:"id"`
+			Count *int64    `json:"cross_company_historical_count"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("HTTP list: status=%d body=%s error=%v", rec.Code, rec.Body, err)
+	}
+	for _, item := range result.Items {
+		if item.ID == id {
+			if item.Count == nil {
+				t.Fatal("HTTP list omitted cross_company_historical_count")
+			}
+			if *item.Count != want {
+				t.Fatalf("HTTP list count=%d, detail count=%d", *item.Count, want)
+			}
+			for _, field := range []string{"payment_id", "title_id", "installment_id"} {
+				if strings.Contains(rec.Body.String(), fmt.Sprintf("%q", field)) {
+					t.Fatalf("HTTP list exposed %s", field)
+				}
+			}
+			return
+		}
+	}
+	t.Fatalf("HTTP list omitted batch %s", id)
 }
 
 // TestFinanceScopeTitleInstallmentNotFoundEquivalencePostgres cobre o item 2
@@ -1182,6 +1223,67 @@ func TestFinanceScopeTitleInstallmentNotFoundEquivalencePostgres(t *testing.T) {
 	if _, err := f.repo.GetInstallmentDirection(restrictedA, f.installmentB); errors.Is(err, finance.ErrFinanceScopeDenied) {
 		t.Fatalf("parcela fora do escopo não deve usar FINANCE_SCOPE_DENIED (reservado à empresa ativa/pedida)")
 	}
+
+}
+
+func TestPaymentApprovalRequestScopeHTTPPostgres(t *testing.T) {
+	f := setupCashA2(t)
+	company := f.tenant.CompanyID
+	resolver := scopeHTTPResolver{scope: platformauth.FinanceCompanyScope{CompanyIDs: []uuid.UUID{company}}}
+	gate := scopeHTTPGate{principal: scopeHTTPPrincipal(f.tenant.TenantID, company), token: "token"}
+	mux := http.NewServeMux()
+	for _, route := range finance.ApprovalAuthenticatedRoutes(f.repo, resolver) {
+		if route.Pattern == "POST /v1/finance/approvals" {
+			mux.Handle(route.Pattern, platformauth.Require(gate, route.Permission, nil)(platformauth.RequireFinanceScope(resolver)(route.Handler)))
+		}
+	}
+	request := func(installmentID, companyID uuid.UUID) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"installment_id":%q,"company_id":%q,"amount_cents":10000}`, installmentID, companyID)
+		return cashDo(t, mux, http.MethodPost, "/v1/finance/approvals", body)
+	}
+	effects := func() [4]int64 {
+		t.Helper()
+		var counts [4]int64
+		err := f.pool.QueryRow(f.ctx, `SELECT
+    (SELECT count(*) FROM finance.approval WHERE tenant_id=$1),
+    (SELECT coalesce(sum(version),0) FROM finance.installment WHERE tenant_id=$1),
+    (SELECT count(*) FROM audit.log WHERE tenant_id=$1),
+    (SELECT count(*) FROM outbox.event WHERE tenant_id=$1)`, f.tenant.TenantID).
+			Scan(&counts[0], &counts[1], &counts[2], &counts[3])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return counts
+	}
+
+	titleOwnA := uuid.New()
+	if _, err := f.pool.Exec(f.ctx, `INSERT INTO finance.title (id,tenant_id,direction,amount,due_date,status,origin,company_id)
+		VALUES ($1,$2,'payable',100.00,current_date,'open','manual',$3)`, titleOwnA, f.tenant.TenantID, f.tenant.CompanyID); err != nil {
+		t.Fatalf("título A (aprovação): %v", err)
+	}
+	installmentOwnA := uuid.New()
+	if _, err := f.pool.Exec(f.ctx, `INSERT INTO finance.installment (id,tenant_id,title_id,number,amount,due_date,status)
+		VALUES ($1,$2,$3,1,100.00,current_date,'open')`, installmentOwnA, f.tenant.TenantID, titleOwnA); err != nil {
+		t.Fatalf("parcela A (aprovação): %v", err)
+	}
+	before := effects()
+	missing := request(uuid.New(), company)
+	invisible := request(f.installmentB, company)
+	if missing.Code != http.StatusNotFound || !strings.Contains(missing.Body.String(), "FINANCE_REFERENCE_NOT_FOUND") ||
+		invisible.Code != missing.Code || invisible.Body.String() != missing.Body.String() ||
+		!reflect.DeepEqual(invisible.Header(), missing.Header()) {
+		t.Fatalf("404 equivalence: missing=%d %v %s invisible=%d %v %s",
+			missing.Code, missing.Header(), missing.Body, invisible.Code, invisible.Header(), invisible.Body)
+	}
+
+	denied := request(installmentOwnA, f.companyB)
+	if denied.Code != http.StatusForbidden || !strings.Contains(denied.Body.String(), "FINANCE_SCOPE_DENIED") {
+		t.Fatalf("visible mismatch: status=%d body=%s", denied.Code, denied.Body)
+	}
+	if after := effects(); after != before {
+		t.Fatalf("negative requests changed approval, version, audit or outbox counts: before=%v after=%v", before, after)
+	}
+
 }
 
 func cleanupCashA2(t *testing.T, admin *pgxpool.Pool, tenantIDs []uuid.UUID) {

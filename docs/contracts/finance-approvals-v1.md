@@ -30,6 +30,13 @@ sessão estar fora do escopo ou para a coerência entre sessão e empresa já
 resolvidas. O pedido `cash_batch` criado no fechamento do lote segue a
 empresa do lote e as sessões/itens já validados pelo Caixa.
 
+Para `installment_id`, a visibilidade da parcela precede a checagem da
+empresa solicitada. Parcela invisível ou inexistente retorna
+`404 FINANCE_REFERENCE_NOT_FOUND` com corpo e cabeçalhos equivalentes.
+Parcela visível de título com empresa definida e divergente retorna
+`403 FINANCE_SCOPE_DENIED`. Parcela de título legado sem empresa exige
+escopo global.
+
 ## `GET /v1/finance/approvals`
 
 Exige `finance:read`. Lista os pedidos **visíveis pelo escopo financeiro** do

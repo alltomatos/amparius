@@ -12,17 +12,18 @@ const token = "test." + btoa(JSON.stringify({ tenant_id: "tenant", company_id: "
 const reply = (status, payload) => new Response(payload ? JSON.stringify(payload) : null, { status });
 const link = { groupId: group.id, groupName: group.name, companyId: "company" };
 
-function setup({ status = "active", tab = "usuarios", groups = [link], locale, detailStatus = 200, actorScope = "global", selectableStatus = 200, write = () => reply(200, {}) } = {}) {
+function setup({ status = "active", tab = "usuarios", groups = [link], locale, detailStatus = 200, actorScope = "global", selectableStatus = 200, selectableResponse,
+  targetScope = { scope: "restricted", companyIds: ["company"] }, write = () => reply(200, {}) } = {}) {
   const operator = { financeCompanyIds: ["company"], id: "admin", companyId: "company", effectivePermissions:
     ["group:read", "group:write", "user:read", "user:write", "user_group:read", "user_group:write"].map(p => "identity." + p) };
   const fetchImpl = vi.fn((url, req) => {
     if (req.method !== "GET") return write(url, req);
-    if (url.endsWith("/selectable-companies")) return reply(selectableStatus, { items: [
+    if (url.endsWith("/selectable-companies")) return selectableResponse ?? reply(selectableStatus, { items: [
       { id: "company", name: "Empresa A", document: "11" },
       { id: "other", name: "Empresa B", document: "22" },
     ] });
     if (url.endsWith("/admin/finance-scope")) return reply(200, { scope: actorScope, companyIds: [] });
-    if (url.endsWith("/account/finance-scope")) return reply(200, { scope: "restricted", companyIds: ["company"] });
+    if (url.endsWith("/account/finance-scope")) return reply(200, targetScope);
     if (url.includes("/users?")) return reply(200, { items: [{ ...account, status }] });
     if (url === "/v1/identity/users/account") return reply(detailStatus, { ...account, status, groups });
     if (url.endsWith("/users/account/groups")) return reply(200, { items: groups });
@@ -261,5 +262,57 @@ it("bloqueia cadastro se a consulta de empresas for negada", async () => {
   const dialog = within(screen.getByRole("dialog"));
   expect(await dialog.findByRole("alert")).toHaveTextContent(/Acesso negado/);
   expect(dialog.getByRole("button", { name: "Criar usuário" })).toBeDisabled();
+  expect(writes()).toHaveLength(0);
+});
+
+it.each([
+  ["global", { scope: "global", companyIds: [] }],
+  ["restrito com CNPJ fora do alcance", { scope: "restricted", companyIds: ["company", "other"] }],
+])("bloqueia a edição pelo gestor restrito quando o alvo é %s", async (_label, targetScope) => {
+  const { user, writes } = setup({ actorScope: "restricted", targetScope });
+  await user.click(await screen.findByRole("button", { name: "Editar usuário" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(await dialog.findByRole("alert")).toHaveTextContent(/acesso financeiro mais amplo/);
+  expect(dialog.queryByRole("button", { name: "Salvar acesso financeiro" })).toBeNull();
+  expect(writes()).toHaveLength(0);
+});
+
+it("mostra a carga do seletor e bloqueia o cadastro até a resposta", async () => {
+  const { promise, resolve } = Promise.withResolvers();
+  const { user, writes } = setup({ selectableResponse: promise });
+  await user.click(await screen.findByRole("button", { name: "Criar usuário" }));
+  const dialog = within(screen.getByRole("dialog"));
+  const fields = within(dialog.getByRole("group", { name: "Acesso financeiro por CNPJ" }));
+  expect(await fields.findByRole("status")).toHaveTextContent(/Carregando/);
+  expect(dialog.getByRole("button", { name: "Criar usuário" })).toBeDisabled();
+  expect(writes()).toHaveLength(0);
+
+  resolve(reply(200, { items: [{ id: "company", name: "Empresa A", document: "11" }] }));
+  expect(await fields.findByRole("checkbox", { name: /Empresa A/ })).toBeVisible();
+  expect(fields.queryByRole("status")).toBeNull();
+  expect(dialog.getByRole("button", { name: "Criar usuário" })).toBeEnabled();
+});
+
+it("mostra a lista vazia e permite manter o escopo restrito sem CNPJs", async () => {
+  const { user } = setup({ selectableResponse: reply(200, { items: [] }) });
+  await user.click(await screen.findByRole("button", { name: "Criar usuário" }));
+  const dialog = within(screen.getByRole("dialog"));
+  const fields = within(dialog.getByRole("group", { name: "Acesso financeiro por CNPJ" }));
+  expect(await fields.findByText("Nenhuma empresa disponível para seleção.")).toBeVisible();
+  expect(fields.queryByRole("checkbox")).toBeNull();
+  expect(fields.getByRole("radio", { name: /Restrito a CNPJs/ })).toBeChecked();
+  expect(dialog.getByRole("button", { name: "Criar usuário" })).toBeEnabled();
+});
+
+it("bloqueia o salvamento do escopo quando a consulta de empresas retorna 503", async () => {
+  const { user, writes } = setup({ selectableStatus: 503 });
+  await user.click(await screen.findByRole("button", { name: "Editar usuário" }));
+  const dialog = within(screen.getByRole("dialog"));
+  const fields = within(await dialog.findByRole("group", { name: "Acesso financeiro por CNPJ" }));
+  expect(await fields.findByRole("alert")).toBeVisible();
+  expect(fields.getByRole("button", { name: "Atualizar" })).toBeEnabled();
+  const save = dialog.getByRole("button", { name: "Salvar acesso financeiro" });
+  expect(save).toBeDisabled();
+  await user.click(save);
   expect(writes()).toHaveLength(0);
 });

@@ -115,6 +115,11 @@ func (h productionHandler) available(next http.HandlerFunc) http.Handler {
 }
 
 func (h productionHandler) createTitle(w http.ResponseWriter, r *http.Request) {
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" || len([]rune(key)) > 200 {
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "Idempotency-Key inválida")
+		return
+	}
 	payload, err := decodeFinanceBody[titlePayload](w, r)
 	if err != nil {
 		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "título inválido")
@@ -125,6 +130,10 @@ func (h productionHandler) createTitle(w http.ResponseWriter, r *http.Request) {
 		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "título inválido")
 		return
 	}
+	// A chave da requisição é a única fonte de idempotência da criação: o
+	// corpo não pode sobrescrevê-la (o payload não tem esse campo) e o
+	// repositório a persiste no mesmo commit do título e das parcelas.
+	item.IdempotencyKey = key
 	// company_id vem sempre do principal autenticado, nunca do corpo (L7,
 	// ADR 0058 §1.1/AGENTS.md regra 2); ausente no contexto, o título fica
 	// no balde "sem CNPJ".
@@ -136,7 +145,9 @@ func (h productionHandler) createTitle(w http.ResponseWriter, r *http.Request) {
 		writeFinanceProductionServiceError(w, r, err)
 		return
 	}
-	writeFinanceProductionJSON(w, http.StatusCreated, titleResponse(created))
+	response := titleResponse(created)
+	response["idempotency_key"] = created.IdempotencyKey
+	writeFinanceProductionJSON(w, http.StatusCreated, response)
 }
 
 func (h productionHandler) listTitles(w http.ResponseWriter, r *http.Request) {

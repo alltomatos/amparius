@@ -176,6 +176,7 @@ func TestCashFlowProjectionHTTP(t *testing.T) {
 			`,"due_date":"` + dateStr(dueDate) + `","status":"open","origin":"sale"}`
 		req := httptest.NewRequest(http.MethodPost, "/v1/finance/titles", strings.NewReader(body)).WithContext(ctx)
 		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Idempotency-Key", "cashflow-title-"+uuid.NewString())
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		if rec.Code != http.StatusCreated {

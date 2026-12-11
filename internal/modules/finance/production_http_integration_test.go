@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -171,6 +172,11 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
+		// Criação de título exige Idempotency-Key (contrato v1, #263); cada
+		// chamada comum usa uma chave nova. Replay/conflito têm teste próprio.
+		if method == http.MethodPost && path == titles {
+			req.Header.Set("Idempotency-Key", "title-"+uuid.NewString())
+		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != status || (code != "" && !strings.Contains(rec.Body.String(), `"code":"`+code+`"`)) {
@@ -195,6 +201,7 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 		request(t, handler, http.MethodGet, titles, "invalid-scope", "", 403, "SCOPE_FORBIDDEN")
 		request(t, denied, http.MethodGet, titles, "owner-a", "", 403, "PERMISSION_DENIED")
 		request(t, denied, http.MethodPost, payments, "owner-a", `{}`, 403, "PERMISSION_DENIED")
+		request(t, denied, http.MethodPost, titles, "owner-a", `{"direction":"receivable","amount_cents":10000,"due_date":"2026-12-01","status":"open","origin":"sale"}`, 403, "PERMISSION_DENIED")
 	})
 
 	t.Run("cria título, lista e consulta persistido", func(t *testing.T) {
@@ -423,6 +430,253 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 			var created struct{ ID string }
 			_ = json.Unmarshal(body, &created)
 			request(t, handler, http.MethodGet, titles+"/"+created.ID+"/installments", "owner-b", "", 404, "FINANCE_REFERENCE_NOT_FOUND")
+		})
+	})
+
+	t.Run("criação de título idempotente por Idempotency-Key (#263)", func(t *testing.T) {
+		type installmentView struct {
+			ID          string `json:"id"`
+			Number      int    `json:"number"`
+			AmountCents int64  `json:"amount_cents"`
+			DueDate     string `json:"due_date"`
+		}
+		installmentsOf := func(t *testing.T, titleID string) []installmentView {
+			t.Helper()
+			body := request(t, handler, http.MethodGet, titles+"/"+titleID+"/installments", "owner-a", "", 200, "")
+			var result struct {
+				Items []installmentView `json:"items"`
+			}
+			if err := json.Unmarshal(body, &result); err != nil {
+				t.Fatal(err)
+			}
+			return result.Items
+		}
+		postTitle := func(h http.Handler, token, key, body string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodPost, titles, strings.NewReader(body)).WithContext(ctx)
+			req.Header.Set("Authorization", "Bearer "+token)
+			if key != "" {
+				req.Header.Set("Idempotency-Key", key)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			return rec
+		}
+		countTitles := func(t *testing.T, key string) int {
+			t.Helper()
+			var count int
+			if err := admin.QueryRow(ctx, `SELECT count(*) FROM finance.title WHERE tenant_id=$1 AND idempotency_key=$2`, ownerA.TenantID, key).Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			return count
+		}
+		countInstallments := func(t *testing.T, titleID string) int {
+			t.Helper()
+			var count int
+			if err := admin.QueryRow(ctx, `SELECT count(*) FROM finance.installment WHERE tenant_id=$1 AND title_id=$2`, ownerA.TenantID, titleID).Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			return count
+		}
+		decodeTitle := func(t *testing.T, rec *httptest.ResponseRecorder) struct {
+			ID             string `json:"id"`
+			IdempotencyKey string `json:"idempotency_key"`
+		} {
+			t.Helper()
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("criação: status=%d body=%s", rec.Code, rec.Body)
+			}
+			var created struct {
+				ID             string `json:"id"`
+				IdempotencyKey string `json:"idempotency_key"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.ID == "" {
+				t.Fatalf("título criado inválido: %s", rec.Body)
+			}
+			return created
+		}
+
+		payload := `{"direction":"payable","amount_cents":10000,"due_date":"2026-12-20","status":"open","origin":"purchase","description":"energia","installments":[` +
+			`{"number":1,"amount_cents":7000,"due_date":"2026-12-20"},` +
+			`{"number":2,"amount_cents":3000,"due_date":"2027-01-20"}]}`
+
+		t.Run("rota publicada com finance:write", func(t *testing.T) {
+			found := false
+			for _, route := range finance.AuthenticatedRoutes(repo) {
+				if route.Pattern == "POST /v1/finance/titles" {
+					found = true
+					if route.Permission != auth.PermissionFinanceWrite {
+						t.Fatalf("POST /v1/finance/titles exige %q, veio %q", auth.PermissionFinanceWrite, route.Permission)
+					}
+				}
+			}
+			if !found {
+				t.Fatal("POST /v1/finance/titles não está registrada nas rotas autenticadas")
+			}
+		})
+
+		t.Run("perda simulada da resposta e reenvio devolvem o mesmo título e as mesmas parcelas", func(t *testing.T) {
+			key := "title-idem-" + uuid.NewString()
+			first := decodeTitle(t, postTitle(handler, "owner-a", key, payload))
+			if first.IdempotencyKey != key {
+				t.Fatalf("resposta deveria ecoar a chave %q, veio %q", key, first.IdempotencyKey)
+			}
+			firstInstallments := installmentsOf(t, first.ID)
+			if len(firstInstallments) != 2 {
+				t.Fatalf("esperadas 2 parcelas na primeira criação, vieram %+v", firstInstallments)
+			}
+
+			// Simula a resposta perdida: o cliente reenvia o mesmo corpo com a
+			// mesma chave. Nada é regravado e o estado persistido é devolvido.
+			second := decodeTitle(t, postTitle(handler, "owner-a", key, payload))
+			if second.ID != first.ID || second.IdempotencyKey != key {
+				t.Fatalf("replay devolveu título diferente: %+v vs %+v", first, second)
+			}
+			secondInstallments := installmentsOf(t, second.ID)
+			if len(secondInstallments) != len(firstInstallments) {
+				t.Fatalf("replay mudou o conjunto de parcelas: %+v vs %+v", firstInstallments, secondInstallments)
+			}
+			for i := range firstInstallments {
+				if firstInstallments[i] != secondInstallments[i] {
+					t.Fatalf("parcela %d mudou no replay: %+v vs %+v", i, firstInstallments[i], secondInstallments[i])
+				}
+			}
+			if got := countTitles(t, key); got != 1 {
+				t.Fatalf("esperado um único título para a chave, obtidos %d", got)
+			}
+			if got := countInstallments(t, first.ID); got != 2 {
+				t.Fatalf("esperadas 2 parcelas persistidas, obtidas %d", got)
+			}
+
+			var storedCompany string
+			if err := admin.QueryRow(ctx, `SELECT company_id::text FROM finance.title WHERE tenant_id=$1 AND idempotency_key=$2`, ownerA.TenantID, key).Scan(&storedCompany); err != nil {
+				t.Fatal(err)
+			}
+			if storedCompany != ownerA.CompanyID.String() {
+				t.Fatalf("company_id gravado = %s, esperado %s", storedCompany, ownerA.CompanyID)
+			}
+		})
+
+		t.Run("mesma chave com conteúdo divergente é 409 sem nova escrita", func(t *testing.T) {
+			key := "title-conflict-" + uuid.NewString()
+			created := decodeTitle(t, postTitle(handler, "owner-a", key, payload))
+
+			otherBody := strings.Replace(payload, `"description":"energia"`, `"description":"agua"`, 1)
+			rec := postTitle(handler, "owner-a", key, otherBody)
+			if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "IDEMPOTENCY_CONFLICT") {
+				t.Fatalf("conteúdo divergente deveria ser 409 IDEMPOTENCY_CONFLICT: %d %s", rec.Code, rec.Body)
+			}
+
+			otherSplit := strings.Replace(payload, `"amount_cents":7000`, `"amount_cents":6000`, 1)
+			otherSplit = strings.Replace(otherSplit, `"amount_cents":3000`, `"amount_cents":4000`, 1)
+			rec = postTitle(handler, "owner-a", key, otherSplit)
+			if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "IDEMPOTENCY_CONFLICT") {
+				t.Fatalf("parcelas divergentes deveriam ser 409 IDEMPOTENCY_CONFLICT: %d %s", rec.Code, rec.Body)
+			}
+
+			if got := countTitles(t, key); got != 1 {
+				t.Fatalf("conflito não pode criar outro título, total %d", got)
+			}
+			if got := countInstallments(t, created.ID); got != 2 {
+				t.Fatalf("conflito não pode criar outra parcela, total %d", got)
+			}
+			// A chave segue com o conteúdo original.
+			replay := decodeTitle(t, postTitle(handler, "owner-a", key, payload))
+			if replay.ID != created.ID {
+				t.Fatalf("replay após conflito devolveu outro título: %s vs %s", replay.ID, created.ID)
+			}
+		})
+
+		t.Run("Idempotency-Key ausente ou acima de 200 caracteres é 400", func(t *testing.T) {
+			if rec := postTitle(handler, "owner-a", "", payload); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "VALIDATION_ERROR") {
+				t.Fatalf("sem chave: %d %s", rec.Code, rec.Body)
+			}
+			if rec := postTitle(handler, "owner-a", strings.Repeat("k", 201), payload); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "VALIDATION_ERROR") {
+				t.Fatalf("chave acima de 200: %d %s", rec.Code, rec.Body)
+			}
+			// 200 caracteres é o limite aceito pelo contrato.
+			key := strings.Repeat("k", 200)
+			decodeTitle(t, postTitle(handler, "owner-a", key, payload))
+		})
+
+		t.Run("escopo por CNPJ: empresa fora do escopo não cria e empresa permitida cria", func(t *testing.T) {
+			handlerWithScope := func(scope auth.FinanceCompanyScope) http.Handler {
+				routes := finance.AuthenticatedRoutes(repo)
+				for i := range routes {
+					next := routes[i].Handler
+					routes[i].Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						next.ServeHTTP(w, r.WithContext(auth.WithFinanceScope(r.Context(), scope)))
+					})
+				}
+				return httpserver.New(logger, httpserver.Options{
+					Authenticator:       gate,
+					AuthenticatedRoutes: routes,
+				}).Handler()
+			}
+
+			deniedKey := "title-scope-denied-" + uuid.NewString()
+			denied := handlerWithScope(auth.FinanceCompanyScope{CompanyIDs: []uuid.UUID{}})
+			rec := postTitle(denied, "owner-a", deniedKey, payload)
+			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "FINANCE_SCOPE_DENIED") {
+				t.Fatalf("empresa fora do escopo deveria ser 403 FINANCE_SCOPE_DENIED: %d %s", rec.Code, rec.Body)
+			}
+			if got := countTitles(t, deniedKey); got != 0 {
+				t.Fatalf("escopo negado não pode gravar título, total %d", got)
+			}
+
+			allowedKey := "title-scope-allowed-" + uuid.NewString()
+			allowed := handlerWithScope(auth.FinanceCompanyScope{CompanyIDs: []uuid.UUID{ownerA.CompanyID}})
+			created := decodeTitle(t, postTitle(allowed, "owner-a", allowedKey, payload))
+			if got := countTitles(t, allowedKey); got != 1 {
+				t.Fatalf("escopo permitido deveria gravar um título, total %d", got)
+			}
+			var storedCompany string
+			if err := admin.QueryRow(ctx, `SELECT company_id::text FROM finance.title WHERE tenant_id=$1 AND idempotency_key=$2`, ownerA.TenantID, allowedKey).Scan(&storedCompany); err != nil {
+				t.Fatal(err)
+			}
+			if storedCompany != ownerA.CompanyID.String() {
+				t.Fatalf("company_id gravado = %s, esperado %s", storedCompany, ownerA.CompanyID)
+			}
+			if created.ID == "" {
+				t.Fatal("título criado no escopo permitido sem id")
+			}
+		})
+
+		t.Run("repetições concorrentes persistem um único título e um conjunto de parcelas", func(t *testing.T) {
+			key := "title-race-" + uuid.NewString()
+			const workers = 8
+			var wg sync.WaitGroup
+			results := make([]*httptest.ResponseRecorder, workers)
+			for i := 0; i < workers; i++ {
+				wg.Add(1)
+				go func(index int) {
+					defer wg.Done()
+					results[index] = postTitle(handler, "owner-a", key, payload)
+				}(i)
+			}
+			wg.Wait()
+
+			ids := map[string]struct{}{}
+			for i, rec := range results {
+				if rec.Code != http.StatusCreated {
+					t.Fatalf("requisição concorrente %d: status=%d body=%s", i, rec.Code, rec.Body)
+				}
+				var created struct{ ID string }
+				if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.ID == "" {
+					t.Fatalf("requisição concorrente %d devolveu título inválido: %s", i, rec.Body)
+				}
+				ids[created.ID] = struct{}{}
+			}
+			if len(ids) != 1 {
+				t.Fatalf("concorrência devolveu %d títulos distintos: %v", len(ids), ids)
+			}
+			if got := countTitles(t, key); got != 1 {
+				t.Fatalf("concorrência deveria persistir um título, total %d", got)
+			}
+			for id := range ids {
+				if got := countInstallments(t, id); got != 2 {
+					t.Fatalf("concorrência deveria persistir 2 parcelas, total %d", got)
+				}
+			}
 		})
 	})
 

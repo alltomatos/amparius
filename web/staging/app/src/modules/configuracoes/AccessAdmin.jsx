@@ -1,5 +1,6 @@
 import { Language, translator } from "../../i18n.js";
 import lifecycle from "./access-lifecycle.pt-BR.json";
+import financeMessages from "./access-finance.pt-BR.json";
 import lifecycleEs from "./access-lifecycle.es-419.json";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { QueryClientProvider, useQueries, useQuery, useQueryClient } from "@tanstack/preact-query";
@@ -15,11 +16,12 @@ import { canAccess } from "./access-route.js";
 
 const groupsPath = "/groups";
 const part = encodeURIComponent;
+const messages = { ...lifecycle, ...financeMessages };
 const lifecycleLocales = { "es-419": lifecycleEs };
 
 function useLifecycleMessages() {
   const { locale } = useContext(Language);
-  return translator(lifecycle, lifecycleLocales[locale]);
+  return translator(messages, lifecycleLocales[locale]);
 }
 
 export default function AccessAdmin({ ctx, activeTab }) {
@@ -47,6 +49,7 @@ function requestInScope(model, path, permission, options) {
 }
 
 function permissionFor(path, action) {
+  if (path === selectableFinancePath) return "user:write";
   if (path.endsWith("/permissions")) return "group_permission:" + action;
   if (/^\/users\/[^/]+\/groups(?:\/|$)/.test(path)) return "user_group:" + action;
   if (/^\/users(?:[?\/]|$)/.test(path)) return "user:" + action;
@@ -78,7 +81,7 @@ function ReadState({ query, children }) {
   return children(query.data);
 }
 
-function WriteForm({ model, path, method, payload, children, label, onSaved, validate, localized = false, destructive = false }) {
+function WriteForm({ model, path, method, payload, children, label, onSaved, validate, localized = false, destructive = false, blocked = false }) {
   const t = useLifecycleMessages();
   const client = useQueryClient();
   const active = useRef(null);
@@ -88,7 +91,7 @@ function WriteForm({ model, path, method, payload, children, label, onSaved, val
 
   async function submit(event) {
     event.preventDefault();
-    if (active.current || (state.error?.status === 409 || (state.saved && localized && !children))) return;
+    if (blocked || active.current || (state.error?.status === 409 || (state.saved && localized && !children))) return;
     const form = event.currentTarget;
     const data = new FormData(form);
     const invalid = validate?.(data);
@@ -134,7 +137,7 @@ function WriteForm({ model, path, method, payload, children, label, onSaved, val
     <form class="grid gap-2" onSubmit={submit} onInput={state.validation ? () => setState({}) : undefined}>
       <fieldset class="grid gap-2" disabled={state.pending || state.error?.status === 409}>
         {children}
-        <Button type="submit" variant={destructive ? "destructive" : "default"} disabled={localized && state.saved && !children}>{label}</Button>
+        <Button type="submit" variant={destructive ? "destructive" : "default"} disabled={blocked || (localized && state.saved && !children)}>{label}</Button>
       </fieldset>
       {state.validation && <p role="alert">{state.validation.message}</p>}
       {state.pending && <p role="status">{t("access.saving")}</p>}
@@ -550,7 +553,7 @@ function UserLinks({ model, groups, userId }) {
 function lifecycleError(t, error) {
   const known = ["EMAIL_TAKEN", "GROUP_ARCHIVED", "VERSION_CONFLICT", "INVITE_NOT_PENDING",
     "GROUP_IN_USE", "PERMISSION_ESCALATION", "GROUP_PROTECTED", "PASSWORD_POLICY", "USER_PENDING_ACTIVATION",
-    "COMPANY_NOT_ALLOWED", "NO_PERMISSION"];
+    "COMPANY_NOT_ALLOWED", "NO_PERMISSION", "FINANCE_SCOPE_ESCALATION"];
   const key = known.includes(error.code) ? error.code : [401, 403, 409].includes(error.status) ? error.status : "generic";
   return t("access.error." + key);
 }
@@ -565,13 +568,74 @@ function ActivationToken({ token }) {
   </div>;
 }
 
+const selectableFinancePath = "/finance-scope/selectable-companies";
+const financeScopePath = (id) => "/users/" + part(id) + "/finance-scope";
+
+function useFinanceOptions(model) {
+  const canRead = model.can("user:read");
+  const actor = useRead(model, financeScopePath(model.scope.userId), canRead);
+  const selectable = useRead(model, selectableFinancePath);
+  // A lista da sessao pode coincidir nos dois escopos. O GET do ator distingue os modos.
+  const global = canRead && actor.isSuccess && actor.data.scope === "global";
+  const ids = model.ctx.session.currentUser?.()?.financeCompanyIds;
+  const companies = selectable.data?.items?.filter(({ id }) => global || !Array.isArray(ids) || ids.includes(id)) ?? [];
+  return { global, companies, selectable, actor: canRead ? actor : null,
+    ready: selectable.isSuccess && (!canRead || actor.isSuccess) };
+}
+
+function financeScopePayload(data) {
+  const scope = data.get("financeScope");
+  return { scope, companyIds: scope === "restricted" ? data.getAll("financeCompany") : [] };
+}
+
+function FinanceFields({ options, initialScope = "restricted", initialIds = [] }) {
+  const t = useLifecycleMessages();
+  const [choice, setScope] = useState(initialScope);
+  const scope = options.global ? choice : "restricted";
+  const query = options.actor && !options.actor.isSuccess ? options.actor : options.selectable;
+  return <fieldset class="grid gap-2 rounded-md border p-2">
+    <legend>{t("access.finance.title")}</legend>
+    <ReadState query={query}>{() => options.ready && <>
+      {options.global && <label><input type="radio" name="financeScope" value="global"
+        checked={scope === "global"} onChange={() => setScope("global")} /> {t("access.finance.global")}</label>}
+      <label><input type="radio" name="financeScope" value="restricted"
+        checked={scope === "restricted"} onChange={() => setScope("restricted")} /> {t("access.finance.restricted")}</label>
+      <fieldset hidden={scope !== "restricted"} disabled={scope !== "restricted"} class="grid gap-1">
+        {options.companies.length === 0 && <p>{t("access.finance.empty")}</p>}
+        <p>{t("access.finance.empty_scope")}</p>
+        {options.companies.map(({ id, name, document }) => <label key={id}>
+          <input type="checkbox" name="financeCompany" value={id} defaultChecked={initialIds.includes(id)} /> {name} · {document}
+        </label>)}
+      </fieldset>
+    </>}</ReadState>
+  </fieldset>;
+}
+
+function EditFinanceScope({ model, userId }) {
+  const t = useLifecycleMessages();
+  const path = financeScopePath(userId);
+  const query = useRead(model, path);
+  const options = useFinanceOptions(model);
+  return <ReadState query={query}>{({ scope, companyIds }) => {
+    const outside = options.ready && (!options.global && scope === "global" ||
+      companyIds.some(id => !options.companies.some(company => company.id === id)));
+    if (outside) return <p role="alert">{t("access.error.FINANCE_SCOPE_ESCALATION")}</p>;
+    return <WriteForm model={model} path={path} method="PUT" payload={financeScopePayload}
+      blocked={!options.ready} label={t("access.finance.save")}>
+      <FinanceFields key={JSON.stringify([scope, companyIds])} options={options}
+        initialScope={scope} initialIds={companyIds} />
+    </WriteForm>;
+  }}</ReadState>;
+}
+
 function CreateUser({ model, groups }) {
   const t = useLifecycleMessages();
   const [token, setToken] = useState("");
   const groupFieldset = useRef(null);
+  const options = useFinanceOptions(model);
   if (token) return <ActivationToken token={token} />;
   return <WriteForm model={model} path="/users" method="POST" label={t("access.create")}
-    localized onSaved={result => setToken(result.bootstrapToken)}
+    blocked={!options.ready} localized onSaved={result => setToken(result.bootstrapToken)}
     // ADR 0056 §5: usuário sem grupo/permissão não loga. O convite sempre é
     // emitido, então criar sem vínculo gera um código que não ativa — e um
     // vínculo só "Todo o tenant" não cria empresa para o usuário
@@ -594,12 +658,15 @@ function CreateUser({ model, groups }) {
     payload={data => ({
       name: data.get("name").trim(),
       email: data.get("email").trim(),
+      financeScope: data.get("financeScope"),
+      financeCompanyIds: financeScopePayload(data).companyIds,
       groups: data.getAll("group").map(groupId => ({
         groupId, ...(data.get("company:" + groupId) && { companyId: data.get("company:" + groupId) }),
       })),
     })}>
     <label>{t("access.name")}<Input name="name" required /></label>
     <label>{t("access.email")}<Input name="email" type="email" required /></label>
+    <FinanceFields options={options} />
     <ReadState query={groups}>{({ items }) => <fieldset ref={groupFieldset} tabIndex={-1} class="grid gap-2">
       <legend>{t("access.groups")}</legend>
       {items.filter(group => !group.archivedAt).map(group => <fieldset key={group.id} class="grid gap-1 rounded-md border p-2">
@@ -680,6 +747,7 @@ function UserActions({ model, user }) {
         payload={data => ({ name: data.get("name").trim(), version: user.version })}>
         <label>{t("access.name")}<Input key={user.version} name="name" defaultValue={user.name} required pattern={".*\\S.*"} /></label>
       </WriteForm>
+      <EditFinanceScope model={model} userId={user.id} />
     </Modal>}
     {Number.isInteger(user.version) && user.status !== "pending_auth" &&
       <Modal label={t("access.reset_password")} title={t("access.reset_title", { name })}>

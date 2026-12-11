@@ -12,11 +12,17 @@ const token = "test." + btoa(JSON.stringify({ tenant_id: "tenant", company_id: "
 const reply = (status, payload) => new Response(payload ? JSON.stringify(payload) : null, { status });
 const link = { groupId: group.id, groupName: group.name, companyId: "company" };
 
-function setup({ status = "active", tab = "usuarios", groups = [link], locale, detailStatus = 200, write = () => reply(200, {}) } = {}) {
-  const operator = { id: "admin", companyId: "company", effectivePermissions:
+function setup({ status = "active", tab = "usuarios", groups = [link], locale, detailStatus = 200, actorScope = "global", selectableStatus = 200, write = () => reply(200, {}) } = {}) {
+  const operator = { financeCompanyIds: ["company"], id: "admin", companyId: "company", effectivePermissions:
     ["group:read", "group:write", "user:read", "user:write", "user_group:read", "user_group:write"].map(p => "identity." + p) };
   const fetchImpl = vi.fn((url, req) => {
     if (req.method !== "GET") return write(url, req);
+    if (url.endsWith("/selectable-companies")) return reply(selectableStatus, { items: [
+      { id: "company", name: "Empresa A", document: "11" },
+      { id: "other", name: "Empresa B", document: "22" },
+    ] });
+    if (url.endsWith("/admin/finance-scope")) return reply(200, { scope: actorScope, companyIds: [] });
+    if (url.endsWith("/account/finance-scope")) return reply(200, { scope: "restricted", companyIds: ["company"] });
     if (url.includes("/users?")) return reply(200, { items: [{ ...account, status }] });
     if (url === "/v1/identity/users/account") return reply(detailStatus, { ...account, status, groups });
     if (url.endsWith("/users/account/groups")) return reply(200, { items: groups });
@@ -161,7 +167,7 @@ it("cria usuário com grupo inicial e remove o código ao fechar", async () => {
   const [[url, req]] = writes();
   expect(url).toBe("/v1/identity/users");
   expect(req.headers["Idempotency-Key"]).toBeTruthy();
-  expect(JSON.parse(req.body)).toEqual({ name: "Pessoa Nova", email: "nova@example.test",
+  expect(JSON.parse(req.body)).toEqual({ name: "Pessoa Nova", email: "nova@example.test", financeScope: "restricted", financeCompanyIds: [],
     groups: [{ groupId: "staff", companyId: "company" }] });
   await user.keyboard("{Escape}");
   expect(screen.queryByDisplayValue("codigo-unico")).toBeNull();
@@ -210,4 +216,50 @@ it.each([
   await user.click(dialog.getByRole("button", { name: "Criar usuário" }));
   expect(await dialog.findByRole("alert")).toHaveTextContent(message);
   expect(dialog.queryByLabelText("Código de ativação")).toBeNull();
+});
+
+it("edita escopo financeiro por PUT e preserva a chave no retry", async () => {
+  const { user, writes } = setup({ write: () => reply(403, { code: "FINANCE_SCOPE_ESCALATION" }) });
+  await user.click(await screen.findByRole("button", { name: "Editar usuário" }));
+  expect(await screen.findByRole("checkbox", { name: /Empresa A/ })).toBeChecked();
+  await user.click(screen.getByRole("checkbox", { name: /Empresa B/ }));
+  await user.click(screen.getByRole("radio", { name: /Acesso global/ }));
+  expect(screen.queryByRole("checkbox", { name: /Empresa B/ })).toBeNull();
+  await user.click(screen.getByRole("radio", { name: /Restrito a CNPJs/ }));
+  expect(screen.getByRole("checkbox", { name: /Empresa B/ })).toBeChecked();
+  const save = screen.getByRole("button", { name: "Salvar acesso financeiro" });
+  await user.click(save);
+  expect(await screen.findByRole("alert")).toHaveTextContent(/acesso financeiro mais amplo/);
+  await user.click(save);
+  expect(writes()).toHaveLength(2);
+  const [url, req] = writes()[0];
+  expect(url).toBe("/v1/identity/users/account/finance-scope");
+  expect(req.method).toBe("PUT");
+  expect(JSON.parse(req.body)).toEqual({ scope: "restricted", companyIds: ["company", "other"] });
+  expect(req.headers["Idempotency-Key"]).toBeTruthy();
+  expect(writes()[1][1].headers["Idempotency-Key"]).toBe(req.headers["Idempotency-Key"]);
+});
+
+it("restringe as opções do gestor restrito e inclui o CNPJ no POST de criação", async () => {
+  const { user, writes } = setup({ actorScope: "restricted", write: () => reply(201, { bootstrapToken: "convite" }) });
+  await user.click(await screen.findByRole("button", { name: "Criar usuário" }));
+  const dialog = within(screen.getByRole("dialog"));
+  await user.click(await dialog.findByRole("checkbox", { name: /Empresa A/ }));
+  expect(dialog.queryByRole("checkbox", { name: /Empresa B/ })).toBeNull();
+  expect(dialog.queryByRole("radio", { name: /Acesso global/ })).toBeNull();
+  await user.type(dialog.getByLabelText("Nome"), "Pessoa Nova");
+  await user.type(dialog.getByLabelText("E-mail"), "nova@example.test");
+  await user.click(dialog.getByRole("checkbox", { name: "Atendimento" }));
+  await user.click(dialog.getByRole("button", { name: "Criar usuário" }));
+  expect(writes()).toHaveLength(1);
+  expect(JSON.parse(writes()[0][1].body)).toMatchObject({ financeScope: "restricted", financeCompanyIds: ["company"] });
+});
+
+it("bloqueia cadastro se a consulta de empresas for negada", async () => {
+  const { user, writes } = setup({ selectableStatus: 403 });
+  await user.click(await screen.findByRole("button", { name: "Criar usuário" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(await dialog.findByRole("alert")).toHaveTextContent(/Acesso negado/);
+  expect(dialog.getByRole("button", { name: "Criar usuário" })).toBeDisabled();
+  expect(writes()).toHaveLength(0);
 });

@@ -93,6 +93,8 @@ it("mantém o aviso antes dos campos das parcelas", async () => {
   fireEvent.change(form.getByLabelText("Parcelamento"), { target: { value: "split" } });
   const warning = await form.findByRole("status");
   const installment = form.getByLabelText("Valor da parcela 1");
+  expect(installment.closest("[data-scroll]")).toBeInTheDocument();
+  expect(warning.closest("[data-scroll]")).toBeNull();
   expect(warning.compareDocumentPosition(installment) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 

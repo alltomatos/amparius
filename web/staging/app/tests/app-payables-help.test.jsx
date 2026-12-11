@@ -3,10 +3,10 @@ import { fireEvent, screen, within } from "@testing-library/preact";
 import "../../auth-session.js";
 import "../../client-api.js";
 
-it("abre a ajuda de Contas a pagar por clique e F1 na lista e no detalhe", async () => {
+it("abre a ajuda de Contas a pagar na lista, no detalhe e no diálogo de criação", async () => {
   const helpId = "erp-financeiro-contas-a-pagar";
   const helpTitle = "Guia de contas a pagar";
-  const user = { id: "user", companyId: "company", effectivePermissions: ["finance:read"] };
+  const user = { id: "user", companyId: "company", effectivePermissions: ["finance:read", "finance:write"] };
   const token = "x." + btoa(JSON.stringify({ tenant_id: "tenant", sub: user.id, company_id: user.companyId })) + ".x";
   const title = { id: "payable", direction: "payable", status: "open", description: "Fornecedor",
     amount_cents: 10000, paid_cents: 0, balance_cents: 10000 };
@@ -55,6 +55,33 @@ it("abre a ajuda de Contas a pagar por clique e F1 na lista e no detalhe", async
   await import("@/app.js");
 
   try {
+    fireEvent.click(await screen.findByRole("button", { name: "Nova conta" }, { timeout: 15000 }));
+    const create = await screen.findByRole("dialog", { name: "Nova conta" });
+    const form = within(create);
+    const amount = form.getByLabelText("Valor (R$)");
+    const due = form.getByLabelText("Vencimento");
+    fireEvent.input(amount, { target: { value: "12,34" } });
+    fireEvent.input(due, { target: { value: "2026-12-22" } });
+    const help = form.getByRole("button", { name: /Abrir ajuda/ });
+    help.focus();
+    fireEvent.click(help);
+    const panel = await form.findByRole("dialog", { name: "Ajuda contextual" });
+    await within(panel).findByRole("heading", { name: helpTitle });
+    expect(amount).toBeInTheDocument();
+    expect(amount).toHaveValue("12,34");
+    expect(due).toHaveValue("2026-12-22");
+
+    const close = within(panel).getByRole("button", { name: "Fechar" });
+    expect(close).toHaveFocus();
+    fireEvent.keyDown(close, { key: "Escape" });
+    expect(panel).not.toBeInTheDocument();
+    expect(create).toBeInTheDocument();
+    expect(amount).toHaveValue("12,34");
+    expect(due).toHaveValue("2026-12-22");
+    expect(help).toHaveFocus();
+    fireEvent.keyDown(help, { key: "Escape" });
+    expect(create).not.toBeInTheDocument();
+
     for (const detail of [false, true]) {
       if (detail) {
         const link = screen.getByRole("link", { name: "Fornecedor" });
@@ -86,7 +113,7 @@ it("abre a ajuda de Contas a pagar por clique e F1 na lista e no detalhe", async
       vi.restoreAllMocks();
     }
     const requests = fetchImpl.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("/v1/help/"));
-    expect(requests).toEqual(Array(4).fill("/v1/help/" + helpId + "?locale=pt-BR"));
+    expect(requests).toEqual(Array(5).fill("/v1/help/" + helpId + "?locale=pt-BR"));
   } finally {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();

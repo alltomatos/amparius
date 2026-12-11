@@ -130,7 +130,7 @@ export default function PayableCreate({ ctx, href, sameScope, onClose, onSuccess
           <p>{t("duplicates")} ({duplicate.count})</p>
           {duplicate.title_ids?.map((id, index) => <a class="block underline" key={id} href={href(id)} onClick={(event) => { if (sending.current) event.preventDefault(); else onClose(); }}>{t("duplicateLink")} {index + 1}</a>)}
         </div>}
-        <div class="overflow-auto p-1">
+        <div class="overflow-auto p-1" data-scroll>
           <fieldset class="grid gap-3" disabled={busy || locked}>
             {field("party", term, (value) => { searching.current++; setSearch({}); setTerm(value); }, {
               ref: partySearch,

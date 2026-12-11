@@ -2,7 +2,7 @@
 help_id: erp-financeiro-contas-a-pagar
 title: Contas a pagar: lista e detalhe
 locale: pt-BR
-version: 1
+version: 2
 app: erp-web
 module: finance
 screen_id: erp.finance.payables
@@ -42,17 +42,18 @@ filtrada pelo escopo; um título fora dele não abre.
 | Vencimento até (filtro) | não | data civil no seletor do navegador | 31/12/2026 |
 | Vencimento (coluna) | não (exibição) | data | 10/12/2026 |
 | Descrição (coluna) | não (exibição) | texto; é o link para o detalhe | Serviço de velório |
-| Contraparte (coluna) | não (exibição) | nome; se não vier, "Contraparte não resolvida" | Funerária Exemplo |
+| Contraparte (coluna) | não (exibição) | nome opcional; sem nome, "Contraparte não resolvida" | Funerária Exemplo |
 | Situação (coluna) | não (exibição) | Em aberto, Parcial, Baixado ou Cancelado | Em aberto |
 | Valor (coluna) | não (exibição) | reais, alinhado à direita | R$ 1.250,00 |
 | Total da página | não (exibição) | soma dos valores da página, em reais | R$ 3.750,00 |
 | Valor total, pago e saldo (detalhe) | não (exibição) | reais | R$ 1.200,00 / R$ 300,00 / R$ 900,00 |
 | Parcelas (detalhe) | não (exibição) | número, vencimento, valor, pago, saldo, situação e ações | Parcela 2 · 10/12/2026 |
 
-A API devolve a referência da contraparte, não o nome; por isso a lista pode
-mostrar "Contraparte não resolvida". Isso é contrato, não erro de tela. As
-datas de filtro são civis: a data informada chega ao servidor sem deslocar um
-dia por causa de fuso horário.
+O nome da contraparte é um campo opcional: quando a parte é resolvida no
+tenant, a API devolve `party_name` e a lista mostra esse nome na coluna; quando
+o nome não vem, a coluna mostra "Contraparte não resolvida". A resolução é do
+servidor, não da tela. As datas de filtro são civis: a data informada chega ao
+servidor sem deslocar um dia por causa de fuso horário.
 
 ## Ações
 
@@ -76,7 +77,9 @@ dia por causa de fuso horário.
 ## Estados
 
 - `carregando`: a tabela fica com `aria-busy` e linhas de esqueleto enquanto a
-  primeira consulta acontece; no detalhe, cada bloco carrega por conta própria.
+  primeira consulta acontece. No detalhe, o cabeçalho carrega primeiro; as
+  parcelas e o histórico só consultam depois de o título carregar e confirmar
+  a direção "A pagar".
 - `sucesso`: linhas da página preenchidas e total da página calculado.
 - `vazio`: "Nenhum título para os filtros escolhidos." com `role=status`.
 - `erro`: "Não foi possível carregar os títulos." com o botão "Tentar
@@ -99,8 +102,8 @@ dia por causa de fuso horário.
 |---|---|---|
 | `AUTHENTICATION_REQUIRED` | sessão expirada | volta ao login |
 | `PERMISSION_DENIED` | falta `finance:read` | "Você não tem permissão para consultar contas a pagar." |
-| `FINANCE_SCOPE_DENIED` | título fora do escopo de CNPJs do usuário | "Você não tem permissão para ver este título", no detalhe; a lista já vem filtrada |
-| `FINANCE_REFERENCE_NOT_FOUND` | título inexistente | "Título não encontrado" com o link "Voltar para a lista de títulos" |
+| `FINANCE_REFERENCE_NOT_FOUND` | título inexistente **ou** fora do escopo de CNPJs do usuário | "Título não encontrado" com o link "Voltar para a lista de títulos" |
+| `FINANCE_SCOPE_DENIED` | empresa ativa fora do escopo financeiro do usuário (403) | no detalhe, "Você não tem permissão para ver este título"; na lista, a mensagem de erro com nova tentativa |
 | `UNAVAILABLE` | financeiro indisponível | "Não foi possível carregar os títulos." com nova tentativa |
 
 ## Permissões
@@ -108,7 +111,9 @@ dia por causa de fuso horário.
 Exige `finance:read` para listar e abrir o detalhe; `finance:write` para baixar
 parcela. A lista e o detalhe respeitam o escopo financeiro de CNPJs do usuário:
 no escopo `restrito`, só aparecem títulos dos CNPJs atribuídos; no `global`,
-todo o tenant. A tela não amplia o escopo por conta própria.
+todo o tenant. Um título fora do escopo responde como inexistente ("Título não
+encontrado"), para não revelar que ele existe. A tela não amplia o escopo por
+conta própria.
 
 ## Telas relacionadas
 

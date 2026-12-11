@@ -3,6 +3,8 @@
 Status: implementado, 26/11/2026 (issue #76 / E2E-01B5, fatia de financeiro
 online autenticado). Atualizado em 11/12/2026 (#263): `Idempotency-Key`
 obrigatória na criação de título, com replay do título e das parcelas.
+Atualizado em 11/12/2026 (#264): validação da contraparte na criação e
+consulta consultiva de duplicata para a tela de contas a pagar.
 
 Base `/v1`. Todas as rotas exigem `Authorization: Bearer <token>`; tenant e
 empresa vêm do principal autenticado e nunca do corpo ou de cabeçalhos. Os
@@ -58,6 +60,27 @@ financeiro efetivo do usuário. Empresa fora do escopo responde
 `403 FINANCE_SCOPE_DENIED` antes de qualquer gravação; sem escopo resolvido,
 `503 FINANCE_SCOPE_UNAVAILABLE`.
 
+**Contraparte (#264):** `party_id`, quando informado, é validado no **tenant do
+contexto** pelo serviço público do módulo Party antes de qualquer gravação.
+Contraparte inexistente ou de outro tenant responde
+`404 FINANCE_REFERENCE_NOT_FOUND`, igual a uma referência inexistente, e nada é
+gravado. O modelo atual de `party` é tenant-wide (não tem CNPJ): a validação
+de escopo continua sendo a da empresa do título, e a contraparte pode ser
+usada por qualquer CNPJ do mesmo tenant. Sem `party_id`, o título continua
+permitido (legado/sem fornecedor). A validação antecede a comparação de
+idempotência: a mesma chave com uma contraparte inválida responde `404`, não
+`IDEMPOTENCY_CONFLICT`. Não há campo de nota fiscal nesta fatia.
+
+**Criação à vista ou parcelada:** sem `installments`, nasce uma parcela à vista
+com o valor e o vencimento do título. Com `installments`, cada item exige
+`number` positivo e único, `amount_cents` inteiro em centavos e `due_date`
+`AAAA-MM-DD`; a soma precisa ser exatamente igual a `amount_cents`, senão
+`400 VALIDATION_ERROR`. A resposta `201` traz o título criado (`id`,
+`company_id`, `direction`, `party_id`, `party_name`, `cost_center_id`,
+`amount_cents`, `due_date`, `status`, `origin`, `description`, `version`) e
+`idempotency_key`; as parcelas gravadas são conferidas por
+`GET /v1/finance/titles/{id}/installments`.
+
 ## `GET /v1/finance/titles` e `GET /v1/finance/titles/{id}`
 
 Desde 01/12/2026 (P1 do parecer da Fatia 4 do client web), cada título da
@@ -100,6 +123,48 @@ O detalhe `GET /v1/finance/titles/{id}` acrescenta `paid_cents` (soma das
 baixas das parcelas do título) e `balance_cents`
 (`max(0, amount_cents - paid_cents)`; nunca negativo, mesmo com sobrepagamento).
 A lista não carrega esses campos.
+
+## `GET /v1/finance/titles/duplicates`
+
+Status: implementado em 11/12/2026 (#264, FIN-UI-05). Aviso **consultivo e não
+bloqueante** de possível duplicata para a criação manual de contas a pagar.
+A rota apenas lê; `POST /v1/finance/titles` nunca é bloqueado por ela. Exige
+`finance:read`.
+
+Parâmetros obrigatórios, uma vez cada:
+
+| Parâmetro | Regra |
+| --- | --- |
+| `party_id` | UUID da contraparte. |
+| `amount_cents` | Inteiro não negativo em centavos. |
+| `due_date` | Data civil `AAAA-MM-DD` do vencimento do título. |
+| `direction` | Opcional; `payable` (padrão, tela de contas a pagar) ou `receivable`. |
+
+Exemplo:
+`GET /v1/finance/titles/duplicates?party_id=<uuid>&amount_cents=10000&due_date=2026-12-20`
+
+Resposta `200` mínima, sem PII:
+
+```json
+{"count":2,"title_ids":["<uuid>","<uuid>"],"truncated":false}
+```
+
+- `count` é o total de títulos elegíveis no escopo autorizado.
+- `title_ids` traz até **10** ids opacos, dos mais recentes para os mais
+  antigos; `truncated` indica que há mais títulos que os ids devolvidos.
+- A comparação é por contraparte, valor exato em centavos e vencimento, além da
+  direção. Títulos `cancelled` não entram no aviso. A contraparte não é
+  comparada no cliente: a consulta é sempre no servidor.
+- O escopo segue a #261: global consulta o tenant inteiro (inclusive legado sem
+  CNPJ); restrito consulta exatamente os CNPJs permitidos e nunca o legado sem
+  CNPJ; restrito vazio devolve `count: 0`; sem escopo resolvido,
+  `503 FINANCE_SCOPE_UNAVAILABLE`. RLS isola o tenant: título de outro tenant
+  não altera `count` nem `title_ids`, e a resposta não revela se algo existe
+  fora do escopo.
+- Consulta sem `party_id`, `amount_cents` ou `due_date`, valor inválido,
+  direção inválida, parâmetro repetido ou desconhecido responde
+  `400 VALIDATION_ERROR`. Nenhuma mensagem inclui nome, documento ou outro dado
+  da contraparte.
 
 ## `GET /v1/finance/titles/{id}/installments`
 
@@ -259,8 +324,8 @@ Envelope `{code, message, details, traceId}`.
 | `PERMISSION_DENIED` | 403 | papel sem `finance:read`/`finance:write` |
 | `FINANCE_SCOPE_DENIED` | 403 | empresa ativa da sessão fora do escopo financeiro do usuário, empresa do principal fora do escopo na criação de título, ou sessão de caixa/conta visível com empresa divergente da do título (coerência) |
 | `FINANCE_SCOPE_UNAVAILABLE` | 503 | escopo financeiro não resolvido (fail-closed) |
-| `VALIDATION_ERROR` | 400 | corpo, campo ou filtro inválido, `Idempotency-Key` ausente/inválida |
-| `FINANCE_REFERENCE_NOT_FOUND` | 404 | título, parcela ou referência inexistente, de outro tenant, **ou alvo (título, sessão, conta) fora do escopo restrito do usuário** — mesma equivalência de inexistente |
+| `VALIDATION_ERROR` | 400 | corpo, campo ou filtro inválido, `Idempotency-Key` ausente/inválida, consulta de duplicata sem os campos mínimos |
+| `FINANCE_REFERENCE_NOT_FOUND` | 404 | título, parcela, **contraparte** ou referência inexistente, de outro tenant, **ou alvo (título, sessão, conta) fora do escopo restrito do usuário** — mesma equivalência de inexistente |
 | `FINANCE_CONFLICT` | 409 | domínio rejeitado, sobrepagamento ou duplicidade |
 | `CASH_SESSION_ALREADY_CLOSED` | 409 | nova baixa vinculada a caixa fechado |
 | `IDEMPOTENCY_CONFLICT` | 409 | chave de baixa reutilizada com outro vínculo ou corpo incompatível com uma baixa vinculada; chave de reclassificação reutilizada com outro título ou destino; chave de criação de título reutilizada com título ou parcelas divergentes |

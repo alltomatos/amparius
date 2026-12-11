@@ -205,6 +205,30 @@ func (r *Repository) Names(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]
 	return result, nil
 }
 
+// Exists informa se a party existe no tenant do contexto. É o serviço
+// público usado por outros módulos para validar uma referência de contraparte
+// sem JOIN direto em party.party (AGENTS.md §4). Id inexistente, de outro
+// tenant ou nil devolve false sem erro; erro só quando a consulta falha.
+func (r *Repository) Exists(ctx context.Context, id uuid.UUID) (bool, error) {
+	if id == uuid.Nil {
+		return false, nil
+	}
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return false, err
+	}
+	var exists bool
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM party.party WHERE tenant_id = $1 AND id = $2)`,
+			tenantID, id).Scan(&exists)
+	})
+	if err != nil {
+		return false, fmt.Errorf("verificar party: %w", err)
+	}
+	return exists, nil
+}
+
 func (r *Repository) List(ctx context.Context, limit int) ([]Party, error) {
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {

@@ -201,7 +201,7 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 			closeAll()
 			return nil, func() {}, fmt.Errorf("criar repositório de outbox: %w", err)
 		}
-		financeRepository, err := finance.NewRepository(database, finance.WithCashSessionObservability(logger, metrics), finance.WithAppUserNameResolver(repository), finance.WithPartyNameResolver(partyRepository), finance.WithOutboxEvents(outboxRepository))
+		financeRepository, err := finance.NewRepository(database, finance.WithCashSessionObservability(logger, metrics), finance.WithAppUserNameResolver(repository), finance.WithPartyNameResolver(partyRepository), finance.WithPartyExistenceResolver(partyRepository), finance.WithOutboxEvents(outboxRepository))
 		if err != nil {
 			closeAll()
 			return nil, func() {}, fmt.Errorf("criar repositório financeiro: %w", err)
@@ -330,7 +330,7 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 			closeAll()
 			return nil, func() {}, fmt.Errorf("criar repositório de outbox: %w", err)
 		}
-		financeRepository, err := finance.NewRepository(database, finance.WithCashSessionObservability(logger, metrics), finance.WithAppUserNameResolver(repository), finance.WithPartyNameResolver(partyRepository), finance.WithOutboxEvents(outboxRepository))
+		financeRepository, err := finance.NewRepository(database, finance.WithCashSessionObservability(logger, metrics), finance.WithAppUserNameResolver(repository), finance.WithPartyNameResolver(partyRepository), finance.WithPartyExistenceResolver(partyRepository), finance.WithOutboxEvents(outboxRepository))
 		if err != nil {
 			closeAll()
 			return nil, func() {}, fmt.Errorf("criar repositório financeiro: %w", err)

@@ -143,8 +143,8 @@ func TestApproval_FIN03C(t *testing.T) {
 		}
 	})
 
-	ctxA := db.WithTenant(ctx, tenantA)
-	ctxB := db.WithTenant(ctx, tenantB)
+	ctxA := testFinanceScope(db.WithTenant(ctx, tenantA))
+	ctxB := testFinanceScope(db.WithTenant(ctx, tenantB))
 
 	requester := uuid.New()
 	decider := uuid.New()
@@ -390,7 +390,7 @@ func TestApproval_FIN03C(t *testing.T) {
 
 	// AC-03: baixa a pagar vinculada a uma sessão de caixa aberta é aceita;
 	// sem sessão aberta (fechada ou inexistente) é recusada.
-	ctxACompany := db.WithCompany(ctxA, companyA)
+	ctxACompany := testFinanceScope(db.WithCompany(ctxA, companyA))
 	cashPoint, err := repository.CreateCashPoint(ctxACompany, finance.CashPoint{
 		CompanyID: companyA, Code: "caixa-ac03", Name: "Caixa AC-03", Status: "active"})
 	if err != nil {

@@ -136,8 +136,8 @@ func TestFinanceReadRoutes_FINReads(t *testing.T) {
 		}
 	})
 
-	ctxA := db.WithTenant(ctx, tenantA)
-	ctxB := db.WithTenant(ctx, tenantB)
+	ctxA := testFinanceScope(db.WithTenant(ctx, tenantA))
+	ctxB := testFinanceScope(db.WithTenant(ctx, tenantB))
 	onDate := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
 
 	// --- Tetos vigentes ---------------------------------------------------
@@ -275,7 +275,7 @@ func TestFinanceReadRoutes_FINReads(t *testing.T) {
 		t.Fatalf("criar conta bancária: %v", err)
 	}
 	var cashPointID, cashSessionID uuid.UUID
-	ctxACompany := db.WithCompany(ctxA, companyA)
+	ctxACompany := testFinanceScope(db.WithCompany(ctxA, companyA))
 	if err := database.WithTenantTx(ctxACompany, func(ctx context.Context, tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO finance.cash_point (tenant_id, company_id, code, name, status)

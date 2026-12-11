@@ -83,8 +83,8 @@ func TestCashCloseOfflineApprovalHTTP_CAIXA02(t *testing.T) {
 		t.Fatalf("onboarding: %v", err)
 	}
 	tenantID, companyID, ownerID := onboarded.TenantID, onboarded.CompanyID, onboarded.OwnerUserID
-	ctxTenant := db.WithTenant(ctx, tenantID)
-	ctxA := db.WithCompany(ctxTenant, companyID)
+	ctxTenant := testFinanceScope(db.WithTenant(ctx, tenantID))
+	ctxA := testFinanceScope(db.WithCompany(ctxTenant, companyID))
 
 	// Teardown: apaga somente o tenant criado por este teste (financeiro,
 	// outbox, auditoria e identidade), sem deixar tenants/eventos que quebrem
@@ -207,8 +207,8 @@ func TestCashCloseOfflineApprovalHTTP_CAIXA02(t *testing.T) {
 	handler := httpserver.New(logger, httpserver.Options{
 		Authenticator: gate,
 		AuthenticatedRoutes: append(
-			finance.AuthenticatedRoutes(repository),
-			finance.ApprovalAuthenticatedRoutes(repository)...,
+			scopedAuthenticatedRoutes(repository),
+			scopedApprovalRoutes(repository)...,
 		),
 	}).Handler()
 

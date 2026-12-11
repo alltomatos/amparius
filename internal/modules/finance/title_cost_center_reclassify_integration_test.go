@@ -92,7 +92,7 @@ func TestTitleCostCenterReclassify(t *testing.T) {
 	}
 
 	tenantID := uuid.New()
-	tenantScope := db.WithTenant(ctx, tenantID)
+	tenantScope := testFinanceScope(db.WithTenant(ctx, tenantID))
 	// amparius_app só tem GRANT SELECT em identity.tenant/identity.company
 	// (migration 0009): o fixture usa o pool admin, como em
 	// cash_session_http_test.go.
@@ -152,8 +152,8 @@ func TestTitleCostCenterReclassify(t *testing.T) {
 		t.Fatalf("criar empresas: %v", err)
 	}
 
-	ctxA := db.WithCompany(tenantScope, companyA)
-	ctxB := db.WithCompany(tenantScope, companyB)
+	ctxA := testFinanceScope(db.WithCompany(tenantScope, companyA))
+	ctxB := testFinanceScope(db.WithCompany(tenantScope, companyB))
 
 	var centerA1, centerA2, centerB uuid.UUID
 	if err := database.WithTenantTx(ctxA, func(ctx context.Context, tx pgx.Tx) error {

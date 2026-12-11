@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	platformauth "github.com/alltomatos/amparius/internal/platform/auth"
 	"github.com/alltomatos/amparius/internal/platform/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -145,7 +146,7 @@ func financeTimezoneFixture(t *testing.T) (context.Context, *Repository, *pgxpoo
 			t.Errorf("cleanup tz182: %v", cleanupErr)
 		}
 	})
-	return db.WithTenant(ctx, tenantID), repository, adminPool, tenantID
+	return platformauth.WithFinanceScope(db.WithTenant(ctx, tenantID), platformauth.FinanceCompanyScope{Global: true}), repository, adminPool, tenantID
 }
 
 // TestResolveCashToleranceCentsUsesSaoPauloCivilDay prova que a tolerância

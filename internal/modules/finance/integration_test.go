@@ -201,8 +201,8 @@ func TestRepositoryFinanceTenantIsolationAndPaymentBalance(t *testing.T) {
 		tenantA, "cnpj-fin-"+tenantA.String(), "Finance Empresa", "funeral", "active").Scan(&companyA); err != nil {
 		t.Fatalf("criar empresa do tenant A: %v", err)
 	}
-	ctxA := db.WithCompany(db.WithTenant(ctx, tenantA), companyA)
-	ctxB := db.WithTenant(ctx, tenantB)
+	ctxA := testFinanceScope(db.WithCompany(db.WithTenant(ctx, tenantA), companyA))
+	ctxB := testFinanceScope(db.WithTenant(ctx, tenantB))
 	var costCenterID, bankAccountID uuid.UUID
 	if err := database.WithTenantTx(ctxA, func(ctx context.Context, tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `
@@ -464,8 +464,8 @@ func TestRepositoryFinanceTitlePartyNameTenantIsolation(t *testing.T) {
 	}
 	createTenant(tenantA)
 	createTenant(tenantB)
-	ctxA := db.WithTenant(ctx, tenantA)
-	ctxB := db.WithTenant(ctx, tenantB)
+	ctxA := testFinanceScope(db.WithTenant(ctx, tenantA))
+	ctxB := testFinanceScope(db.WithTenant(ctx, tenantB))
 
 	// Parte resolvida: título do tenant A com party_id de uma parte do
 	// próprio tenant A deve trazer party_name preenchido.
@@ -601,8 +601,8 @@ func TestRepositoryFinanceGetTitleByIDPartyNameTenantIsolation(t *testing.T) {
 	}
 	createTenant(tenantA)
 	createTenant(tenantB)
-	ctxA := db.WithTenant(ctx, tenantA)
-	ctxB := db.WithTenant(ctx, tenantB)
+	ctxA := testFinanceScope(db.WithTenant(ctx, tenantA))
+	ctxB := testFinanceScope(db.WithTenant(ctx, tenantB))
 
 	// Parte resolvida: GetTitleByID deve trazer o mesmo party_name que a
 	// listagem traria para o mesmo título.

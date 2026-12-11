@@ -62,6 +62,9 @@ func (r *Repository) ProjectCashFlow(ctx context.Context, companyID uuid.UUID, h
 	if companyID == uuid.Nil {
 		return CashFlowProjection{}, fmt.Errorf("%w: company_id é obrigatório", ErrInvalidHTTPFinanceRequest)
 	}
+	if err := requireFinanceCompany(ctx, companyID); err != nil {
+		return CashFlowProjection{}, err
+	}
 	if horizonOverride != nil && (*horizonOverride < 1 || *horizonOverride > 365) {
 		return CashFlowProjection{}, fmt.Errorf("%w: horizon_days deve estar entre 1 e 365", ErrInvalidHTTPFinanceRequest)
 	}

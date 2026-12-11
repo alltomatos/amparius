@@ -86,9 +86,11 @@ mas nenhuma cobre o requisito sem efeito colateral:
    (`sessionResponse`) ganha `user.financeCompanyIds` (lista explícita, nunca
    `null`), ao lado do já existente `user.companyId` (empresa ativa da sessão)
    — **sem alterar** `companyId`, `CompanySelectionRequiredError` ou qualquer
-   lógica de troca/restrição de empresa (#260-A2) já existentes. Decisão do
-   Líder Amparius (10/12/2026): esse mínimo de exposição pertence ao critério
-   de aceite da própria #259 ("ativar o usuário e conferir as empresas
+   lógica de troca/restrição de empresa (#260-A2) já existentes. **A lista é
+   informativa para a UI:** o servidor do Financeiro revalida o escopo a cada
+   requisição (#261, item 10), então uma sessão velha não amplia acesso.
+   Decisão do Líder Amparius (10/12/2026): esse mínimo de exposição pertence ao
+   critério de aceite da própria #259 ("ativar o usuário e conferir as empresas
    acessíveis na sessão"), não à #261.
 7. **Idempotência igual às demais mutações administrativas.** `PUT
    /v1/identity/users/{userId}/finance-scope` grava o fingerprint do corpo em
@@ -121,6 +123,41 @@ mas nenhuma cobre o requisito sem efeito colateral:
    `restricted` → só a própria lista, `deleted_at IS NULL` em ambos os casos),
    alimentando o seletor de CNPJs na tela de criação/edição.
 
+10. **Aplicação por requisição no Financeiro (#261, FIN-UI-02).** O módulo
+    Financeiro resolve `finance_scope`/`user_finance_company` a cada
+    requisição, sem cache e sem confiar em `financeCompanyIds` da sessão, por
+    um contrato público de identity (o módulo não lê tabelas de identity).
+    A presença do escopo resolvido é explícita: `global` só vale com a marca
+    `Global=true`; `restricted` vale exatamente pela lista, e lista nula ou
+    vazia vale por nenhum CNPJ. Ausência de escopo no contexto (montagem
+    incompleta ou chamador direto) nega leitura e escrita com `503
+    FINANCE_SCOPE_UNAVAILABLE`, nunca libera; o wiring de produção sempre
+    resolve via middleware em todas as rotas financeiras, nas duas montagens
+    de `cmd/api`. Sessão apontando para empresa fora do escopo é negada com
+    `403 FINANCE_SCOPE_DENIED`; alvo explícito (path/ID/corpo) fora do escopo
+    também; consultas sem alvo filtram o resultado. O pedido de aprovação de
+    baixa resolve parcela → título → empresa antes do replay e do INSERT,
+    exige coerência com a empresa declarada e mantém a regra de legado
+    (título sem CNPJ só no escopo global). Na decisão de aprovação, a ordem é
+    **visibilidade pelo escopo financeiro e depois empresa ativa**: o lookup de
+    `kind` roda antes do middleware e usa o escopo efetivo resolvido para a
+    requisição. Pedido invisível ao escopo — inclusive `restricted` vazio —
+    responde exatamente como inexistente (`404 FINANCE_REFERENCE_NOT_FOUND`,
+    mesmo corpo), sem revelar existência nem `kind`; pedido visível pelo escopo
+    mas de empresa diferente da ativa mantém `403 COMPANY_NOT_ALLOWED`, já
+    previsto no contrato. A permissão dinâmica por `kind` e a segregação de
+    funções são preservadas.
+    **Cobertura efetiva desta fatia:** títulos (lista/detalhe/parcelas/baixas/
+    reclassificação), aprovações (lista/pedido/decisão), projeção de caixa e
+    tetos de aprovação. **Fora da fatia, pendente na #261-A2:** as 19 rotas de
+    Caixa (sessões, movimentos, pontos, lotes), os caminhos de Caixa em
+    `POST /approvals`, a decisão `cash_close`/`cash_batch` e o `POST /payments`
+    por sessão/conta bancária; a empresa dessas superfícies vem de
+    `cash_point`/`payment` e exige joins próprios. As rotas dev
+    `/_dev/finance` não são montadas na entrada de produção e não fazem parte
+    da cobertura. Título legado sem CNPJ continua visível apenas no escopo
+    global.
+
 ## Alternativas consideradas
 
 - **Reaproveitar `identity.user_company` para o escopo financeiro.**
@@ -148,3 +185,13 @@ mas nenhuma cobre o requisito sem efeito colateral:
 - Risco aceito e registrado: nenhuma migração de dados histórica é necessária
   porque o default `global` preserva o comportamento vigente para todo
   usuário já existente.
+- Defesa em profundidade: o middleware resolve e nega a sessão fora do escopo,
+  e o repositório repete a política. Sem escopo resolvido ele falha fechado
+  (`FINANCE_SCOPE_UNAVAILABLE`), então esquecer o middleware não libera dado.
+- A #261 cobre títulos, aprovações, projeção e tetos; o Caixa e os caminhos de
+  Caixa em aprovações/pagamentos ficam explicitamente pendentes na #261-A2,
+  que precisa de joins por `cash_point`/`payment` e contrato próprio para
+  legado e visibilidade multicompanhia. Publicação em hml só depois da A2.
+- Limite do teste versionado: a equivalência 404 de `TestApprovalDecisionScopeHTTP`
+  usa gate de permissões simulado; a prova com RBAC persistido e login real é
+  do reteste do Analista, não da suíte.

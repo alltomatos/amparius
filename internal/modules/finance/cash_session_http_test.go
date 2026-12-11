@@ -53,7 +53,7 @@ func cashTestPrincipal(tenant, user uuid.UUID, subject string) auth.Principal {
 func cashTestHandler(service finance.FinanceOperationalService, gate cashTestGate) http.Handler {
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	return httpserver.New(logger, httpserver.Options{
-		Authenticator: gate, AuthenticatedRoutes: finance.AuthenticatedRoutes(service),
+		Authenticator: gate, AuthenticatedRoutes: scopedAuthenticatedRoutes(service),
 	}).Handler()
 }
 
@@ -252,7 +252,7 @@ func TestCashSessionHTTPPostgres(t *testing.T) {
 		}
 	}
 	assertDifferenceCounter(0)
-	ctxA, ctxB := db.WithTenant(ctx, tenantA), db.WithTenant(ctx, tenantB)
+	ctxA, ctxB := testFinanceScope(db.WithTenant(ctx, tenantA)), testFinanceScope(db.WithTenant(ctx, tenantB))
 	installment := createCashTestInstallment(t, repo, ctxA, 200000)
 	installmentB := createCashTestInstallment(t, repo, ctxB, 200000)
 	open := fmt.Sprintf(`{"opening_amount_cents":10000,"point_id":%q}`, pointA)

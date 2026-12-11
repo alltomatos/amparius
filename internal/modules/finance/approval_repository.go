@@ -8,6 +8,7 @@ import (
 
 	"github.com/alltomatos/amparius/internal/modules/outbox"
 	"github.com/alltomatos/amparius/internal/platform/audit"
+	platformauth "github.com/alltomatos/amparius/internal/platform/auth"
 	"github.com/alltomatos/amparius/internal/platform/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -154,9 +155,28 @@ func (r *Repository) RequestPaymentApproval(ctx context.Context, idempotencyKeyV
 		if err := lockFinanceKey(ctx, tx, tenantID, "payment-approval", key); err != nil {
 			return err
 		}
+		if err := requireFinanceCompany(ctx, companyID); err != nil {
+			return err
+		}
+		// Resolve parcela → título → empresa antes do replay e do INSERT. O
+		// pedido de aprovação precisa apontar para a empresa dona do registro,
+		// não apenas para a empresa declarada no corpo. Título legado sem CNPJ
+		// só é aprovado sob escopo global (mesma regra de requireTitleScope).
+		titleCompanyID, err := installmentCompanyID(ctx, tx, tenantID, installmentID)
+		if err != nil {
+			return err
+		}
+		if titleCompanyID == nil {
+			if err := requireFinanceCompany(ctx, uuid.Nil); err != nil {
+				return err
+			}
+		} else if *titleCompanyID != companyID {
+			return ErrFinanceScopeDenied
+		}
 		existing, err := approvalByKey(ctx, tx, tenantID, key)
 		if err == nil {
-			if existing.SubjectID != installmentID || existing.AmountCents != amountCents {
+			if existing.SubjectType != "installment" || existing.SubjectID != installmentID ||
+				existing.AmountCents != amountCents || existing.CompanyID != companyID {
 				return ErrIdempotencyConflict
 			}
 			result = existing
@@ -288,14 +308,35 @@ func (r *Repository) RequestCashCloseApproval(ctx context.Context, idempotencyKe
 // ApprovalKind devolve o `kind` do pedido para a rota de decisão resolver a
 // permissão exigida (`finance:approve_payment`/`approve_cash`/
 // `approve_cash_batch`) antes de chamar o handler (ADR 0058 §8).
-func (r *Repository) ApprovalKind(ctx context.Context, id uuid.UUID) (string, error) {
+//
+// O PermissionFunc roda antes do middleware de escopo, então o handler resolve
+// o escopo efetivo e o passa por valor. O lookup filtra pela visibilidade
+// financeira: global vê todo o tenant; restrito vê somente a lista (lista
+// vazia = nenhum pedido). Pedido invisível responde igual a inexistente
+// (ErrNotFound → fallback approve_payment), sem revelar existência nem `kind`.
+// A empresa ativa e a segregação de funções continuam sendo checadas na
+// decisão (DecideApproval); um pedido visível de outra empresa mantém o 403.
+func (r *Repository) ApprovalKind(ctx context.Context, id uuid.UUID, scope platformauth.FinanceCompanyScope) (string, error) {
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {
 		return "", err
 	}
 	var kind string
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT kind FROM finance.approval WHERE tenant_id=$1 AND id=$2`, tenantID, id).Scan(&kind)
+		if scope.Global {
+			return tx.QueryRow(ctx,
+				`SELECT kind FROM finance.approval WHERE tenant_id=$1 AND id=$2`,
+				tenantID, id).Scan(&kind)
+		}
+		companyIDs := make([]uuid.UUID, 0, len(scope.CompanyIDs))
+		for _, companyID := range scope.CompanyIDs {
+			if companyID != uuid.Nil {
+				companyIDs = append(companyIDs, companyID)
+			}
+		}
+		return tx.QueryRow(ctx,
+			`SELECT kind FROM finance.approval WHERE tenant_id=$1 AND id=$2 AND company_id = ANY($3)`,
+			tenantID, id, companyIDs).Scan(&kind)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNotFound
@@ -318,12 +359,15 @@ func centsToNumericMust(cents int64) string {
 // 0058 §3, AC-08). Segregação de funções: decidedBy == approval.requested_by
 // é recusado em código (ErrSelfApprovalNotAllowed) e, como backstop, pelo
 // gatilho approval_decision_reject_self. decidedByCompanyID é a empresa ativa
-// do decisor (ADR 0056 §1); approval.CompanyID diferente é ErrCompanyNotAllowed
-// (decisão do Ronaldo 06/12/2026, Q1 do desenho da fila de aprovação): o
-// aprovador só decide pedidos da empresa onde tem a permissão. Uma segunda
-// decisão sobre o mesmo pedido é ErrApprovalAlreadyDecided. Publica
-// finance.approval.decided v1 via outbox na mesma transação (ADR §9); nota de
-// decisão nunca entra no payload nem no audit.log.
+// do decisor (ADR 0056 §1). A ordem é: visibilidade pelo escopo financeiro
+// efetivo (#261) e depois empresa ativa. Pedido fora do escopo responde como
+// inexistente (ErrNotFound), sem revelar existência; pedido visível de outra
+// empresa é ErrCompanyNotAllowed (decisão do Ronaldo 06/12/2026, Q1 do desenho
+// da fila de aprovação): o aprovador só decide pedidos da empresa onde tem a
+// permissão. Uma segunda decisão sobre o mesmo pedido é
+// ErrApprovalAlreadyDecided. Publica finance.approval.decided v1 via outbox na
+// mesma transação (ADR §9); nota de decisão nunca entra no payload nem no
+// audit.log.
 func (r *Repository) DecideApproval(ctx context.Context, approvalID, decidedBy, decidedByCompanyID uuid.UUID, decision, note string) (Approval, ApprovalDecision, error) {
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {
@@ -345,6 +389,17 @@ func (r *Repository) DecideApproval(ctx context.Context, approvalID, decidedBy, 
 		approval, err := scanApproval(tx.QueryRow(ctx, `SELECT `+approvalColumns+` FROM finance.approval WHERE tenant_id=$1 AND id=$2`, tenantID, approvalID))
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		// Ordem da política (#261, P2): primeiro a visibilidade pelo escopo
+		// financeiro efetivo, depois a empresa ativa. Pedido invisível ao
+		// escopo responde exatamente como inexistente (inclui restrito vazio),
+		// sem distinguir existência; pedido visível mas de outra empresa
+		// mantém o 403 COMPANY_NOT_ALLOWED já previsto no contrato.
+		if err := requireFinanceCompany(ctx, approval.CompanyID); err != nil {
+			if errors.Is(err, ErrFinanceScopeDenied) {
 				return ErrNotFound
 			}
 			return err
@@ -524,6 +579,10 @@ func (r *Repository) ListApprovals(ctx context.Context, status string) ([]Approv
 	}
 	result := []ApprovalWithDecision{}
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		scopeCompanyIDs, err := financeScopeFilter(ctx)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `
 			SELECT a.id,a.tenant_id,a.company_id,a.kind,a.subject_type,a.subject_id,(a.amount*100)::bigint,
 				(a.expected_amount*100)::bigint,(a.counted_amount*100)::bigint,(a.difference_amount*100)::bigint,
@@ -532,7 +591,8 @@ func (r *Repository) ListApprovals(ctx context.Context, status string) ([]Approv
 			FROM finance.approval a
 			LEFT JOIN finance.approval_decision d ON d.tenant_id = a.tenant_id AND d.approval_id = a.id
 			WHERE a.tenant_id = $1
-			ORDER BY a.requested_at DESC, a.id DESC`, tenantID)
+			  AND ($2::uuid[] IS NULL OR a.company_id = ANY($2))
+			ORDER BY a.requested_at DESC, a.id DESC`, tenantID, scopeCompanyIDs)
 		if err != nil {
 			return err
 		}
@@ -593,6 +653,9 @@ func (r *Repository) GetInstallmentDirection(ctx context.Context, installmentID 
 	}
 	var direction string
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := requireInstallmentScope(ctx, tx, tenantID, installmentID); err != nil {
+			return err
+		}
 		row := tx.QueryRow(ctx, `SELECT t.direction FROM finance.installment i JOIN finance.title t ON t.tenant_id=i.tenant_id AND t.id=i.title_id WHERE i.tenant_id=$1 AND i.id=$2`, tenantID, installmentID)
 		return row.Scan(&direction)
 	})
@@ -606,6 +669,9 @@ func (r *Repository) GetInstallmentDirection(ctx context.Context, installmentID 
 }
 
 func (r *Repository) SettlePayableInstallment(ctx context.Context, idempotencyKeyValue string, installmentID, companyID, requestedBy uuid.UUID, paymentAmountCents int64, paidAt time.Time, method, reference string, bankAccountID, cashSessionID, approvalID uuid.UUID) (Payment, Settlement, Approval, error) {
+	if err := requireFinanceCompany(ctx, companyID); err != nil {
+		return Payment{}, Settlement{}, Approval{}, err
+	}
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {
 		return Payment{}, Settlement{}, Approval{}, err
@@ -615,6 +681,9 @@ func (r *Repository) SettlePayableInstallment(ctx context.Context, idempotencyKe
 	}
 
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := requireInstallmentScope(ctx, tx, tenantID, installmentID); err != nil {
+			return err
+		}
 		var direction string
 		row := tx.QueryRow(ctx, `SELECT t.direction FROM finance.installment i JOIN finance.title t ON t.tenant_id=i.tenant_id AND t.id=i.title_id WHERE i.tenant_id=$1 AND i.id=$2`, tenantID, installmentID)
 		if scanErr := row.Scan(&direction); scanErr != nil {

@@ -131,9 +131,9 @@ func TestCashBatch_CAIXA02(t *testing.T) {
 		}
 	})
 
-	ctxA := db.WithCompany(db.WithTenant(ctx, tenantA), companyA)
-	ctxA2 := db.WithCompany(db.WithTenant(ctx, tenantA), companyA2)
-	ctxB := db.WithCompany(db.WithTenant(ctx, tenantB), companyB)
+	ctxA := testFinanceScope(db.WithCompany(db.WithTenant(ctx, tenantA), companyA))
+	ctxA2 := testFinanceScope(db.WithCompany(db.WithTenant(ctx, tenantA), companyA2))
+	ctxB := testFinanceScope(db.WithCompany(db.WithTenant(ctx, tenantB), companyB))
 
 	// AC-21: ponto por CNPJ com código único e troca de ponto fechando a
 	// sessão anterior; continua uma sessão aberta por usuário.

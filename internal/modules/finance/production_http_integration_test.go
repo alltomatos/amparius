@@ -161,7 +161,7 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 	}
 	handler := httpserver.New(logger, httpserver.Options{
 		Authenticator:       gate,
-		AuthenticatedRoutes: finance.AuthenticatedRoutes(repo),
+		AuthenticatedRoutes: scopedAuthenticatedRoutes(repo),
 	}).Handler()
 
 	const titles, payments = "/v1/finance/titles", "/v1/finance/payments"
@@ -189,7 +189,7 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		denied := httpserver.New(logger, httpserver.Options{
-			Authenticator: withoutFinance, AuthenticatedRoutes: finance.AuthenticatedRoutes(repo),
+			Authenticator: withoutFinance, AuthenticatedRoutes: scopedAuthenticatedRoutes(repo),
 		}).Handler()
 		request(t, handler, http.MethodGet, titles, "", "", 401, "AUTHENTICATION_REQUIRED")
 		request(t, handler, http.MethodGet, titles, "invalid-scope", "", 403, "SCOPE_FORBIDDEN")
@@ -220,7 +220,7 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 
 		// A criação manual já gera a parcela à vista (ADR 0058): a parcela
 		// não é mais criada aqui, só resolvida.
-		balances, err := repo.ListInstallmentBalances(db.WithTenant(ctx, ownerA.TenantID), uuid.MustParse(title.ID), 10)
+		balances, err := repo.ListInstallmentBalances(testFinanceScope(db.WithTenant(ctx, ownerA.TenantID)), uuid.MustParse(title.ID), 10)
 		if err != nil || len(balances) != 1 {
 			t.Fatalf("parcela à vista do título: balances=%+v err=%v", balances, err)
 		}
@@ -277,7 +277,7 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 		var title struct{ ID string }
 		_ = json.Unmarshal(titleBody, &title)
 		titleID := uuid.MustParse(title.ID)
-		tenantCtx := db.WithTenant(ctx, ownerA.TenantID)
+		tenantCtx := testFinanceScope(db.WithTenant(ctx, ownerA.TenantID))
 		balances, err := repo.ListInstallmentBalances(tenantCtx, titleID, 10)
 		if err != nil || len(balances) != 2 {
 			t.Fatalf("parcelas do título: balances=%+v err=%v", balances, err)

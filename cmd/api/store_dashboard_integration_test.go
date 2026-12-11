@@ -139,7 +139,14 @@ func TestStoreDashboardHTTPPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		routes := append(finance.AuthenticatedRoutes(finances), funeral.AgendaAuthenticatedRoute(funerals, access))
+		routes := finance.AuthenticatedRoutes(finances)
+		for i := range routes {
+			next := routes[i].Handler
+			routes[i].Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				next.ServeHTTP(w, r.WithContext(auth.WithFinanceScope(r.Context(), auth.FinanceCompanyScope{Global: true})))
+			})
+		}
+		routes = append(routes, funeral.AgendaAuthenticatedRoute(funerals, access))
 		return httpserver.New(logger, httpserver.Options{Authenticator: gate, AuthenticatedRoutes: routes}).Handler()
 	}
 	handler := handlerFor(policy, checker)

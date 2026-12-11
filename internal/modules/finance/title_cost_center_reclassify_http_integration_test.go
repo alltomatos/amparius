@@ -151,13 +151,13 @@ func TestTitleCostCenterReclassifyHTTP(t *testing.T) {
 	}
 	handler := httpserver.New(logger, httpserver.Options{
 		Authenticator:       gate,
-		AuthenticatedRoutes: finance.AuthenticatedRoutes(repo),
+		AuthenticatedRoutes: scopedAuthenticatedRoutes(repo),
 	}).Handler()
 
 	// Centros de custo da empresa A e um de outra empresa (B), inseridos
 	// diretamente: não há caso de uso público para criá-los nesta fatia.
 	var centerA1, centerA2, centerOther uuid.UUID
-	tenantCtxA := db.WithCompany(db.WithTenant(ctx, ownerA.TenantID), ownerA.CompanyID)
+	tenantCtxA := testFinanceScope(db.WithCompany(db.WithTenant(ctx, ownerA.TenantID), ownerA.CompanyID))
 	if err := database.WithTenantTx(tenantCtxA, func(ctx context.Context, tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `INSERT INTO finance.cost_center (tenant_id, company_id, code, name, status) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
 			ownerA.TenantID, ownerA.CompanyID, "centro-1", "Centro 1", "active").Scan(&centerA1); err != nil {
@@ -168,7 +168,7 @@ func TestTitleCostCenterReclassifyHTTP(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("criar centros da empresa A: %v", err)
 	}
-	tenantCtxB := db.WithCompany(db.WithTenant(ctx, ownerB.TenantID), ownerB.CompanyID)
+	tenantCtxB := testFinanceScope(db.WithCompany(db.WithTenant(ctx, ownerB.TenantID), ownerB.CompanyID))
 	if err := database.WithTenantTx(tenantCtxB, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `INSERT INTO finance.cost_center (tenant_id, company_id, code, name, status) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
 			ownerB.TenantID, ownerB.CompanyID, "centro-outro", "Centro Outro", "active").Scan(&centerOther)
@@ -343,7 +343,7 @@ func TestTitleCostCenterReclassifyHTTP(t *testing.T) {
 			t.Fatal(err)
 		}
 		denied := httpserver.New(logger, httpserver.Options{
-			Authenticator: withoutFinance, AuthenticatedRoutes: finance.AuthenticatedRoutes(repo),
+			Authenticator: withoutFinance, AuthenticatedRoutes: scopedAuthenticatedRoutes(repo),
 		}).Handler()
 		req := httptest.NewRequest(http.MethodPatch, "/v1/finance/titles/"+titleID+"/cost-center", strings.NewReader(path)).WithContext(ctx)
 		req.Header.Set("Authorization", "Bearer owner-a")

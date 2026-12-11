@@ -2,22 +2,24 @@
 help_id: erp-financeiro-parcelas
 title: Parcelas e títulos
 locale: pt-BR
-version: 3
+version: 4
 app: erp-web
 module: finance
 screen_id: erp.finance.titles
 kind: screen
 status: published
-updated_at: 2026-12-06
+updated_at: 2026-12-10
 keywords: [parcelas, títulos, vencimento, contraparte, situação, paginação, detalhe, histórico de baixas, baixa, aprovação]
 related: [erp-financeiro, caixa-sessoes-e-conciliacao]
 ---
 
 ## Propósito
 
-Lista os títulos do financeiro da empresa ativa e abre o detalhe de cada
-título. No detalhe aparecem as parcelas, o histórico de baixas e a ação para
-baixar uma parcela, com valores em reais e centavos.
+Lista os títulos do financeiro dentro do **escopo financeiro de CNPJs do
+usuário** (global = todo o tenant; restrito = só os CNPJs atribuídos; legado
+sem CNPJ só no global), não apenas da empresa ativa da sessão. Abre o detalhe
+de cada título. No detalhe aparecem as parcelas, o histórico de baixas e a ação
+para baixar uma parcela, com valores em reais e centavos.
 
 ## Quando usar
 
@@ -27,7 +29,9 @@ títulos retornados pela API aparecem. O detalhe é aberto pelo link da
 descrição do título.
 
 Pré-requisitos: licença `finance`, `finance:read` e empresa ativa resolvida.
-A ação de baixar exige `finance:write`.
+A lista e o detalhe respeitam o escopo financeiro de CNPJs do usuário
+(`global` ou `restricted`); alvo fora do escopo responde
+`403 FINANCE_SCOPE_DENIED`. A ação de baixar exige `finance:write`.
 
 ## Campos
 
@@ -79,6 +83,8 @@ mostrar "Contraparte não resolvida". Isso é contrato, não erro de tela.
   preciso reconectar.
 - `sem permissão`: mensagem do módulo ou da tela quando o acesso não cobre a
   empresa.
+- `fora do escopo financeiro`: `403 FINANCE_SCOPE_DENIED` quando o CNPJ do
+  título/consulta não está no escopo do usuário; a lista já vem filtrada.
 
 ## Erros
 

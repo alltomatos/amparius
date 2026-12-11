@@ -257,6 +257,10 @@ func sessionResponse(result SessionResult) map[string]any {
 		// acesso" e não como "campo não implementado" (fail-closed na UI).
 		permissions = []string{}
 	}
+	financeCompanyIDs := make([]string, 0, len(result.FinanceCompanyIDs))
+	for _, id := range result.FinanceCompanyIDs {
+		financeCompanyIDs = append(financeCompanyIDs, id.String())
+	}
 	return map[string]any{
 		"accessToken":           result.AccessToken,
 		"accessTokenExpiresIn":  result.AccessTokenExpiresIn,
@@ -278,6 +282,15 @@ func sessionResponse(result SessionResult) map[string]any {
 			// visibilidade de Configurações > Administração de acessos sem
 			// precisar chamar outro endpoint.
 			"effectivePermissions": permissions,
+			// financeCompanyIds (#259): empresas financeiramente acessíveis
+			// pelo finance_scope do usuário, não pela empresa ativa da sessão
+			// (companyId acima). "global" traz TODAS as empresas do tenant,
+			// mesmo na sessão restrita sem empresa ativa (#260-A2) — as duas
+			// dimensões são independentes. Lista explícita, nunca null; só
+			// vem vazia num escopo "restricted" sem CNPJ configurado
+			// (fail-closed). Não substitui nem filtra companyId; o
+			// enforcement por CNPJ nas consultas do Financeiro é a #261.
+			"financeCompanyIds": financeCompanyIDs,
 		},
 	}
 }

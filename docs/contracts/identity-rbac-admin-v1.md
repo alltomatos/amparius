@@ -105,6 +105,9 @@ atribui **e remove** aquilo que ele próprio possui:
 | `POST /v1/identity/users/{userId}/resend-invite` | `identity.user:write` |
 | `POST /v1/identity/users/{userId}/revoke-sessions` | `identity.user:write` |
 | `POST /v1/identity/users/{userId}/reset-password` | `identity.user:write` |
+| `GET /v1/identity/users/{userId}/finance-scope` | `identity.user:read` |
+| `PUT /v1/identity/users/{userId}/finance-scope` | `identity.user:write` |
+| `GET /v1/identity/finance-scope/selectable-companies` | `identity.user:write` |
 
 `reset-password` é da fatia 3 da fila RBAC/Acessos (decisão do Ronaldo,
 07/12/2026). Mesma permissão das demais rotas de ciclo de vida — não há
@@ -196,6 +199,69 @@ todo o tenant.
   (não vaza existência de usuário de outro tenant).
 - Sem sessão → `401 UNAUTHENTICATED`; sem a permissão → `403` padrão do
   middleware de autorização.
+
+## Escopo financeiro de CNPJ (#259, FIN-UI-01)
+
+Independente do RBAC (seção "Regra de subconjunto" acima) e do vínculo de
+login (`groups[].companyId`): controla quais CNPJs o usuário vê nas telas do
+Financeiro (`identity.user_finance_company`, migration 0073). Decisão 4 de
+`docs/design/financeiro-decisoes-2026-12-10.md`.
+
+### `GET /v1/identity/users/{userId}/finance-scope`
+
+```json
+{ "userId": "uuid", "scope": "restricted", "companyIds": ["uuid", "uuid"],
+  "permissionVersion": 7 }
+```
+
+`scope` é `"global"` (todo o tenant, default de usuário novo) ou
+`"restricted"`. `companyIds` é sempre lista (nunca `null`); vazia quando
+`scope` é `"global"` ou quando `restricted` ainda não tem nenhuma empresa
+configurada (fail-closed: nenhuma visível até o gestor configurar).
+
+### `PUT /v1/identity/users/{userId}/finance-scope`
+
+Corpo: `{"scope":"restricted","companyIds":["uuid","uuid"]}`. Exige
+`Idempotency-Key`; mesma regra de subconjunto da seção acima, aplicada à
+visibilidade de CNPJ em vez de permissão de módulo/ação: administrador sem
+escopo `global` só concede `restricted` com empresas que ele próprio alcança,
+e não pode reduzir, remover nem substituir o escopo de um alvo que já é mais
+amplo que o seu próprio. Resposta `200` no mesmo formato do `GET`.
+
+### `GET /v1/identity/finance-scope/selectable-companies`
+
+Lista as empresas que o gestor autenticado pode atribuir a outro usuário —
+já filtrada pelo próprio alcance financeiro, para a tela não precisar
+descobrir o limite tentando e recebendo `403 FINANCE_SCOPE_ESCALATION`:
+
+```json
+{ "items": [
+  { "id": "uuid", "name": "Empresa Um", "document": "00.000.000/0001-00",
+    "kind": "matriz", "status": "active" }
+] }
+```
+
+Gestor com escopo `global` recebe todas as empresas não excluídas do tenant;
+gestor `restricted` recebe só a própria lista; `restricted` sem nenhuma
+empresa configurada recebe `items: []`.
+
+### Criação atômica (`POST /v1/identity/users`)
+
+Corpo aceita, opcionalmente: `{"financeScope":"restricted",
+"financeCompanyIds":["uuid"]}`, gravado na **mesma transação** da criação do
+usuário — fecha a janela em que o usuário fica `"global"` entre a criação e
+um `PUT .../finance-scope` separado. Mesma regra de subconjunto do `PUT`
+acima, avaliada contra o administrador autenticado antes de criar o usuário.
+
+`financeScope` ausente ou vazio (política fail-closed decidida pelo Líder
+Amparius, 10/12/2026, corrigindo o furo apontado no reteste r4): um
+administrador com escopo `global` continua criando o usuário `"global"`
+(default de `identity.create_invite`, compatibilidade com chamadores
+anteriores a esta fatia); um administrador `restricted` cria o usuário
+`"restricted"` com lista **vazia**, nunca `"global"` — omitir o campo não é
+mais um caminho para contornar a regra de subconjunto acima (um
+administrador restrito não podia pedir `global` explícito e não pode mais
+obtê-lo só omitindo `financeScope`).
 
 ## Controle de versão (concorrência otimista)
 
@@ -333,6 +399,7 @@ de login).
 | 401 | `UNAUTHENTICATED` | principal ausente no contexto (defesa em profundidade) |
 | 403 | `PERMISSION_DENIED` | permissão efetiva ausente |
 | 403 | `PERMISSION_ESCALATION` | administrador tentou conceder/atribuir acima do próprio acesso |
+| 403 | `FINANCE_SCOPE_ESCALATION` | administrador tentou conceder escopo financeiro (CNPJ) maior que o próprio, ou alterar alvo já mais amplo — `PUT .../finance-scope` e criação atômica com `financeScope` |
 | 403 | `GROUP_PROTECTED` | tentativa de editar grupo-semente |
 | 403 | `RESERVED_GROUP` | tentativa de criar grupo com código de grupo-semente |
 | 403 | `COMPANY_NOT_ALLOWED` | `companyId` do vínculo/grupo pertence a outro tenant (ou não existe) |

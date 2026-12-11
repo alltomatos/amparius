@@ -16,7 +16,8 @@ function context(permissions, failure = 0, roles = []) {
   const token = "x." + btoa(JSON.stringify({ tenant_id: "tenant", company_id: "company", sub: "user" })) + ".x";
   const fetchImpl = vi.fn(async (url, init) => {
     const status = url.endsWith("/permissions") ? failure : init.method === "PATCH" ? failure : 0;
-    const payload = url.endsWith("/groups/group") ? group :
+    const payload = url.endsWith("/finance-scope") ? { scope: "global", companyIds: [] } :
+      url.endsWith("/groups/group") ? group :
       url === "/v1/identity/groups" ? { items: [group] } : { items: [], version: 3 };
     return { ok: !status, status: status || 200, json: async () => payload };
   });
@@ -71,7 +72,7 @@ it("convida na empresa ativa pelo teclado e trata falha e sucesso", async () => 
   expect(init.method).toBe("POST");
   expect(init.headers["Idempotency-Key"]).toBeTruthy();
   expect(JSON.parse(init.body)).toEqual({
-    name: "Pessoa Exemplo", email: "pessoa@example.test", groups: [{ groupId: "group", companyId: "company" }],
+    name: "Pessoa Exemplo", email: "pessoa@example.test", financeScope: "restricted", financeCompanyIds: [], groups: [{ groupId: "group", companyId: "company" }],
   });
   finishInvite({ ok: false, status: 403 });
   expect(await screen.findByRole("alert")).toHaveTextContent("Acesso negado");

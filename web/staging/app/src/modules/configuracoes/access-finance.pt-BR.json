@@ -1,0 +1,9 @@
+{
+  "access.finance.title": "Acesso financeiro por CNPJ",
+  "access.finance.global": "Acesso global (todas as empresas do tenant)",
+  "access.finance.restricted": "Restrito a CNPJs",
+  "access.finance.empty": "Nenhuma empresa disponível para seleção.",
+  "access.finance.empty_scope": "Restrito com lista vazia: sem acesso a nenhum CNPJ.",
+  "access.finance.save": "Salvar acesso financeiro",
+  "access.error.FINANCE_SCOPE_ESCALATION": "Você não pode conceder ou alterar um acesso financeiro mais amplo que o seu."
+}

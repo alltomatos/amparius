@@ -26,6 +26,14 @@ import (
 //   GET    /v1/identity/users/{userId}/groups                   identity.user_group:read
 //   PUT    /v1/identity/users/{userId}/groups/{groupId}         identity.user_group:write
 //   DELETE /v1/identity/users/{userId}/groups/{groupId}         identity.user_group:write
+//   GET    /v1/identity/users/{userId}/finance-scope            identity.user:read
+//   PUT    /v1/identity/users/{userId}/finance-scope            identity.user:write
+//
+// finance-scope é o escopo financeiro de CNPJ do usuário (#259, FIN-UI-01):
+// "global" (todo o tenant) ou "restricted" com a lista explícita de
+// companyIds — independente de permissão RBAC e de vínculo de login
+// (migration 0073). A aplicação do escopo em cada consulta do Financeiro é a
+// #261, dependente desta fatia.
 //
 // Toda rota é tenant-scoped pelo middleware (RLS), nunca por header/corpo.
 // Mutações exigem Idempotency-Key e são idempotentes por construção (código
@@ -52,6 +60,9 @@ func RBACAdminRoutes(repository *Repository) []httpserver.AuthenticatedRoute {
 		{Pattern: "GET /v1/identity/users/{userId}/groups", Permission: platformauth.PermissionIdentityUserGroupRead, Handler: h.available(h.listUserGroups)},
 		{Pattern: "PUT /v1/identity/users/{userId}/groups/{groupId}", Permission: platformauth.PermissionIdentityUserGroupWrite, Handler: h.available(h.assignUserGroup)},
 		{Pattern: "DELETE /v1/identity/users/{userId}/groups/{groupId}", Permission: platformauth.PermissionIdentityUserGroupWrite, Handler: h.available(h.removeUserGroup)},
+		{Pattern: "GET /v1/identity/users/{userId}/finance-scope", Permission: platformauth.PermissionIdentityUserRead, Handler: h.available(h.getUserFinanceScope)},
+		{Pattern: "PUT /v1/identity/users/{userId}/finance-scope", Permission: platformauth.PermissionIdentityUserWrite, Handler: h.available(h.putUserFinanceScope)},
+		{Pattern: "GET /v1/identity/finance-scope/selectable-companies", Permission: platformauth.PermissionIdentityUserWrite, Handler: h.available(h.listSelectableFinanceCompanies)},
 	}
 }
 
@@ -107,6 +118,10 @@ func writeRBACAdminError(w http.ResponseWriter, r *http.Request, err error) {
 		writeAuthProductionError(w, r, http.StatusBadRequest, "PASSWORD_POLICY", "Informe uma senha com pelo menos 6 caracteres, contendo letras e números.")
 	case errors.Is(err, ErrAccessUserPendingActivation):
 		writeAuthProductionError(w, r, http.StatusConflict, "USER_PENDING_ACTIVATION", "usuário pendente de ativação não pode ter senha redefinida pelo administrador")
+	case errors.Is(err, ErrFinanceScopeInvalid):
+		writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+	case errors.Is(err, ErrFinanceScopeEscalation):
+		writeAuthProductionError(w, r, http.StatusForbidden, "FINANCE_SCOPE_ESCALATION", "administrador não pode conceder escopo financeiro maior que o próprio")
 	default:
 		writeAuthProductionError(w, r, http.StatusServiceUnavailable, "IDENTITY_UNAVAILABLE", "identidade indisponível")
 	}
@@ -638,6 +653,101 @@ func (h rbacAdminHandler) deleteGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func financeScopeResponse(scope FinanceScope) map[string]any {
+	companyIDs := make([]string, 0, len(scope.CompanyIDs))
+	for _, id := range scope.CompanyIDs {
+		companyIDs = append(companyIDs, id.String())
+	}
+	return map[string]any{
+		"userId":            scope.UserID.String(),
+		"scope":             scope.Scope,
+		"companyIds":        companyIDs,
+		"permissionVersion": scope.PermissionVersion,
+	}
+}
+
+func (h rbacAdminHandler) getUserFinanceScope(w http.ResponseWriter, r *http.Request) {
+	userID, ok := rbacUserID(w, r)
+	if !ok {
+		return
+	}
+	scope, err := h.repository.GetUserFinanceScope(r.Context(), userID)
+	if err != nil {
+		writeRBACAdminError(w, r, err)
+		return
+	}
+	writeAuthJSON(w, http.StatusOK, financeScopeResponse(scope))
+}
+
+type putUserFinanceScopeRequest struct {
+	Scope      string   `json:"scope"`
+	CompanyIDs []string `json:"companyIds"`
+}
+
+func (h rbacAdminHandler) putUserFinanceScope(w http.ResponseWriter, r *http.Request) {
+	idempotencyKey, ok := requireIdempotencyKeyValue(w, r)
+	if !ok {
+		return
+	}
+	userID, ok := rbacUserID(w, r)
+	if !ok {
+		return
+	}
+	request, err := decodeAuthBody[putUserFinanceScopeRequest](w, r)
+	if err != nil {
+		writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "corpo inválido")
+		return
+	}
+	companyIDs := make([]uuid.UUID, 0, len(request.CompanyIDs))
+	for _, raw := range request.CompanyIDs {
+		parsed, err := uuid.Parse(strings.TrimSpace(raw))
+		if err != nil || parsed == uuid.Nil {
+			writeAuthProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "companyIds inválido")
+			return
+		}
+		companyIDs = append(companyIDs, parsed)
+	}
+	principal, err := platformauth.PrincipalFromContext(r.Context())
+	if err != nil || principal.UserID == uuid.Nil {
+		writeAuthProductionError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "autenticação necessária")
+		return
+	}
+	scope, err := h.repository.SetUserFinanceScope(r.Context(), idempotencyKey, principal.UserID, userID, request.Scope, companyIDs)
+	if err != nil {
+		writeRBACAdminError(w, r, err)
+		return
+	}
+	writeAuthJSON(w, http.StatusOK, financeScopeResponse(scope))
+}
+
+// listSelectableFinanceCompanies devolve as empresas que o gestor autenticado
+// pode atribuir a outro usuário (#259, item 5): a tela monta o seletor com
+// essa lista em vez de descobrir o limite tentando e recebendo 403
+// FINANCE_SCOPE_ESCALATION.
+func (h rbacAdminHandler) listSelectableFinanceCompanies(w http.ResponseWriter, r *http.Request) {
+	principal, err := platformauth.PrincipalFromContext(r.Context())
+	if err != nil || principal.UserID == uuid.Nil {
+		writeAuthProductionError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "autenticação necessária")
+		return
+	}
+	companies, err := h.repository.ListSelectableFinanceCompanies(r.Context(), principal.UserID)
+	if err != nil {
+		writeRBACAdminError(w, r, err)
+		return
+	}
+	items := make([]map[string]any, 0, len(companies))
+	for _, company := range companies {
+		items = append(items, map[string]any{
+			"id":       company.ID.String(),
+			"name":     company.Name,
+			"document": company.Document,
+			"kind":     company.Kind,
+			"status":   company.Status,
+		})
+	}
+	writeAuthJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (h rbacAdminHandler) writeUserGroups(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {

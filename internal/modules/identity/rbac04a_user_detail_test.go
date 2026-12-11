@@ -177,7 +177,7 @@ func TestRBAC04AGetUserDetailAuthorization(t *testing.T) {
 		createResult, err := f.repo.CreateAccessUserIdempotent(ctxTenantCompany, "create-limitado-"+uuid.NewString(),
 			limitedGroupEmail, "Usuário Limitado",
 			[]identity.AccessUserGroupInput{{GroupID: limitedGroup.ID, CompanyID: &owner.CompanyID}},
-			ownerGrants)
+			ownerGrants, owner.OwnerUserID, "", nil)
 		if err != nil {
 			t.Fatalf("criar usuário limitado: %v", err)
 		}

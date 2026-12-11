@@ -207,8 +207,8 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 			return nil, func() {}, fmt.Errorf("criar repositório financeiro: %w", err)
 		}
 		financeHandler = finance.NewDevelopmentHTTPHandler(financeRepository)
-		authenticatedRoutes = append(authenticatedRoutes, finance.AuthenticatedRoutes(financeRepository, identityRepository)...)
-		authenticatedRoutes = append(authenticatedRoutes, finance.ApprovalAuthenticatedRoutes(financeRepository)...)
+		authenticatedRoutes = append(authenticatedRoutes, withFinanceScope(financeScopeResolver(identityRepository), finance.AuthenticatedRoutes(financeRepository, identityRepository))...)
+		authenticatedRoutes = append(authenticatedRoutes, withFinanceScope(financeScopeResolver(identityRepository), finance.ApprovalAuthenticatedRoutes(financeRepository))...)
 		funeralRepository, err := funeral.NewRepository(database, outboxRepository)
 		if err != nil {
 			closeAll()
@@ -336,8 +336,8 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 			closeAll()
 			return nil, func() {}, fmt.Errorf("criar repositório financeiro: %w", err)
 		}
-		authenticatedRoutes = append(authenticatedRoutes, finance.AuthenticatedRoutes(financeRepository, identityRepository)...)
-		authenticatedRoutes = append(authenticatedRoutes, finance.ApprovalAuthenticatedRoutes(financeRepository)...)
+		authenticatedRoutes = append(authenticatedRoutes, withFinanceScope(financeScopeResolver(identityRepository), finance.AuthenticatedRoutes(financeRepository, identityRepository))...)
+		authenticatedRoutes = append(authenticatedRoutes, withFinanceScope(financeScopeResolver(identityRepository), finance.ApprovalAuthenticatedRoutes(financeRepository))...)
 
 		funeralRepository, err := funeral.NewRepository(database, outboxRepository)
 		if err != nil {
@@ -581,4 +581,23 @@ func newReadiness(ctx context.Context, cfg config.Config) (*readiness.Checker, f
 		}
 	}
 	return readiness.New(dependencies, cfg.ReadinessTimeout), closeAll, nil
+}
+
+// financeScopeResolver evita um ponteiro nulo tipado dentro da interface do
+// resolvedor de escopo (#261): sem repositório de identidade o middleware
+// falha fechado com 503 em vez de chamar método em receptor nulo.
+func financeScopeResolver(repo *identity.Repository) platformauth.FinanceScopeResolver {
+	if repo == nil {
+		return nil
+	}
+	return repo
+}
+
+// withFinanceScope aplica a resolução por requisição do escopo financeiro em
+// todas as rotas do módulo (#261, FIN-UI-02), depois da autenticação/tenant.
+func withFinanceScope(resolver platformauth.FinanceScopeResolver, routes []httpserver.AuthenticatedRoute) []httpserver.AuthenticatedRoute {
+	for i := range routes {
+		routes[i].Handler = platformauth.RequireFinanceScope(resolver)(routes[i].Handler)
+	}
+	return routes
 }

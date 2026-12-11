@@ -154,6 +154,9 @@ func (r *Repository) RequestPaymentApproval(ctx context.Context, idempotencyKeyV
 		if err := lockFinanceKey(ctx, tx, tenantID, "payment-approval", key); err != nil {
 			return err
 		}
+		if err := requireFinanceCompany(ctx, companyID); err != nil {
+			return err
+		}
 		existing, err := approvalByKey(ctx, tx, tenantID, key)
 		if err == nil {
 			if existing.SubjectID != installmentID || existing.AmountCents != amountCents {
@@ -352,6 +355,9 @@ func (r *Repository) DecideApproval(ctx context.Context, approvalID, decidedBy, 
 		if approval.CompanyID != decidedByCompanyID {
 			return ErrCompanyNotAllowed
 		}
+		if err := requireFinanceCompany(ctx, approval.CompanyID); err != nil {
+			return err
+		}
 		if approval.RequestedBy == decidedBy {
 			return ErrSelfApprovalNotAllowed
 		}
@@ -524,6 +530,7 @@ func (r *Repository) ListApprovals(ctx context.Context, status string) ([]Approv
 	}
 	result := []ApprovalWithDecision{}
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		scopeCompanyIDs := financeScopeCompanyIDs(ctx)
 		rows, err := tx.Query(ctx, `
 			SELECT a.id,a.tenant_id,a.company_id,a.kind,a.subject_type,a.subject_id,(a.amount*100)::bigint,
 				(a.expected_amount*100)::bigint,(a.counted_amount*100)::bigint,(a.difference_amount*100)::bigint,
@@ -532,7 +539,8 @@ func (r *Repository) ListApprovals(ctx context.Context, status string) ([]Approv
 			FROM finance.approval a
 			LEFT JOIN finance.approval_decision d ON d.tenant_id = a.tenant_id AND d.approval_id = a.id
 			WHERE a.tenant_id = $1
-			ORDER BY a.requested_at DESC, a.id DESC`, tenantID)
+			  AND ($2::uuid[] IS NULL OR a.company_id = ANY($2))
+			ORDER BY a.requested_at DESC, a.id DESC`, tenantID, scopeCompanyIDs)
 		if err != nil {
 			return err
 		}
@@ -593,6 +601,9 @@ func (r *Repository) GetInstallmentDirection(ctx context.Context, installmentID 
 	}
 	var direction string
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := requireInstallmentScope(ctx, tx, tenantID, installmentID); err != nil {
+			return err
+		}
 		row := tx.QueryRow(ctx, `SELECT t.direction FROM finance.installment i JOIN finance.title t ON t.tenant_id=i.tenant_id AND t.id=i.title_id WHERE i.tenant_id=$1 AND i.id=$2`, tenantID, installmentID)
 		return row.Scan(&direction)
 	})
@@ -606,6 +617,9 @@ func (r *Repository) GetInstallmentDirection(ctx context.Context, installmentID 
 }
 
 func (r *Repository) SettlePayableInstallment(ctx context.Context, idempotencyKeyValue string, installmentID, companyID, requestedBy uuid.UUID, paymentAmountCents int64, paidAt time.Time, method, reference string, bankAccountID, cashSessionID, approvalID uuid.UUID) (Payment, Settlement, Approval, error) {
+	if err := requireFinanceCompany(ctx, companyID); err != nil {
+		return Payment{}, Settlement{}, Approval{}, err
+	}
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {
 		return Payment{}, Settlement{}, Approval{}, err
@@ -615,6 +629,9 @@ func (r *Repository) SettlePayableInstallment(ctx context.Context, idempotencyKe
 	}
 
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := requireInstallmentScope(ctx, tx, tenantID, installmentID); err != nil {
+			return err
+		}
 		var direction string
 		row := tx.QueryRow(ctx, `SELECT t.direction FROM finance.installment i JOIN finance.title t ON t.tenant_id=i.tenant_id AND t.id=i.title_id WHERE i.tenant_id=$1 AND i.id=$2`, tenantID, installmentID)
 		if scanErr := row.Scan(&direction); scanErr != nil {

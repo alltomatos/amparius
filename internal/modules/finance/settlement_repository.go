@@ -283,6 +283,9 @@ func (r *Repository) SettleInstallment(ctx context.Context, idempotencyKeyValue 
 		if err := lockFinanceKey(ctx, tx, tenantID, "settlement", key); err != nil {
 			return err
 		}
+		if err := requireInstallmentScope(ctx, tx, tenantID, installmentID); err != nil {
+			return err
+		}
 		existing, err := paymentByKey(ctx, tx, tenantID, key)
 		if err == nil {
 			resultPayment = existing
@@ -545,6 +548,9 @@ func (r *Repository) ListTitleSettlements(ctx context.Context, titleID uuid.UUID
 		COALESCE(p.session_id,'00000000-0000-0000-0000-000000000000'::uuid)`
 	result := []Settlement{}
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := requireTitleScopeOrEmpty(ctx, tx, tenantID, titleID); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT `+settlementColumnsWithPayment+` FROM finance.settlement s
 			JOIN finance.payment p ON p.tenant_id=s.tenant_id AND p.id=s.payment_id
 			WHERE s.tenant_id=$1

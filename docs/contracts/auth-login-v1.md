@@ -85,7 +85,10 @@ empresa vinculada), resposta `200`:
   pode logar em uma empresa e ver dados financeiros de outra, se o escopo
   financeiro permitir;
 - presente em toda resposta de sessão: login, refresh, bootstrap/complete e
-  recovery/complete.
+  recovery/complete;
+- **informativo para a UI**: o servidor do Financeiro revalida o escopo a cada
+  requisição (#261, FIN-UI-02) e nega `403 FINANCE_SCOPE_DENIED` quando a
+  empresa-alvo está fora do escopo; uma sessão velha não amplia acesso.
 
 ### Sessão restrita sem empresa (#260-A2, ADR 0063)
 

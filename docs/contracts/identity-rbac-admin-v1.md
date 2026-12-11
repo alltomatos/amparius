@@ -207,6 +207,14 @@ login (`groups[].companyId`): controla quais CNPJs o usuário vê nas telas do
 Financeiro (`identity.user_finance_company`, migration 0073). Decisão 4 de
 `docs/design/financeiro-decisoes-2026-12-10.md`.
 
+**Aplicação no servidor (#261, FIN-UI-02):** o Financeiro resolve o escopo do
+ator **a cada requisição** (sem confiar em `financeCompanyIds` da sessão e sem
+cache). `global` vale para todas as empresas não excluídas do tenant;
+`restricted` vale exatamente pela lista (`restricted` vazio = nenhum CNPJ).
+Empresa-alvo explícita fora do escopo responde `403 FINANCE_SCOPE_DENIED`,
+inclusive a empresa ativa da sessão; consultas sem alvo já vêm filtradas. A
+fonte da resposta é o mesmo `finance_scope`/`user_finance_company` acima.
+
 ### `GET /v1/identity/users/{userId}/finance-scope`
 
 ```json

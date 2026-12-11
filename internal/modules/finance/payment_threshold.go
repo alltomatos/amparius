@@ -20,6 +20,9 @@ var ErrPaymentThresholdOverlap = errors.New("teto de aprovação já vigente nes
 // (ADR 0058 §3/AC-10, FIN-03F). company_id nulo vale para todo o tenant,
 // mas uma linha de empresa específica tem precedência (resolvePaymentThresholdCents).
 func (r *Repository) CreatePaymentThreshold(ctx context.Context, companyID uuid.UUID, amountCents int64, validFrom time.Time, validTo *time.Time) (PaymentThreshold, error) {
+	if err := requireFinanceCompany(ctx, companyID); err != nil {
+		return PaymentThreshold{}, err
+	}
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {
 		return PaymentThreshold{}, err
@@ -69,6 +72,9 @@ func (r *Repository) CreatePaymentThreshold(ctx context.Context, companyID uuid.
 // resolvePaymentThresholdCents. Sem teto vigente devolve lista vazia — não é
 // erro e o chamador trata a ausência como falha fechada na baixa.
 func (r *Repository) ListPaymentThresholds(ctx context.Context, companyID uuid.UUID, onDate time.Time) ([]PaymentThreshold, error) {
+	if err := requireFinanceCompany(ctx, companyID); err != nil {
+		return nil, err
+	}
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {
 		return nil, err
@@ -121,6 +127,9 @@ func (r *Repository) EndPaymentThreshold(ctx context.Context, id uuid.UUID, vali
 	scope, scoped := ctx.Value(thresholdScopeKey{}).(thresholdScope)
 	allCompanies := !scoped || scope.allCompanies
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := requireThresholdScope(ctx, tx, tenantID, id); err != nil {
+			return err
+		}
 		scanErr := tx.QueryRow(ctx, `
 			UPDATE finance.payment_threshold
 			   SET valid_to=$3, version=version+1, updated_at=statement_timestamp()

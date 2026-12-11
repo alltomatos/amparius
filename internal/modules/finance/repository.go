@@ -480,10 +480,16 @@ func (r *Repository) GetTitleByID(ctx context.Context, id uuid.UUID) (Title, err
 	var result Title
 	var amount string
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := requireTitleScope(ctx, tx, tenantID, id); err != nil {
+			return err
+		}
 		return tx.QueryRow(ctx, `SELECT id,tenant_id,COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),COALESCE(cost_center_id,'00000000-0000-0000-0000-000000000000'::uuid),direction,amount::text,due_date,status,origin,COALESCE(description,''),COALESCE(idempotency_key,''),version FROM finance.title WHERE id=$1 AND tenant_id=$2`, id, tenantID).Scan(&result.ID, &result.TenantID, &result.PartyID, &result.CostCenterID, &result.Direction, &amount, &result.DueDate, &result.Status, &result.Origin, &result.Description, &result.IdempotencyKey, &result.Version)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Title{}, ErrNotFound
+	}
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrFinanceScopeDenied) {
+		return Title{}, err
 	}
 	if err != nil {
 		return Title{}, fmt.Errorf("buscar título: %w", err)
@@ -532,6 +538,9 @@ func (r *Repository) ReclassifyTitleCostCenter(ctx context.Context, idempotencyK
 	var result Title
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := lockFinanceKey(ctx, tx, tenantID, "title-cost-center-reclassify", key); err != nil {
+			return err
+		}
+		if err := requireTitleScope(ctx, tx, tenantID, titleID); err != nil {
 			return err
 		}
 		existing, err := scanTitle(tx.QueryRow(ctx, `SELECT `+titleColumns+
@@ -637,6 +646,7 @@ func (r *Repository) listTitles(ctx context.Context, filter TitleListFilter, lim
 		afterDate, afterID = &filter.After.DueDate, &filter.After.ID
 	}
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		scopeCompanyIDs := financeScopeCompanyIDs(ctx)
 		rows, err := tx.Query(ctx, `
 			SELECT id,tenant_id,COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),
 			       COALESCE(cost_center_id,'00000000-0000-0000-0000-000000000000'::uuid),
@@ -648,8 +658,9 @@ func (r *Repository) listTitles(ctx context.Context, filter TitleListFilter, lim
 			  AND ($4::date IS NULL OR due_date >= $4)
 			  AND ($5::date IS NULL OR due_date <= $5)
 			  AND ($6::date IS NULL OR (due_date,id) > ($6,$7::uuid))
+			  AND ($9::uuid[] IS NULL OR company_id = ANY($9))
 			ORDER BY due_date,id
-			LIMIT $8`, tenantID, filter.Status, filter.Direction, filter.DueFrom, filter.DueTo, afterDate, afterID, limit)
+			LIMIT $8`, tenantID, filter.Status, filter.Direction, filter.DueFrom, filter.DueTo, afterDate, afterID, limit, scopeCompanyIDs)
 		if err != nil {
 			return err
 		}
@@ -784,6 +795,9 @@ func (r *Repository) ListInstallmentBalances(ctx context.Context, titleID uuid.U
 	}
 	result := []InstallmentBalance{}
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := requireTitleScopeOrEmpty(ctx, tx, tenantID, titleID); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `
 			SELECT i.id,i.tenant_id,i.title_id,i.number,i.amount::text,i.due_date,i.status,
 			       COALESCE(p.paid,'0')::text
@@ -834,6 +848,9 @@ func (r *Repository) GetTitleBalance(ctx context.Context, titleID uuid.UUID) (Ti
 	}
 	var amount, paid string
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := requireTitleScope(ctx, tx, tenantID, titleID); err != nil {
+			return err
+		}
 		return tx.QueryRow(ctx, `
 			SELECT t.amount::text, COALESCE(SUM(p.amount),0)::text
 			FROM finance.title t

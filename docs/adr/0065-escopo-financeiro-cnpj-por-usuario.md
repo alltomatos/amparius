@@ -86,9 +86,11 @@ mas nenhuma cobre o requisito sem efeito colateral:
    (`sessionResponse`) ganha `user.financeCompanyIds` (lista explícita, nunca
    `null`), ao lado do já existente `user.companyId` (empresa ativa da sessão)
    — **sem alterar** `companyId`, `CompanySelectionRequiredError` ou qualquer
-   lógica de troca/restrição de empresa (#260-A2) já existentes. Decisão do
-   Líder Amparius (10/12/2026): esse mínimo de exposição pertence ao critério
-   de aceite da própria #259 ("ativar o usuário e conferir as empresas
+   lógica de troca/restrição de empresa (#260-A2) já existentes. **A lista é
+   informativa para a UI:** o servidor do Financeiro revalida o escopo a cada
+   requisição (#261, item 10), então uma sessão velha não amplia acesso.
+   Decisão do Líder Amparius (10/12/2026): esse mínimo de exposição pertence ao
+   critério de aceite da própria #259 ("ativar o usuário e conferir as empresas
    acessíveis na sessão"), não à #261.
 7. **Idempotência igual às demais mutações administrativas.** `PUT
    /v1/identity/users/{userId}/finance-scope` grava o fingerprint do corpo em
@@ -148,3 +150,18 @@ mas nenhuma cobre o requisito sem efeito colateral:
 - Risco aceito e registrado: nenhuma migração de dados histórica é necessária
   porque o default `global` preserva o comportamento vigente para todo
   usuário já existente.
+
+10. **Aplicação por requisição no Financeiro (#261, FIN-UI-02).** O módulo
+    Financeiro resolve `finance_scope`/`user_finance_company` a cada
+    requisição, sem cache e sem confiar em `financeCompanyIds` da sessão, por
+    um contrato público de identity (o módulo não lê tabelas de identity).
+    `global` vale para todo o tenant não excluído; `restricted` vale pela
+    lista (`restricted` vazio = nenhum CNPJ). Toda rota financeira: sessão
+    apontando para empresa fora do escopo é negada com `403
+    FINANCE_SCOPE_DENIED`; alvo explícito (path/ID/corpo) fora do escopo
+    também; consultas sem alvo filtram o resultado. Superfícies cobertas nesta
+    fatia: títulos (lista/detalhe/parcelas/baixas/reclassificação), aprovações
+    (lista/pedido/decisão), projeção de caixa e tetos de aprovação. Caixa
+    (sessões/movimentos/pontos/lotes) fica para a fatia seguinte: a empresa vem
+    de `cash_point`/`payment` e exige joins próprios; está na matriz de
+    pendências da issue.

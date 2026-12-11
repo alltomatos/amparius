@@ -228,6 +228,8 @@ func approvalResponse(item Approval, decision *ApprovalDecision) map[string]any 
 
 func writeApprovalServiceError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, ErrFinanceScopeDenied):
+		writeFinanceProductionError(w, r, http.StatusForbidden, "FINANCE_SCOPE_DENIED", "empresa fora do escopo financeiro do usuário")
 	case errors.Is(err, ErrApprovalNotGranted):
 		writeFinanceProductionError(w, r, http.StatusConflict, "APPROVAL_NOT_GRANTED", "aprovação não concedida para esta baixa")
 	case errors.Is(err, ErrCashSessionApprovalNotPending):

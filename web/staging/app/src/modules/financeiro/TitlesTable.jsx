@@ -9,6 +9,7 @@
 // de cancelQueries+clear (src/tenant/switch-company.js).
 import { useMessages } from "../../i18n.js";
 import messages from "../../locales/finance.pt-BR.json";
+import payableMessages from "../../locales/finance-payable.pt-BR.json";
 import { useState } from "preact/hooks";
 import { useQuery } from "@tanstack/preact-query";
 import { createColumnHelper, rowPaginationFeature, tableFeatures, useTable } from "@tanstack/preact-table";
@@ -36,7 +37,7 @@ const STATUS_VARIANT = {
 };
 
 const helper = createColumnHelper();
-const createColumns = (t, linkDetails) => helper.columns([
+const createColumns = (t, linkDetails, listHref) => helper.columns([
   helper.accessor("due_date", {
     header: t("finance.titles.due_date"),
     cell: (ctx) => <span class="tabular-nums">{formatDueDate(ctx.getValue())}</span>,
@@ -46,7 +47,7 @@ const createColumns = (t, linkDetails) => helper.columns([
     cell: (ctx) => (
       <span class="block max-w-[22rem] truncate" title={ctx.getValue() || ""}>
         {linkDetails ? (
-          <a class="underline" href={`#/m/financeiro/parcelas?id=${encodeURIComponent(ctx.row.original.id)}`}>
+          <a class="underline" href={`${listHref}?id=${encodeURIComponent(ctx.row.original.id)}`}>
             {ctx.getValue() || t("finance.titles.row", { id: ctx.row.original.id.slice(0, 8) })}
           </a>
         ) : ctx.getValue() || "—"}
@@ -76,6 +77,7 @@ const createColumns = (t, linkDetails) => helper.columns([
 ]);
 
 const EMPTY = [];
+const titleMessages = { ...messages, ...payableMessages };
 
 /**
  * @param tenantId id da empresa ativa (escopo obrigatório da queryKey).
@@ -83,14 +85,20 @@ const EMPTY = [];
  * @param api clientAPI (listTitles).
  * @param direction/status filtros; "all" em status desliga o filtro.
  */
-export function TitlesTable({ tenantId, userId, api, direction, linkDetails, status = "all" }) {
-  const t = useMessages(messages);
-  const columns = createColumns(t, linkDetails);
+export function TitlesTable({ tenantId, userId, api, direction, linkDetails, status = "all", companyId,
+  listHref = "#/m/financeiro/parcelas", paused = false }) {
+  const t = useMessages(titleMessages);
+  const payable = direction === "payable";
+  const [filters, setFilters] = useState({ situation: status, dueFrom: "", dueTo: "" });
+  const { situation, dueFrom, dueTo } = filters;
+  const selectedStatus = payable ? situation : status;
+  const invalidDates = Boolean(dueFrom && dueTo && dueFrom > dueTo);
+  const columns = createColumns(t, linkDetails, listHref);
   const pageSizeDefault = 10;
   // Escopo = empresa + usuário + filtros. A tabela não remonta na troca de
   // empresa; sem escopar pageIndex/cursors, a página 2 da empresa B saía com o
   // cursor da A (servidor filtra por tenant, mas a página vinha errada/vazia).
-  const scopeKey = `${tenantId || ""}|${userId || ""}|${direction || ""}|${status}`;
+  const scopeKey = JSON.stringify([tenantId, companyId, userId, direction, selectedStatus, dueFrom, dueTo]);
   const freshPager = (scope) => ({ scope, pageIndex: 0, pageSize: pageSizeDefault, cursors: [null] });
 
   const [pager, setPager] = useState(() => freshPager(scopeKey));
@@ -101,19 +109,26 @@ export function TitlesTable({ tenantId, userId, api, direction, linkDetails, sta
   const pageSize = active.pageSize;
   const cursor = active.cursors[pageIndex] ?? null;
 
+  function filter(field, value) {
+    setFilters((current) => ({ ...current, [field]: value }));
+    setPager(freshPager(null));
+  }
+
   const query = useQuery({
-    queryKey: financeTitlesKey({
+    enabled: !paused && !invalidDates,
+    queryKey: [...financeTitlesKey({
       tenantId,
       userId,
       direction: direction || "all",
-      status,
+      status: selectedStatus,
       pageIndex,
       pageSize,
-    }),
+    }), ...(payable ? [companyId, dueFrom, dueTo, cursor] : [])],
     queryFn: () =>
       api.listTitles({
         direction: direction || undefined,
-        status: status === "all" ? undefined : status,
+        status: selectedStatus === "all" ? undefined : selectedStatus,
+        ...(payable ? { dueFrom: dueFrom || undefined, dueTo: dueTo || undefined } : {}),
         cursor,
         limit: pageSize,
       }),
@@ -145,90 +160,113 @@ export function TitlesTable({ tenantId, userId, api, direction, linkDetails, sta
 
   return (
     <div class="grid min-w-0 gap-3">
-      <div class="overflow-hidden rounded-lg border">
-        <Table aria-label={t("finance.titles.list")}>
-          <TableHeader>
-            {headers.map((group) => (
-              <TableRow key={group.id}>
-                {group.headers.map((header) => (
-                  <TableHead
-                    key={header.id}
-                    class={header.column.columnDef.meta?.align === "right" ? "text-right" : undefined}
-                  >
-                    <table.FlexRender header={header} />
-                  </TableHead>
-                ))}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {query.isPending &&
-              Array.from({ length: 4 }, (_, i) => (
-                <TableRow key={`skeleton-${i}`} aria-hidden="true">
-                  <TableCell colSpan={columns.length}>
-                    <div class="h-6 w-full animate-pulse rounded bg-muted" />
-                  </TableCell>
-                </TableRow>
-              ))}
-            {!query.isPending && query.isError && (
-              <TableRow>
-                <TableCell colSpan={columns.length}>
-                  <div role="alert" class="flex items-center justify-between gap-3 py-6 text-sm">
-                    <span class="text-muted-foreground">{t("finance.titles.error")}</span>
-                    <Button type="button" variant="outline" size="sm" onClick={() => query.refetch()}>
-                      {t("finance.titles.retry")}
-                    </Button>
-                  </div>
-                </TableCell>
-              </TableRow>
-            )}
-            {!query.isPending && !query.isError && rows.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={columns.length} class="py-10 text-center text-sm text-muted-foreground" role="status">
-                  {t("finance.titles.empty")}
-                </TableCell>
-              </TableRow>
-            )}
-            {!query.isPending &&
-              !query.isError &&
-              table.getRowModel().rows.map((row) => (
-                <TableRow key={row.id} tabIndex={0} aria-label={row.original.description || t("finance.titles.row", { id: row.original.id })}>
-                  {row.getAllCells().map((cell) => (
-                    <TableCell
-                      key={cell.id}
-                      class={cell.column.columnDef.meta?.align === "right" ? "text-right" : undefined}
+      {payable && <div class="flex flex-wrap items-end gap-3">
+        <label class="grid gap-1 text-sm">
+          {t("finance.titles.status")}
+          <select class="rounded-md border bg-background px-2 py-1" value={situation}
+            onChange={(event) => filter("situation", event.currentTarget.value)}>
+            <option value="all">{t("finance.payable.all")}</option>
+            {Object.entries(statusLabels(t)).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+        {["dueFrom", "dueTo"].map((field) => (
+          <label key={field} class="grid gap-1 text-sm">
+            {t("finance.payable." + field)}
+            <input class="rounded-md border bg-background px-2 py-1" type="date" value={filters[field]}
+              aria-invalid={invalidDates || undefined}
+              onInput={(event) => filter(field, event.currentTarget.value)} />
+          </label>
+        ))}
+      </div>}
+      {invalidDates ? <p role="alert">{t("finance.payable.invalid_dates")}</p> : <>
+        <div class="overflow-hidden rounded-lg border">
+          <Table aria-label={t(payable ? "finance.tabs.contas_a_pagar" : "finance.titles.list")} aria-busy={query.isPending}>
+            <TableHeader>
+              {headers.map((group) => (
+                <TableRow key={group.id}>
+                  {group.headers.map((header) => (
+                    <TableHead
+                      key={header.id}
+                      class={header.column.columnDef.meta?.align === "right" ? "text-right" : undefined}
                     >
-                      <table.FlexRender cell={cell} />
-                    </TableCell>
+                      <table.FlexRender header={header} />
+                    </TableHead>
                   ))}
                 </TableRow>
               ))}
-          </TableBody>
-        </Table>
-      </div>
-
-      <div class="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
-        <span>
-          {t("finance.titles.page")} {pageIndex + 1}
-          {query.isFetching && !query.isPending ? " · atualizando…" : ""}
-        </span>
-        <div class="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={!table.getCanPreviousPage()}
-            onClick={() => table.previousPage()}
-          >
-            <Icon name="chevron-left" />
-            {t("finance.titles.previous")}
-          </Button>
-          <Button type="button" variant="outline" size="sm" disabled={!nextCursor} onClick={() => table.nextPage()}>
-            {t("finance.titles.next")}
-            <Icon name="chevron-right" />
-          </Button>
+            </TableHeader>
+            <TableBody>
+              {query.isPending &&
+                Array.from({ length: 4 }, (_, i) => (
+                  <TableRow key={`skeleton-${i}`} aria-hidden="true">
+                    <TableCell colSpan={columns.length}>
+                      <div class="h-6 w-full animate-pulse rounded bg-muted" />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              {!query.isPending && query.isError && (
+                <TableRow>
+                  <TableCell colSpan={columns.length}>
+                    <div role="alert" class="flex items-center justify-between gap-3 py-6 text-sm">
+                      <span class="text-muted-foreground">{t("finance.titles.error")}</span>
+                      <Button type="button" variant="outline" size="sm" onClick={() => query.refetch()}>
+                        {t("finance.titles.retry")}
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              )}
+              {!query.isPending && !query.isError && rows.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={columns.length} class="py-10 text-center text-sm text-muted-foreground" role="status">
+                    {t("finance.titles.empty")}
+                  </TableCell>
+                </TableRow>
+              )}
+              {!query.isPending &&
+                !query.isError &&
+                table.getRowModel().rows.map((row) => (
+                  <TableRow key={row.id} tabIndex={0} aria-label={row.original.description || t("finance.titles.row", { id: row.original.id })}>
+                    {row.getAllCells().map((cell) => (
+                      <TableCell
+                        key={cell.id}
+                        class={cell.column.columnDef.meta?.align === "right" ? "text-right" : undefined}
+                      >
+                        <table.FlexRender cell={cell} />
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))}
+            </TableBody>
+          </Table>
         </div>
-      </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
+          <span>
+            {t("finance.titles.page")} {pageIndex + 1}
+            {payable && query.isSuccess && <> · {t("finance.payable.page_total", {
+              total: formatCents(rows.reduce((sum, row) => sum + BigInt(row.amount_cents), 0n)),
+            })}</>}
+            {query.isFetching && !query.isPending ? ` · ${t("finance.titles.refreshing")}` : ""}
+          </span>
+          <div class="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!table.getCanPreviousPage()}
+              onClick={() => table.previousPage()}
+            >
+              <Icon name="chevron-left" />
+              {t("finance.titles.previous")}
+            </Button>
+            <Button type="button" variant="outline" size="sm" disabled={!nextCursor} onClick={() => table.nextPage()}>
+              {t("finance.titles.next")}
+              <Icon name="chevron-right" />
+            </Button>
+          </div>
+        </div>
+      </>}
     </div>
   );
 }

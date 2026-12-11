@@ -2,29 +2,32 @@
 help_id: erp-financeiro
 title: Módulo Financeiro e abas
 locale: pt-BR
-version: 1
+version: 3
 app: erp-web
 module: finance
 screen_id: erp.finance
 kind: screen
 status: published
-updated_at: 2026-12-04
+updated_at: 2026-12-11
 keywords: [financeiro, abas, caixa, parcelas, pagamentos, contas]
-related: [caixa-sessoes-e-conciliacao, erp-financeiro-parcelas, erp-financeiro-caixa-abrir]
+related: [caixa-sessoes-e-conciliacao, erp-financeiro-parcelas, erp-financeiro-caixa-abrir, erp-financeiro-contas-a-pagar]
 ---
 
 ## Propósito
 
 Apresenta o módulo Financeiro e organiza o trabalho em abas: Caixa/sessões,
-Pagamentos, Parcelas, Contas a pagar e Contas a receber. Caixa/sessões e
-Parcelas estão funcionais; as outras três são placeholders "em breve" e não
-fazem chamada de rede.
+Pagamentos, Aprovações, Parcelas, Contas a pagar e Contas a receber.
+Caixa/sessões, Aprovações, Parcelas e Contas a pagar estão funcionais;
+Pagamentos e Contas a receber são placeholders "em breve" e não fazem chamada
+de rede.
 
 ## Quando usar
 
 Sempre que o usuário abrir o módulo Financeiro no menu. A aba padrão é a
 primeira funcional (Caixa/sessões). Cada aba só carrega dados quando é aberta
-pela primeira vez e continua montada depois disso.
+pela primeira vez e, com exceção de Aprovações, continua montada depois disso.
+Aprovações desmonta ao sair da aba e descarta o motivo digitado; ao voltar,
+carrega de novo.
 
 Pré-requisitos: licença do módulo `finance` ativa, permissão de leitura do
 financeiro (`finance:read`) e empresa ativa resolvida.
@@ -39,7 +42,8 @@ financeiro (`finance:read`) e empresa ativa resolvida.
 ## Ações
 
 - **Trocar de aba** — abre a aba escolhida. Voltar a uma aba já visitada
-  preserva o estado dela (filtro, página, sessão selecionada).
+  preserva o estado dela (filtro, página, sessão selecionada); a exceção é
+  Aprovações, que desmonta ao sair e perde o motivo digitado.
 - **Abrir aba "em breve"** — mostra apenas o painel de indisponibilidade; não
   consulta a API.
 
@@ -70,4 +74,5 @@ aba por conta própria: a API decide.
 
 - [caixa-sessoes-e-conciliacao](caixa-sessoes-e-conciliacao.md)
 - [erp-financeiro-parcelas](erp-financeiro-parcelas.md)
+- [erp-financeiro-contas-a-pagar](erp-financeiro-contas-a-pagar.md)
 - [erp-financeiro-caixa-abrir](erp-financeiro-caixa-abrir.md)

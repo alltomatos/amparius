@@ -7,13 +7,16 @@
 import { loadMessages } from "../../locales/load-finance.js";
 import { DEFAULT_LOCALE, Language, translator, useMessages } from "../../i18n.js";
 import messages from "../../locales/finance.pt-BR.json";
+import payableMessages from "../../locales/finance-payable.pt-BR.json";
 import { h } from "preact";
 import { useContext, useEffect, useState } from "preact/hooks";
 import { QueryClientProvider } from "@tanstack/preact-query";
+import { HelpButton } from "../../help.js";
 import { TabBar, ComingSoonPanel } from "../../TabBar.js";
 import { getQueryClient } from "../../tenant/query.js";
 import { ApprovalQueue } from "./ApprovalQueue.jsx";
 import { CaixaPanel } from "./CaixaPanel.jsx";
+import { accessScope } from "../configuracoes/access-api.js";
 import { TitleDetail } from "./TitleDetail.jsx";
 import { TitlesTable } from "./TitlesTable.jsx";
 import { FINANCEIRO_TABS, defaultTabId, recordVisited } from "./tabs.js";
@@ -44,6 +47,36 @@ function ParcelasPanel({ ctx, titleId }) {
   );
 }
 
+const PAYABLE_LIST = "#/m/financeiro/contas-a-pagar";
+
+function PayablePanel({ ctx, titleId }) {
+  const t = useMessages(payableMessages);
+  const user = ctx.session.currentUser?.();
+  const scope = accessScope(ctx);
+  if (!scope) {
+    return h("div", { class: "cw-skeleton", "aria-busy": "true" }, t("finance.payable.loading"));
+  }
+  if (!user.effectivePermissions?.includes("finance:read")) {
+    return h("p", { role: "alert" }, t("finance.payable.denied"));
+  }
+  const key = JSON.stringify([scope.tenantId, scope.companyId, scope.userId]);
+  return h(QueryClientProvider, { client: getQueryClient() },
+    h("div", { class: "mb-3 flex justify-end" }, h(HelpButton, { screen: "erp.finance.payables" })),
+    h("div", { hidden: Boolean(titleId) }, h(TitlesTable, {
+      key,
+      ...scope,
+      api: ctx.clientAPI,
+      direction: "payable",
+      linkDetails: true,
+      listHref: PAYABLE_LIST,
+      paused: Boolean(titleId),
+    })),
+    titleId && h(TitleDetail, {
+      key: JSON.stringify([key, titleId]), user, titleId, ctx, listHref: PAYABLE_LIST, expectedDirection: "payable",
+    }),
+  );
+}
+
 function panelFor(tabId, ctx, detailId) {
   switch (tabId) {
     case "caixa":
@@ -52,6 +85,8 @@ function panelFor(tabId, ctx, detailId) {
       return h(QueryClientProvider, { client: getQueryClient() }, h(ApprovalQueue, { ctx, detailId }));
     case "parcelas":
       return h(ParcelasPanel, { ctx, titleId: detailId });
+    case "contas-a-pagar":
+      return h(PayablePanel, { ctx, titleId: detailId });
     default:
       return h(ComingSoonPanel, null);
   }

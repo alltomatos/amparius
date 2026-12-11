@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedBy": "HELP-01A/02 (ADR 0057)",
-  "updatedAt": "2026-12-04",
+  "updatedAt": "2026-12-11",
   "deadlineDefault": "2027-01-31",
   "apps": ["control-plane", "erp-web", "desktop"],
   "legacyDebt": [
@@ -187,10 +187,9 @@
       "screenId": "erp.finance.payables",
       "helpId": "erp-financeiro-contas-a-pagar",
       "kind": "screen",
-      "status": "planned",
-      "deadline": "2027-01-31",
+      "status": "published",
       "specRef": "CW-03",
-      "note": "Aba 'em breve'; nenhuma chamada de rede é feita."
+      "note": "Aba Contas a pagar: lista somente títulos a pagar do escopo de CNPJs, com filtros de situação e vencimento, paginação por cursor, total da página e detalhe com saldo e parcelas."
     },
     {
       "app": "erp-web",

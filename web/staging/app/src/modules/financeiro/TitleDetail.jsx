@@ -72,7 +72,7 @@ function saveApprovals(key, approvals) {
   }
 }
 
-function TitleDetailView({ titleId, user, ctx, tenantId, storageKey }) {
+function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = TITLE_LIST, expectedDirection }) {
   const { clientAPI: api, session } = ctx;
   const client = useQueryClient();
   const online = useOnline();
@@ -83,10 +83,13 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey }) {
   const expired = useRef(false);
   const scope = ["finance-title-detail", tenantId, user.companyId, user.id, titleId];
   const title = useQuery({ queryKey: [...scope, "title"], queryFn: () => api.getTitle(titleId), retry: false });
+  const directionAccepted = !expectedDirection || (title.isSuccess && title.data?.direction === expectedDirection);
   const installments = useQuery({
+    enabled: directionAccepted,
     queryKey: [...scope, "installments"], queryFn: () => api.listTitleInstallments(titleId), retry: false,
   });
   const history = useInfiniteQuery({
+    enabled: directionAccepted,
     queryKey: [...scope, "settlements"],
     queryFn: ({ pageParam }) => api.listTitleSettlements(titleId, { limit: PAGE_SIZE, offset: pageParam }),
     initialPageParam: 0,
@@ -147,11 +150,18 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey }) {
     setSuccess(true);
     void client.invalidateQueries({ queryKey: scope });
     void client.invalidateQueries({ queryKey: ["finance", "titles", user.companyId, user.id] });
+    void client.invalidateQueries({ queryKey: ["finance", "titles", tenantId, user.id, "payable"] });
   }
 
-  const back = <a class="underline" href={TITLE_LIST}>{t("back")}</a>;
+  const back = <a class="underline" href={listHref}>{t("back")}</a>;
   if (status === 403 || status === 404 || unauthorized) {
     return <div class="grid gap-3">{back}<p role="alert">{t(unauthorized ? "loading" : status === 403 ? "denied" : "missing")}</p></div>;
+  }
+
+  if (expectedDirection && !directionAccepted) {
+    return <div class="grid gap-3">{back}{title.isError ? <ReadError query={title} /> : <ReadState query={title}>
+      <p role="alert">{t("wrongDirection")}</p>
+    </ReadState>}</div>;
   }
 
   return (

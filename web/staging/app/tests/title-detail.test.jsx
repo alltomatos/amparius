@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/preact-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
 import { TitleDetail } from "@/modules/financeiro/TitleDetail";
@@ -33,6 +33,8 @@ function mount({ permissions = [read, write], tenantId = "tenant", title = {}, i
   </QueryClientProvider>);
   return { ...api, unmount: view.unmount };
 }
+
+beforeAll(async () => { await import("@/modules/financeiro/SettlementDialog.jsx"); });
 
 async function open(method = "pix") {
   fireEvent.click(await screen.findByRole("button", { name: "Baixar parcela" }));

@@ -1,4 +1,7 @@
 {
+  "finance.payable.create": "Nova conta",
+  "finance.payable.created": "Conta criada · abrir detalhe",
+  "finance.payable.create_error": "Não foi possível abrir o formulário. Tente novamente.",
   "finance.payable.loading": "Carregando contas a pagar…",
   "finance.payable.all": "Todas as situações",
   "finance.payable.dueFrom": "Vencimento de",

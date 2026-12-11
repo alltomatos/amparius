@@ -7,7 +7,6 @@ import { Button } from "../../components/ui/button.jsx";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table.jsx";
 import { formatCents, formatDueDate } from "./format.js";
 import { TITLE_LIST, METHODS, formatPaymentDate } from "./title-settlement.js";
-import { SettlementDialog } from "./SettlementDialog.jsx";
 import messages from "./title-detail.pt-BR.json";
 
 const PAGE_SIZE = 20;
@@ -77,6 +76,8 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
   const client = useQueryClient();
   const online = useOnline();
   const [selected, setSelected] = useState(null);
+  const [SettlementDialog, setSettlementDialog] = useState(null);
+  const [dialogLoadFailed, setDialogLoadFailed] = useState(false);
   const [approvals, setApprovals] = useState(() => loadApprovals(storageKey));
   const [success, setSuccess] = useState(false);
   const trigger = useRef(null);
@@ -126,6 +127,20 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
       if (!["open", "partially_paid", "paid"].includes(row.status)) console.warn("Status de parcela fora do contrato.");
     }
   }, [installments.data]);
+
+  async function openSettlement(row, button) {
+    trigger.current = button;
+    setDialogLoadFailed(false);
+    try {
+      const Dialog = SettlementDialog || (await import("./SettlementDialog.jsx")).SettlementDialog;
+      if (!button.isConnected || button.closest("[hidden]") || trigger.current !== button || !sameSession()) return;
+      setSettlementDialog(() => Dialog);
+      setSuccess(false);
+      setSelected(row);
+    } catch {
+      if (button.isConnected && trigger.current === button && sameSession()) setDialogLoadFailed(true);
+    }
+  }
 
   function close() {
     setSelected(null);
@@ -198,16 +213,13 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
                 <TableCell>{row.number}</TableCell><TableCell>{formatDueDate(row.due_date)}</TableCell>
                 {[row.amount_cents, row.paid_cents, row.balance_cents].map((value, i) => <TableCell key={i}>{formatCents(value)}</TableCell>)}
                 <TableCell><Status value={row.status} /></TableCell>
-                <TableCell>{title.data?.status !== "cancelled" && <span class="group relative inline-flex">
+                <TableCell>{title.data && title.data.status !== "cancelled" && <span class="group relative inline-flex">
                   <Button size="sm" disabled={!title.data || title.isError}
                     aria-disabled={reason ? "true" : undefined}
                     className={reason ? "cursor-not-allowed opacity-50" : undefined}
                     aria-describedby={reason ? tooltipId : undefined}
                     onClick={(event) => {
-                      if (reason) return;
-                      trigger.current = event.currentTarget;
-                      setSuccess(false);
-                      setSelected(row);
+                      if (!reason) void openSettlement(row, event.currentTarget);
                     }}>{t(approvals[row.id] ? "resume" : "settle")}</Button>
                   {reason && <span id={tooltipId} role="tooltip"
                     class="pointer-events-none absolute bottom-full right-0 z-10 mb-1 w-max max-w-56 rounded bg-foreground px-2 py-1 text-xs whitespace-normal text-background opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
@@ -243,7 +255,8 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
             history.hasNextPage && <Button variant="outline" disabled={history.isFetching} onClick={() => history.fetchNextPage()}>{t("more")}</Button>}
         </ReadState>
       </section>
-      {selected && <SettlementDialog api={api} user={user} installment={selected} approval={approvals[selected.id]}
+      {dialogLoadFailed && <p role="alert">{t("dialogLoadFailed")}</p>}
+      {selected && SettlementDialog && <SettlementDialog api={api} user={user} installment={selected} approval={approvals[selected.id]}
         online={online} sameSession={sameSession} t={t} onClose={close} onSuccess={() => settled(selected.id)}
         onApproval={(approval) => {
           const next = { ...approvals, [selected.id]: approval };

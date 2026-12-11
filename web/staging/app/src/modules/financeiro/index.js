@@ -9,12 +9,13 @@ import { DEFAULT_LOCALE, Language, translator, useMessages } from "../../i18n.js
 import messages from "../../locales/finance.pt-BR.json";
 import payableMessages from "../../locales/finance-payable.pt-BR.json";
 import { h } from "preact";
-import { useContext, useEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { QueryClientProvider } from "@tanstack/preact-query";
 import { HelpButton } from "../../help.js";
 import { TabBar, ComingSoonPanel } from "../../TabBar.js";
 import { getQueryClient } from "../../tenant/query.js";
 import { ApprovalQueue } from "./ApprovalQueue.jsx";
+import { Button } from "../../components/ui/button.jsx";
 import { CaixaPanel } from "./CaixaPanel.jsx";
 import { accessScope } from "../configuracoes/access-api.js";
 import { TitleDetail } from "./TitleDetail.jsx";
@@ -49,10 +50,54 @@ function ParcelasPanel({ ctx, titleId }) {
 
 const PAYABLE_LIST = "#/m/financeiro/contas-a-pagar";
 
-function PayablePanel({ ctx, titleId }) {
+function PayableActions({ ctx, scope, active, titleId, canWrite, onCreated, created }) {
+  const t = useMessages(payableMessages);
+  const [open, setOpen] = useState(false);
+  const [Create, setCreate] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const trigger = useRef(null);
+  const sameScope = () => {
+    const current = accessScope(ctx);
+    return current?.tenantId === scope.tenantId && current.companyId === scope.companyId &&
+      current.userId === scope.userId && ctx.session.currentUser?.()?.effectivePermissions?.includes("finance:write");
+  };
+  useEffect(() => {
+    if (!active || titleId || !canWrite) setOpen(false);
+  }, [active, titleId, canWrite]);
+  const href = (id) => PAYABLE_LIST + "?id=" + encodeURIComponent(id);
+  async function show() {
+    setFailed(false);
+    try {
+      const { default: Form } = await import("./PayableCreate.jsx");
+      if (sameScope() && trigger.current?.isConnected && !trigger.current.closest("[hidden]")) {
+        setCreate(() => Form);
+        setOpen(true);
+      }
+    } catch {
+      setFailed(true);
+    }
+  }
+  return h("div", { class: "mb-3 flex flex-wrap items-center justify-end gap-2" },
+    !titleId && created && h("a", { href: href(created), class: "underline" }, t("finance.payable.created")),
+    !titleId && canWrite && h(Button, { ref: trigger, type: "button", onClick: show }, t("finance.payable.create")),
+    failed && h("p", { role: "alert" }, t("finance.payable.create_error")),
+    h(HelpButton, { screen: "erp.finance.payables" }),
+    active && !titleId && canWrite && open && Create && h(Create, {
+      ctx, href, sameScope, trigger: trigger.current, onClose: () => setOpen(false),
+      onSuccess: (id) => {
+        setOpen(false);
+        onCreated(id);
+        window.location.hash = href(id);
+      },
+    }),
+  );
+}
+
+function PayablePanel({ ctx, titleId, active }) {
   const t = useMessages(payableMessages);
   const user = ctx.session.currentUser?.();
   const scope = accessScope(ctx);
+  const [created, setCreated] = useState(null);
   if (!scope) {
     return h("div", { class: "cw-skeleton", "aria-busy": "true" }, t("finance.payable.loading"));
   }
@@ -61,7 +106,14 @@ function PayablePanel({ ctx, titleId }) {
   }
   const key = JSON.stringify([scope.tenantId, scope.companyId, scope.userId]);
   return h(QueryClientProvider, { client: getQueryClient() },
-    h("div", { class: "mb-3 flex justify-end" }, h(HelpButton, { screen: "erp.finance.payables" })),
+    h(PayableActions, {
+      key, ctx, scope, active, titleId, canWrite: user.effectivePermissions.includes("finance:write"),
+      created: created?.key === key ? created.id : null,
+      onCreated: (id) => {
+        setCreated({ key, id });
+        void getQueryClient().invalidateQueries({ queryKey: ["finance", "titles", scope.tenantId, scope.userId] });
+      },
+    }),
     h("div", { hidden: Boolean(titleId) }, h(TitlesTable, {
       key,
       ...scope,
@@ -77,7 +129,7 @@ function PayablePanel({ ctx, titleId }) {
   );
 }
 
-function panelFor(tabId, ctx, detailId) {
+function panelFor(tabId, ctx, detailId, active) {
   switch (tabId) {
     case "caixa":
       return h(CaixaPanel, { ctx, detailId });
@@ -86,7 +138,7 @@ function panelFor(tabId, ctx, detailId) {
     case "parcelas":
       return h(ParcelasPanel, { ctx, titleId: detailId });
     case "contas-a-pagar":
-      return h(PayablePanel, { ctx, titleId: detailId });
+      return h(PayablePanel, { ctx, titleId: detailId, active });
     default:
       return h(ComingSoonPanel, null);
   }
@@ -123,7 +175,7 @@ export default function FinanceiroModule({ ctx, activeTab, onTabChange }) {
       "div",
       { class: "cw-module-content" },
       FINANCEIRO_TABS.filter((t) => (t.id === "aprovacoes" ? t.id === tab : visited.includes(t.id))).map((t) =>
-        h("div", { key: t.id, hidden: t.id !== tab }, panelFor(t.id, ctx, t.id === tab ? detailId : undefined)),
+        h("div", { key: t.id, hidden: t.id !== tab }, panelFor(t.id, ctx, t.id === tab ? detailId : undefined, t.id === tab)),
       ),
     ),
   ));

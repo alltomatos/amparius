@@ -6,6 +6,7 @@
   "missing": "Título não encontrado",
   "loading": "Carregando…",
   "readError": "Não foi possível carregar os dados.",
+  "dialogLoadFailed": "Não foi possível abrir a baixa. Tente novamente.",
   "retry": "Tentar novamente",
   "title": "Título #",
   "receivable": "A receber",

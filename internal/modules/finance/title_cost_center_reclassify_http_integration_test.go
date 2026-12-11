@@ -185,6 +185,7 @@ func TestTitleCostCenterReclassifyHTTP(t *testing.T) {
 		body += `}`
 		req := httptest.NewRequest(http.MethodPost, "/v1/finance/titles", strings.NewReader(body)).WithContext(ctx)
 		req.Header.Set("Authorization", "Bearer owner-a")
+		req.Header.Set("Idempotency-Key", "reclass-title-"+uuid.NewString())
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		if rec.Code != http.StatusCreated {

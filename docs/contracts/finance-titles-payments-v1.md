@@ -1,7 +1,8 @@
 # Contrato HTTP financeiro v1 — títulos e pagamentos
 
 Status: implementado, 26/11/2026 (issue #76 / E2E-01B5, fatia de financeiro
-online autenticado).
+online autenticado). Atualizado em 11/12/2026 (#263): `Idempotency-Key`
+obrigatória na criação de título, com replay do título e das parcelas.
 
 Base `/v1`. Todas as rotas exigem `Authorization: Bearer <token>`; tenant e
 empresa vêm do principal autenticado e nunca do corpo ou de cabeçalhos. Os
@@ -12,7 +13,9 @@ append-only: a trilha não é sobrescrita nem removida.
 
 ## `POST /v1/finance/titles`
 
-Exige `finance:write`. Cria um título no tenant do principal.
+Exige `finance:write` e o cabeçalho `Idempotency-Key` (1 a 200 caracteres).
+Cria um título no tenant do principal. O `company_id` vem sempre do principal
+autenticado, nunca do corpo, e é persistido no título.
 
 ```json
 {"direction":"receivable","amount_cents":10000,"due_date":"2026-12-01","status":"open","origin":"sale"}
@@ -23,11 +26,37 @@ Exige `finance:write`. Cria um título no tenant do principal.
 `manual`; `direction` aceita `receivable` ou `payable`.
 
 Resposta `201 Created` com o título (`id`, `direction`, `party_id`,
-`cost_center_id`, `amount_cents`, `due_date`, `status`, `origin`,
-`description`, `version`). `cost_center_id` é `null` quando o título não tem
-centro de custo; o centro precisa pertencer à empresa do contexto
-([ADR 0054](../adr/0054-centro-custo-por-cnpj.md)). A listagem e o detalhe
-também devolvem `cost_center_id` e `version`.
+`cost_center_id`, `company_id`, `amount_cents`, `due_date`, `status`, `origin`,
+`description`, `version`) e `idempotency_key`. `cost_center_id` é `null` quando
+o título não tem centro de custo; o centro precisa pertencer à empresa do
+contexto ([ADR 0054](../adr/0054-centro-custo-por-cnpj.md)). A listagem e o
+detalhe também devolvem `cost_center_id`, `company_id` e `version`.
+
+**Idempotência (11/12/2026, #263):** o título e o conjunto de parcelas são
+gravados na mesma transação. A chave é persistida em
+`finance.title.idempotency_key` e é única **por tenant** pelo índice parcial
+`title_tenant_idempotency_uq` (migration `0027`; nenhuma migração nova nesta
+fatia) — não por CNPJ. Reutilizar a mesma chave em outro CNPJ do **mesmo tenant**
+cai no mesmo índice e responde conflito, como qualquer conteúdo divergente.
+Repetir a mesma `Idempotency-Key` com o mesmo corpo — título e parcelas
+(número, valor e vencimento) — devolve `201` com o mesmo `id`, sem nova
+gravação. O corpo do `201` não traz parcelas: o conjunto gravado e devolvido no
+replay se confere por `GET /v1/finance/titles/{id}/installments`. A mesma chave
+com conteúdo divergente responde `409 IDEMPOTENCY_CONFLICT` sem gravar título
+nem parcela. Corpo inválido no domínio (por exemplo `status` fora de
+`identity.domain_value` ou `cost_center_id` de outra empresa) é recusado
+**antes** da comparação de idempotência: `409 FINANCE_CONFLICT` pelo gatilho de
+validação (ou `400 VALIDATION_ERROR` quando o corpo nem é aceito pelo handler),
+nunca `IDEMPOTENCY_CONFLICT`. Requisições concorrentes com a mesma chave e o
+mesmo corpo persistem um único título e um único conjunto de parcelas; com
+corpos divergentes, uma vence e as demais respondem conflito. `Idempotency-Key`
+ausente, vazia ou acima de 200 caracteres responde `400 VALIDATION_ERROR` antes
+de ler o corpo.
+
+**Escopo por CNPJ (#261):** o `company_id` do principal precisa estar no escopo
+financeiro efetivo do usuário. Empresa fora do escopo responde
+`403 FINANCE_SCOPE_DENIED` antes de qualquer gravação; sem escopo resolvido,
+`503 FINANCE_SCOPE_UNAVAILABLE`.
 
 ## `GET /v1/finance/titles` e `GET /v1/finance/titles/{id}`
 
@@ -41,10 +70,12 @@ Campo aditivo, nullable: clientes que já ignoram campos desconhecidos
 continuam funcionando sem mudança.
 
 Exigem `finance:read`. O middleware autentica e valida o vínculo do usuário
-à empresa do principal. O título pertence ao **tenant inteiro** e o schema
-vigente não tem `company_id`. Membros autorizados de empresas distintas do
-mesmo tenant veem o mesmo conjunto financeiro. Um id de outro tenant
-responde `404 FINANCE_REFERENCE_NOT_FOUND`.
+à empresa do principal. Desde a migration `0057` o título carrega `company_id`
+(nulo no legado sem CNPJ) e a leitura aplica o escopo financeiro por CNPJ da
+[#261](https://github.com/alltomatos/amparius/issues/261): escopo global vê o
+tenant inteiro; escopo restrito vê apenas os CNPJs permitidos, e o legado sem
+CNPJ fica visível somente ao global. Um id de outro tenant **ou fora do escopo
+restrito** responde `404 FINANCE_REFERENCE_NOT_FOUND`, igual ao inexistente.
 
 A lista ordena por `due_date ASC, id ASC` e aceita os parâmetros opcionais
 abaixo, uma vez cada:
@@ -226,13 +257,13 @@ Envelope `{code, message, details, traceId}`.
 | `AUTHENTICATION_REQUIRED` | 401 | credencial ausente ou inválida |
 | `SCOPE_FORBIDDEN` | 403 | empresa/tenant fora do escopo do principal |
 | `PERMISSION_DENIED` | 403 | papel sem `finance:read`/`finance:write` |
-| `FINANCE_SCOPE_DENIED` | 403 | empresa ativa da sessão fora do escopo financeiro do usuário, ou sessão de caixa/conta visível com empresa divergente da do título (coerência) |
+| `FINANCE_SCOPE_DENIED` | 403 | empresa ativa da sessão fora do escopo financeiro do usuário, empresa do principal fora do escopo na criação de título, ou sessão de caixa/conta visível com empresa divergente da do título (coerência) |
 | `FINANCE_SCOPE_UNAVAILABLE` | 503 | escopo financeiro não resolvido (fail-closed) |
 | `VALIDATION_ERROR` | 400 | corpo, campo ou filtro inválido, `Idempotency-Key` ausente/inválida |
 | `FINANCE_REFERENCE_NOT_FOUND` | 404 | título, parcela ou referência inexistente, de outro tenant, **ou alvo (título, sessão, conta) fora do escopo restrito do usuário** — mesma equivalência de inexistente |
 | `FINANCE_CONFLICT` | 409 | domínio rejeitado, sobrepagamento ou duplicidade |
 | `CASH_SESSION_ALREADY_CLOSED` | 409 | nova baixa vinculada a caixa fechado |
-| `IDEMPOTENCY_CONFLICT` | 409 | chave de baixa reutilizada com outro vínculo ou corpo incompatível com uma baixa vinculada; chave de reclassificação reutilizada com outro título ou destino |
+| `IDEMPOTENCY_CONFLICT` | 409 | chave de baixa reutilizada com outro vínculo ou corpo incompatível com uma baixa vinculada; chave de reclassificação reutilizada com outro título ou destino; chave de criação de título reutilizada com título ou parcelas divergentes |
 | `VERSION_CONFLICT` | 409 | `expected_version` diferente da versão atual do título na reclassificação de centro de custo |
 | `FINANCE_UNAVAILABLE` | 503 | repositório indisponível |
 

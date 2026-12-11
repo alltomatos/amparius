@@ -1,4 +1,4 @@
-﻿import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/preact";
 import FinanceiroModule from "@/modules/financeiro/index";
 import { getQueryClient } from "@/tenant/query";
@@ -41,6 +41,8 @@ it("filtra contas a pagar e preserva o cursor ao voltar do detalhe", async () =>
     .toHaveAttribute("href", "#/m/financeiro/contas-a-pagar?id=title");
 
   view.rerender(<FinanceiroModule ctx={ctx} activeTab="contas-a-pagar?id=title" />);
+  expect(await screen.findByRole("heading", { name: "Parcelas" })).toBeVisible();
+  expect(screen.getAllByText(/R\$\s100,00/).some((element) => element.closest("dd"))).toBe(true);
   await waitFor(() => expect(ctx.clientAPI.listTitleInstallments).toHaveBeenCalledWith("title"));
   expect(screen.getByRole("link", { name: /Voltar/ })).toHaveAttribute("href", "#/m/financeiro/contas-a-pagar");
   view.rerender(<FinanceiroModule ctx={ctx} activeTab="contas-a-pagar" />);
@@ -56,4 +58,32 @@ it("filtra contas a pagar e preserva o cursor ao voltar do detalhe", async () =>
     direction: "payable", status: undefined, dueFrom: undefined, dueTo: undefined,
     cursor: null, limit: 10,
   }));
+});
+
+it("bloqueia um titulo a receber aberto por link direto antes de consultar parcelas ou historico", async () => {
+  const user = { id: "operador", companyId: "A", effectivePermissions: ["finance:read", "finance:write"] };
+  const ctx = {
+    session: {
+      currentUser: () => user,
+      getAccessToken: () => "header." + btoa(JSON.stringify({
+        tenant_id: "tenant", sub: user.id, company_id: user.companyId,
+      })) + ".signature",
+    },
+    clientAPI: {
+      listTitles: vi.fn(),
+      getTitle: vi.fn(async (id) => ({
+        id, direction: "receivable", party_name: "Cliente confidencial", status: "open",
+        amount_cents: 98765n, paid_cents: 0n, balance_cents: 98765n,
+      })),
+      listTitleInstallments: vi.fn(async () => []),
+      listTitleSettlements: vi.fn(async () => []),
+    },
+  };
+  render(<FinanceiroModule ctx={ctx} activeTab="contas-a-pagar?id=receivable" />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(/n\u00e3o pertence a esta aba/);
+  expect(ctx.clientAPI.getTitle).toHaveBeenCalledWith("receivable");
+  expect(ctx.clientAPI.listTitleInstallments).not.toHaveBeenCalled();
+  expect(ctx.clientAPI.listTitleSettlements).not.toHaveBeenCalled();
+  expect(screen.queryByText(/Cliente confidencial|987,65|^A receber$/)).toBeNull();
+  expect(screen.getByRole("link", { name: /Voltar/ })).toHaveAttribute("href", "#/m/financeiro/contas-a-pagar");
 });

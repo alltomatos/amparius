@@ -70,7 +70,7 @@ function PayablePanel({ ctx, titleId }) {
       paused: Boolean(titleId),
     })),
     titleId && h(TitleDetail, {
-      key: JSON.stringify([key, titleId]), user, titleId, ctx, listHref: PAYABLE_LIST,
+      key: JSON.stringify([key, titleId]), user, titleId, ctx, listHref: PAYABLE_LIST, expectedDirection: "payable",
     }),
   );
 }

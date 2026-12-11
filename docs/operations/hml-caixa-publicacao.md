@@ -220,6 +220,93 @@ PREVIOUS="$PREVIOUS" EXPECTED_ACTIVE_SHA="$EXPECTED_ACTIVE_SHA" \
 
 Sem banco, sem migração. Não apagar `4dbfccc`, `26d8d8a` nem imagens.
 
+## §7.4 API `5183a6c`, web `EMPVCM52` e 0075 — criação de contas a pagar (11/12/2026)
+
+Publicação da #264 (FIN-UI-05): formulário de nova conta a pagar, consulta de
+duplicata e criação idempotente. Backend + tela + allowlist do Caddy + índice
+0075. Sem alteração de dados existentes.
+
+### Merges
+
+| Etapa | Branch | PR | Merge na main |
+| --- | --- | --- | --- |
+| Backend | `feat/264-payables-create-backend` @ `a5faae9` | #305 | `eddc542` |
+| Tela | `feat/264-payables-create-ui` @ `a567c58` | #306 | `e01077b` |
+| Caddy | `ops/264-caddy-duplicates` @ `6369a33` | #307 | `5183a6c` |
+
+`main` antes: `f707e21`. Depois: `5183a6c`.
+
+### Migração 0075
+
+- Backup: `/opt/amparius-staging-backups/pre-0075-5183a6c-20261211T220906Z.dump`
+  (825.579 B, sha256 `76dbf277…`).
+- `goose up-to 75`: 0075 em 44,15 ms; goose 75; índice
+  `finance.title_tenant_party_due_direction_idx` presente.
+- Só índice parcial aditivo; o binário anterior (`26d8d8a`) seguiu respondendo
+  na 18089 durante a janela. `amparius_app` continua `rolsuper=f`,
+  `rolbypassrls=f`.
+
+### Artefatos e publicação
+
+- Imagem `amparius-api:staging-5183a6c`, id `sha256:6dc393e6…`, linux/amd64,
+  9.780.442 B, usuário `amparius`; tar `587dab36…`; `docker build --check`
+  sem avisos. Catálogo conferido **dentro da imagem**: índice 24, 33 páginas.
+- API `amparius-staging-api-live-5183a6c` na `127.0.0.1:18090`;
+  `amparius-staging-api-live-26d8d8a` (18089) preservado e no ar.
+- **Caddy:** o primeiro corte usou a cópia do Caddyfile ativo, que ainda não
+  tinha a rota do PR #307. Corrigido no mesmo dia com um segundo
+  `caddy-cutover.sh apply` no modo de mesma porta (18090), editando **só** a
+  linha de `path` do `@finance_list` sobre o ativo (o ativo está em CRLF; o
+  arquivo do repo em LF, e o `sed` de porta mudaria todas as linhas). Borda
+  ativa conferida igual à `main` normalizada (só a porta 18090 difere).
+- Web: tar `1442efbf…`, entry `app-EMPVCM52.js`, chunks
+  `financeiro-ZNR3VD35.js` e `PayableCreate-4WRJHAIH.js`; 571 arquivos
+  públicos conferidos; `app.previous` guarda `H47SB7TR`.
+
+### Verificação (pela borda, com login)
+
+```text
+login = 200 com accessToken
+/v1/finance/titles/duplicates sem token = 401 ; com token = 200
+POST /v1/finance/titles sem Idempotency-Key = 400 "Idempotency-Key inválida"
+POST com chave = 201 id 01a26732-183e-73c7-84e5-6ef11f110213
+replay mesma chave/corpo = 201, mesmo id
+mesma chave, corpo divergente = 409 IDEMPOTENCY_CONFLICT
+duplicates depois = 200 {"count":1,"truncated":false}
+/v1/help/index = 200, indexVersion 24, 33 páginas
+/version interno (18090) = {"commit":"5183a6c"}
+/healthz, /readyz = 200 ; manager = 200 ; /_dev/ = 404
+/v1/finance/cash-sessions = 401
+goose = 75 ; amparius_app | f | f
+```
+
+### Dados de teste criados (permitido, não apagar)
+
+Tenant `01a2619b-1bf7…` (T), empresa ativa `01a2619e-075d…`:
+contrapartes `01a26731-74ff…` e `01a26732-1753…` (QA 264 Fornecedor FICTICIO)
+e título `01a26732-183e…` (R$ 123,45, venc. 22/12/2026, chave
+`qa-264-1797027665`). Registrado em `D:/dados_hml_amparius.txt`. Nenhum dado
+existente foi alterado.
+
+### Rollback
+
+Script e caminhos em `/opt/amparius-staging-releases/pub-264-5183a6c/ROLLBACK.txt`.
+
+```sh
+# web: volta ao H47SB7TR
+cd /opt/amparius-staging-releases/detalhe-usuario-3525462 && bash web-cutover.sh rollback
+# API: Caddy de volta para a 18089 (26d8d8a preservado)
+PREVIOUS=/opt/amparius-staging-releases/pub-264-5183a6c/Caddyfile.previous
+EXPECTED_ACTIVE_SHA=$(sha256sum "$PREVIOUS" | cut -d' ' -f1)
+PREVIOUS="$PREVIOUS" EXPECTED_ACTIVE_SHA="$EXPECTED_ACTIVE_SHA" \
+  bash /opt/amparius-staging-releases/pub-259-30485f4/caddy-cutover.sh rollback
+# banco só se necessário (0075 é índice aditivo e o binário antigo funciona nela)
+# goose -dir pub-264-5183a6c/migrations down-to 74
+```
+
+Não apagar contêineres nem imagens. O rollback do Caddy para a 18089 também
+remove a rota `titles/duplicates` da borda, coerente com o binário anterior.
+
 ## Pendências
 
 - Ronaldo valida no navegador, com sessão autenticada, a abertura, a

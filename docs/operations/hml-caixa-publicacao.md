@@ -307,6 +307,85 @@ PREVIOUS="$PREVIOUS" EXPECTED_ACTIVE_SHA="$EXPECTED_ACTIVE_SHA" \
 Não apagar contêineres nem imagens. O rollback do Caddy para a 18089 também
 remove a rota `titles/duplicates` da borda, coerente com o binário anterior.
 
+## §7.5 API `ad3b4c6` e web `4O74I3OG` — tela e guia v3 de Nova conta (11/12/2026)
+
+Publicacao do conjunto liberado pelo Analista (`ff03cb3` + `bf1d3c6`): correcoes
+da tela de contas a pagar, testes, guia v3 e `indexVersion` 25. Sem migracao e
+sem alteracao de dados existentes.
+
+### Merges
+
+| Etapa | Branch | PR | Merge na main |
+| --- | --- | --- | --- |
+| Tela e testes | `feat/264-payables-create-fixes` @ `ff03cb3` (com `b7953e4`) | #308 | `b2461ae` |
+| Guia v3 | `feat/264-docs-nova-conta` @ `bf1d3c6` | #309 | `ad3b4c6` |
+
+`main` antes: `5183a6c`. Depois: `ad3b4c6`. O commit local `4564940` (§7.4) entrou
+na main junto com o PR #308, por ser ancestral de `ff03cb3`. A CI do GitHub nao foi
+usada como gate (decisao de 06/12).
+
+### Artefatos
+
+- Imagem `amparius-api:staging-ad3b4c6`, id
+  `sha256:21e50ca15e696b4631e75640a8cc3409b0c7432f9e64fd8fb9845f36b06eb780`,
+  linux/amd64, 9.782.735 B, usuario `amparius`; tar 9.799.680 B, sha256
+  `163e9cec…`; `docker build --check` sem avisos. Catalogo conferido **dentro da
+  imagem**: indice 25, 33 paginas, `erp-financeiro-contas-a-pagar` com a secao
+  "Nova conta: campos do formulario" (7 ocorrencias de "Nova conta").
+- API `amparius-staging-api-live-ad3b4c6` na `127.0.0.1:18091`; `5183a6c` (18090)
+  preservado e no ar.
+- Borda: ativo `…/prep-9ecde70.tJ2o2I/src/deploy/staging/Caddyfile`
+  (sha256 `972e92cf…`), identico a `main@ad3b4c6` normalizada em LF e porta;
+  proximo `4de0e6b4…`, so a porta muda (16 ocorrencias 18090 para 18091).
+  `caddy validate` OK no ativo e no proximo; corte com `caddy-cutover.sh apply`
+  (`EXPECTED_BUILD_COMMIT=ad3b4c6`); `Caddyfile.previous` guardado com o hash do
+  ativo.
+- Web: tar 766.464 B, sha256 `1922d835…`; entry `app-4O74I3OG.js`, CSS
+  `app-4160fc3b90b4.css`, `financeiro-*` e `PayableCreate-WZCYWS27.js` novos; 612
+  arquivos publicos conferidos pelo `web-cutover.sh`; `app.previous` guarda
+  `app-EMPVCM52.js`. CSP inalterada (mesmo hash do Radix Select).
+
+### Verificacao (pela borda, com login)
+
+```text
+healthz=200 readyz=200 version(18091)={"commit":"ad3b4c6"}
+login=200
+/v1/help/index = 200, indexVersion 25, 33 paginas
+GET /v1/help/erp-financeiro-contas-a-pagar = 200, 20.037 B, "Nova conta" x7, secao x1
+titles/duplicates sem token = 401 ; com token = 200
+POST /v1/finance/titles sem Idempotency-Key = 400 VALIDATION_ERROR
+POST com chave = 201 id 01a26786-4bcc-7b62-bbe5-2e976d17ed62
+replay mesma chave/corpo = 201, mesmo id
+mesma chave, corpo divergente = 409 IDEMPOTENCY_CONFLICT
+goose = 75 ; amparius_app | super=false | bypassrls=false
+web / = 200 app-4O74I3OG.js ; /login.html = 200 ; manager = 200
+/_dev/ = 404 ; /v1/context = 404 ; /painel/ = 404 ; /app = 308 ; cash-sessions = 401
+```
+
+Janela: 11/12/2026, 20:47 a 20:54 em America/Fortaleza (23:47 a 23:54 UTC).
+Reinicio do Caddy de cerca de 3 s; web trocado de forma atomica.
+
+### Dados de teste criados (permitido, nao apagar)
+
+Titulo `01a26786-4bcc-7b62-bbe5-2e976d17ed62` (R$ 43,21, venc. 29/12/2026,
+company `01a2619e-075d-77ef-bbf1-bceee47ac300`, chave `qa-264b-1797033183`),
+registrado em `D:/dados_hml_amparius.txt`. Nenhum dado existente foi alterado.
+
+### Rollback (nada executado)
+
+```sh
+# web: volta ao EMPVCM52
+cd /opt/amparius-staging-releases/detalhe-usuario-3525462 && bash web-cutover.sh rollback
+# API: Caddy de volta a 18090 (5183a6c preservado)
+PREVIOUS=/opt/amparius-staging-releases/pub-264b-ad3b4c6/Caddyfile.previous
+EXPECTED_ACTIVE_SHA=$(sha256sum "$PREVIOUS" | cut -d' ' -f1)
+PREVIOUS="$PREVIOUS" EXPECTED_ACTIVE_SHA="$EXPECTED_ACTIVE_SHA" \
+  bash /opt/amparius-staging-releases/pub-259-30485f4/caddy-cutover.sh rollback
+# banco: nao ha migracao nesta publicacao
+```
+
+Nao apagar conteineres nem imagens.
+
 ## Pendências
 
 - Ronaldo valida no navegador, com sessão autenticada, a abertura, a

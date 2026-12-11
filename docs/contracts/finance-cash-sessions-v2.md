@@ -165,7 +165,16 @@ Regras:
   tabela, cadastro separado). Sem linha vigente, limite 0 e qualquer diferença
   exige aprovação. Acima do limite, o lote vai a `pending_approval` com
   `expected/counted/difference` com sinal em `finance.approval` (`kind=cash_batch`);
-  a decisão exige `finance:approve_cash_batch` e segregação. Aprovação fecha
+  a decisão exige `finance:approve_cash_batch` e segregação. **A decisão
+  reexamina as sessões e o destino persistidos do lote no momento de decidir,
+  não só no momento do pedido** (`requireCashBatchSessionsScope`,
+  parecer `8a570be` P2): se a empresa de qualquer sessão ativa ou do destino
+  explícito do lote divergir da empresa do lote entre o pedido e a decisão —
+  por exemplo o ponto do destino mudar de empresa —, a decisão responde
+  `409 CASH_BATCH_SESSION_INELIGIBLE`, sem versionar o lote, sem gravar
+  decisão, auditoria de sucesso ou outbox (prova:
+  `TestCashBatchDecisionRBACPostgres`, sub-teste de reexame de destino).
+  Aprovação fecha
   (gravando `closed_by` com quem decidiu); rejeição volta a `draft`, limpa
   `approval_id`/`requires_approval`, marca `released_at` nos itens, anula os
   totais de cabeçalho/métodos e preserva o histórico.
@@ -217,7 +226,7 @@ Erros usam o envelope `{code, message, details, traceId}`.
 | 403 | `PERMISSION_DENIED` / `SCOPE_FORBIDDEN` | Permissão, papel ou escopo rejeitado |
 | 403 | `FINANCE_SCOPE_DENIED` | A empresa ativa da sessão está fora do escopo financeiro do usuário (checagem de sessão, não de alvo específico), ou a operação rejeita a coerência entre referências já visíveis (sessão/conta/destino de empresa diferente do título ou do lote) |
 | 403 | `CASH_SESSION_NOT_OPENER` | Movimento/fechamento por quem não abriu a sessão |
-| 404 | `FINANCE_REFERENCE_NOT_FOUND` | Referência inexistente no tenant **ou alvo específico (sessão, ponto, lote, conta, parcela, aprovação) fora do escopo restrito do usuário** — equivalência total (código, corpo, cabeçalhos, tempo de resposta) com a referência inexistente, inclusive legado no restrito. Nunca `403` para esse caso: um alvo opaco a quem não pode vê-lo não revela nem a sua existência |
+| 404 | `FINANCE_REFERENCE_NOT_FOUND` | Referência inexistente no tenant **ou alvo específico (sessão, ponto, lote, conta, parcela, aprovação) fora do escopo restrito do usuário** — equivalência total (código, corpo, cabeçalhos) com a referência inexistente, inclusive legado no restrito — provada por teste, sem reivindicar equivalência de tempo de resposta (não medida). Nunca `403` para esse caso: um alvo opaco a quem não pode vê-lo não revela nem a sua existência |
 | 503 | `FINANCE_SCOPE_UNAVAILABLE` | Escopo financeiro não resolvido (fail-closed) |
 | 409 | `CASH_SESSION_ALREADY_OPEN` | Nova abertura no mesmo ponto para quem já tem sessão aberta |
 | 409 | `CASH_SESSION_ALREADY_CLOSED` | Operação em sessão fechada |

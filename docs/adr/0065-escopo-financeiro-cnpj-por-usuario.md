@@ -133,9 +133,18 @@ mas nenhuma cobre o requisito sem efeito colateral:
     incompleta ou chamador direto) nega leitura e escrita com `503
     FINANCE_SCOPE_UNAVAILABLE`, nunca libera; o wiring de produção sempre
     resolve via middleware em todas as rotas financeiras, nas duas montagens
-    de `cmd/api`. Sessão apontando para empresa fora do escopo é negada com
-    `403 FINANCE_SCOPE_DENIED`; alvo explícito (path/ID/corpo) fora do escopo
-    também; consultas sem alvo filtram o resultado. O pedido de aprovação de
+    de `cmd/api`. Sessão apontando para empresa fora do escopo, ou empresa
+    explicitamente pedida (ex.: corpo de `POST /payment-thresholds`) fora do
+    escopo, é negada com `403 FINANCE_SCOPE_DENIED`. **Correção (reteste
+    `8a570be`, parecer P2):** alvo opaco referenciado por ID — título,
+    parcela ou aprovação, incluindo a parcela resolvida em `POST /payments`
+    (`GetInstallmentDirection`) e a aprovação referenciada no fechamento de
+    caixa — responde como inexistente (`404 FINANCE_REFERENCE_NOT_FOUND`)
+    quando existe fora do escopo, nunca `403`: o 403 fica reservado à
+    empresa ativa/pedida da própria sessão, nunca a uma referência cruzada
+    opaca (`requireTitleScope`/`requireInstallmentScope`/
+    `requireApprovalScope`, todos via `requireFinanceVisibility`); consultas
+    sem alvo filtram o resultado. O pedido de aprovação de
     baixa resolve parcela → título → empresa antes do replay e do INSERT,
     exige coerência com a empresa declarada e mantém a regra de legado
     (título sem CNPJ só no escopo global). Na decisão de aprovação, a ordem é
@@ -235,17 +244,23 @@ mas nenhuma cobre o requisito sem efeito colateral:
   agregado em centavos (conciliação e totais de lote) incluindo pagamentos
   historicamente vinculados a outro CNPJ, mas nunca o detalhe da outra
   empresa — título, parcela, conta ou identificador do pagamento cruzado.
-  Hoje isso já é garantido pela forma das estruturas expostas
+  Isso já era garantido pela forma das estruturas expostas
   (`CashReconciliation.PaymentByMethod`, `CashBatchMethod`), que só trazem
-  somas por método, nunca a lista de pagamentos; um contador/sinalizador
-  explícito de "vínculo histórico de outro CNPJ" na resposta é melhoria de UI
-  registrada aqui como follow-up, não bloqueante desta fatia. Novos
-  pagamentos cruzados continuam proibidos na escrita e no replay
-  (`requirePaymentReferencesScope`, #261/#261-A2). Prova em escopo restrito:
-  `TestCashAggregatesRestrictedScopeHistoricalCrossCompanyPostgres`
-  (`cash_scope_integration_test.go`), que cobre um pagamento coerente e um
-  histórico cruzado tanto na conciliação de sessão quanto nos totais de lote
-  (`CreateCashBatch`/`GetCashBatch`) sob escopo restrito à empresa da sessão.
+  somas por método, nunca a lista de pagamentos. **Correção (reteste
+  `8a570be`, parecer P2 — o sinalizador deixou de ser follow-up e foi
+  implementado nesta fatia):** `CashReconciliation` e `CashBatch` agora
+  expõem `CrossCompanyHistoricalCount` (`cross_company_historical_count` no
+  JSON), uma contagem — nunca ID de pagamento, título, parcela ou conta — de
+  pagamentos daquela sessão/lote cujo título resolve para empresa diferente
+  da própria sessão/lote (`crossCompanyHistoricalPaymentCount`,
+  `cash_session.go`/`cash_batch.go`). Novos pagamentos cruzados continuam
+  proibidos na escrita e no replay (`requirePaymentReferencesScope`,
+  #261/#261-A2). Prova em escopo restrito — presença (contagem > 0) e
+  ausência (contagem 0 quando não há histórico cruzado), tanto na
+  conciliação quanto no lote:
+  `TestCashAggregatesRestrictedScopeHistoricalCrossCompanyPostgres` e
+  `TestCashAggregatesRestrictedScopeNoCrossCompanyHistoryPostgres`
+  (`cash_scope_integration_test.go`).
 
 ## P2-3 — ordem de implantação e reversão da 0074 (reteste `07783d5`)
 

@@ -83,6 +83,38 @@ func assertCashHTTP(t *testing.T, res *httptest.ResponseRecorder, status int, co
 	}
 }
 
+// assertCashHTTPEnvelope compara o envelope normalizado completo
+// (code/message/details/traceId) em vez de só status e code, para que uma
+// mutação que trocasse a mensagem ou devolvesse details não vazio seja
+// pega pelo teste versionado (#261-A2, parecer 8a570be P3).
+func assertCashHTTPEnvelope(t *testing.T, res *httptest.ResponseRecorder, status int, code, message string) {
+	t.Helper()
+	if res.Code != status {
+		t.Fatalf("status=%d, esperado=%d, corpo=%s", res.Code, status, res.Body)
+	}
+	var envelope struct {
+		Code    string         `json:"code"`
+		Message string         `json:"message"`
+		Details map[string]any `json:"details"`
+		TraceID string         `json:"traceId"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("corpo não é o envelope esperado: %v, corpo=%s", err, res.Body)
+	}
+	if envelope.Code != code {
+		t.Fatalf("code=%s, esperado=%s, corpo=%s", envelope.Code, code, res.Body)
+	}
+	if envelope.Message != message {
+		t.Fatalf("message=%q, esperado=%q, corpo=%s", envelope.Message, message, res.Body)
+	}
+	if len(envelope.Details) != 0 {
+		t.Fatalf("details deveria ser vazio, corpo=%s", res.Body)
+	}
+	if envelope.TraceID == "" {
+		t.Fatalf("traceId ausente, corpo=%s", res.Body)
+	}
+}
+
 type cashErrorService struct {
 	finance.FinanceOperationalService
 	openErr, closeErr, moveErr error

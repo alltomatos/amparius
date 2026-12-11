@@ -187,14 +187,16 @@ func TestFinanceScopeRepositoryPostgres(t *testing.T) {
 		t.Fatal("título legado sem CNPJ não pode aparecer no restrito")
 	}
 
-	if _, err := repo.GetTitleByID(restrictedB, titles["A"].id); !errors.Is(err, finance.ErrFinanceScopeDenied) {
-		t.Fatalf("detalhe do título A no escopo B deveria ser negado, obteve %v", err)
+	// #261-A2, parecer 8a570be P2: alvo opaco fora do escopo responde como
+	// inexistente (404 ErrNotFound), nunca ErrFinanceScopeDenied (403).
+	if _, err := repo.GetTitleByID(restrictedB, titles["A"].id); !errors.Is(err, finance.ErrNotFound) {
+		t.Fatalf("detalhe do título A no escopo B deveria ser ErrNotFound, obteve %v", err)
 	}
 	if _, err := repo.GetTitleByID(globalCtx, titles["A"].id); err != nil {
 		t.Fatalf("global deveria ler o título A: %v", err)
 	}
-	if _, err := repo.GetTitleByID(restrictedB, titles["legacy"].id); !errors.Is(err, finance.ErrFinanceScopeDenied) {
-		t.Fatalf("detalhe do título legado no restrito deveria ser negado, obteve %v", err)
+	if _, err := repo.GetTitleByID(restrictedB, titles["legacy"].id); !errors.Is(err, finance.ErrNotFound) {
+		t.Fatalf("detalhe do título legado no restrito deveria ser ErrNotFound, obteve %v", err)
 	}
 	if _, err := repo.GetTitleByID(globalCtx, titles["legacy"].id); err != nil {
 		t.Fatalf("global deveria ler o título legado: %v", err)
@@ -251,8 +253,8 @@ func TestFinanceScopeRepositoryPostgres(t *testing.T) {
 		if len(approvals) != 0 {
 			t.Fatalf("%s: lista de aprovações deveria ser vazia, obteve %d", tc.name, len(approvals))
 		}
-		if _, err := repo.GetTitleByID(tc.ctx, titles["A"].id); !errors.Is(err, finance.ErrFinanceScopeDenied) {
-			t.Fatalf("%s: detalhe de A deveria ser negado, obteve %v", tc.name, err)
+		if _, err := repo.GetTitleByID(tc.ctx, titles["A"].id); !errors.Is(err, finance.ErrNotFound) {
+			t.Fatalf("%s: detalhe de A deveria ser ErrNotFound, obteve %v", tc.name, err)
 		}
 		if _, err := repo.CreatePaymentThreshold(tc.ctx, companyB, 1000, time.Now().UTC(), nil); !errors.Is(err, finance.ErrFinanceScopeDenied) {
 			t.Fatalf("%s: criar teto deveria ser negado, obteve %v", tc.name, err)
@@ -443,8 +445,11 @@ func assertFinanceScopeHTTP(t *testing.T, repo *finance.Repository, tenantID, co
 		t.Fatalf("lista no escopo B deveria trazer só o título B: %s", rec.Body.String())
 	}
 
+	// #261-A2, parecer 8a570be P2: alvo opaco (título existente fora do
+	// escopo) responde 404 FINANCE_REFERENCE_NOT_FOUND, igual a inexistente;
+	// 403 FINANCE_SCOPE_DENIED fica reservado à empresa ativa/pedida.
 	rec = request("/v1/finance/titles/"+titleA.String(), "token-b")
-	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "FINANCE_SCOPE_DENIED") {
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "FINANCE_REFERENCE_NOT_FOUND") {
 		t.Fatalf("detalhe de A no escopo B: %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := request("/v1/finance/titles/"+titleB.String(), "token-b"); rec.Code != http.StatusOK {

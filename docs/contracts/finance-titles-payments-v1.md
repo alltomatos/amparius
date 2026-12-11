@@ -121,6 +121,14 @@ Registra uma baixa (pagamento) sobre uma parcela existente.
 `paid_at`, `reference` e `cash_session_id` são opcionais. `method` aceita `cash`, `pix`,
 `bank_transfer`, `card` ou `boleto`.
 
+**Escopo da parcela (#261-A2, parecer `8a570be` P2):** antes de resolver a
+direção do título (a pagar/a receber) e processar a baixa, a rota verifica o
+escopo da parcela pelo título (`GetInstallmentDirection` →
+`requireInstallmentScope`). Parcela existente fora do escopo do usuário
+responde `404 FINANCE_REFERENCE_NOT_FOUND`, igual a parcela inexistente —
+nunca `403`, que fica reservado à sessão/conta de empresa divergente da do
+título (coerência, não visibilidade), descrito abaixo.
+
 Quando informado, `cash_session_id` vincula a baixa a uma sessão de caixa
 aberta do mesmo tenant. Uma baixa vinculada em dinheiro compõe o esperado
 no caixa. Os demais métodos aparecem no detalhamento da conciliação.

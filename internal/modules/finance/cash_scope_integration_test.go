@@ -1022,15 +1022,24 @@ func TestCashAggregatesRestrictedScopeHistoricalCrossCompanyPostgres(t *testing.
 	if got := reconciliation.PaymentByMethod["pix"]; got != wantPix {
 		t.Fatalf("total pix da conciliação restrita = %d, esperado %d (coerente + histórico cruzado)", got, wantPix)
 	}
+	if reconciliation.CrossCompanyHistoricalCount != 1 {
+		t.Fatalf("conciliação restrita: CrossCompanyHistoricalCount = %d, esperado 1 (sinalização sem detalhe, parecer 8a570be P2)", reconciliation.CrossCompanyHistoricalCount)
+	}
 
 	batchKey := "a2-restricted-batch-" + uuid.NewString()
 	batch, err := f.repo.CreateCashBatch(restrictedA, batchKey, finance.CashBatchRequest{SessionIDs: []uuid.UUID{session}})
 	if err != nil {
 		t.Fatalf("criar lote sob escopo restrito: %v", err)
 	}
+	if batch.CrossCompanyHistoricalCount != 1 {
+		t.Fatalf("lote restrito (create): CrossCompanyHistoricalCount = %d, esperado 1", batch.CrossCompanyHistoricalCount)
+	}
 	reloaded, err := f.repo.GetCashBatch(restrictedA, batch.ID)
 	if err != nil {
 		t.Fatalf("reler lote sob escopo restrito: %v", err)
+	}
+	if reloaded.CrossCompanyHistoricalCount != 1 {
+		t.Fatalf("lote restrito (get): CrossCompanyHistoricalCount = %d, esperado 1", reloaded.CrossCompanyHistoricalCount)
 	}
 	var pixMethod *finance.CashBatchMethod
 	for i := range reloaded.Methods {
@@ -1043,6 +1052,135 @@ func TestCashAggregatesRestrictedScopeHistoricalCrossCompanyPostgres(t *testing.
 	}
 	if pixMethod.ExpectedCents != wantPix {
 		t.Fatalf("esperado pix do lote restrito = %d, esperado %d (coerente + histórico cruzado)", pixMethod.ExpectedCents, wantPix)
+	}
+}
+
+// TestCashAggregatesRestrictedScopeNoCrossCompanyHistoryPostgres prova a
+// ausência da sinalização (parecer 8a570be P2): sob escopo restrito, uma
+// sessão só com pagamentos coerentes (mesma empresa) não acende
+// CrossCompanyHistoricalCount nem na conciliação nem no lote — a sinalização
+// não é "sempre 1" por acidente de implementação.
+func TestCashAggregatesRestrictedScopeNoCrossCompanyHistoryPostgres(t *testing.T) {
+	f := setupCashA2(t)
+	restrictedA := cashCtx(f.tenant.TenantID, f.tenant.CompanyID, platformauth.FinanceCompanyScope{CompanyIDs: []uuid.UUID{f.tenant.CompanyID}})
+
+	session := uuid.New()
+	if _, err := f.pool.Exec(f.ctx, `INSERT INTO finance.cash_session
+		(id,tenant_id,user_id,opening_amount,status,point_id,opened_at)
+		VALUES ($1,$2,NULL,0,'open',$3,now())`,
+		session, f.tenant.TenantID, f.pointA); err != nil {
+		t.Fatalf("sessão restrita: %v", err)
+	}
+
+	titleA := uuid.New()
+	if _, err := f.pool.Exec(f.ctx, `INSERT INTO finance.title (id,tenant_id,direction,amount,due_date,status,origin,company_id)
+		VALUES ($1,$2,'payable',100.00,current_date,'open','manual',$3)`, titleA, f.tenant.TenantID, f.tenant.CompanyID); err != nil {
+		t.Fatalf("título A: %v", err)
+	}
+	installmentA := uuid.New()
+	if _, err := f.pool.Exec(f.ctx, `INSERT INTO finance.installment (id,tenant_id,title_id,number,amount,due_date,status)
+		VALUES ($1,$2,$3,1,100.00,current_date,'open')`, installmentA, f.tenant.TenantID, titleA); err != nil {
+		t.Fatalf("parcela A: %v", err)
+	}
+
+	coherentKey := "a2-restricted-nocross-coherent-" + uuid.NewString()
+	if _, err := f.repo.CreatePaymentIdempotent(restrictedA, coherentKey, finance.Payment{
+		InstallmentID: installmentA, CashSessionID: session, BankAccountID: f.accountA,
+		AmountCents: 3000, Method: "pix", PaidAt: time.Now(),
+	}); err != nil {
+		t.Fatalf("pagamento coerente: %v", err)
+	}
+
+	if _, err := f.pool.Exec(f.ctx, `UPDATE finance.cash_session SET status='closed', closed_at=now(),
+		expected_amount=0, counted_amount=0, difference_amount=0 WHERE tenant_id=$1 AND id=$2`,
+		f.tenant.TenantID, session); err != nil {
+		t.Fatalf("fechar sessão restrita: %v", err)
+	}
+	if _, err := f.pool.Exec(f.ctx, `INSERT INTO finance.cash_session_count (tenant_id,session_id,method,counted_amount)
+		VALUES ($1,$2,'cash',0)`, f.tenant.TenantID, session); err != nil {
+		t.Fatalf("contagem da sessão restrita: %v", err)
+	}
+
+	reconciliation, err := f.repo.GetCashReconciliation(restrictedA, session)
+	if err != nil {
+		t.Fatalf("conciliação sob escopo restrito: %v", err)
+	}
+	if reconciliation.CrossCompanyHistoricalCount != 0 {
+		t.Fatalf("conciliação sem histórico cruzado: CrossCompanyHistoricalCount = %d, esperado 0", reconciliation.CrossCompanyHistoricalCount)
+	}
+
+	batchKey := "a2-restricted-nocross-batch-" + uuid.NewString()
+	batch, err := f.repo.CreateCashBatch(restrictedA, batchKey, finance.CashBatchRequest{SessionIDs: []uuid.UUID{session}})
+	if err != nil {
+		t.Fatalf("criar lote sob escopo restrito: %v", err)
+	}
+	if batch.CrossCompanyHistoricalCount != 0 {
+		t.Fatalf("lote sem histórico cruzado (create): CrossCompanyHistoricalCount = %d, esperado 0", batch.CrossCompanyHistoricalCount)
+	}
+	reloaded, err := f.repo.GetCashBatch(restrictedA, batch.ID)
+	if err != nil {
+		t.Fatalf("reler lote sob escopo restrito: %v", err)
+	}
+	if reloaded.CrossCompanyHistoricalCount != 0 {
+		t.Fatalf("lote sem histórico cruzado (get): CrossCompanyHistoricalCount = %d, esperado 0", reloaded.CrossCompanyHistoricalCount)
+	}
+}
+
+// TestFinanceScopeTitleInstallmentNotFoundEquivalencePostgres cobre o item 2
+// do parecer 8a570be P2: título e parcela existentes fora do escopo
+// respondem exatamente como título/parcela inexistentes (mesmo ErrNotFound,
+// que o mapeamento HTTP central traduz sempre para o mesmo corpo
+// 404 FINANCE_REFERENCE_NOT_FOUND) — nunca 403 FINANCE_SCOPE_DENIED, reservado
+// à empresa ativa/pedida da própria sessão.
+func TestFinanceScopeTitleInstallmentNotFoundEquivalencePostgres(t *testing.T) {
+	f := setupCashA2(t)
+	restrictedA := cashCtx(f.tenant.TenantID, f.tenant.CompanyID, platformauth.FinanceCompanyScope{CompanyIDs: []uuid.UUID{f.tenant.CompanyID}})
+
+	// f.titleB/f.installmentB pertencem à empresa B (fora do escopo restrito
+	// a A); existem no banco mas devem responder como inexistentes.
+	if _, err := f.repo.GetTitleByID(restrictedA, f.titleB); !errors.Is(err, finance.ErrNotFound) {
+		t.Fatalf("título fora do escopo deveria ser ErrNotFound, obteve %v", err)
+	}
+	if _, err := f.repo.GetTitleByID(restrictedA, uuid.New()); !errors.Is(err, finance.ErrNotFound) {
+		t.Fatalf("título inexistente deveria ser ErrNotFound, obteve %v", err)
+	}
+	if _, err := f.repo.GetInstallmentDirection(restrictedA, f.installmentB); !errors.Is(err, finance.ErrNotFound) {
+		t.Fatalf("parcela fora do escopo deveria ser ErrNotFound, obteve %v", err)
+	}
+	if _, err := f.repo.GetInstallmentDirection(restrictedA, uuid.New()); !errors.Is(err, finance.ErrNotFound) {
+		t.Fatalf("parcela inexistente deveria ser ErrNotFound, obteve %v", err)
+	}
+
+	// Aprovação referenciada no fechamento de caixa (closure.ApprovalID):
+	// aprovação existente na empresa B, fora do escopo restrito a A, também
+	// responde como inexistente (requireApprovalScope via
+	// requireFinanceVisibility, #261-A2 parecer 8a570be P2).
+	var approvalB uuid.UUID
+	if err := f.pool.QueryRow(f.ctx, `INSERT INTO finance.approval
+		(tenant_id, company_id, kind, subject_type, subject_id, amount, expected_amount, counted_amount, difference_amount, reason_code, requested_by, idempotency_key)
+		VALUES ($1,$2,'cash_close','cash_session',$3,'10.00','100.00','90.00','-10.00','cash_difference',$4,$5) RETURNING id`,
+		f.tenant.TenantID, f.companyB, f.sessionBOpen, f.tenant.OwnerUserID, "a2-closure-approval-scope-"+uuid.NewString()).Scan(&approvalB); err != nil {
+		t.Fatalf("criar aprovação da empresa B: %v", err)
+	}
+	if _, _, err := f.repo.CloseCashSession(restrictedA, f.sessionAOpen, "a2-closure-approval-"+uuid.NewString(), finance.CashClosure{
+		CountedCents: 0, UserID: f.tenant.OwnerUserID, ApprovalID: approvalB,
+	}); !errors.Is(err, finance.ErrNotFound) {
+		t.Fatalf("fechamento com aprovação de outra empresa fora do escopo deveria ser ErrNotFound, obteve %v", err)
+	}
+	if _, _, err := f.repo.CloseCashSession(restrictedA, f.sessionAOpen, "a2-closure-approval-"+uuid.NewString(), finance.CashClosure{
+		CountedCents: 0, UserID: f.tenant.OwnerUserID, ApprovalID: uuid.New(),
+	}); !errors.Is(err, finance.ErrNotFound) {
+		t.Fatalf("fechamento com aprovação inexistente deveria ser ErrNotFound, obteve %v", err)
+	}
+
+	// O mapeamento HTTP central (writeFinanceProductionServiceError) produz o
+	// mesmo código/mensagem para ErrNotFound independente da origem — nunca
+	// FINANCE_SCOPE_DENIED para um alvo opaco fora do escopo.
+	if _, err := f.repo.GetTitleByID(restrictedA, f.titleB); errors.Is(err, finance.ErrFinanceScopeDenied) {
+		t.Fatalf("título fora do escopo não deve usar FINANCE_SCOPE_DENIED (reservado à empresa ativa/pedida)")
+	}
+	if _, err := f.repo.GetInstallmentDirection(restrictedA, f.installmentB); errors.Is(err, finance.ErrFinanceScopeDenied) {
+		t.Fatalf("parcela fora do escopo não deve usar FINANCE_SCOPE_DENIED (reservado à empresa ativa/pedida)")
 	}
 }
 

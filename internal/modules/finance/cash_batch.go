@@ -49,6 +49,11 @@ type CashBatch struct {
 	Version                 int
 	Items                   []CashBatchItem
 	Methods                 []CashBatchMethod
+	// CrossCompanyHistoricalCount é a contagem de baixas dos itens ativos do
+	// lote vinculadas a um título de outro CNPJ (decisão do Líder, #261-A2,
+	// parecer 8a570be P2): os totais do lote continuam somando esse valor;
+	// só a contagem é exposta, nunca o título/parcela/conta da outra empresa.
+	CrossCompanyHistoricalCount int64
 }
 
 type CashBatchItem struct {
@@ -470,6 +475,10 @@ func (r *Repository) recalcCashBatchTx(ctx context.Context, tx pgx.Tx, tenantID,
 	}
 	batch.Items = items
 	batch.Methods = methods
+	batch.CrossCompanyHistoricalCount, err = crossCompanyHistoricalPaymentCount(ctx, tx, tenantID, activeCashBatchSessionIDs(items), &batch.CompanyID)
+	if err != nil {
+		return CashBatch{}, err
+	}
 	return batch, nil
 }
 
@@ -489,7 +498,23 @@ func (r *Repository) getCashBatchTx(ctx context.Context, tx pgx.Tx, tenantID, ba
 	}
 	batch.Items = items
 	batch.Methods = methods
+	batch.CrossCompanyHistoricalCount, err = crossCompanyHistoricalPaymentCount(ctx, tx, tenantID, activeCashBatchSessionIDs(items), &batch.CompanyID)
+	if err != nil {
+		return CashBatch{}, err
+	}
 	return batch, nil
+}
+
+// activeCashBatchSessionIDs devolve as sessões dos itens ainda ativos
+// (não liberados) de um lote.
+func activeCashBatchSessionIDs(items []CashBatchItem) []uuid.UUID {
+	sessions := make([]uuid.UUID, 0, len(items))
+	for _, item := range items {
+		if item.ReleasedAt == nil {
+			sessions = append(sessions, item.SessionID)
+		}
+	}
+	return sessions
 }
 
 func cashBatchItems(ctx context.Context, tx pgx.Tx, tenantID, batchID uuid.UUID) ([]CashBatchItem, error) {

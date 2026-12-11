@@ -213,7 +213,7 @@ func TestCashBatchDecisionRBACPostgres(t *testing.T) {
 	auditBefore := count(`SELECT count(*) FROM audit.log WHERE tenant_id=$1 AND action='finance.payment.approval_decided' AND outcome='success'`, tenant)
 	outboxBefore := count(`SELECT count(*) FROM outbox.event WHERE tenant_id=$1 AND event_type='finance.approval.decided'`, tenant)
 	res = cashHTTPRequest(ctx, handler, "POST", "/v1/finance/approvals/"+approval2.String()+"/decision", "decider", "", `{"decision":"approved"}`)
-	assertCashHTTP(t, res, 409, "CASH_BATCH_SESSION_INELIGIBLE")
+	assertCashHTTPEnvelope(t, res, 409, "CASH_BATCH_SESSION_INELIGIBLE", "sessão inelegível para o lote de caixa")
 	if got := count(`SELECT version FROM finance.cash_batch WHERE tenant_id=$1 AND id=$2`, tenant, batch2); got != versionBefore {
 		t.Fatalf("decisão negada versionou o lote: antes=%d depois=%d", versionBefore, got)
 	}

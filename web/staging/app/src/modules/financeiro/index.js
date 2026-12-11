@@ -11,6 +11,7 @@ import payableMessages from "../../locales/finance-payable.pt-BR.json";
 import { h } from "preact";
 import { useContext, useEffect, useState } from "preact/hooks";
 import { QueryClientProvider } from "@tanstack/preact-query";
+import { HelpButton } from "../../help.js";
 import { TabBar, ComingSoonPanel } from "../../TabBar.js";
 import { getQueryClient } from "../../tenant/query.js";
 import { ApprovalQueue } from "./ApprovalQueue.jsx";
@@ -60,6 +61,7 @@ function PayablePanel({ ctx, titleId }) {
   }
   const key = JSON.stringify([scope.tenantId, scope.companyId, scope.userId]);
   return h(QueryClientProvider, { client: getQueryClient() },
+    h("div", { class: "mb-3 flex justify-end" }, h(HelpButton, { screen: "erp.finance.payables" })),
     h("div", { hidden: Boolean(titleId) }, h(TitlesTable, {
       key,
       ...scope,

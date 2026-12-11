@@ -158,6 +158,68 @@ O ensaio da 0074 em cópia descartável provou `up`/`down` neutros nos dados
 (checksums de 8 tabelas iguais) e a barreira de empresa de volta na 73.
 Não apagar o contêiner `30485f4` nem a imagem.
 
+## §7.3 API `26d8d8a` e web `H47SB7TR` — aba Contas a pagar (11/12/2026)
+
+Publicação da #262 (FIN-UI-03). Web ganha a aba Contas a pagar com ajuda
+contextual; a API leva o catálogo regenerado (índice 23 → 24, 33 páginas).
+**Sem migração, sem inventário de dados e sem mudança de Caddy por rota.**
+
+### Artefatos
+
+- `main` = `26d8d8a` (PR #303, merge de `0cc7365`).
+- Imagem `amparius-api:staging-26d8d8a`, id `sha256:6633ebc3…`, linux/amd64,
+  9.772.104 B, usuário `amparius`; tar sha256 `ca85705f…`.
+  `docker build --check`: sem avisos.
+- Catálogo conferido **dentro da imagem**, antes do corte: `indexVersion=24`,
+  33 páginas, `pt-BR`, incluindo `erp-financeiro-contas-a-pagar`.
+- Pacote web sha256 `d6248d7d…`, entry `app-H47SB7TR.js`, CSS
+  `app-c4e1c117b4d2.css`, gate de bundle OK (app 29,9/30,0; financeiro
+  89,3/90,0; home 40,8/41,0 KB gzip).
+
+### Sequência usada
+
+1. API primeiro, porque o web novo referencia helpId do catálogo 24.
+   Contêiner `amparius-staging-api-live-26d8d8a` na `127.0.0.1:18089`;
+   `amparius-staging-api-live-4dbfccc` (18088) **preservado e no ar**.
+2. Corte do Caddy `18088` → `18089` pelo `caddy-cutover.sh apply`
+   (ativo `dc40dea2…`, renderizado `474062d7…`, `EXPECTED_BUILD_COMMIT=26d8d8a`).
+   16 `reverse_proxy` para 18089, 0 para 18088. Sem janela de 502: o antigo
+   continuou atendendo até a troca.
+3. Web pelo `web-cutover.sh` (input `web.tar`, 557 arquivos públicos
+   conferidos). `app.previous` guarda o bundle `Z2HJCIUJ`; `web.tar` anterior
+   preservado com timestamp.
+4. Estado anterior do índice: `717a244d…` (`app-Z2HJCIUJ.js`); depois
+   `a10d40e1…` (`app-H47SB7TR.js`).
+
+### Verificação pós-publicação
+
+- `/healthz` e `/readyz` = 200; `/version` interno (18089) = `26d8d8a`.
+- `/v1/help/index` autenticado = 200, `indexVersion=24`, 33 páginas.
+- `GET /v1/help/erp-financeiro-contas-a-pagar?locale=pt-BR` = 200 (8 seções).
+- `GET /v1/help/administracao-acessos-rbac` = 200 (8 seções).
+- Web servindo `app-H47SB7TR.js` (200) e `financeiro-HZLVKGJT.js` com o texto
+  "Contas a pagar".
+- `manager.amparius.com` = 200; `/_dev/` = 404.
+- `/v1/finance/cash-sessions`, `/cash-points` e `/cash-batches` = 401 sem token.
+- Login com usuário restrito de teste = 200 com `accessToken`.
+
+### Rollback (nada executado)
+
+Script e caminhos em `/opt/amparius-staging-releases/pub-262-26d8d8a/ROLLBACK.txt`.
+Ordem: web de volta primeiro (o web novo depende do catálogo 24), depois a API.
+
+```sh
+# web: volta ao Z2HJCIUJ
+cd /opt/amparius-staging-releases/detalhe-usuario-3525462 && bash web-cutover.sh rollback
+# API: volta o Caddy para a 18088 (4dbfccc preservado)
+PREVIOUS=/opt/amparius-staging-releases/pub-262-26d8d8a/Caddyfile.previous
+EXPECTED_ACTIVE_SHA=$(sha256sum "$PREVIOUS" | cut -d' ' -f1)
+PREVIOUS="$PREVIOUS" EXPECTED_ACTIVE_SHA="$EXPECTED_ACTIVE_SHA" \
+  bash /opt/amparius-staging-releases/pub-259-30485f4/caddy-cutover.sh rollback
+```
+
+Sem banco, sem migração. Não apagar `4dbfccc`, `26d8d8a` nem imagens.
+
 ## Pendências
 
 - Ronaldo valida no navegador, com sessão autenticada, a abertura, a

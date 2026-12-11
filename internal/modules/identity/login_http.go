@@ -284,10 +284,12 @@ func sessionResponse(result SessionResult) map[string]any {
 			"effectivePermissions": permissions,
 			// financeCompanyIds (#259): empresas financeiramente acessíveis
 			// pelo finance_scope do usuário, não pela empresa ativa da sessão
-			// (companyId acima). Lista explícita, nunca null — vazia tanto na
-			// sessão restrita quanto num escopo "restricted" sem CNPJ
-			// configurado (fail-closed). Não substitui nem filtra companyId;
-			// o enforcement por CNPJ nas consultas do Financeiro é a #261.
+			// (companyId acima). "global" traz TODAS as empresas do tenant,
+			// mesmo na sessão restrita sem empresa ativa (#260-A2) — as duas
+			// dimensões são independentes. Lista explícita, nunca null; só
+			// vem vazia num escopo "restricted" sem CNPJ configurado
+			// (fail-closed). Não substitui nem filtra companyId; o
+			// enforcement por CNPJ nas consultas do Financeiro é a #261.
 			"financeCompanyIds": financeCompanyIDs,
 		},
 	}

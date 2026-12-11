@@ -55,10 +55,16 @@ mas nenhuma cobre o requisito sem efeito colateral:
    visibilidade de CNPJ em vez de à permissão de módulo/ação:** quem não é
    `global` só concede `restricted` com empresas que ele próprio alcança
    (`ErrFinanceScopeEscalation`, 403 `FINANCE_SCOPE_ESCALATION`); só quem é
-   `global` concede `global` a outro usuário. CNPJ fora do tenant falha com o
-   mesmo `ErrCompanyNotAllowed` do login e da atribuição de grupo (403
-   `COMPANY_NOT_ALLOWED`), validado no Go (`ensureCompanyInTenant`) e,
-   em defesa de profundidade, de novo dentro da função SQL.
+   `global` concede `global` a outro usuário. Correção do parecer do Analista
+   sobre `fcb2a0b` (P2): essa verificação roda sobre o escopo **atual** do
+   alvo antes mesmo de considerar o que foi pedido — um administrador
+   restrito não pode reduzir, remover nem substituir o escopo de um alvo que
+   já é mais amplo que o seu próprio (inclusive um alvo recém-criado, que
+   nasce `global` por padrão), mesmo que o novo valor pedido caiba dentro do
+   alcance do administrador. CNPJ fora do tenant falha com o mesmo
+   `ErrCompanyNotAllowed` do login e da atribuição de grupo (403
+   `COMPANY_NOT_ALLOWED`), validado no Go (`ensureCompanyInTenant`) e, em
+   defesa de profundidade, de novo dentro da função SQL.
 5. **Independência de RBAC confirmada por teste de integração.** Um usuário
    com grupo "Todo o tenant" (`finance:write`, `recordScope = all`) nasce com
    `finance_scope = 'global'` (o default de todo usuário novo, não derivado do
@@ -68,9 +74,13 @@ mas nenhuma cobre o requisito sem efeito colateral:
    "grupo 'Todo o tenant' não eleva escopo financeiro").
 6. **Sessão expõe o escopo, sem mudar a seleção de empresa.** Login, refresh e
    bootstrap/recovery (`LoginService.issueSession`/`Refresh`) passam a
-   resolver `FinanceCompanyIDs`: `global` devolve as mesmas empresas que o
-   login já alcança (`identity.user_company`, via `subject.CompanyIDs`/
-   `linkedCompanyIDs`); `restricted` devolve exatamente
+   resolver `FinanceCompanyIDs` via `financeAccessibleCompanies`: `global`
+   devolve **todas** as empresas do tenant (`identity.ListTenantCompanyIDs`,
+   sobre `identity.company`), não apenas as que o usuário alcança no login
+   (`identity.user_company`) — correção do parecer do Analista sobre
+   `fcb2a0b`, que apontou que a decisão 4 define `global` como "todo o
+   tenant", e a primeira versão confundia as duas dimensões já separadas pelo
+   item 1 desta ADR; `restricted` devolve exatamente
    `identity.user_finance_company`, mesmo que esse conjunto não coincida com
    as empresas de login (decoupling intencional do item 1). O contrato HTTP
    (`sessionResponse`) ganha `user.financeCompanyIds` (lista explícita, nunca

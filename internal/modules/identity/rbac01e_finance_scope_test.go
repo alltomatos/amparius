@@ -243,6 +243,52 @@ func TestRBAC01EFinanceScope(t *testing.T) {
 		}
 	})
 
+	t.Run("administrador restrito não pode reduzir, remover nem substituir escopo de alvo mais amplo (P2, parecer fcb2a0b)", func(t *testing.T) {
+		manager := createUser(t, "gestor-p2-"+uuid.NewString()+"@rbac01e.invalid")
+		restrict := h.do(http.MethodPut, "/v1/identity/users/"+manager.String()+"/finance-scope", map[string]any{
+			"scope":      "restricted",
+			"companyIds": []string{companyB.String()},
+		}, "fin-gestor-p2-"+manager.String())
+		if restrict.Code != http.StatusOK {
+			t.Fatalf("restringir gestor: %d %s", restrict.Code, restrict.Body.String())
+		}
+
+		// Alvo nasce global (default da migration 0073) — mais amplo que o
+		// gestor, que agora é restricted a B. Mesmo pedindo uma redução para
+		// DENTRO do próprio alcance do gestor (só B), a mutação deve ser
+		// negada: o alvo já era mais amplo antes do pedido.
+		target := createUser(t, "alvo-p2-"+uuid.NewString()+"@rbac01e.invalid")
+
+		reduce := h.doAs(manager, http.MethodPut, "/v1/identity/users/"+target.String()+"/finance-scope", map[string]any{
+			"scope":      "restricted",
+			"companyIds": []string{companyB.String()},
+		}, "fin-p2-reduce-"+target.String())
+		if reduce.Code != http.StatusForbidden {
+			t.Fatalf("gestor restrito não deveria reduzir alvo global, veio %d %s", reduce.Code, reduce.Body.String())
+		}
+		reduceBody := decodeLifecycleBody(t, reduce)
+		if reduceBody["code"] != "FINANCE_SCOPE_ESCALATION" {
+			t.Fatalf("code = %v, esperado FINANCE_SCOPE_ESCALATION", reduceBody["code"])
+		}
+
+		remove := h.doAs(manager, http.MethodPut, "/v1/identity/users/"+target.String()+"/finance-scope", map[string]any{
+			"scope":      "restricted",
+			"companyIds": []string{},
+		}, "fin-p2-remove-"+target.String())
+		if remove.Code != http.StatusForbidden {
+			t.Fatalf("gestor restrito não deveria remover escopo do alvo global, veio %d %s", remove.Code, remove.Body.String())
+		}
+
+		rec := h.do(http.MethodGet, "/v1/identity/users/"+target.String()+"/finance-scope", nil, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET finance-scope: %d %s", rec.Code, rec.Body.String())
+		}
+		body := decodeLifecycleBody(t, rec)
+		if body["scope"] != "global" {
+			t.Fatalf("escopo do alvo não deveria ter mudado: scope = %v, esperado global", body["scope"])
+		}
+	})
+
 	t.Run("lista vazia de empresas é válida (fail-closed)", func(t *testing.T) {
 		target := createUser(t, "vazio-"+uuid.NewString()+"@rbac01e.invalid")
 		put := h.do(http.MethodPut, "/v1/identity/users/"+target.String()+"/finance-scope", map[string]any{

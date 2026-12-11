@@ -140,7 +140,11 @@ func (r *Repository) SetUserFinanceScope(ctx context.Context, idempotencyKey str
 	if err != nil {
 		return FinanceScope{}, err
 	}
-	if err := ensureFinanceScopeNoEscalation(actor, scope, normalized); err != nil {
+	target, err := r.GetUserFinanceScope(ctx, targetUserID)
+	if err != nil {
+		return FinanceScope{}, err
+	}
+	if err := ensureFinanceScopeNoEscalation(actor, target, scope, normalized); err != nil {
 		return FinanceScope{}, err
 	}
 
@@ -218,22 +222,35 @@ func (r *Repository) SetUserFinanceScope(ctx context.Context, idempotencyKey str
 // ensureFinanceScopeNoEscalation é a regra de subconjunto (ADR 0056 §2,
 // aplicada ao escopo financeiro): quem não é global só pode conceder
 // "restricted" com empresas que ele próprio alcança; só quem é global pode
-// conceder "global" a outro usuário.
-func ensureFinanceScopeNoEscalation(actor FinanceScope, targetScope string, targetCompanyIDs []uuid.UUID) error {
+// conceder "global" a outro usuário. Também cobre o caso P2 do parecer sobre
+// fcb2a0b: um administrador restrito não pode reduzir, remover nem
+// substituir o escopo de um alvo que já é mais amplo que o seu próprio —
+// essa verificação roda ANTES de considerar o scope/companyIDs pedidos,
+// porque o próprio alcance a mudar já é privilégio demais.
+func ensureFinanceScopeNoEscalation(actor, target FinanceScope, targetScope string, targetCompanyIDs []uuid.UUID) error {
 	if actor.Scope == FinanceScopeGlobal {
 		return nil
-	}
-	if targetScope == FinanceScopeGlobal {
-		return fmt.Errorf("%w: administrador sem escopo global não concede escopo global", ErrFinanceScopeEscalation)
 	}
 	allowed := make(map[uuid.UUID]struct{}, len(actor.CompanyIDs))
 	for _, id := range actor.CompanyIDs {
 		allowed[id] = struct{}{}
 	}
-	for _, id := range targetCompanyIDs {
-		if _, ok := allowed[id]; !ok {
-			return fmt.Errorf("%w: empresa fora do alcance do administrador", ErrFinanceScopeEscalation)
+	isSubsetOfActor := func(ids []uuid.UUID) bool {
+		for _, id := range ids {
+			if _, ok := allowed[id]; !ok {
+				return false
+			}
 		}
+		return true
+	}
+	if target.Scope == FinanceScopeGlobal || !isSubsetOfActor(target.CompanyIDs) {
+		return fmt.Errorf("%w: alvo já tem escopo financeiro maior que o administrador", ErrFinanceScopeEscalation)
+	}
+	if targetScope == FinanceScopeGlobal {
+		return fmt.Errorf("%w: administrador sem escopo global não concede escopo global", ErrFinanceScopeEscalation)
+	}
+	if !isSubsetOfActor(targetCompanyIDs) {
+		return fmt.Errorf("%w: empresa fora do alcance do administrador", ErrFinanceScopeEscalation)
 	}
 	return nil
 }

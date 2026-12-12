@@ -16,7 +16,8 @@ Revisão de 12/12/2026 (fatia DDJDZPdO): acrescenta os campos opcionais
 `actionable`/`blocked_reason` para pedidos de caixa pendentes, que descrevem se
 a decisão ainda pode ser aplicada. São só de exibição: a autorização e o
 resultado continuam por id, com a decisão revalidando o estado e respondendo
-`409` quando obsoleto.
+`409` quando obsoleto. O replay da criação devolve o mesmo pedido com o
+`status`/decisão atuais e não emite os campos quando já decidido.
 
 Base `/v1`. Todas as rotas exigem `Authorization: Bearer <token>`; tenant e
 empresa (empresa ativa do principal, nunca do corpo) vêm da sessão
@@ -54,6 +55,13 @@ contado e diferença persistidos. Sessão que não esteja nesse estado responde
 `409 CASH_SESSION_APPROVAL_NOT_PENDING` ("sessão de caixa não está pendente de
 aprovação"), e nenhum pedido é criado nem repetido; inexistência e escopo
 mantêm as respostas já descritas acima.
+
+**Replay idempotente:** repetir a mesma `Idempotency-Key` com o mesmo corpo
+devolve o mesmo `approval_id`, sem criar outro pedido. A resposta reflete o
+estado atual do pedido: ainda pendente → `status="pending"` e os campos de
+estado conforme o subject; já decidido → `status` igual a `approved`/`rejected`,
+com `decided_by`/`decided_at`, e **sem** `actionable`/`blocked_reason`. O replay
+de um pedido decidido não reabre, redecide nem altera o pedido original.
 
 ## `GET /v1/finance/approvals`
 
@@ -124,7 +132,8 @@ Regras:
 
 - **Ausência = sem opinião.** Pedido já decidido e `kind` fora de
   `cash_close`/`cash_batch` não emitem `actionable` nem `blocked_reason`; a tela
-  segue como hoje.
+  segue como hoje. A regra vale em todas as rotas, inclusive no replay da
+  criação.
 - **Uma consulta, sem N+1.** A listagem calcula os dois campos na mesma
   consulta que lê `finance.approval`/`finance.approval_decision`, com `LEFT
   JOIN` em `finance.cash_session` e `finance.cash_batch` (mesmo schema).

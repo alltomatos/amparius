@@ -587,7 +587,7 @@ func requestCashCloseApproval(ctx context.Context, tx pgx.Tx, tenantID, companyI
 			*existing.DifferenceAmountCents != differenceCents {
 			return Approval{}, ErrIdempotencyConflict
 		}
-		return existing, nil
+		return existing.Approval, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return Approval{}, err

@@ -106,12 +106,40 @@ const approvalColumns = `id,tenant_id,company_id,kind,subject_type,subject_id,(a
 	(expected_amount*100)::bigint,(counted_amount*100)::bigint,(difference_amount*100)::bigint,
 	reason_code,requested_by,requested_at,idempotency_key`
 
+// approvalQualifiedColumns é o mesmo conjunto qualificado para consultas com
+// LEFT JOIN em finance.approval_decision (id/tenant_id colidiriam sem alias).
+const approvalQualifiedColumns = `a.id,a.tenant_id,a.company_id,a.kind,a.subject_type,a.subject_id,(a.amount*100)::bigint,
+	(a.expected_amount*100)::bigint,(a.counted_amount*100)::bigint,(a.difference_amount*100)::bigint,
+	a.reason_code,a.requested_by,a.requested_at,a.idempotency_key`
+
 func scanApproval(row pgx.Row) (Approval, error) {
 	var item Approval
 	err := row.Scan(&item.ID, &item.TenantID, &item.CompanyID, &item.Kind, &item.SubjectType, &item.SubjectID,
 		&item.AmountCents, &item.ExpectedAmountCents, &item.CountedAmountCents, &item.DifferenceAmountCents,
 		&item.ReasonCode, &item.RequestedBy, &item.RequestedAt, &item.IdempotencyKey)
 	return item, err
+}
+
+// scanApprovalWithDecision lê o pedido junto da decisão (colunas nulas quando
+// ainda pendente), no formato `approvalQualifiedColumns` + decisão.
+func scanApprovalWithDecision(row pgx.Row, tenantID uuid.UUID) (ApprovalWithDecision, error) {
+	var item ApprovalWithDecision
+	var decisionID *uuid.UUID
+	var decision, note *string
+	var decidedBy *uuid.UUID
+	var decidedAt *time.Time
+	err := row.Scan(&item.ID, &item.TenantID, &item.CompanyID, &item.Kind, &item.SubjectType, &item.SubjectID,
+		&item.AmountCents, &item.ExpectedAmountCents, &item.CountedAmountCents, &item.DifferenceAmountCents,
+		&item.ReasonCode, &item.RequestedBy, &item.RequestedAt, &item.IdempotencyKey,
+		&decisionID, &decision, &decidedBy, &decidedAt, &note)
+	if err != nil {
+		return ApprovalWithDecision{}, err
+	}
+	if decisionID != nil {
+		item.Decision = &ApprovalDecision{ID: *decisionID, TenantID: tenantID, ApprovalID: item.ID,
+			Decision: *decision, DecidedBy: *decidedBy, DecidedAt: *decidedAt, Note: *note}
+	}
+	return item, nil
 }
 
 // approvalBlocked* são os motivos exibidos na fila de aprovação quando um
@@ -242,23 +270,23 @@ func resolvePaymentThresholdCents(ctx context.Context, tx pgx.Tx, tenantID, comp
 // approval.idempotency_key — domínio separado de payment.idempotency_key —
 // e repetir a mesma chave com o mesmo installment_id/valor devolve o mesmo
 // pedido sem duplicar; corpo diferente é ErrIdempotencyConflict.
-func (r *Repository) RequestPaymentApproval(ctx context.Context, idempotencyKeyValue string, installmentID, companyID, requestedBy uuid.UUID, amountCents int64) (Approval, error) {
+func (r *Repository) RequestPaymentApproval(ctx context.Context, idempotencyKeyValue string, installmentID, companyID, requestedBy uuid.UUID, amountCents int64) (ApprovalWithDecision, error) {
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {
-		return Approval{}, err
+		return ApprovalWithDecision{}, err
 	}
 	if installmentID == uuid.Nil || companyID == uuid.Nil || requestedBy == uuid.Nil {
-		return Approval{}, ErrNotFound
+		return ApprovalWithDecision{}, ErrNotFound
 	}
 	if err := validateAmount(amountCents, true); err != nil {
-		return Approval{}, err
+		return ApprovalWithDecision{}, err
 	}
 	key, err := idempotencyKey(idempotencyKeyValue)
 	if err != nil {
-		return Approval{}, err
+		return ApprovalWithDecision{}, err
 	}
 
-	var result Approval
+	var result ApprovalWithDecision
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := lockFinanceKey(ctx, tx, tenantID, "payment-approval", key); err != nil {
 			return err
@@ -315,19 +343,27 @@ func (r *Repository) RequestPaymentApproval(ctx context.Context, idempotencyKeyV
 		}); auditErr != nil {
 			return auditErr
 		}
-		result = approval
+		result = ApprovalWithDecision{Approval: approval}
 		return nil
 	})
 	if err != nil {
-		return Approval{}, err
+		return ApprovalWithDecision{}, err
 	}
-	items := []ApprovalWithDecision{{Approval: result}}
+	items := []ApprovalWithDecision{result}
 	r.enrichApprovalNames(ctx, tenantID, items)
-	return items[0].Approval, nil
+	return items[0], nil
 }
 
-func approvalByKey(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, key string) (Approval, error) {
-	return scanApproval(tx.QueryRow(ctx, `SELECT `+approvalColumns+` FROM finance.approval WHERE tenant_id=$1 AND idempotency_key=$2`, tenantID, key))
+// approvalByKey devolve o pedido da chave de idempotência já com a decisão,
+// quando houver (LEFT JOIN), para que o replay de criação responda o status
+// real em vez de "pending".
+func approvalByKey(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, key string) (ApprovalWithDecision, error) {
+	return scanApprovalWithDecision(tx.QueryRow(ctx, `
+		SELECT `+approvalQualifiedColumns+`,
+			d.id, d.decision, d.decided_by, d.decided_at, COALESCE(d.note,'')
+		FROM finance.approval a
+		LEFT JOIN finance.approval_decision d ON d.tenant_id = a.tenant_id AND d.approval_id = a.id
+		WHERE a.tenant_id=$1 AND a.idempotency_key=$2`, tenantID, key), tenantID)
 }
 
 // RequestCashCloseApproval cria (ou repete, por idempotência) o pedido
@@ -338,20 +374,20 @@ func approvalByKey(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, key strin
 // approval_id acontece na decisão aprovada (DecideApproval). Repetir a mesma
 // chave com a mesma sessão devolve o mesmo pedido; conteúdo diferente é
 // ErrIdempotencyConflict.
-func (r *Repository) RequestCashCloseApproval(ctx context.Context, idempotencyKeyValue string, sessionID, requestedBy uuid.UUID) (Approval, error) {
+func (r *Repository) RequestCashCloseApproval(ctx context.Context, idempotencyKeyValue string, sessionID, requestedBy uuid.UUID) (ApprovalWithDecision, error) {
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {
-		return Approval{}, err
+		return ApprovalWithDecision{}, err
 	}
 	if sessionID == uuid.Nil || requestedBy == uuid.Nil {
-		return Approval{}, ErrNotFound
+		return ApprovalWithDecision{}, ErrNotFound
 	}
 	key, err := idempotencyKey(idempotencyKeyValue)
 	if err != nil {
-		return Approval{}, err
+		return ApprovalWithDecision{}, err
 	}
 
-	var result Approval
+	var result ApprovalWithDecision
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		sessionCompany, err := requireCashSessionScope(ctx, tx, tenantID, sessionID)
 		if err != nil {
@@ -369,7 +405,13 @@ func (r *Repository) RequestCashCloseApproval(ctx context.Context, idempotencyKe
 				return ErrFinanceScopeDenied
 			}
 			result = existing
-			return fillApprovalCashActionability(ctx, tx, tenantID, &result)
+			// Replay de pedido já decidido: a decisão carregada pelo
+			// approvalByKey basta; não se calcula aplicabilidade para um pedido
+			// que já foi decidido. Pedido pendente continua informando o estado.
+			if result.Decision != nil {
+				return nil
+			}
+			return fillApprovalCashActionability(ctx, tx, tenantID, &result.Approval)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
@@ -424,15 +466,15 @@ func (r *Repository) RequestCashCloseApproval(ctx context.Context, idempotencyKe
 		if err := fillApprovalCashActionability(ctx, tx, tenantID, &approval); err != nil {
 			return err
 		}
-		result = approval
+		result = ApprovalWithDecision{Approval: approval}
 		return nil
 	})
 	if err != nil {
-		return Approval{}, err
+		return ApprovalWithDecision{}, err
 	}
-	items := []ApprovalWithDecision{{Approval: result}}
+	items := []ApprovalWithDecision{result}
 	r.enrichApprovalNames(ctx, tenantID, items)
-	return items[0].Approval, nil
+	return items[0], nil
 }
 
 // ApprovalKind devolve o `kind` do pedido para a rota de decisão resolver a
@@ -934,7 +976,7 @@ func (r *Repository) SettlePayableInstallment(ctx context.Context, idempotencyKe
 			if err != nil {
 				return Payment{}, Settlement{}, Approval{}, err
 			}
-			return Payment{}, Settlement{}, approval, ErrApprovalRequired
+			return Payment{}, Settlement{}, approval.Approval, ErrApprovalRequired
 		}
 		payment, settlement, err := r.SettleInstallment(ctx, idempotencyKeyValue, installmentID, paymentAmountCents, paidAt, method, reference, bankAccountID, cashSessionID)
 		return payment, settlement, Approval{}, err

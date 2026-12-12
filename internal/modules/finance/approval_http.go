@@ -15,8 +15,8 @@ import (
 // ApprovalOperationalService é o contrato autenticado de aprovação de baixa a
 // pagar (ADR 0058 §3/§8, FIN-03C).
 type ApprovalOperationalService interface {
-	RequestPaymentApproval(ctx context.Context, idempotencyKey string, installmentID, companyID, requestedBy uuid.UUID, amountCents int64) (Approval, error)
-	RequestCashCloseApproval(ctx context.Context, idempotencyKey string, sessionID, requestedBy uuid.UUID) (Approval, error)
+	RequestPaymentApproval(ctx context.Context, idempotencyKey string, installmentID, companyID, requestedBy uuid.UUID, amountCents int64) (ApprovalWithDecision, error)
+	RequestCashCloseApproval(ctx context.Context, idempotencyKey string, sessionID, requestedBy uuid.UUID) (ApprovalWithDecision, error)
 	DecideApproval(ctx context.Context, approvalID, decidedBy, decidedByCompanyID uuid.UUID, decision, note string) (Approval, ApprovalDecision, error)
 	ListApprovals(ctx context.Context, status string) ([]ApprovalWithDecision, error)
 	ApprovalKind(ctx context.Context, id uuid.UUID, scope auth.FinanceCompanyScope) (string, error)
@@ -142,7 +142,7 @@ func (h approvalHandler) requestApproval(w http.ResponseWriter, r *http.Request)
 			writeApprovalServiceError(w, r, err)
 			return
 		}
-		writeFinanceProductionJSON(w, http.StatusCreated, approvalResponse(approval, nil))
+		writeFinanceProductionJSON(w, http.StatusCreated, approvalResponse(approval.Approval, approval.Decision))
 		return
 	}
 	companyID := principal.CompanyID
@@ -162,7 +162,7 @@ func (h approvalHandler) requestApproval(w http.ResponseWriter, r *http.Request)
 		writeApprovalServiceError(w, r, err)
 		return
 	}
-	writeFinanceProductionJSON(w, http.StatusCreated, approvalResponse(approval, nil))
+	writeFinanceProductionJSON(w, http.StatusCreated, approvalResponse(approval.Approval, approval.Decision))
 }
 
 type approvalDecisionPayload struct {
@@ -247,6 +247,15 @@ func approvalResponse(item Approval, decision *ApprovalDecision) map[string]any 
 	}
 	if item.DifferenceAmountCents != nil {
 		response["difference_amount_cents"] = *item.DifferenceAmountCents
+	}
+	// actionable/blocked_reason são opcionais e só existem para pedidos de
+	// caixa ainda sem decisão (fatia DDJDZPdO). Ausência = sem opinião: a tela
+	// segue como hoje e a decisão continua revalidando o estado no servidor.
+	if decision == nil && item.Actionable != nil {
+		response["actionable"] = *item.Actionable
+		if !*item.Actionable && item.BlockedReason != nil {
+			response["blocked_reason"] = *item.BlockedReason
+		}
 	}
 	response["status"] = status
 	return response

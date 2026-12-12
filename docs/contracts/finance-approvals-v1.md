@@ -12,6 +12,13 @@ criação por sessão de caixa e os `409` de estado na decisão de `cash_close` 
 `cash_batch` (ressalva A4 do parecer de hml `fd8ebb6`), com o efeito de rollback
 descrito na seção de decisão.
 
+Revisão de 12/12/2026 (fatia DDJDZPdO): acrescenta os campos opcionais
+`actionable`/`blocked_reason` para pedidos de caixa pendentes, que descrevem se
+a decisão ainda pode ser aplicada. São só de exibição: a autorização e o
+resultado continuam por id, com a decisão revalidando o estado e respondendo
+`409` quando obsoleto. O replay da criação devolve o mesmo pedido com o
+`status`/decisão atuais e não emite os campos quando já decidido.
+
 Base `/v1`. Todas as rotas exigem `Authorization: Bearer <token>`; tenant e
 empresa (empresa ativa do principal, nunca do corpo) vêm da sessão
 autenticada. `finance.approval` e `finance.approval_decision` são
@@ -42,12 +49,27 @@ Parcela visível de título com empresa definida e divergente retorna
 `403 FINANCE_SCOPE_DENIED`. Parcela de título legado sem empresa exige
 escopo global.
 
-Para `cash_session_id`, a sessão precisa estar `closed`, com
+Para `cash_session_id`, o **pedido novo** exige a sessão `closed`, com
 `requires_approval` verdadeiro, sem `approval_id` vinculado e com esperado,
-contado e diferença persistidos. Sessão que não esteja nesse estado responde
+contado e diferença persistidos. Sessão fora desse estado responde
 `409 CASH_SESSION_APPROVAL_NOT_PENDING` ("sessão de caixa não está pendente de
-aprovação"), e nenhum pedido é criado nem repetido; inexistência e escopo
-mantêm as respostas já descritas acima.
+aprovação") e nenhum pedido é criado; inexistência e escopo mantêm as respostas
+descritas acima. O **replay** da mesma `Idempotency-Key` com o mesmo corpo
+devolve o pedido existente (mesmo `approval_id`) após revalidar
+tenant/empresa/escopo, qualquer que seja o estado atual da sessão — inclusive
+sessão já vinculada, reaberta ou com valores diferentes. A resposta mostra o
+status real do pedido e, se ainda pendente, os campos de estado (`actionable` e,
+quando aplicável, `blocked_reason`) descrevem se a decisão ainda pode ser
+aplicada e o motivo quando não pode. O replay não reabre,
+redecide nem altera o pedido.
+
+**Replay idempotente:** vale para os dois caminhos (`installment_id` e
+`cash_session_id`). Repetir a mesma `Idempotency-Key` com o mesmo corpo devolve
+o mesmo `approval_id`, sem criar outro pedido. A resposta reflete o estado atual
+do pedido: ainda pendente → `status="pending"` e os campos de estado conforme o
+subject; já decidido → `status` igual a `approved`/`rejected`, com
+`decided_by`/`decided_at`, e **sem** `actionable`/`blocked_reason`. O replay de
+um pedido decidido não reabre, redecide nem altera o pedido original.
 
 ## `GET /v1/finance/approvals`
 
@@ -85,6 +107,50 @@ Regras:
   payload e são a única fonte para autoaprovação/segregação de funções
   (`SELF_APPROVAL_NOT_ALLOWED`) e para a checagem de empresa. Nome é rótulo:
   ausente, repetido ou divergente não altera permissão nem decisão.
+
+### Campos de estado da decisão: `actionable` e `blocked_reason`
+
+Toda resposta que devolve um pedido **ainda sem decisão** de `kind`
+`cash_close` ou `cash_batch` — a lista (`GET /v1/finance/approvals`) e a
+criação/replay (`POST /v1/finance/approvals`) — acrescenta dois campos
+**opcionais** que descrevem se a decisão ainda pode ser aplicada:
+
+| Campo | Quando aparece | Semântica |
+| --- | --- | --- |
+| `actionable` | Pedido sem decisão e `kind` `cash_close` ou `cash_batch`. | `true` quando a decisão ainda pode ser aplicada; `false` quando o estado atual do subject já não permite. |
+| `blocked_reason` | Somente quando `actionable=false`. | Motivo do bloqueio (valores abaixo). Nunca aparece com `actionable=true`. |
+
+Valores de `blocked_reason` para `cash_close` (subject `finance.cash_session`):
+
+- `cash_session_missing`: a sessão do `subject_id` não existe no tenant;
+- `cash_session_not_pending`: a sessão existe, mas não está no estado que
+  originou o pedido (ex.: aberta sem vínculo com este pedido, `cancelled`, ou
+  `closed` sem `requires_approval`);
+- `cash_session_already_linked`: a sessão já tem `approval_id` vinculado;
+- `amount_snapshot_changed`: a sessão está `closed` com `requires_approval`,
+  mas esperado/contado/diferença persistidos divergem do snapshot do pedido.
+
+Para `cash_batch` (subject `finance.cash_batch`):
+
+- `cash_batch_missing`: o lote do `subject_id` não existe no tenant;
+- `cash_batch_not_pending`: o lote existe, mas não está em `pending_approval`
+  (ex.: já `closed`, `imported`, `cancelled` ou devolvido a `draft`).
+
+Regras:
+
+- **Ausência = sem opinião.** Pedido já decidido e `kind` fora de
+  `cash_close`/`cash_batch` não emitem `actionable` nem `blocked_reason`; a tela
+  segue como hoje. A regra vale em todas as rotas, inclusive no replay da
+  criação.
+- **Uma consulta, sem N+1.** A listagem calcula os dois campos na mesma
+  consulta que lê `finance.approval`/`finance.approval_decision`, com `LEFT
+  JOIN` em `finance.cash_session` e `finance.cash_batch` (mesmo schema).
+- **Só estado, nunca bloqueio novo.** Os campos não autorizam nem recusam
+  nada: a decisão continua revalidando escopo, empresa, autoaprovação e o
+  estado do subject e responde `409 APPROVAL_NOT_GRANTED`/`409
+  CASH_BATCH_INVALID_STATE` quando ele já não permite aplicar. O servidor não
+  passa a recusar com base em `actionable`, e `actionable=false` é indicação de
+  exibição, não garantia de que a decisão retornará `409`.
 
 ## `POST /v1/finance/approvals/{id}/decision`
 
@@ -131,10 +197,11 @@ Erros:
 | `409` | `CASH_BATCH_INVALID_STATE` | `cash_batch` cujo lote não está em `pending_approval` (por exemplo, já fechado ou devolvido a rascunho). A decisão não é gravada e nada muda. |
 
 O `409 APPROVAL_NOT_GRANTED` é o erro de negócio devolvido pela decisão de um
-`cash_close` obsoleto; `CASH_SESSION_APPROVAL_NOT_PENDING` pertence à rota de
-criação (`POST /v1/finance/approvals`), não à de decisão. Hoje o client web não
-distingue os dois: qualquer 409 fora de `APPROVAL_ALREADY_DECIDED` mostra a
-mensagem genérica "Não foi possível registrar a decisão. Tente de novo."
+`cash_close` obsoleto; `CASH_SESSION_APPROVAL_NOT_PENDING` pertence ao **pedido
+novo** da rota de criação (`POST /v1/finance/approvals`), não à decisão nem ao
+replay. Hoje o client web não distingue os dois: qualquer 409 fora de
+`APPROVAL_ALREADY_DECIDED` mostra a mensagem genérica "Não foi possível
+registrar a decisão. Tente de novo."
 
 
 A ordem de checagem no servidor é: existência/visibilidade pelo escopo (404) →

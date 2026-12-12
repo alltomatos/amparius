@@ -1008,7 +1008,7 @@ func (r *Repository) CloseCashBatch(ctx context.Context, id uuid.UUID, expectedV
 			existing, lookupErr := approvalByKey(ctx, tx, tenantID, key)
 			switch {
 			case lookupErr == nil:
-				approval = existing
+				approval = existing.Approval
 			case errors.Is(lookupErr, pgx.ErrNoRows):
 				approval, err = scanApproval(tx.QueryRow(ctx, `
 					INSERT INTO finance.approval (tenant_id,company_id,kind,subject_type,subject_id,amount,
@@ -1038,6 +1038,9 @@ func (r *Repository) CloseCashBatch(ctx context.Context, id uuid.UUID, expectedV
 			}
 			result, err = r.getCashBatchTx(ctx, tx, tenantID, id)
 			if err != nil {
+				return err
+			}
+			if err := fillApprovalCashActionability(ctx, tx, tenantID, &approval); err != nil {
 				return err
 			}
 			// Commit do estado pending_approval: o 409 sai depois do commit.

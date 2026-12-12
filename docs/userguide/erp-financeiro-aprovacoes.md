@@ -2,7 +2,7 @@
 help_id: erp-financeiro-aprovacoes
 title: Aprovações: fila, detalhe e decisão
 locale: pt-BR
-version: 1
+version: 2
 app: erp-web
 module: finance
 screen_id: erp.finance.approvals
@@ -23,9 +23,10 @@ exibe quem solicitou (nome), quando, o tipo, o valor, a empresa e a situação, 
 oferece o detalhe do pedido com as ações Aprovar e Rejeitar.
 
 A decisão não executa a operação: aprovar uma baixa apenas libera a repetição
-manual da baixa pelo solicitante; aprovar um fechamento de caixa ou um lote
-aplica a transição do recurso de caixa no servidor. A tela também é o histórico:
-com o filtro de situação é possível ver pedidos aprovados e rejeitados.
+manual da baixa por quem tem `finance:write` no título; aprovar um fechamento de
+caixa ou um lote aplica a transição do recurso de caixa no servidor. A tela
+também é o histórico: com o filtro de situação é possível ver pedidos aprovados
+e rejeitados.
 
 ## Quando usar
 
@@ -93,8 +94,11 @@ Empresa, quando o nome não resolve, também aparece o identificador abreviado.
   encerra o pedido. O motivo é opcional; confirme em Confirmar rejeição.
 - **Cancelar** — Cancelar, Esc ou fechar o diálogo desistem da decisão e
   devolvem o foco ao botão que abriu o diálogo.
-- **Ajuda** — o "?" no cabeçalho da página e a tecla F1 abrem esta página,
-  também na aba Aprovações.
+- **Ajuda** — esta página está no catálogo de ajuda e abre por link profundo
+  (`#/ajuda/erp-financeiro-aprovacoes`) e pelos links da página do Financeiro.
+  A aba Aprovações ainda não tem botão de ajuda nem F1; nas abas do Financeiro,
+  só Contas a pagar tem acionador hoje. O acionador desta aba é pendência
+  registrada no cartão 68VRzHUG.
 
 **Por que um botão aparece desabilitado**
 
@@ -115,12 +119,12 @@ pula os dois botões. Em pedidos já decididos os botões não aparecem.
 **O que a decisão faz**
 
 Aprovar uma Baixa a pagar não repete o pagamento: o pedido fica Aprovado, o
-detalhe orienta a repetir a baixa manualmente na parcela com o mesmo valor e
-oferece o link Ir para Parcelas ou Voltar ao título. Uma baixa nova exige novo
-pedido. Rejeitar encerra o pedido e também exige pedido novo para tentar de
-novo. Nos pedidos de caixa, a decisão aplica a transição do recurso no servidor;
-se a sessão ou o lote não estiver mais no estado que originou o pedido, o
-servidor recusa a decisão e nada é alterado.
+detalhe orienta a repetir a baixa manualmente na parcela com o mesmo valor, por
+quem tem `finance:write` no título, e oferece o link Ir para Parcelas ou Voltar
+ao título. Uma baixa nova exige novo pedido. Rejeitar encerra o pedido e também
+exige pedido novo para tentar de novo. Nos pedidos de caixa, a decisão aplica a
+transição do recurso no servidor; se a sessão ou o lote não estiver mais no
+estado que originou o pedido, o servidor recusa a decisão e nada é alterado.
 
 O motivo digitado é gravado com a decisão, mas não é exibido em nenhuma tela
 hoje — nem na fila, nem no detalhe, nem na confirmação. Não conte com ele para
@@ -162,7 +166,8 @@ visíveis.
 | `SELF_APPROVAL_NOT_ALLOWED` | o pedido é do próprio decisor | "Você não pode decidir um pedido que você mesmo solicitou."; a tela recarrega |
 | `COMPANY_NOT_ALLOWED` | pedido de empresa diferente da empresa ativa do decisor | "Você só pode decidir pedidos da empresa ativa."; nenhuma decisão é gravada |
 | `APPROVAL_ALREADY_DECIDED` | outro aprovador decidiu antes do envio | "Este pedido já foi decidido por outra pessoa."; a tela recarrega |
-| `APPROVAL_NOT_GRANTED` | a sessão ou o lote de caixa não está mais no estado que originou o pedido | "Não foi possível registrar a decisão. Tente de novo."; nada é alterado |
+| `APPROVAL_NOT_GRANTED` | o Fechamento de caixa não está mais no estado que originou o pedido | "Não foi possível registrar a decisão. Tente de novo."; nada é alterado |
+| `CASH_BATCH_INVALID_STATE` | o Lote de caixa não está mais aguardando aprovação | "Não foi possível registrar a decisão. Tente de novo."; nada é alterado |
 | `FINANCE_REFERENCE_NOT_FOUND` | pedido inexistente, de outro tenant ou fora do escopo financeiro | "Pedido de aprovação não encontrado." |
 | `—` | limite de requisições | "Muitas tentativas. Aguarde um momento e tente de novo." |
 | `—` | falha de rede ou servidor indisponível | "Não foi possível carregar os pedidos de aprovação. Tente novamente." com nova tentativa |

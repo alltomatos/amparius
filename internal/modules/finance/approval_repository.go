@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/alltomatos/amparius/internal/modules/outbox"
@@ -73,6 +74,12 @@ type Approval struct {
 	// caixa ou de lote (ADR 0058 §3); nulos em payment_release.
 	ExpectedAmountCents, CountedAmountCents, DifferenceAmountCents *int64
 	RequestedAt                                                    time.Time
+	// RequestedByName é o nome do solicitante resolvido pelo serviço público
+	// do módulo Identity (AppUserNames), nunca por SELECT direto em
+	// identity.app_user (AGENTS.md §4). Fica vazio quando o resolvedor não está
+	// configurado, quando o usuário não resolve no tenant ou quando a
+	// resolução falha — o campo é só de exibição (fail-open).
+	RequestedByName string
 }
 
 // ApprovalDecision é a decisão (única, append-only) sobre um Approval.
@@ -80,6 +87,10 @@ type ApprovalDecision struct {
 	ID, TenantID, ApprovalID, DecidedBy uuid.UUID
 	Decision, Note                      string
 	DecidedAt                           time.Time
+	// DecidedByName é o nome do decisor resolvido pelo serviço público do
+	// módulo Identity (AppUserNames); vazio quando não resolvido. Só exibição:
+	// autorização e segregação de funções continuam por DecidedBy.
+	DecidedByName string
 }
 
 const approvalColumns = `id,tenant_id,company_id,kind,subject_type,subject_id,(amount*100)::bigint,
@@ -213,7 +224,9 @@ func (r *Repository) RequestPaymentApproval(ctx context.Context, idempotencyKeyV
 	if err != nil {
 		return Approval{}, err
 	}
-	return result, nil
+	items := []ApprovalWithDecision{{Approval: result}}
+	r.enrichApprovalNames(ctx, tenantID, items)
+	return items[0].Approval, nil
 }
 
 func approvalByKey(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, key string) (Approval, error) {
@@ -317,7 +330,9 @@ func (r *Repository) RequestCashCloseApproval(ctx context.Context, idempotencyKe
 	if err != nil {
 		return Approval{}, err
 	}
-	return result, nil
+	items := []ApprovalWithDecision{{Approval: result}}
+	r.enrichApprovalNames(ctx, tenantID, items)
+	return items[0].Approval, nil
 }
 
 // ApprovalKind devolve o `kind` do pedido para a rota de decisão resolver a
@@ -501,7 +516,9 @@ func (r *Repository) DecideApproval(ctx context.Context, approvalID, decidedBy, 
 	if err != nil {
 		return Approval{}, ApprovalDecision{}, err
 	}
-	return resultApproval, resultDecision, nil
+	items := []ApprovalWithDecision{{Approval: resultApproval, Decision: &resultDecision}}
+	r.enrichApprovalNames(ctx, tenantID, items)
+	return items[0].Approval, *items[0].Decision, nil
 }
 
 // applyCashCloseDecision aplica a decisão de um pedido cash_close no mesmo
@@ -587,6 +604,67 @@ type ApprovalWithDecision struct {
 	Decision *ApprovalDecision
 }
 
+// approvalNameIDs coleta, sem repetição, os ids de solicitante e decisor de um
+// lote de pedidos para uma única consulta de nomes por resposta.
+func approvalNameIDs(items []ApprovalWithDecision) []uuid.UUID {
+	ids := make([]uuid.UUID, 0, len(items)*2)
+	seen := make(map[uuid.UUID]struct{}, len(items)*2)
+	add := func(id uuid.UUID) {
+		if id == uuid.Nil {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	for i := range items {
+		add(items[i].RequestedBy)
+		if items[i].Decision != nil {
+			add(items[i].Decision.DecidedBy)
+		}
+	}
+	return ids
+}
+
+// enrichApprovalNames preenche RequestedByName/DecidedByName pelo serviço
+// público do módulo Identity (AppUserNames), em uma única consulta por
+// resposta — solicitante e decisor juntos —, sem N+1. É fail-open só para
+// exibição: sem resolvedor configurado, ou quando a resolução falha, os nomes
+// ficam ausentes, o erro é registrado no log estruturado e a lista/detalhe
+// continua respondendo. Autorização e segregação de funções seguem por id
+// (requested_by/decided_by), nunca por nome.
+func (r *Repository) enrichApprovalNames(ctx context.Context, tenantID uuid.UUID, items []ApprovalWithDecision) {
+	if r.userNames == nil {
+		return
+	}
+	ids := approvalNameIDs(items)
+	if len(ids) == 0 {
+		return
+	}
+	names, err := r.userNames.AppUserNames(ctx, tenantID, ids)
+	if err != nil {
+		logger := r.logger
+		if logger == nil {
+			logger = slog.Default()
+		}
+		logger.Warn("finance: resolver nomes de aprovação falhou; respondendo sem nomes",
+			"error", err, "requested_ids", len(ids))
+		return
+	}
+	for i := range items {
+		if name := names[items[i].RequestedBy]; name != "" {
+			items[i].RequestedByName = name
+		}
+		if items[i].Decision != nil {
+			if name := names[items[i].Decision.DecidedBy]; name != "" {
+				items[i].Decision.DecidedByName = name
+			}
+		}
+	}
+}
+
 // ListApprovals lista os pedidos de aprovação do tenant, mais recentes
 // primeiro, filtrando por status quando informado ("pending"/"approved"/
 // "rejected"; vazio lista todos).
@@ -645,6 +723,7 @@ func (r *Repository) ListApprovals(ctx context.Context, status string) ([]Approv
 	if err != nil {
 		return nil, fmt.Errorf("listar aprovações: %w", err)
 	}
+	r.enrichApprovalNames(ctx, tenantID, result)
 	return result, nil
 }
 

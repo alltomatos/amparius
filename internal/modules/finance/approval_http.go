@@ -225,10 +225,19 @@ func approvalResponse(item Approval, decision *ApprovalDecision) map[string]any 
 		"requested_by": item.RequestedBy,
 		"requested_at": item.RequestedAt.UTC().Format(time.RFC3339Nano),
 	}
+	// requested_by_name/decided_by_name são opcionais: só aparecem quando o
+	// nome resolve no tenant. Ausência não é erro (fail-open de exibição); a
+	// decisão e a segregação de funções continuam por id.
+	if item.RequestedByName != "" {
+		response["requested_by_name"] = item.RequestedByName
+	}
 	if decision != nil {
 		status = decision.Decision
 		response["decided_by"] = decision.DecidedBy
 		response["decided_at"] = decision.DecidedAt.UTC().Format(time.RFC3339Nano)
+		if decision.DecidedByName != "" {
+			response["decided_by_name"] = decision.DecidedByName
+		}
 	}
 	if item.ExpectedAmountCents != nil {
 		response["expected_amount_cents"] = *item.ExpectedAmountCents

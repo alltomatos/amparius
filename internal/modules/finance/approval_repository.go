@@ -80,6 +80,15 @@ type Approval struct {
 	// configurado, quando o usuário não resolve no tenant ou quando a
 	// resolução falha — o campo é só de exibição (fail-open).
 	RequestedByName string
+	// Actionable/BlockedReason são só de exibição/estado para a fila de
+	// aprovação (fatia DDJDZPdO): preenchidos apenas para pedidos de caixa
+	// (cash_close/cash_batch) ainda sem decisão, dizendo se a decisão ainda
+	// pode ser aplicada e, quando não, o motivo. Nil nos demais casos: os
+	// campos não saem do JSON e a tela segue como hoje. A autorização e o
+	// resultado continuam por id: a decisão revalida o estado de verdade e
+	// responde 409 quando ele já não permite aplicá-la.
+	Actionable    *bool
+	BlockedReason *string
 }
 
 // ApprovalDecision é a decisão (única, append-only) sobre um Approval.
@@ -103,6 +112,94 @@ func scanApproval(row pgx.Row) (Approval, error) {
 		&item.AmountCents, &item.ExpectedAmountCents, &item.CountedAmountCents, &item.DifferenceAmountCents,
 		&item.ReasonCode, &item.RequestedBy, &item.RequestedAt, &item.IdempotencyKey)
 	return item, err
+}
+
+// approvalBlocked* são os motivos exibidos na fila de aprovação quando um
+// pedido de caixa já não pode ser decidido (fatia DDJDZPdO). São rótulos de
+// estado calculados para exibição; a decisão continua revalidando o estado de
+// verdade e respondendo 409 quando obsoleto.
+const (
+	approvalBlockedCashSessionNotPending    = "cash_session_not_pending"
+	approvalBlockedCashSessionAlreadyLinked = "cash_session_already_linked"
+	approvalBlockedAmountSnapshotChanged    = "amount_snapshot_changed"
+	approvalBlockedCashSessionMissing       = "cash_session_missing"
+	approvalBlockedCashBatchNotPending      = "cash_batch_not_pending"
+	approvalBlockedCashBatchMissing         = "cash_batch_missing"
+)
+
+// approvalCashJoins e approvalCashActionabilityColumns calculam, na MESMA
+// consulta da listagem/criação e sempre dentro do schema finance (AGENTS.md
+// §4, sem JOIN entre schemas), se o pedido de caixa ainda pode ser decidido.
+//
+// blocked_reason repete a regra de applyCashCloseDecision/applyCashBatchDecision
+// sem substituí-la; NULL para cash_close/cash_batch significa aplicável. O
+// chamador só emite actionable/blocked_reason para kind de caixa e pedido sem
+// decisão.
+const approvalCashJoins = `
+		LEFT JOIN finance.cash_session cs
+			ON a.kind = 'cash_close' AND cs.tenant_id = a.tenant_id AND cs.id = a.subject_id
+		LEFT JOIN finance.cash_batch cb
+			ON a.kind = 'cash_batch' AND cb.tenant_id = a.tenant_id AND cb.id = a.subject_id`
+
+const approvalCashActionabilityColumns = `
+			CASE
+				WHEN a.kind = 'cash_close' THEN
+					CASE
+						WHEN cs.id IS NULL THEN 'cash_session_missing'
+						WHEN cs.status = 'closed' THEN
+							CASE
+								WHEN NOT cs.requires_approval THEN 'cash_session_not_pending'
+								WHEN cs.approval_id IS NOT NULL THEN 'cash_session_already_linked'
+								WHEN (cs.expected_amount*100)::bigint IS DISTINCT FROM (a.expected_amount*100)::bigint
+								  OR (cs.counted_amount*100)::bigint IS DISTINCT FROM (a.counted_amount*100)::bigint
+								  OR (cs.difference_amount*100)::bigint IS DISTINCT FROM (a.difference_amount*100)::bigint
+									THEN 'amount_snapshot_changed'
+								ELSE NULL
+							END
+						WHEN cs.status = 'open' AND cs.approval_id = a.id THEN NULL
+						ELSE 'cash_session_not_pending'
+					END
+				WHEN a.kind = 'cash_batch' THEN
+					CASE
+						WHEN cb.id IS NOT NULL AND cb.status = 'pending_approval' THEN NULL
+						WHEN cb.id IS NOT NULL THEN 'cash_batch_not_pending'
+						ELSE 'cash_batch_missing'
+					END
+			END`
+
+// approvalCashActionability converte o motivo calculado em SQL nos campos
+// opcionais do Approval. Só pedidos de caixa pendentes têm opinião; para os
+// demais kinds ambos ficam nil e o JSON não traz os campos.
+func approvalCashActionability(kind string, blockedReason *string) (*bool, *string) {
+	if kind != "cash_close" && kind != "cash_batch" {
+		return nil, nil
+	}
+	actionable := blockedReason == nil
+	return &actionable, blockedReason
+}
+
+// fillApprovalCashActionability preenche os campos de estado de um pedido
+// criado/repetido na mesma transação, com uma única consulta (LEFT JOIN nas
+// tabelas de Caixa). Não altera nem bloqueia nada: só descreve o estado atual
+// para a resposta de criação/replay.
+func fillApprovalCashActionability(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, approval *Approval) error {
+	if approval.ID == uuid.Nil {
+		return nil
+	}
+	var blockedReason *string
+	err := tx.QueryRow(ctx, `
+		SELECT `+approvalCashActionabilityColumns+`
+		FROM finance.approval a`+approvalCashJoins+`
+		WHERE a.tenant_id = $1 AND a.id = $2`,
+		tenantID, approval.ID).Scan(&blockedReason)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	approval.Actionable, approval.BlockedReason = approvalCashActionability(approval.Kind, blockedReason)
+	return nil
 }
 
 // resolvePaymentThresholdCents devolve o teto vigente em centavos na data
@@ -272,7 +369,7 @@ func (r *Repository) RequestCashCloseApproval(ctx context.Context, idempotencyKe
 				return ErrFinanceScopeDenied
 			}
 			result = existing
-			return nil
+			return fillApprovalCashActionability(ctx, tx, tenantID, &result)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
@@ -323,6 +420,9 @@ func (r *Repository) RequestCashCloseApproval(ctx context.Context, idempotencyKe
 			RetentionUntil: time.Now().UTC().Add(financeAuditRetention),
 		}); auditErr != nil {
 			return auditErr
+		}
+		if err := fillApprovalCashActionability(ctx, tx, tenantID, &approval); err != nil {
+			return err
 		}
 		result = approval
 		return nil
@@ -683,9 +783,10 @@ func (r *Repository) ListApprovals(ctx context.Context, status string) ([]Approv
 			SELECT a.id,a.tenant_id,a.company_id,a.kind,a.subject_type,a.subject_id,(a.amount*100)::bigint,
 				(a.expected_amount*100)::bigint,(a.counted_amount*100)::bigint,(a.difference_amount*100)::bigint,
 				a.reason_code,a.requested_by,a.requested_at,a.idempotency_key,
-				d.id, d.decision, d.decided_by, d.decided_at, COALESCE(d.note,'')
+				d.id, d.decision, d.decided_by, d.decided_at, COALESCE(d.note,''),
+				`+approvalCashActionabilityColumns+`
 			FROM finance.approval a
-			LEFT JOIN finance.approval_decision d ON d.tenant_id = a.tenant_id AND d.approval_id = a.id
+			LEFT JOIN finance.approval_decision d ON d.tenant_id = a.tenant_id AND d.approval_id = a.id`+approvalCashJoins+`
 			WHERE a.tenant_id = $1
 			  AND ($2::uuid[] IS NULL OR a.company_id = ANY($2))
 			ORDER BY a.requested_at DESC, a.id DESC`, tenantID, scopeCompanyIDs)
@@ -699,15 +800,22 @@ func (r *Repository) ListApprovals(ctx context.Context, status string) ([]Approv
 			var decision, note *string
 			var decidedBy *uuid.UUID
 			var decidedAt *time.Time
+			var blockedReason *string
 			if err := rows.Scan(&item.ID, &item.TenantID, &item.CompanyID, &item.Kind, &item.SubjectType, &item.SubjectID,
 				&item.AmountCents, &item.ExpectedAmountCents, &item.CountedAmountCents, &item.DifferenceAmountCents,
 				&item.ReasonCode, &item.RequestedBy, &item.RequestedAt, &item.IdempotencyKey,
-				&decisionID, &decision, &decidedBy, &decidedAt, &note); err != nil {
+				&decisionID, &decision, &decidedBy, &decidedAt, &note,
+				&blockedReason); err != nil {
 				return err
 			}
 			if decisionID != nil {
 				item.Decision = &ApprovalDecision{ID: *decisionID, TenantID: tenantID, ApprovalID: item.ID,
 					Decision: *decision, DecidedBy: *decidedBy, DecidedAt: *decidedAt, Note: *note}
+			}
+			// Pedido já decidido não emite actionable/blocked_reason: a decisão
+			// já aconteceu e a tela não precisa de opinião de aplicabilidade.
+			if item.Decision == nil {
+				item.Actionable, item.BlockedReason = approvalCashActionability(item.Kind, blockedReason)
 			}
 			currentStatus := "pending"
 			if item.Decision != nil {

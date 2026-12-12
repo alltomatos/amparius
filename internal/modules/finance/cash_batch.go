@@ -1040,6 +1040,9 @@ func (r *Repository) CloseCashBatch(ctx context.Context, id uuid.UUID, expectedV
 			if err != nil {
 				return err
 			}
+			if err := fillApprovalCashActionability(ctx, tx, tenantID, &approval); err != nil {
+				return err
+			}
 			// Commit do estado pending_approval: o 409 sai depois do commit.
 			needsApproval = true
 			return nil

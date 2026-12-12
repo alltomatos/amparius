@@ -248,6 +248,15 @@ func approvalResponse(item Approval, decision *ApprovalDecision) map[string]any 
 	if item.DifferenceAmountCents != nil {
 		response["difference_amount_cents"] = *item.DifferenceAmountCents
 	}
+	// actionable/blocked_reason são opcionais e só existem para pedidos de
+	// caixa ainda sem decisão (fatia DDJDZPdO). Ausência = sem opinião: a tela
+	// segue como hoje e a decisão continua revalidando o estado no servidor.
+	if decision == nil && item.Actionable != nil {
+		response["actionable"] = *item.Actionable
+		if !*item.Actionable && item.BlockedReason != nil {
+			response["blocked_reason"] = *item.BlockedReason
+		}
+	}
 	response["status"] = status
 	return response
 }

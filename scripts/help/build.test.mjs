@@ -78,8 +78,9 @@ test('artefatos determinísticos e índice sem corpo', () => {
 });
 
 test('HELP_INDEX_STALE exige incremento da pagina e do indice', () => {
+  const sourceVersion = Number(source.match(/^version: (\d+)$/m)[1]);
   const edited = source.replace('MFA_REQUIRED', 'MFA_UPDATED');
-  const bumped = edited.replace('version: 1', 'version: 2');
+  const bumped = edited.replace(/^version: \d+$/m, `version: ${sourceVersion + 1}`);
   assert.throws(() => checkIncrement(path, source, bumped, 1, 1), /HELP_INDEX_STALE/);
   assert.throws(() => checkIncrement(path, source, edited, 1, 2), /HELP_INDEX_STALE/);
   assert.doesNotThrow(() => checkIncrement(path, source, bumped, 1, 2));

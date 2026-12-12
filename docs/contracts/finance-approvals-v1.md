@@ -49,19 +49,27 @@ Parcela visível de título com empresa definida e divergente retorna
 `403 FINANCE_SCOPE_DENIED`. Parcela de título legado sem empresa exige
 escopo global.
 
-Para `cash_session_id`, a sessão precisa estar `closed`, com
+Para `cash_session_id`, o **pedido novo** exige a sessão `closed`, com
 `requires_approval` verdadeiro, sem `approval_id` vinculado e com esperado,
-contado e diferença persistidos. Sessão que não esteja nesse estado responde
+contado e diferença persistidos. Sessão fora desse estado responde
 `409 CASH_SESSION_APPROVAL_NOT_PENDING` ("sessão de caixa não está pendente de
-aprovação"), e nenhum pedido é criado nem repetido; inexistência e escopo
-mantêm as respostas já descritas acima.
+aprovação") e nenhum pedido é criado; inexistência e escopo mantêm as respostas
+descritas acima. O **replay** da mesma `Idempotency-Key` com o mesmo corpo
+devolve o pedido existente (mesmo `approval_id`) após revalidar
+tenant/empresa/escopo, qualquer que seja o estado atual da sessão — inclusive
+sessão já vinculada, reaberta ou com valores diferentes. A resposta mostra o
+status real do pedido e, se ainda pendente, os campos de estado (`actionable` e,
+quando aplicável, `blocked_reason`) descrevem se a decisão ainda pode ser
+aplicada e o motivo quando não pode. O replay não reabre,
+redecide nem altera o pedido.
 
-**Replay idempotente:** repetir a mesma `Idempotency-Key` com o mesmo corpo
-devolve o mesmo `approval_id`, sem criar outro pedido. A resposta reflete o
-estado atual do pedido: ainda pendente → `status="pending"` e os campos de
-estado conforme o subject; já decidido → `status` igual a `approved`/`rejected`,
-com `decided_by`/`decided_at`, e **sem** `actionable`/`blocked_reason`. O replay
-de um pedido decidido não reabre, redecide nem altera o pedido original.
+**Replay idempotente:** vale para os dois caminhos (`installment_id` e
+`cash_session_id`). Repetir a mesma `Idempotency-Key` com o mesmo corpo devolve
+o mesmo `approval_id`, sem criar outro pedido. A resposta reflete o estado atual
+do pedido: ainda pendente → `status="pending"` e os campos de estado conforme o
+subject; já decidido → `status` igual a `approved`/`rejected`, com
+`decided_by`/`decided_at`, e **sem** `actionable`/`blocked_reason`. O replay de
+um pedido decidido não reabre, redecide nem altera o pedido original.
 
 ## `GET /v1/finance/approvals`
 
@@ -189,10 +197,11 @@ Erros:
 | `409` | `CASH_BATCH_INVALID_STATE` | `cash_batch` cujo lote não está em `pending_approval` (por exemplo, já fechado ou devolvido a rascunho). A decisão não é gravada e nada muda. |
 
 O `409 APPROVAL_NOT_GRANTED` é o erro de negócio devolvido pela decisão de um
-`cash_close` obsoleto; `CASH_SESSION_APPROVAL_NOT_PENDING` pertence à rota de
-criação (`POST /v1/finance/approvals`), não à de decisão. Hoje o client web não
-distingue os dois: qualquer 409 fora de `APPROVAL_ALREADY_DECIDED` mostra a
-mensagem genérica "Não foi possível registrar a decisão. Tente de novo."
+`cash_close` obsoleto; `CASH_SESSION_APPROVAL_NOT_PENDING` pertence ao **pedido
+novo** da rota de criação (`POST /v1/finance/approvals`), não à decisão nem ao
+replay. Hoje o client web não distingue os dois: qualquer 409 fora de
+`APPROVAL_ALREADY_DECIDED` mostra a mensagem genérica "Não foi possível
+registrar a decisão. Tente de novo."
 
 
 A ordem de checagem no servidor é: existência/visibilidade pelo escopo (404) →

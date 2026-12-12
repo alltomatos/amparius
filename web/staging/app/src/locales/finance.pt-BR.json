@@ -49,7 +49,7 @@
   "finance.detail.approval_pending_hint": "A sessão continua aberta até a decisão. Depois de aprovada, conclua o fechamento com o valor do pedido.",
   "finance.detail.approval_approved_hint": "A aprovação foi concedida. Conclua o fechamento com o valor aprovado; não feche de novo para não criar outro pedido.",
   "finance.detail.approval_rejected_hint": "O pedido foi rejeitado. Revise o valor contado e feche de novo para criar um novo pedido.",
-  "finance.detail.approval_stale_hint": "Os valores da sessão mudaram desde o pedido. Feche novamente para criar um novo pedido.",
+  "finance.detail.approval_stale_hint": "O caixa mudou desde a aprovação. Informe a contagem novamente.",
   "finance.detail.approval_unknown_hint": "Não foi possível consultar o pedido. Tente de novo antes de fechar.",
   "finance.detail.approval_note": "Nota da decisão:",
   "finance.detail.approval_error": "Não foi possível consultar o pedido de aprovação.",

@@ -54,6 +54,7 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
   const MOVEMENT_KIND_LABEL = { in: t("finance.detail.in"), out: t("finance.detail.out") };
   const [movementOpen, setMovementOpen] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
+  const [staleApprovalId, setStaleApprovalId] = useState(null);
   const movementTriggerRef = useRef(null);
   const closeTriggerRef = useRef(null);
 
@@ -94,14 +95,14 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
   const approvalStatus = approvalItem && approvalItem.status ? String(approvalItem.status) : "";
   const approvalApproved = approvalStatus === "approved";
   const approvalRejected = approvalStatus === "rejected";
-  const approvalUnknown = hasApproval && approval.isError;
   // O esperado da sessão pode mudar depois do pedido (movimento/baixa em outra
   // aba). Nesse caso o snapshot aprovado não fecha mais: a tela libera um novo
   // fechamento em vez de insistir num pedido que o servidor vai recusar.
-  const approvalStale = approvalApproved && approvalItem &&
+  const approvalStale = isOpen && hasApproval && (staleApprovalId === session.approvalId || (approvalApproved &&
     approvalItem.expected_amount_cents !== null && approvalItem.expected_amount_cents !== undefined &&
     session && session.expectedAmountCents !== null && session.expectedAmountCents !== undefined &&
-    toCents(approvalItem.expected_amount_cents) !== toCents(session.expectedAmountCents);
+    toCents(approvalItem.expected_amount_cents) !== toCents(session.expectedAmountCents)));
+  const approvalUnknown = hasApproval && !approvalStale && approval.isError;
   const approvalEffective = approvalApproved && !approvalStale;
   // Enquanto o pedido não é lido, a tela não oferece um novo fechamento:
   // repetir às cegas é justamente o ciclo que esta fatia elimina.
@@ -199,13 +200,13 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
               <div class="flex flex-wrap items-center gap-2">
                 <span class="text-sm font-medium">{t("finance.detail.approval_title")}</span>
                 <Badge variant={approvalRejected || approvalStale ? "outline" : "secondary"}>
-                  {approvalUnknown
+                  {approvalStale
+                    ? t("finance.detail.approval_stale")
+                    : approvalUnknown
                     ? t("finance.detail.approval_unknown")
                     : approval.isPending
                       ? t("finance.detail.approval_loading")
-                      : approvalStale
-                        ? t("finance.detail.approval_stale")
-                        : approvalApproved
+                      : approvalApproved
                           ? t("finance.detail.approval_approved")
                           : approvalRejected
                             ? t("finance.detail.approval_rejected")
@@ -217,7 +218,7 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
                   {t("finance.detail.approval_difference")} <DifferenceCell value={approvalItem.difference_amount_cents} />
                 </p>
               ) : null}
-              <p class="text-sm text-muted-foreground">
+              {isOpen ? <p class="text-sm text-muted-foreground">
                 {approvalStale
                   ? t("finance.detail.approval_stale_hint")
                   : approvalApproved
@@ -227,7 +228,7 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
                       : approvalUnknown
                         ? t("finance.detail.approval_unknown_hint")
                         : t("finance.detail.approval_pending_hint")}
-              </p>
+              </p> : null}
               {approvalItem && approvalItem.note ? (
                 <p class="text-sm text-muted-foreground">{t("finance.detail.approval_note")} {approvalItem.note}</p>
               ) : null}
@@ -370,6 +371,11 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
               differenceAmountCents: approvalItem.difference_amount_cents,
             }
           : null}
+        onApprovalStale={(id) => {
+          setStaleApprovalId(id);
+          if (id === session.approvalId) approval.refetch();
+          else detail.refetch();
+        }}
         onClosed={(closed) => afterChange(closed && closed.id ? closed.id : sessionId)}
       />
     </section>

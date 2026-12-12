@@ -2,7 +2,7 @@
 help_id: erp-financeiro-caixa-fechar
 title: Fechar caixa com valor contado
 locale: pt-BR
-version: 2
+version: 3
 app: erp-web
 module: finance
 screen_id: erp.finance.cash.close
@@ -25,7 +25,9 @@ cria um pedido de aprovação e mantém a sessão aberta.
 No fim do turno, depois de conferir a gaveta e de lançar todos os movimentos e
 baixas em dinheiro. A sessão precisa estar aberta e pertencer ao usuário. Depois
 de uma aprovação, use Concluir fechamento no painel do pedido aprovado — não
-feche de novo por conta própria.
+feche de novo por conta própria. Se o caixa mudar depois da aprovação,
+informe a contagem novamente. Se a diferença exigir aprovação, o sistema cria
+um novo pedido.
 
 Pré-requisitos: `finance:write`, sessão aberta, valor contado conferido e, se
 houver diferença, uma observação que ajude a revisão. Para concluir um
@@ -90,7 +92,7 @@ close definitivo é nova, como o pedido de aprovação exige.
 | `PERMISSION_DENIED` | falta `finance:write` | perfil sem permissão |
 | `IDEMPOTENCY_CONFLICT` | mesma chave com outro conteúdo | recarregue e tente novamente |
 | `CASH_TOLERANCE_EXCEEDED` | diferença acima da tolerância | não é falha: mostra o pedido de aprovação criado e mantém a sessão aberta |
-| `APPROVAL_NOT_GRANTED` | o valor contado ou o esperado mudou desde o pedido aprovado | feche novamente para criar um novo pedido |
+| `APPROVAL_NOT_GRANTED` | o valor contado ou o esperado mudou desde o pedido aprovado | informe a contagem novamente para solicitar uma nova aprovação, quando necessária |
 | `APPROVAL_ALREADY_USED` | o pedido aprovado já foi usado em outro fechamento | faça um novo pedido |
 
 ## Permissões

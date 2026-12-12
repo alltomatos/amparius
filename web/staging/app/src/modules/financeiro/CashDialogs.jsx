@@ -358,7 +358,7 @@ export function MovementDialog({ open, onOpenChange, api, sessionId, onCreated, 
  * Com diferença diferente de zero, o envio exige um segundo passo explícito —
  * o fechamento nunca "resolve" a diferença em silêncio: ela é persistida.
  */
-export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed, returnFocusRef, approval }) {
+export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed, returnFocusRef, approval, onApprovalStale }) {
   const t = useMessages(messages);
   // approval.id existe quando a tela já sabe que o fechamento foi aprovado:
   // o diálogo vira "concluir" e envia approval_id com o valor aprovado.
@@ -449,8 +449,16 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
         return;
       }
       const code = errorCode(err);
-      setError({ code, message: writeErrorMessage(err, t) });
-      if (code === "IDEMPOTENCY_CONFLICT") setIdempotencyKey(newIdempotencyKey());
+      if (effectiveApprovalId && err.status === 409 && code === "APPROVAL_NOT_GRANTED") {
+        onApprovalStale(effectiveApprovalId);
+        setCounted(centsToInput(cents));
+        setApprovalState(null);
+        setError({ message: t("finance.detail.approval_stale_hint") });
+        setIdempotencyKey(newIdempotencyKey());
+      } else {
+        setError({ code, message: writeErrorMessage(err, t) });
+        if (code === "IDEMPOTENCY_CONFLICT") setIdempotencyKey(newIdempotencyKey());
+      }
       setStep("form");
     } finally {
       setSaving(false);

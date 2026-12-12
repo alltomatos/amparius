@@ -535,6 +535,59 @@ describe("CashSessionDetail", () => {
     expect(screen.getByRole("button", { name: "Registrar movimento" })).toBeDisabled();
   });
 
+  it("409 com aprovação antiga libera nova contagem sem reenviar o approval_id", async () => {
+    const user = userEvent.setup();
+    const api = fakeApi({
+      getCashSession: vi.fn().mockResolvedValue(detailOf(
+        session({ requiresApproval: true, approvalId: "a-1" }),
+        { expectedAmountCents: null },
+      )),
+      getApproval: vi.fn().mockResolvedValue({
+        status: "pending",
+      }).mockResolvedValueOnce({ status: "approved", counted_amount_cents: 78050n })
+        .mockResolvedValueOnce({ status: "approved", counted_amount_cents: 78050n }),
+      closeCashSession: vi.fn()
+        .mockRejectedValueOnce({ status: 409, code: "APPROVAL_NOT_GRANTED" })
+        .mockRejectedValueOnce({ status: 409, code: "CASH_TOLERANCE_EXCEEDED", approvalId: "a-2" }),
+    });
+    renderDetail(api);
+
+    await user.click(await screen.findByRole("button", { name: "Concluir fechamento" }));
+    const form = within(dialog());
+    await user.click(form.getByRole("button", { name: "Concluir fechamento" }));
+    expect(await form.findByText(/Informe a contagem novamente/)).toBeInTheDocument();
+    expect(screen.getByText("Aprovação desatualizada")).toBeInTheDocument();
+    expect(api.getApproval.mock.calls.filter(([id]) => id === "a-1")).toHaveLength(2);
+    const input = form.getByLabelText("Valor contado (R$)");
+    expect(input).toHaveValue("780,50");
+    expect(input).toBeEnabled();
+    await user.clear(input);
+    await user.type(input, "770,00");
+    await user.click(form.getByRole("button", { name: "Fechar caixa" }));
+    expect(api.closeCashSession).toHaveBeenNthCalledWith(2, "s1", {
+      countedAmountCents: 77000n,
+      note: "",
+      idempotencyKey: expect.any(String),
+    });
+    expect(api.closeCashSession.mock.calls[1][1].idempotencyKey)
+      .not.toBe(api.closeCashSession.mock.calls[0][1].idempotencyKey);
+    await waitFor(() => expect(api.getApproval).toHaveBeenCalledWith("a-2"));
+  });
+
+  it("sessão fechada exibe o desfecho da aprovação sem instrução para concluir", async () => {
+    const api = fakeApi({
+      getCashSession: vi.fn().mockResolvedValue(detailOf(
+        closedSession({ requiresApproval: true, approvalId: "a-1" }),
+      )),
+      getApproval: vi.fn().mockResolvedValue({ status: "approved" }),
+    });
+    renderDetail(api);
+
+    expect(await screen.findByText("Aprovação concedida")).toBeInTheDocument();
+    expect(screen.queryByText(/Conclua o fechamento/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Concluir fechamento" })).toBeNull();
+  });
+
   it("pedido aprovado: 'Concluir fechamento' envia approval_id e o valor aprovado", async () => {
     const user = userEvent.setup();
     const api = fakeApi({
@@ -568,6 +621,8 @@ describe("CashSessionDetail", () => {
         approvalId: "a-1",
       }),
     );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("pedido rejeitado mostra o motivo e permite fechar de novo", async () => {
@@ -608,7 +663,7 @@ describe("CashSessionDetail", () => {
     renderDetail(api);
 
     expect(await screen.findByText("Aprovação desatualizada")).toBeInTheDocument();
-    expect(screen.getByText(/Feche novamente para criar um novo pedido/)).toBeInTheDocument();
+    expect(screen.getByText(/Informe a contagem novamente/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Fechar caixa" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Concluir fechamento" })).toBeNull();
   });

@@ -729,6 +729,91 @@ Sem banco, sem Caddy, sem API. Tar deste corte e rollback descritos em
 - Tempo até o formulário interativo em carga fria.
 - CI do GitHub não é gate.
 
+## §7.10 API `2484b45` e web `VCWWF32C` — Aprovações v4 e Login v2, catálogo 30 (12/12/2026)
+
+Corte de documentação dos guias com publicação conjunta de API e web. Sem
+migração (schema 75); o Caddy muda só a porta do upstream.
+
+### Merge
+
+| Etapa | Branch | PR | Merge na main |
+| --- | --- | --- | --- |
+| Aprovações v4 e Login v2 | `docs/help-v4-login-v2` @ `35b141a` | #317 | `2484b45` |
+
+`main` antes: `613793c`. Depois: `2484b45`. O PR levou 3 arquivos:
+`docs/userguide/erp-financeiro-aprovacoes.md`, `docs/userguide/erp-login.md`
+e `docs/userguide/index-version.txt` (30). Sem código, migração ou Caddy.
+
+### Imagem e catálogo
+
+- Imagem `amparius-api:staging-2484b45`, id `sha256:648685d1…`,
+  linux/amd64, 9.788.461 B, usuário `amparius`; tar sha256
+  `2977ee3b…` (9.805.312 B); `docker build --check` sem avisos.
+- Conferido **dentro da imagem**, antes do corte: `indexVersion=30`,
+  34 páginas e 34 mapeamentos; `erp-financeiro-aprovacoes` **v4**
+  (16.192 B) e `erp-login` **v2** (6.493 B).
+- API `amparius-staging-api-live-2484b45` na `127.0.0.1:18095`;
+  `amparius-staging-api-live-9843811` (18094) preservado e no ar.
+- Caddy: corte `18094` → `18095` pelo `caddy-cutover.sh apply`; ativo
+  `78ef25ba…` (16 upstreams para 18095, 0 para 18094), anterior
+  `91ce5bb4…`. Corte às `11:32:14Z`, sem 502.
+
+### Web
+
+- Entry **`app-VCWWF32C.js`**, CSS `app-83a41ace6a7f.css`; 742 arquivos
+  públicos conferidos pelo `web-cutover.sh`; 739 arquivos em `dist`.
+- Diretório novo do catálogo: `help-7d66dd871838` (34 arquivos).
+- `app.previous` guarda `CCMYQTW6`. Índice antes `1d60c126…`, depois
+  `5705fc55…` (1.531 B). Corte do web às `11:32:28Z`.
+- Gate de bundle OK: app 19,4/30,0; home 40,9/41,0 (folga 0,1); ativação
+  32,2/33,0; ajuda 4,2/6,0; financeiro 89,8/90,0; CSS 9,0/11,0. CSP do
+  Select igual: `sha256-441zG27rExd4/il+NvIqyL8zFx5XmyNQtE381kSkUJk=`.
+
+### Verificação (pela borda, com login)
+
+```text
+login = 200 (aprovador de homologacao)
+/v1/finance/cash-sessions sem token = 401 ; /v1/finance/approvals sem token = 401
+/v1/help/index = 200, indexVersion=30, 34 paginas
+/v1/help/erp-financeiro-aprovacoes = 200, version=4, 8 secoes
+/v1/help/erp-login = 200, version=2, 8 secoes
+/ = 200 ; entry app-VCWWF32C.js ; 9 modulepreload
+./dist/app-VCWWF32C.js = 200
+./dist/chunk-6BOXYH4Z.js = 200
+./dist/chunk-RDC2D3OZ.js = 200
+./dist/chunk-4MAK7OBD.js = 200
+./dist/chunk-5VOVUZHG.js = 200
+./dist/chunk-WOT6VMZA.js = 200
+./dist/chunk-R3MJ2VPR.js = 200
+./dist/chunk-DVO6VY7N.js = 200
+./dist/chunk-M2IKQLEZ.js = 200
+healthz = 200 ; readyz = 200 ; manager = 200 ; /_dev/ = 404
+/version interno (18095) = {"commit":"2484b45"}
+goose = 75 ; amparius_app | f | f
+```
+
+### Rollback (nada executado)
+
+Script e caminhos em `/opt/amparius-staging-releases/pub-help-v4-2484b45/ROLLBACK.txt`.
+
+```sh
+# web: volta ao CCMYQTW6
+cd /opt/amparius-staging-releases/detalhe-usuario-3525462 && bash web-cutover.sh rollback
+# API: Caddy de volta para a 18094 (9843811 preservado)
+PREVIOUS=/opt/amparius-staging-releases/pub-help-v4-2484b45/Caddyfile.previous
+EXPECTED_ACTIVE_SHA=$(sha256sum "$PREVIOUS" | cut -d' ' -f1)
+PREVIOUS="$PREVIOUS" EXPECTED_ACTIVE_SHA="$EXPECTED_ACTIVE_SHA" \
+  bash /opt/amparius-staging-releases/pub-259-30485f4/caddy-cutover.sh rollback
+```
+
+Sem banco, sem migração. Não apagar contêineres nem imagens.
+
+### Não provado neste corte
+
+- Navegador real: botão `?` no cartão de login (F1, foco e retorno de foco),
+  e o texto v4 das Aprovações em carga fria.
+- CI do GitHub não é gate.
+
 ## Pendências
 
 - Ronaldo valida no navegador, com sessão autenticada, a abertura, a

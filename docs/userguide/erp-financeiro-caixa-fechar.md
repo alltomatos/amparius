@@ -2,7 +2,7 @@
 help_id: erp-financeiro-caixa-fechar
 title: Fechar caixa com valor contado
 locale: pt-BR
-version: 4
+version: 5
 app: erp-web
 module: finance
 screen_id: erp.finance.cash.close
@@ -58,6 +58,7 @@ pode ter mudado.
 - **Voltar** — retorna ao formulário a partir do passo de confirmação ou de um
   pedido rejeitado.
 - **Cancelar** — fecha o modal sem fechar a sessão.
+- **Fechar** — dispensa o recibo de uma sessão já fechada.
 
 O foco vai para o botão de confirmação ao entrar no segundo passo e volta ao
 campo do valor ao retornar. Repetir o envio reusa a mesma chave e não fecha duas
@@ -69,18 +70,21 @@ close definitivo é nova, como o pedido de aprovação exige.
 - `form`: campos de contagem e observação, com a diferença prevista calculada no
   navegador.
 - `confirm`: bloco com a diferença prevista, o contado e o esperado. Se o esperado
-  mudar antes do envio, confira a diferença atualizada e confirme novamente.
-  Se o servidor registrar outro valor, o aviso mostra a diferença confirmada
-  e a registrada;
-  botão "Confirmar fechamento".
+  mudar antes do envio, confira a diferença atualizada e confirme novamente
+  quando a tela pedir confirmação.
 - `saving`: "Fechando…", campos desabilitados.
 - `approval`: o servidor respondeu 409 `CASH_TOLERANCE_EXCEEDED`; o modal mostra
   o pedido, o desfecho (pendente, aprovado ou rejeitado) e a diferença. A sessão
   continua Aberta.
 - `conclude`: pedido aprovado; o valor contado vem preenchido e desabilitado, e
   o botão Concluir fechamento envia o close com `approval_id`.
-- `success`: o modal fecha, a lista e o detalhe são atualizados e a sessão
-  aparece como Fechada, com contado e diferença persistidos.
+- `success`: a lista e o detalhe são atualizados e a sessão aparece como
+  Fechada, com o valor contado e a diferença registrada. Se a diferença
+  registrada corresponder à confirmada, o modal fecha automaticamente.
+- `receipt`: se o caixa mudar durante o fechamento e a diferença registrada
+  divergir da confirmada, a sessão já está Fechada. O modal permanece aberto
+  com o recibo que mostra a diferença confirmada e a diferença registrada.
+  Use **Fechar** para dispensar o recibo.
 - `erro`: volta ao formulário com a mensagem do código devolvido; no pedido
   rejeitado, Voltar libera a correção da contagem.
 

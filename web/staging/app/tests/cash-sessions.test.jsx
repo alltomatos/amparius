@@ -407,6 +407,23 @@ describe("CashSessionDetail", () => {
     expect(screen.getByText("Nenhum movimento registrado nesta sessão.")).toBeInTheDocument();
   });
 
+  it("bloqueia movimento e fechamento quando falha a atualização do detalhe em cache", async () => {
+    const api = fakeApi();
+    const client = renderDetail(api);
+
+    const closeButton = await screen.findByRole("button", { name: "Fechar caixa" });
+    const movementButton = screen.getByRole("button", { name: "Registrar movimento" });
+    expect(closeButton).toBeEnabled();
+    expect(movementButton).toBeEnabled();
+
+    api.getCashSession.mockRejectedValueOnce({ status: 503 });
+    await client.refetchQueries({ type: "active" });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível carregar a sessão de caixa.");
+    expect(screen.getByRole("button", { name: "Fechar caixa" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Registrar movimento" })).toBeDisabled();
+  });
+
   it("registra movimentos de entrada e saída com motivo", async () => {
     const user = userEvent.setup();
     const api = fakeApi();

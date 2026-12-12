@@ -180,7 +180,7 @@
   "finance.dialog.closed_difference_changed": "O caixa foi fechado com uma diferença diferente da confirmada.",
   "finance.dialog.confirmed_difference": "Diferença confirmada:",
   "finance.dialog.recorded_difference": "Diferença registrada:",
-  "finance.dialog.difference_after": "é a diferença prevista para este fechamento.",
+  "finance.dialog.difference_after": "é a prevista para este fechamento.",
   "finance.dialog.counted_label": "Contado:",
   "finance.dialog.expected_label": "Esperado:",
   "finance.detail.read_only": "Seu perfil tem acesso de leitura ao financeiro. Abrir, movimentar e fechar caixa exigem finance:write.",

@@ -358,7 +358,7 @@ export function MovementDialog({ open, onOpenChange, api, sessionId, onCreated, 
  * Com diferença diferente de zero, o envio exige um segundo passo explícito —
  * o fechamento nunca "resolve" a diferença em silêncio: ela é persistida.
  */
-export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed, returnFocusRef, approval, onApprovalStale }) {
+export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed, returnFocusRef, approval, onApprovalStale, onApprovalCreated }) {
   const t = useMessages(messages);
   // approval.id existe quando a tela já sabe que o fechamento foi aprovado:
   // o diálogo vira "concluir" e envia approval_id com o valor aprovado.
@@ -373,12 +373,17 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState(() => newIdempotencyKey());
+  const [review, setReview] = useState(null);
+  const [receipt, setReceipt] = useState(null);
+  const sending = useRef(false);
   const invalidFields = error && error.code !== "CASH_SESSION_NOT_OPENER";
 
   useEffect(() => {
     if (!open) return;
     setCounted(concluding && approvedCounted !== null ? centsToInput(approvedCounted) : "");
     setNote("");
+    setReview(null);
+    setReceipt(null);
     setStep("form");
     setApprovalState(null);
     setError(null);
@@ -396,7 +401,7 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
   const confirmRef = useRef(null);
   const previousStepRef = useRef("form");
   useEffect(() => {
-    if (step === "confirm") {
+    if (step === "confirm" || step === "receipt") {
       if (confirmRef.current?.isConnected) confirmRef.current.focus();
     } else if (previousStepRef.current === "confirm") {
       if (countedRef.current?.isConnected) countedRef.current.focus();
@@ -404,11 +409,29 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
     previousStepRef.current = step;
   }, [step]);
 
-  async function send(cents, approvalId) {
-    const effectiveApprovalId = approvalId || (concluding ? approval.id : null);
+  async function send(cents, effectiveApprovalId, confirmedDifference) {
+    if (sending.current) return;
+    sending.current = true;
     setSaving(true);
     setError(null);
+    let freshDifference = null;
     try {
+      const latest = await api.getCashSession(session.id);
+      freshDifference = previewDifference(cents, latest.expectedAmountCents);
+      if (freshDifference !== null && (
+        confirmedDifference !== undefined
+          ? freshDifference !== confirmedDifference
+          : !effectiveApprovalId && freshDifference !== 0n
+      )) {
+        setReview({ cents, effectiveApprovalId, difference: freshDifference, expected: latest.expectedAmountCents });
+        setStep("confirm");
+        if (confirmedDifference !== undefined) setError({ message: t("finance.dialog.expected_changed") });
+        return;
+      }
+      if (confirmedDifference !== undefined && freshDifference === null) {
+        setError({ message: t("finance.detail.error") });
+        return;
+      }
       const closed = await api.closeCashSession(session.id, {
         countedAmountCents: cents,
         note: note.trim(),
@@ -416,7 +439,13 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
         ...(effectiveApprovalId ? { approvalId: effectiveApprovalId } : {}),
       });
       if (typeof onClosed === "function") onClosed(closed);
-      onOpenChange(false);
+      const recorded = closed?.differenceAmountCents;
+      if (freshDifference !== null && recorded != null && recorded !== freshDifference) {
+        setReceipt({ confirmed: freshDifference, recorded });
+        setStep("receipt");
+      } else {
+        onOpenChange(false);
+      }
     } catch (err) {
       // Diferença acima da tolerância não é falha: o servidor criou (ou
       // reusou) o pedido de aprovação e manteve a sessão aberta. A tela lê o
@@ -424,7 +453,6 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
       // tentativa (pK2PIlMh).
       const created = cashCloseApproval(err);
       if (created) {
-        const localDifference = previewDifference(cents, session && session.expectedAmountCents);
         let detail = null;
         try {
           detail = await api.getApproval(created.approvalId);
@@ -439,13 +467,14 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
             : cents,
           differenceCents: detail && detail.difference_amount_cents !== null && detail.difference_amount_cents !== undefined
             ? detail.difference_amount_cents
-            : (created.differenceCents === null ? localDifference : created.differenceCents),
+            : (created.differenceCents === null ? freshDifference : created.differenceCents),
           note: detail && typeof detail.note === "string" ? detail.note : "",
         });
         // O close definitivo com approval_id usa uma chave nova (ADR 0058
         // §6.1); a chave do 409 fica com o pedido de aprovação.
         setIdempotencyKey(newIdempotencyKey());
         setStep("approval");
+        await onApprovalCreated();
         return;
       }
       const code = errorCode(err);
@@ -461,31 +490,27 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
       }
       setStep("form");
     } finally {
+      sending.current = false;
       setSaving(false);
     }
   }
 
   async function submit(event) {
     event.preventDefault();
-    if (step === "approval") return;
+    if (step !== "form") return;
     if (parsed.error) {
       setError({ message: parsed.error });
       return;
     }
     if (concluding) {
-      await send(parsed.cents, approval.id);
-      return;
-    }
-    if (difference !== null && difference !== 0n) {
-      setStep("confirm");
-      setError(null);
+      await send(parsed.cents, approval.id, difference ?? undefined);
       return;
     }
     await send(parsed.cents);
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => { if (!sending.current) onOpenChange(next); }}>
       <DialogContent
         closeLabel={t("finance.dialog.dismiss")}
         onCloseAutoFocus={(event) => {
@@ -505,10 +530,16 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
           </DialogHeader>
 
           <p class="text-sm">
-            {t("finance.dialog.expected")} <span class="tabular-nums font-medium">{formatCents(session && session.expectedAmountCents)}</span>
+            {t("finance.dialog.expected")} <span class="tabular-nums font-medium">{formatCents(step === "confirm" ? review.expected : session?.expectedAmountCents)}</span>
           </p>
 
-          {step === "form" ? (
+          {step === "receipt" ? (
+            <div role="alert" class="grid gap-2 rounded-lg border p-4 text-sm">
+              <p>{t("finance.dialog.closed_difference_changed")}</p>
+              <p>{t("finance.dialog.confirmed_difference")} <DifferenceCell value={receipt.confirmed} /></p>
+              <p>{t("finance.dialog.recorded_difference")} <DifferenceCell value={receipt.recorded} /></p>
+            </div>
+          ) : step === "form" ? (
             <div class="grid gap-4">
               <div class="grid gap-2">
                 <Label for="cash-counted-amount">{t("finance.dialog.counted")}</Label>
@@ -588,11 +619,11 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
           ) : (
             <div class="grid gap-2 rounded-lg border p-4" role="group" aria-label={t("finance.dialog.confirm_label")}>
               <p class="text-sm">
-                {t("finance.dialog.difference_before")} <DifferenceCell value={difference} /> {t("finance.dialog.difference_after")}
+                {t("finance.dialog.difference_before")} <DifferenceCell value={review.difference} /> {t("finance.dialog.difference_after")}
               </p>
               <p class="text-sm text-muted-foreground">
-                {t("finance.dialog.counted_label")} <span class="tabular-nums">{formatCents(parsed.cents)}</span> · {t("finance.dialog.expected_label")}{" "}
-                <span class="tabular-nums">{formatCents(session && session.expectedAmountCents)}</span>
+                {t("finance.dialog.counted_label")} <span class="tabular-nums">{formatCents(review.cents)}</span> · {t("finance.dialog.expected_label")}{" "}
+                <span class="tabular-nums">{formatCents(review.expected)}</span>
               </p>
             </div>
           )}
@@ -600,7 +631,11 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
           <FormError error={error} id="cash-close-error" />
 
           <DialogFooter>
-            {step === "approval" ? (
+            {step === "receipt" ? (
+              <Button ref={confirmRef} type="button" onClick={() => onOpenChange(false)}>
+                {t("finance.dialog.dismiss")}
+              </Button>
+            ) : step === "approval" ? (
               approvalState && approvalState.status === "rejected" ? (
                 <Button
                   type="button"
@@ -615,7 +650,7 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
                   {t("finance.dialog.back")}
                 </Button>
               ) : (
-                <Button type="button" onClick={() => onOpenChange(false)}>
+                <Button type="button" disabled={saving} onClick={() => onOpenChange(false)}>
                   {t("finance.dialog.dismiss")}
                 </Button>
               )
@@ -628,14 +663,14 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
                 {t("finance.dialog.cancel")}
               </Button>
             )}
-            {step === "approval" ? (
+            {step === "receipt" ? null : step === "approval" ? (
               approvalState && approvalState.status === "approved" ? (
-                <Button type="button" onClick={() => send(approvalState.countedCents, approvalState.id)} disabled={saving}>
+                <Button type="button" onClick={() => send(approvalState.countedCents, approvalState.id, approvalState.differenceCents ?? undefined)} disabled={saving}>
                   {saving ? t("finance.dialog.closing") : t("finance.dialog.approval_conclude")}
                 </Button>
               ) : null
             ) : step === "confirm" ? (
-              <Button ref={confirmRef} type="button" onClick={() => send(parsed.cents)} disabled={saving}>
+              <Button ref={confirmRef} type="button" onClick={() => send(review.cents, review.effectiveApprovalId, review.difference)} disabled={saving}>
                 {saving ? t("finance.dialog.closing") : t("finance.dialog.confirm")}
               </Button>
             ) : (

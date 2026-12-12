@@ -77,6 +77,7 @@
   "finance.approvals.feedback_rejected": "Pedido rejeitado.",
   "finance.approvals.confirm_title_approved": "Aprovar pedido",
   "finance.approvals.confirm_title_rejected": "Rejeitar pedido",
+  "finance.approvals.confirm_desc_approved_cash_close": "A sessão continua aberta. Após a aprovação, quem abriu a sessão conclui o fechamento no Caixa.",
   "finance.approvals.confirm_desc_approved": "A baixa deverá ser repetida manualmente.",
   "finance.approvals.confirm_desc_rejected": "A rejeição encerra este pedido.",
   "finance.approvals.confirm_note": "Motivo (opcional)",

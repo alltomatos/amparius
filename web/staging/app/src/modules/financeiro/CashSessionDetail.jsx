@@ -110,7 +110,7 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
     (approval.isPending || !approvalStatus || approvalStatus === "pending");
   const awaitingDecision = (approvalPendingLike || approvalApproved) && !approvalStale;
 
-  const canAct = isOpen && !blockReason;
+  const canAct = isOpen && !blockReason && !detail.isError;
 
   function afterChange(id) {
     if (typeof onChanged === "function") onChanged(id);
@@ -371,6 +371,7 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
               differenceAmountCents: approvalItem.difference_amount_cents,
             }
           : null}
+        onApprovalCreated={() => detail.refetch()}
         onApprovalStale={(id) => {
           setStaleApprovalId(id);
           if (id === session.approvalId) approval.refetch();

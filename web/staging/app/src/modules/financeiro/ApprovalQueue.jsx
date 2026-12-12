@@ -248,7 +248,9 @@ function Queue({ ctx, user, scope, detailId, titleId, t }) {
         (trigger.current?.isConnected && !trigger.current.disabled ? trigger.current : document.querySelector('[aria-label="' + title + '"] h2'))?.focus();
       }}>
         <DialogTitle>{t("confirm_title_" + confirmation.value)}</DialogTitle>
-        <DialogDescription>{t("confirm_desc_" + confirmation.value)}</DialogDescription>
+        <DialogDescription>{t(confirmation.value === "approved" && target?.kind === "cash_close"
+          ? "confirm_desc_approved_cash_close"
+          : "confirm_desc_" + confirmation.value)}</DialogDescription>
         <form class="grid gap-3" onSubmit={submit}>
           <label class="grid gap-1">{t("confirm_note")}
             <textarea class="rounded border p-2" value={note} disabled={busy} onInput={(event) => setNote(event.currentTarget.value)} />

@@ -2,7 +2,7 @@
 help_id: erp-financeiro-caixa-fechar
 title: Fechar caixa com valor contado
 locale: pt-BR
-version: 3
+version: 4
 app: erp-web
 module: finance
 screen_id: erp.finance.cash.close
@@ -46,7 +46,7 @@ pode ter mudado.
 
 ## Ações
 
-- **Fechar caixa** — com diferença zero, envia direto. Com diferença diferente
+- **Fechar caixa** — com diferença zero após a consulta do esperado, envia direto. Com diferença diferente
   de zero, abre o passo de confirmação.
 - **Confirmar fechamento** — segundo passo explícito quando há diferença;
   registra o valor contado, a observação e a diferença.
@@ -68,7 +68,10 @@ close definitivo é nova, como o pedido de aprovação exige.
 
 - `form`: campos de contagem e observação, com a diferença prevista calculada no
   navegador.
-- `confirm`: bloco com a diferença que será registrada, o contado e o esperado;
+- `confirm`: bloco com a diferença prevista, o contado e o esperado. Se o esperado
+  mudar antes do envio, confira a diferença atualizada e confirme novamente.
+  Se o servidor registrar outro valor, o aviso mostra a diferença confirmada
+  e a registrada;
   botão "Confirmar fechamento".
 - `saving`: "Fechando…", campos desabilitados.
 - `approval`: o servidor respondeu 409 `CASH_TOLERANCE_EXCEEDED`; o modal mostra

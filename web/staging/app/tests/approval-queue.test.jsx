@@ -211,3 +211,12 @@ describe.each([
     expect(api.decideApproval).not.toHaveBeenCalled();
   });
 });
+
+it("orienta a conclusão do caixa depois da aprovação", async () => {
+  mount({ permissions: [read, "finance:approve_cash"], rows: [{ ...pending, kind: "cash_close" }], detailId: "a1" });
+  await open();
+  expect(screen.getByRole("dialog")).toHaveTextContent(
+    "A sessão continua aberta. Após a aprovação, quem abriu a sessão conclui o fechamento no Caixa.",
+  );
+  expect(screen.getByRole("dialog")).not.toHaveTextContent("A baixa deverá ser repetida manualmente.");
+});

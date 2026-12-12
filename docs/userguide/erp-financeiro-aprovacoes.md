@@ -2,7 +2,7 @@
 help_id: erp-financeiro-aprovacoes
 title: Aprovações: fila, detalhe e decisão
 locale: pt-BR
-version: 5
+version: 6
 app: erp-web
 module: finance
 screen_id: erp.finance.approvals
@@ -89,8 +89,10 @@ Empresa, quando o nome não resolve, também aparece o identificador abreviado.
   endereço. Com o detalhe aberto, a fila consulta a lista sem o filtro de
   situação, o que pode carregar ou revalidar os pedidos exibidos.
 - **Voltar para a fila** — o link do topo do detalhe devolve à fila.
-- **Aprovar** — abre o diálogo Aprovar pedido, com o aviso de que a baixa
-  deverá ser repetida manualmente. Informe um motivo se quiser e confirme em
+- **Aprovar** — abre o diálogo Aprovar pedido, com a orientação para o tipo de pedido.
+  Para fechamento de caixa, a sessão permanece aberta e quem abriu conclui o
+  fechamento no Caixa após a aprovação. Para baixa, repita a baixa manualmente.
+  Informe um motivo se quiser e confirme em
   Confirmar aprovação.
 - **Rejeitar** — abre o diálogo Rejeitar pedido, com o aviso de que a rejeição
   encerra o pedido. O motivo é opcional; confirme em Confirmar rejeição.

@@ -909,6 +909,78 @@ Sem banco, sem migração. Não apagar contêineres nem imagens.
   ordenação dos bloqueados no fim e paginação.
 - CI do GitHub não é gate.
 
+## §7.12 Web `UDZTXSTB` — abas do Financeiro sob demanda e recuperação de falha (dmDILzM8, 12/12/2026)
+
+Só web. Sem migração (schema 75), sem API nova e sem mudança de Caddy: a API
+`8e4a65f` continua na 18096.
+
+### Merge
+
+| Etapa | Branch | PR | Merge na main |
+| --- | --- | --- | --- |
+| Abas do Financeiro sob demanda | `perf/dmdilzm8-finance-tabs` @ `384132d` | #320 | `7419b25` |
+
+`main` antes: `8fd62b2`. Depois: `7419b25`. O PR levou 16 arquivos de web
+(12 de `src/modules/financeiro`, 4 de teste, mais locales). Nenhum parecer
+no PR.
+
+### Build
+
+- Node 22.22.3, `npm run build` no topo `7419b25`: entry
+  **`app-UDZTXSTB.js`** / CSS `app-83a41ace6a7f.css`, gate OK.
+- Gzip medido: app 19.450/30.000; home 40.855/41.000; ativação
+  32.200/33.000; ajuda 4.157/6.000; **financeiro 82.076/90.000 (7.924 de
+  folga)**; CSS 9.035/11.000. CSP do Select igual
+  (`sha256-441zG27rExd4/il+NvIqyL8zFx5XmyNQtE381kSkUJk=`).
+- Chunks sob demanda criados pelo `import()`:
+  - Aprovações: `ApprovalQueue-KANQOA7W.js` (15.159 B)
+  - Parcelas: `ParcelasPanel-UCKIBGPG.js` (987 B)
+  - Contas a pagar: `PayablePanel-BDP7U565.js` (2.445 B)
+  - Rota do Financeiro segue estática: `financeiro-R4XKBFIF.js` (40.179 B);
+    Caixa continua no chunk estático.
+- Tar `web-entry-7419b25.tar`, 790.528 B, sha256
+  `02c02ded9dd350f0064076c3cd6e78cdacfbd059cf3e12b74bbbc431f7855288`
+  (82 arquivos de `dist/` + `index.html`).
+
+### Web
+
+- `web-cutover.sh`: **761 arquivos públicos** conferidos; `dist` com 758.
+- `app.previous` guarda **`NW6KQZ72`**. Índice antes `9ab023f3…`, depois
+  `ec5635c6…` (1.531 B). Corte às `16:50:19Z`.
+- API `8e4a65f` (18096) e Caddy `cab6c6b9…` (16 upstreams para 18096)
+  intactos.
+
+### Verificação (pela borda, com login)
+
+```text
+login = 200 ; cash-sessions/approvals sem token = 401 ; 401
+/ = 200 ; entry app-UDZTXSTB.js ; 9 modulepreload
+./dist/app-UDZTXSTB.js = 200 ; os 8 chunks do grafo = 200
+/dist/ApprovalQueue-KANQOA7W.js = 200 js=True
+/dist/ParcelasPanel-UCKIBGPG.js = 200 js=True
+/dist/PayablePanel-BDP7U565.js = 200 js=True
+/dist/financeiro-R4XKBFIF.js = 200 js=True
+/dist/help-7d66dd871838/erp-login.pt-BR.json = 200 (6.493 B)
+/v1/help/index = 200, indexVersion=30, 34 paginas
+healthz = 200 ; readyz = 200 ; manager = 200 ; /_dev/ = 404
+/version interno (18096) = {"commit":"8e4a65f"} ; goose = 75
+```
+
+### Rollback (nada executado)
+
+```sh
+# web: volta ao NW6KQZ72 (API 8e4a65f e Caddy ficam como estão)
+cd /opt/amparius-staging-releases/detalhe-usuario-3525462 && bash web-cutover.sh rollback
+```
+
+Sem banco, sem Caddy, sem API.
+
+### Não provado neste corte
+
+- Navegador: navegação real entre as abas, retry após 503 do chunk, link
+  com `?id=` em Parcelas e Contas a pagar, e ausência de erro de console.
+- CI do GitHub não é gate.
+
 ## Pendências
 
 - Ronaldo valida no navegador, com sessão autenticada, a abertura, a

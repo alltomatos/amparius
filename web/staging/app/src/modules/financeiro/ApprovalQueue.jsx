@@ -50,7 +50,9 @@ export function ApprovalQueue({ ctx, detailId: detailRoute }) {
 function DecisionButtons({ row, user, blocked, onDecision, t }) {
   if (row.status !== "pending") return null;
   const permission = kindKeys[row.kind]?.[1];
-  const reason = !permission || !user.effectivePermissions.includes(permission)
+  const unavailable = row.actionable === false;
+  const reason = unavailable ? t("finance.approvals." + row.blocked_reason, {}, t("finance.approvals.error_cannot_decide"))
+    : !permission || !user.effectivePermissions.includes(permission)
     ? t("finance.approvals.error_cannot_decide")
     : row.requested_by === user.id ? t("finance.approvals.self_reason")
       : row.company_id !== user.companyId ? t("finance.approvals.error_company_not_allowed") : "";
@@ -62,7 +64,7 @@ function DecisionButtons({ row, user, blocked, onDecision, t }) {
           if (!disabled) onDecision(row, value, event.currentTarget);
         }}>{t(key)}</Button>
     ))}
-    {reason && <span class="text-sm">{reason}</span>}
+    {reason && <span class="text-sm">{unavailable && <Badge variant="secondary">{t("finance.approvals.not_actionable")}</Badge>} {reason}</span>}
   </div>;
 }
 
@@ -133,7 +135,7 @@ function Queue({ ctx, user, scope, detailId, titleId }) {
   async function submit(event) {
     event.preventDefault();
     const active = accessScope(ctx);
-    if (sending.current || blocked || !navigator.onLine || !target || target.status !== "pending" ||
+    if (sending.current || blocked || !navigator.onLine || !target || target.status !== "pending" || target.actionable === false ||
         target.company_id !== scope.companyId || target.requested_by === scope.userId ||
         !ctx.session.currentUser?.()?.effectivePermissions?.includes(kindKeys[target.kind]?.[1]) ||
         active?.tenantId !== scope.tenantId || active?.companyId !== scope.companyId || active?.userId !== scope.userId) return;
@@ -256,7 +258,7 @@ function Queue({ ctx, user, scope, detailId, titleId }) {
           {(feedback || !online) && <p role="alert">{!online ? t("finance.approvals.offline") : feedback}</p>}
           <div class="flex flex-wrap gap-2">
             <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirmation(null)}>{t("finance.approvals.confirm_cancel")}</Button>
-            <Button type="submit" disabled={blocked || !target || target.status !== "pending"}>
+            <Button type="submit" disabled={blocked || !target || target.status !== "pending" || target.actionable === false}>
               {busy ? t("finance.approvals.sending") : (confirmation.value === "approved" ? t("finance.approvals.confirm_button_approved") : t("finance.approvals.confirm_button_rejected"))}
             </Button>
           </div>

@@ -981,6 +981,129 @@ Sem banco, sem Caddy, sem API.
   com `?id=` em Parcelas e Contas a pagar, e ausência de erro de console.
 - CI do GitHub não é gate.
 
+## §7.13 API `803b805` e web `56CIMJDP` — fechamento de caixa aprovado (pK2PIlMh, 12/12/2026)
+
+Backend, tela e Caddy. Sem migração (schema 75). O Caddy muda de porta e
+ganha a consulta do pedido, que faltava no allowlist.
+
+### Merges
+
+| Etapa | Commit | Conteúdo |
+| --- | --- | --- |
+| Fechamento aprovado e pedido único | `486253c` | 20 arquivos: API de aprovações/caixa, contratos, guias, locale, client web e testes |
+| C1: 409 devolve o formulário editável | `803b805` | 7 arquivos de web, contrato e guia |
+
+`main` antes: `7419b25`. Depois: `803b805`; localmente, `7f0532e`
+acrescenta o allowlist do Caddy descrito abaixo. Pareceres do Analista em
+`docs/qa/pk2pilmh-486253c-parecer.md` e
+`docs/qa/pk2pilmh-c1-803b805-reteste-2026-12-12.md` (não versionados neste
+corte).
+
+### Gate local (12/12/2026)
+
+```text
+go test ./internal/modules/finance/... -> ok 0.326s
+go build ./...                        -> exit 0
+npm test                              -> node 70/70 + vitest 340/340 (33 arquivos)
+npm run help:check                    -> HELP_OK: 34 páginas, índice 4374 B gzip
+npm run build                         -> gate OK, entry app-56CIMJDP.js
+```
+
+Bytes gzip exatos (`dist/bundle-report.json`): app 19.451/30.000; home-app
+40.857/41.000; ativação 32.201/33.000; ajuda 4.156/6.000; **financeiro
+84.275/90.000**; CSS 9.035/11.000. CSP do Select igual
+(`sha256-441zG27rExd4/il+NvIqyL8zFx5XmyNQtE381kSkUJk=`).
+
+### Caddy: lacuna encontrada e corrigida
+
+O commit `486253c` criou `GET /v1/finance/approvals/{id}`, mas não o liberou
+em `@finance_detail`. Pela borda o detalhe respondia **404** (não 401) e o
+Caixa não conseguiria ler o pedido vinculado. Corrigido em `7f0532e`
+(`ops(caddy): libera consulta de pedido de aprovacao na borda`), com casos
+novos em `web/control-plane/tests/caddy-finance-allowlist.test.mjs`
+(libera UUID; mantém fechados `/note`, UUID inválido e PUT).
+
+### Imagem e catálogo
+
+- Imagem `amparius-api:staging-803b805`, id
+  `sha256:b23dbe3c…`, linux/amd64, 9.795.980 B, usuário `amparius`;
+  tar `api.tar` sha256
+  `f426ab1576f13ee7b28eadb3939bc2fae7f81b5a096abb6dbd3817ea65478f32`
+  (9.812.992 B). `docker build --check`: sem avisos.
+- Conferido **dentro da imagem**: `indexVersion=32`, 34 páginas,
+  `erp-financeiro-caixa-fechar` versão 3.
+- API `amparius-staging-api-live-803b805` na `127.0.0.1:18097` desde
+  `19:04:13Z`; `...-8e4a65f` (18096) preservada e no ar. Nenhuma migração
+  rodou.
+- Caddy: passo 1 só de porta (`18096` → `18097`, `ede36807…`, 19:07Z),
+  substituído pelo passo final `44c4bf1a…` com o allowlist novo (16
+  upstreams para 18097, 0 para 18096) às `19:11:44Z`. Anterior para
+  rollback: `cab6c6b9…` (16 upstreams para 18096).
+
+### Web
+
+- Entry **`app-56CIMJDP.js`**, CSS `app-83a41ace6a7f.css` (inalterado).
+- Chunks das três abas: `ApprovalQueue-QOPVEXLG.js` (15.159 B),
+  `ParcelasPanel-VPXYGWNO.js` (987 B), `PayablePanel-QCEPEPR5.js`
+  (2.445 B); rota estática `financeiro-C35MGSPB.js`; ajuda
+  `help-panel-O4WIPLZ3.js` + `help-9cccd4b8d582/`.
+- `web-cutover.sh`: **808 arquivos públicos** conferidos; `dist` com 805.
+- `app.previous` guarda **`UDZTXSTB`**. Índice antes `ec5635c6…` (1.531 B),
+  depois `c71177e4…` (1.531 B). Corte do web às `19:05:36Z`.
+- Tar `web.tar` 808.960 B, sha256
+  `fbbead6f11c64b5f7092844a56c2c3945b475d1be3e906411292b48f6f01ee17`;
+  anterior `web.tar.prev-UDZTXSTB` sha256
+  `02c02ded9dd350f0064076c3cd6e78cdacfbd059cf3e12b74bbbc431f7855288`.
+
+### Verificação (pela borda, sem token)
+
+```text
+/ = 200 ; entry app-56CIMJDP.js ; app-83a41ace6a7f.css = 200
+/dist/ApprovalQueue-QOPVEXLG.js = 200 js=True
+/dist/ParcelasPanel-VPXYGWNO.js = 200 js=True
+/dist/PayablePanel-QCEPEPR5.js = 200 js=True
+/dist/financeiro-C35MGSPB.js = 200 js=True ; /dist/help-panel-O4WIPLZ3.js = 200 js=True
+/login.html = 200 ; healthz = 200 ; readyz = 200 ; manager = 200
+/_dev/ = 404 ; /v1/context = 404
+/v1/finance/approvals = 401 ; /v1/finance/approvals/<uuid> = 401
+/v1/finance/approvals/<uuid>/note = 404 ; /v1/finance/approvals/x = 404
+/v1/help/index = 401 (exige sessão; antes do corte também era 401)
+/version interno (18097) = {"commit":"803b805"} ; (18096) = {"commit":"8e4a65f"}
+goose = 75 ; amparius_app | f | f
+catálogo na imagem: indexVersion 32, 34 páginas, guia fechar caixa v3
+banco (somente leitura): sessão aberta 01a24a92-7069-7ee1-9551-cfc362c7ff45 com
+  requires_approval=f e approval_id nulo
+```
+
+### Rollback (nada executado)
+
+```sh
+# web: volta ao UDZTXSTB (API e Caddy ficam como estão)
+cd /opt/amparius-staging-releases/detalhe-usuario-3525462 && bash web-cutover.sh rollback
+
+# Caddy: volta ao cab6c6b9 (16 upstreams para 18096)
+PREVIOUS=/opt/amparius-staging-releases/pub-pk2pilmh-803b805/Caddyfile.previous
+ACTIVE=/opt/amparius-staging-releases/prep-9ecde70.tJ2o2I/src/deploy/staging/Caddyfile
+sha256sum "$PREVIOUS"   # cab6c6b9… antes de aplicar
+cat "$PREVIOUS" > "$ACTIVE" && docker restart amparius-staging-https
+curl -fsS https://hml.amparius.com/healthz
+```
+
+O `caddy-cutover.sh rollback` exige as sete variáveis do topo do script
+(`NEXT_SRC`, `CUR_PORT`, `NEW_PORT`, `EXPECTED_RENDERED_SHA`…); por isso o
+caminho acima é o manual, mais curto. Não apagar contêiner ou imagem.
+
+### Não provado neste corte
+
+- `/v1/help/index` e as páginas de ajuda **pela borda com sessão** (sem token
+  dão 401): 34 páginas e índice 32 foram provados dentro da imagem que está
+  servindo.
+- `requires_approval` em sessão aberta: provado no banco (coluna `f`,
+  `approval_id` nulo); a mesma leitura **pela API com sessão** não foi feita.
+- Navegador: 409 `APPROVAL_NOT_GRANTED` atravessando Caddy, faixa
+  "Aprovação desatualizada", "Concluir fechamento" e sessão fechada sem CTA.
+- CI do GitHub não é gate.
+
 ## Pendências
 
 - Ronaldo valida no navegador, com sessão autenticada, a abertura, a

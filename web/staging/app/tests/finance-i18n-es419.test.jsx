@@ -95,7 +95,7 @@ it("Aprovações: autoaprovação explica em espanhol e bloqueia", async () => {
   renderEs(<ApprovalQueue ctx={ctx} />);
 
   const button = await screen.findByRole("button", { name: "Aprobar" });
-  expect(button).toHaveAttribute("aria-disabled", "true");
+  expect(button).toBeDisabled();
   expect(button).toHaveAttribute("title", "Usted presentó esta solicitud y no puede decidirla.");
   expect(screen.queryByText(/Você solicitou/)).toBeNull();
 });

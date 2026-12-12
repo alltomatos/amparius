@@ -387,7 +387,7 @@ export function Login({ ctx, catalog, onAuthenticated, initialEmail, sessionExpi
             </form>
           </div>
 
-          <div data-slot="card-footer" class="flex items-center px-6 [.border-t]:pt-6">
+          <div data-slot="card-footer" class="flex items-center justify-center px-6 [.border-t]:pt-6">
             <p class="text-xs text-muted-foreground">{t("auth.login.footer")}</p>
           </div>
         </div>

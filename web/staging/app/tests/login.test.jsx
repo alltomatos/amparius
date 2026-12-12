@@ -42,7 +42,10 @@ beforeEach(() => {
 
 describe("CW-01 login", () => {
   it("idle: foco no e-mail e campos com type/autocomplete corretos", async () => {
-    setup(async () => ({ status: "authenticated", user: null }));
+    const { container } = setup(async () => ({ status: "authenticated", user: null }));
+
+    expect(container.querySelector('[data-slot="card-footer"]')).toHaveClass("justify-center");
+    expect(container.querySelector('[data-slot="card"]')).toHaveClass("shadow-xl");
 
     const email = screen.getByLabelText("E-mail");
     await waitFor(() => expect(email).toHaveFocus());

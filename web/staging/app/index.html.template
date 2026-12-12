@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Amparius</title>
   <link rel="stylesheet" href="./dist/__APP_CSS__" />
+__APP_PRELOADS__
 </head>
 <body>
   <div id="app"></div>

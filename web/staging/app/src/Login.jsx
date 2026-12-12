@@ -1,5 +1,5 @@
-// CW-01: login reescrito com os primitivos do shadcn (Button/Input/Label/Card)
-// sobre a tela de referência do spike (logo à esquerda, caixa à direita).
+// CW-01: classes fixas do login, com a mesma apar?ncia dos primitivos shadcn.
+// As classes j? est?o combinadas para dispensar tailwind-merge no primeiro render.
 //
 // O que NÃO muda: `auth-session.js`, `auth-catalog.js` e o contrato /v1/auth/*.
 // `createLoginFlow` continua sendo o único caminho para `session.login`, e o
@@ -23,15 +23,11 @@ import { Language, useMessages } from "./i18n.js";
 import messages from "./locales/login.pt-BR.json";
 import { sessionExpiredText } from "./locales/session-expired.js";
 import { createLoginFlow } from "./login-controller.js";
-import { Button } from "./components/ui/button.jsx";
-import { Input } from "./components/ui/input.jsx";
-import { Label } from "./components/ui/label.jsx";
-import {
-  Card,
-  CardContent,
-  CardFooter,
-  CardHeader,
-} from "./components/ui/card.jsx";
+import { Root as LoginLabel } from "@radix-ui/react-label";
+
+const buttonClass = "inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-all outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
+const labelClass = "flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50";
+const inputClass = "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40";
 
 // Códigos que respondem à mesma mensagem. Qualquer variação de "não existe",
 // "senha errada" ou "tenant ambíguo" cai aqui: o usuário nunca descobre se o
@@ -240,16 +236,16 @@ export function Login({ ctx, catalog, onAuthenticated, initialEmail, sessionExpi
       </section>
 
       <section class="flex items-center justify-center px-4 py-10 lg:px-10">
-        <Card className="w-full max-w-[400px] shadow-xl">
-          <CardHeader>
+        <div data-slot="card" class="flex flex-col gap-6 rounded-xl border bg-card py-6 text-card-foreground w-full max-w-[400px] shadow-xl">
+          <div data-slot="card-header" class="@container/card-header grid auto-rows-min grid-rows-[auto_auto] items-start gap-2 px-6 has-data-[slot=card-action]:grid-cols-[1fr_auto] [.border-b]:pb-6">
             <div class="flex items-center justify-between gap-2">
               <h1 class="text-xl font-semibold leading-none tracking-tight">{title}</h1>
               <button type="button" class="context-help-trigger" data-help="erp.login" aria-label={t("help.open_button")}>?</button>
             </div>
             <p class="text-sm text-muted-foreground">{description}</p>
-          </CardHeader>
+          </div>
 
-          <CardContent>
+          <div data-slot="card-content" class="px-6">
             {showExpired && (
               <div role="status" class="cw-notice">
                 {sessionExpiredText(locale)}
@@ -268,7 +264,7 @@ export function Login({ ctx, catalog, onAuthenticated, initialEmail, sessionExpi
             <form onSubmit={submit} class="grid gap-4" noValidate>
               {selecting ? (
                 <div class="grid gap-2">
-                  <Label for="cw-company">{t("auth.login.company")}</Label>
+                  <LoginLabel data-slot="label" class={labelClass} for="cw-company">{t("auth.login.company")}</LoginLabel>
                   <select
                     id="cw-company"
                     name="company"
@@ -293,8 +289,8 @@ export function Login({ ctx, catalog, onAuthenticated, initialEmail, sessionExpi
               ) : (
                 <>
                   <div class="grid gap-2">
-                    <Label for="cw-email">{t("auth.login.email")}</Label>
-                    <Input
+                    <LoginLabel data-slot="label" class={labelClass} for="cw-email">{t("auth.login.email")}</LoginLabel>
+                    <input data-slot="input" class={inputClass}
                       ref={emailRef}
                       id="cw-email"
                       name="email"
@@ -310,8 +306,8 @@ export function Login({ ctx, catalog, onAuthenticated, initialEmail, sessionExpi
                   </div>
 
                   <div class="grid gap-2">
-                    <Label for="cw-password">{t("auth.login.password")}</Label>
-                    <Input
+                    <LoginLabel data-slot="label" class={labelClass} for="cw-password">{t("auth.login.password")}</LoginLabel>
+                    <input data-slot="input" class={inputClass}
                       id="cw-password"
                       name="password"
                       type="password"
@@ -323,7 +319,7 @@ export function Login({ ctx, catalog, onAuthenticated, initialEmail, sessionExpi
                     />
                   </div>
 
-                  <Label className="flex items-center gap-2">
+                  <LoginLabel data-slot="label" class={labelClass}>
                     <input
                       type="checkbox"
                       checked={remember}
@@ -335,12 +331,12 @@ export function Login({ ctx, catalog, onAuthenticated, initialEmail, sessionExpi
                       }}
                     />
                     {t("auth.login.remember")}
-                  </Label>
+                  </LoginLabel>
 
                   {status === "mfa" && (
                     <div class="grid gap-2">
-                      <Label for="cw-mfa">{t("auth.login.mfa")}</Label>
-                      <Input
+                      <LoginLabel data-slot="label" class={labelClass} for="cw-mfa">{t("auth.login.mfa")}</LoginLabel>
+                      <input data-slot="input" class={inputClass}
                         ref={codeRef}
                         id="cw-mfa"
                         name="one-time-code"
@@ -369,7 +365,7 @@ export function Login({ ctx, catalog, onAuthenticated, initialEmail, sessionExpi
                 </div>
               )}
 
-              <Button type="submit" className="mt-1 w-full" disabled={disabled || (selecting && !pendingCompany)}>
+              <button type="submit" data-slot="button" data-variant="default" data-size="default" class={buttonClass + " bg-primary text-primary-foreground hover:bg-primary/90 h-9 px-4 py-2 has-[>svg]:px-3 mt-1 w-full"} disabled={disabled || (selecting && !pendingCompany)}>
                 {busy ? (
                   <>
                     <span
@@ -381,20 +377,20 @@ export function Login({ ctx, catalog, onAuthenticated, initialEmail, sessionExpi
                 ) : (
                   submitLabel
                 )}
-              </Button>
+              </button>
 
               {selecting && (
-                <Button type="button" variant="ghost" className="w-full" disabled={busy} onClick={backToCredentials}>
+                <button type="button" data-slot="button" data-variant="ghost" data-size="default" class={buttonClass + " hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50 h-9 px-4 py-2 has-[>svg]:px-3 w-full"} disabled={busy} onClick={backToCredentials}>
                   {t("auth.login.back")}
-                </Button>
+                </button>
               )}
             </form>
-          </CardContent>
+          </div>
 
-          <CardFooter class="justify-center">
+          <div data-slot="card-footer" class="flex items-center justify-center px-6 [.border-t]:pt-6">
             <p class="text-xs text-muted-foreground">{t("auth.login.footer")}</p>
-          </CardFooter>
-        </Card>
+          </div>
+        </div>
       </section>
     </div>
   );

@@ -6,11 +6,13 @@ import "../../client-api.js";
 
 const reasons = [
   ["cash_session_not_pending","A sessão de caixa não está mais aguardando aprovação."],
-  ["cash_session_already_linked","O fechamento desta sessão já está vinculado a este pedido."],
+  ["cash_session_already_linked","O fechamento desta sessão já está vinculado a outro pedido."],
   ["amount_snapshot_changed","Os valores da sessão mudaram desde o pedido."],
   ["cash_session_missing","A sessão de caixa não existe mais."],
   ["cash_batch_not_pending","O lote de caixa não está mais aguardando aprovação."],
   ["cash_batch_missing","O lote de caixa não existe mais."],
+  ["status_pending", "Este pedido não pode mais ser decidido."],
+  ["cash_future", "Este pedido não pode mais ser decidido."],
 ];
 
 it("aplica os motivos vindos da API na lista e no detalhe", async () => {
@@ -24,7 +26,7 @@ it("aplica os motivos vindos da API na lista e no detalhe", async () => {
   const pending = { company_id: user.companyId, requested_by: "other", status: "pending",
     amount_cents: 1000, requested_at: "2026-12-12T12:00:00Z", kind: "cash_close" };
   const items = reasons.map(([reason], index) => ({
-    ...pending, approval_id: String(index), kind: reason.startsWith("cash_batch") ? "cash_batch" : "cash_close",
+    ...pending, approval_id: String(index), subject_id: "referência-" + index, kind: reason.startsWith("cash_batch") ? "cash_batch" : "cash_close",
     actionable: false, blocked_reason: reason,
   })).concat(
     { ...pending, approval_id: "enabled", actionable: true },
@@ -39,7 +41,7 @@ it("aplica os motivos vindos da API na lista e no detalhe", async () => {
       case "/v1/users/me/ui-preference":
         return Response.json({ navMode: "top", locale: "pt-BR" });
       case "/v1/finance/approvals":
-        return Response.json({ items });
+        return Response.json({ items: [items[0], items.at(-2), ...items.slice(1, -2), items.at(-1)] });
       default:
         return Response.json({}, { status: 404 });
     }
@@ -61,6 +63,7 @@ it("aplica os motivos vindos da API na lista e no detalhe", async () => {
     }
     expect(view.getByText("Não decidível")).toBeVisible();
     expect(view.getByText(reason)).toBeVisible();
+    expect(view.queryByText(/status_pending|cash_future/)).toBeNull();
     for (const button of [approve, reject]) {
       expect(button).toBeDisabled();
       expect(button).toHaveAttribute("title", reason);
@@ -84,17 +87,18 @@ it("aplica os motivos vindos da API na lista e no detalhe", async () => {
     await import("@/app.js");
 
     const rows = within(await screen.findByRole("table", {}, { timeout: 15000 })).getAllByRole("row");
-    for (const [index, item] of items.entries()) {
+    const sorted = [...items.slice(-2), ...items.slice(0, -2)];
+    for (const [index, item] of sorted.entries()) {
       const row = within(rows[index + 1]);
       row.getByRole("link").focus();
-      await check(row, reasons[index]?.[1]);
+      await check(row, reasons[item.approval_id]?.[1]);
       expect(row.getByRole("link").hash).toBe(route + "?id=" + item.approval_id);
     }
     for (const [index, item] of items.entries()) {
       location.hash = route + "?id=" + item.approval_id;
       const back = await screen.findByRole("link", { name: /voltar/i });
       await waitFor(() => expect(screen.queryByRole("table")).toBeNull());
-      if (reasons[index]) await screen.findByText(reasons[index][1]);
+      if (reasons[index]) await screen.findByText(item.subject_id);
       else await waitFor(() => expect(screen.getByRole("button", { name: "Aprovar" })).toBeEnabled());
       back.focus();
       await check(screen, reasons[index]?.[1]);

@@ -1,11 +1,17 @@
 ﻿import { expect, it, vi } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/preact";
+import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import "../../auth-session.js";
 import "../../client-api.js";
 
 it("abre a ajuda de Contas a pagar na lista, no detalhe e no diálogo de criação", async () => {
   const helpId = "erp-financeiro-contas-a-pagar";
   const helpTitle = "Guia de contas a pagar";
+  const financeGuides = [
+    ["Caixa/sessões", "caixa", "caixa-sessoes-e-conciliacao"],
+    ["Aprovações", "aprovacoes", "erp-financeiro-aprovacoes"],
+    ["Parcelas", "parcelas", "erp-financeiro-parcelas"],
+    ["Parcelas", "parcelas?id=payable", "erp-financeiro-parcelas"],
+  ];
   const user = { id: "user", companyId: "company", effectivePermissions: ["finance:read", "finance:write"] };
   const token = "x." + btoa(JSON.stringify({ tenant_id: "tenant", sub: user.id, company_id: user.companyId })) + ".x";
   const title = { id: "payable", direction: "payable", status: "open", description: "Fornecedor",
@@ -29,8 +35,15 @@ it("abre a ajuda de Contas a pagar na lista, no detalhe e no diálogo de criaç�
         return Response.json({ items: [] });
       case "/v1/help/" + helpId:
         return Response.json({ helpId, title: helpTitle, locale: "pt-BR", version: 1,
-          updatedAt: "2026-12-11", sections: [] });
+          updatedAt: "2026-12-11", sections: [{ heading: "Telas relacionadas", blocks: [
+            { type: "paragraph", spans: [{ t: "link", v: "Guia de parcelas", href: "erp-financeiro-parcelas" }] },
+          ] }] });
       default:
+        if (financeGuides.some(([, , id]) => path === "/v1/help/" + id)) {
+          const id = path.split("/").at(-1);
+          return Response.json({ helpId: id, title: id, locale: "pt-BR", version: 1,
+            updatedAt: "2026-12-11", sections: [] });
+        }
         return Response.json({}, { status: 404 });
     }
   });
@@ -92,7 +105,7 @@ it("abre a ajuda de Contas a pagar na lista, no detalhe e no diálogo de criaç�
       }
       const trigger = screen.getByRole("button", { name: "Abrir ajuda desta tela" });
       expect(trigger).toBeVisible();
-      expect(trigger).toHaveAttribute("data-help", "erp.finance.payables");
+      expect(trigger).toHaveTextContent("?");
       // O jsdom nao calcula layout. Apenas o acionador renderizado tem um retangulo.
       vi.spyOn(trigger, "getClientRects").mockReturnValue([{}]);
 
@@ -114,6 +127,34 @@ it("abre a ajuda de Contas a pagar na lista, no detalhe e no diálogo de criaç�
     }
     const requests = fetchImpl.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("/v1/help/"));
     expect(requests).toEqual(Array(5).fill("/v1/help/" + helpId + "?locale=pt-BR"));
+
+    const payableHash = location.hash;
+    fireEvent.click(screen.getByRole("button", { name: "Abrir ajuda desta tela" }));
+    const related = await screen.findByRole("button", { name: "Guia de parcelas" });
+    fireEvent.click(related);
+    await screen.findByRole("heading", { name: "erp-financeiro-parcelas" });
+    expect(location.hash).toBe("#/ajuda/erp-financeiro-parcelas");
+    fireEvent.click(screen.getByRole("button", { name: "Fechar" }));
+    expect(location.hash).toBe(payableHash);
+
+    for (const [name, tab, id] of financeGuides) {
+      location.hash = "#/m/financeiro/" + tab;
+      await waitFor(() => expect(screen.getByRole("tab", { name, selected: true })).toBeVisible());
+      const trigger = screen.getByRole("button", { name: "Abrir ajuda desta tela" });
+      expect(trigger).toBeVisible();
+      expect(trigger).toHaveTextContent("?");
+      vi.spyOn(trigger, "getClientRects").mockReturnValue([{}]);
+      fireEvent.keyDown(trigger, { key: "F1" });
+      await screen.findByRole("heading", { name: id });
+      fireEvent.click(screen.getByRole("button", { name: "Fechar" }));
+      vi.restoreAllMocks();
+    }
+
+    location.hash = "#/ajuda/erp-financeiro-parcelas";
+    const deep = await screen.findByRole("dialog", { name: "Ajuda contextual" });
+    await within(deep).findByRole("heading", { name: "erp-financeiro-parcelas" });
+    fireEvent.click(within(deep).getByRole("button", { name: "Fechar" }));
+    expect(location.hash).toBe("");
   } finally {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();

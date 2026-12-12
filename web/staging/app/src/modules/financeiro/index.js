@@ -81,7 +81,6 @@ function PayableActions({ ctx, scope, active, titleId, canWrite, onCreated, crea
     !titleId && created && h("a", { href: href(created), class: "underline" }, t("finance.payable.created")),
     !titleId && canWrite && h(Button, { ref: trigger, type: "button", onClick: show }, t("finance.payable.create")),
     failed && h("p", { role: "alert" }, t("finance.payable.create_error")),
-    h(HelpButton, { screen: "erp.finance.payables" }),
     active && !titleId && canWrite && open && Create && h(Create, {
       ctx, href, sameScope, trigger: trigger.current, onClose: () => setOpen(false),
       onSuccess: (id) => {
@@ -174,6 +173,7 @@ export default function FinanceiroModule({ ctx, activeTab, onTabChange }) {
     h(
       "div",
       { class: "cw-module-content" },
+      h("div", { class: "flex justify-end" }, h(HelpButton, { screen: "current" })),
       FINANCEIRO_TABS.filter((t) => (t.id === "aprovacoes" ? t.id === tab : visited.includes(t.id))).map((t) =>
         h("div", { key: t.id, hidden: t.id !== tab }, panelFor(t.id, ctx, t.id === tab ? detailId : undefined, t.id === tab)),
       ),

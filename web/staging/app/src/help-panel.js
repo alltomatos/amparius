@@ -9,8 +9,8 @@ export function helpScreen(route, allowed) {
   switch (route.moduleId) {
     case "financeiro": return /^contas-a-pagar(?:\?|$)/.test(route.tab || "") ? "erp.finance.payables"
       : /^aprovacoes(?:\?|$)/.test(route.tab || "") ? "erp.finance.approvals"
-      : route.tab === "parcelas" ? "erp.finance.titles"
-      : !route.tab || route.tab === "caixa" ? "erp.finance.cash" : "erp.finance";
+      : /^parcelas(?:\?|$)/.test(route.tab || "") ? "erp.finance.titles"
+      : /^(?:caixa(?:\?|$)|$)/.test(route.tab || "") ? "erp.finance.cash" : "erp.finance";
     case "access_control": return route.tab === "usuarios" ? "erp.access.users" : "erp.access.groups";
     case "configuracoes": return "erp.settings";
     case "funerario": return "erp.funeral";
@@ -66,8 +66,20 @@ export function showHelp({ value, trigger, deep, ctx, authenticated }) {
     };
     loaders.set(ctx, load);
   }
+  const previous = deep ? "/app/" : location.href;
+  const request = authenticated ? load.authenticated : load.anonymous;
+  let helpHash;
   return openHelp({
     id, trigger, locale: document.documentElement.lang || "pt-BR",
-    load: authenticated ? load.authenticated : load.anonymous,
+    load: (pageId, locale, signal) => {
+      if (deep || pageId !== id || helpHash) {
+        helpHash = "#/ajuda/" + pageId;
+        history.replaceState(history.state, "", (deep ? "/app/" : "") + helpHash);
+      }
+      return request(pageId, locale, signal);
+    },
+    onClose: () => {
+      if (helpHash && location.hash === helpHash) history.replaceState(history.state, "", previous);
+    },
   });
 }

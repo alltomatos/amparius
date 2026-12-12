@@ -7,6 +7,11 @@ código desde a fatia FIN-03C/CAIXA-02, mas sem versionamento em
 documento formaliza o comportamento atual, incluindo a checagem de empresa
 introduzida nesta fatia.
 
+Revisão de 11/12/2026: documenta o `409 CASH_SESSION_APPROVAL_NOT_PENDING` na
+criação por sessão de caixa e os `409` de estado na decisão de `cash_close` e
+`cash_batch` (ressalva A4 do parecer de hml `fd8ebb6`), com o efeito de rollback
+descrito na seção de decisão.
+
 Base `/v1`. Todas as rotas exigem `Authorization: Bearer <token>`; tenant e
 empresa (empresa ativa do principal, nunca do corpo) vêm da sessão
 autenticada. `finance.approval` e `finance.approval_decision` são
@@ -36,6 +41,13 @@ empresa solicitada. Parcela invisível ou inexistente retorna
 Parcela visível de título com empresa definida e divergente retorna
 `403 FINANCE_SCOPE_DENIED`. Parcela de título legado sem empresa exige
 escopo global.
+
+Para `cash_session_id`, a sessão precisa estar `closed`, com
+`requires_approval` verdadeiro, sem `approval_id` vinculado e com esperado,
+contado e diferença persistidos. Sessão que não esteja nesse estado responde
+`409 CASH_SESSION_APPROVAL_NOT_PENDING` ("sessão de caixa não está pendente de
+aprovação"), e nenhum pedido é criado nem repetido; inexistência e escopo
+mantêm as respostas já descritas acima.
 
 ## `GET /v1/finance/approvals`
 
@@ -101,7 +113,10 @@ tenants diferentes já davam `404 NOT_FOUND` por RLS (inalterado).
 
 Para `cash_close` e `cash_batch`, a decisão revalida o recurso de Caixa
 (sessão → ponto, lote → empresa e sessões/itens) no escopo antes de aplicar a
-transição; a negativa não grava decisão, auditoria de sucesso nem outbox.
+transição; a negativa não grava decisão, auditoria de sucesso nem outbox. A
+gravação da decisão e a transição do recurso acontecem na mesma transação: se a
+revalidação falhar, o commit é revertido por inteiro e o pedido continua
+`pending` — não fica `approval_decision`, nem evento `finance.approval.decided`.
 
 Erros:
 
@@ -112,6 +127,15 @@ Erros:
 | `403` | `SELF_APPROVAL_NOT_ALLOWED` | `requested_by` do pedido é o próprio decisor. |
 | `404` | `FINANCE_REFERENCE_NOT_FOUND` | Pedido inexistente, de outro tenant (RLS) ou fora do escopo financeiro do ator (inclusive escopo restrito vazio). |
 | `409` | `APPROVAL_ALREADY_DECIDED` | Já existe uma decisão para este pedido. |
+| `409` | `APPROVAL_NOT_GRANTED` | `cash_close` cuja sessão não está mais no estado que originou o pedido: já vinculada a outro pedido, sem `requires_approval`, com esperado/contado/diferença divergentes do snapshot aprovado, com ponto de outra empresa, ou em estado que não seja `open` vinculada a este pedido nem `closed` aguardando vínculo. A decisão não é gravada e nada muda. |
+| `409` | `CASH_BATCH_INVALID_STATE` | `cash_batch` cujo lote não está em `pending_approval` (por exemplo, já fechado ou devolvido a rascunho). A decisão não é gravada e nada muda. |
+
+O `409 APPROVAL_NOT_GRANTED` é o erro de negócio devolvido pela decisão de um
+`cash_close` obsoleto; `CASH_SESSION_APPROVAL_NOT_PENDING` pertence à rota de
+criação (`POST /v1/finance/approvals`), não à de decisão. Hoje o client web não
+distingue os dois: qualquer 409 fora de `APPROVAL_ALREADY_DECIDED` mostra a
+mensagem genérica "Não foi possível registrar a decisão. Tente de novo."
+
 
 A ordem de checagem no servidor é: existência/visibilidade pelo escopo (404) →
 empresa ativa (`COMPANY_NOT_ALLOWED`, só para pedido visível) →

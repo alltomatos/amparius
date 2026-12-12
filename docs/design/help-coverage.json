@@ -193,6 +193,15 @@
     },
     {
       "app": "erp-web",
+      "screenId": "erp.finance.approvals",
+      "helpId": "erp-financeiro-aprovacoes",
+      "kind": "screen",
+      "status": "published",
+      "specRef": "CW-03",
+      "note": "Aba Aprovações: fila de pendentes com filtros de situação, tipo e empresa ativa, nomes de solicitante e decisor como rótulo, botões Aprovar/Rejeitar desabilitados com motivo, detalhe e decisão com motivo opcional (nota não exibida), foco devolvido ao botão ou ao título."
+    },
+    {
+      "app": "erp-web",
       "screenId": "erp.finance.receivables",
       "helpId": "erp-financeiro-contas-a-receber",
       "kind": "screen",

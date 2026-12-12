@@ -8,6 +8,7 @@ export function helpScreen(route, allowed) {
   if (!allowed) return null;
   switch (route.moduleId) {
     case "financeiro": return /^contas-a-pagar(?:\?|$)/.test(route.tab || "") ? "erp.finance.payables"
+      : /^aprovacoes(?:\?|$)/.test(route.tab || "") ? "erp.finance.approvals"
       : route.tab === "parcelas" ? "erp.finance.titles"
       : !route.tab || route.tab === "caixa" ? "erp.finance.cash" : "erp.finance";
     case "access_control": return route.tab === "usuarios" ? "erp.access.users" : "erp.access.groups";

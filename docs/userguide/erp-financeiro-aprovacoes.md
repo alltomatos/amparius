@@ -1,0 +1,191 @@
+---
+help_id: erp-financeiro-aprovacoes
+title: Aprovações: fila, detalhe e decisão
+locale: pt-BR
+version: 1
+app: erp-web
+module: finance
+screen_id: erp.finance.approvals
+kind: screen
+status: published
+updated_at: 2026-12-11
+keywords: [aprovações, fila, aprovar, rejeitar, quatro olhos, segregação de funções, empresa ativa, baixa a pagar, fechamento de caixa, lote de caixa]
+related: [erp-financeiro, erp-financeiro-parcelas, erp-financeiro-contas-a-pagar, caixa-sessoes-e-conciliacao]
+---
+
+## Propósito
+
+Mostra a fila de pedidos de aprovação financeira visíveis ao escopo do usuário
+e permite decidir cada pedido pendente. Um pedido nasce quando uma operação
+exige uma segunda pessoa: baixa de conta a pagar acima do teto, fechamento de
+caixa com diferença fora da tolerância ou fechamento de lote de caixa. A tela
+exibe quem solicitou (nome), quando, o tipo, o valor, a empresa e a situação, e
+oferece o detalhe do pedido com as ações Aprovar e Rejeitar.
+
+A decisão não executa a operação: aprovar uma baixa apenas libera a repetição
+manual da baixa pelo solicitante; aprovar um fechamento de caixa ou um lote
+aplica a transição do recurso de caixa no servidor. A tela também é o histórico:
+com o filtro de situação é possível ver pedidos aprovados e rejeitados.
+
+## Quando usar
+
+Sempre que houver pedidos aguardando decisão. Quem tem a permissão de decisão
+do tipo do pedido encontra os botões habilitados; quem não tem, ou quem
+solicitou o pedido, vê os botões desabilitados com o motivo em texto. A aba só
+aparece para quem tem `finance:read`.
+
+Use o detalhe para conferir valor, empresa, referência e, nos pedidos de caixa,
+os valores esperado, contado e a diferença antes de decidir. Aprovar e rejeitar
+são definitivos para aquele pedido: um pedido rejeitado não é reaberto, e uma
+nova tentativa da operação gera outro pedido.
+
+Pré-requisitos: licença `finance` ativa, permissão `finance:read`, sessão
+autenticada e empresa ativa resolvida. A fila não funciona offline.
+
+## Campos
+
+| Campo | Obrigatório | Formato | Exemplo fictício |
+|---|---|---|---|
+| Status (filtro) | não | Pendentes (padrão), Aprovados, Rejeitados ou Todos | Pendentes |
+| Tipo (filtro) | não | Todos os tipos, Baixa a pagar, Fechamento de caixa ou Lote de caixa | Baixa a pagar |
+| Ver de todas as empresas | não | marcação desmarcada por padrão; marcada, amplia a exibição | desmarcada |
+| Tipo (coluna) | não (exibição) | rótulo do tipo do pedido | Baixa a pagar |
+| Valor (coluna) | não (exibição) | reais; no caixa, a diferença aparece na linha seguinte | R$ 800,00 |
+| Empresa (coluna) | não (exibição) | nome da empresa; sem nome resolvido, o identificador abreviado | Funerária Exemplo |
+| Solicitação (coluna) | não (exibição) | nome de quem solicitou e, abaixo, a data e a hora | Maria Exemplo |
+| Status (coluna) | não (exibição) | Pendente, Aprovado ou Rejeitado | Pendente |
+| Ações (coluna) | não | link Ver detalhe e os botões Aprovar e Rejeitar | Ver detalhe |
+| Motivo (diálogo) | não | texto livre, opcional | Confere com o comprovante |
+| Página | não | 20 pedidos por página, quando há mais de uma | 2 de 3 |
+
+No detalhe, além dos campos acima, aparecem Tipo, Valor, Empresa, Referência,
+Solicitado por, Solicitado em e, depois da decisão, Decidido por e Decidido em.
+Nos pedidos de caixa aparecem também Esperado, Contado e Diferença. A
+Referência é o identificador do objeto do pedido: a parcela, a sessão de caixa
+ou o lote.
+
+O nome de quem solicitou e de quem decidiu é apenas rótulo de exibição. Quando
+o nome de um usuário não pode ser resolvido no tenant, a tela mostra os oito
+primeiros caracteres do identificador, e isso é o fallback previsto — não é
+falha da tela. Nome de usuário de outro tenant não aparece. No caso da coluna
+Empresa, quando o nome não resolve, também aparece o identificador abreviado.
+
+## Ações
+
+- **Filtrar por status** — a fila começa em Pendentes. Aprovados, Rejeitados e
+  Todos trocam o recorte e voltam a fila para a primeira página. O filtro é
+  enviado ao servidor.
+- **Filtrar por tipo** — Baixa a pagar, Fechamento de caixa, Lote de caixa ou
+  Todos os tipos. Este recorte é aplicado na tela, sobre os pedidos já
+  carregados.
+- **Ver de todas as empresas** — desmarcado, a fila mostra só os pedidos da
+  empresa ativa. Marcado, mostra também os pedidos de outras empresas que o
+  seu escopo financeiro alcança; nesses pedidos os botões de decisão ficam
+  desabilitados com o motivo de empresa. A marcação é só de exibição: quem
+  decide de verdade é o servidor.
+- **Abrir detalhe** — o link Ver detalhe abre o pedido com o identificador no
+  endereço. Enquanto o detalhe está aberto, a fila não consulta de novo.
+- **Voltar para a fila** — o link do topo do detalhe devolve à fila.
+- **Aprovar** — abre o diálogo Aprovar pedido, com o aviso de que a baixa
+  deverá ser repetida manualmente. Informe um motivo se quiser e confirme em
+  Confirmar aprovação.
+- **Rejeitar** — abre o diálogo Rejeitar pedido, com o aviso de que a rejeição
+  encerra o pedido. O motivo é opcional; confirme em Confirmar rejeição.
+- **Cancelar** — Cancelar, Esc ou fechar o diálogo desistem da decisão e
+  devolvem o foco ao botão que abriu o diálogo.
+- **Ajuda** — o "?" no cabeçalho da página e a tecla F1 abrem esta página,
+  também na aba Aprovações.
+
+**Por que um botão aparece desabilitado**
+
+Os botões Aprovar e Rejeitar aparecem em todo pedido pendente e ficam
+desabilitados de verdade quando existe impedimento, com o motivo em texto ao
+lado. A primeira causa que bater vence:
+
+1. falta da permissão de decisão do tipo do pedido: "Você não pode decidir este
+   pedido.";
+2. o pedido foi solicitado pelo próprio usuário: "Você solicitou este pedido e
+   não pode decidi-lo.";
+3. o pedido é de empresa diferente da empresa ativa: "Você só pode decidir
+   pedidos da empresa ativa.".
+
+Botão desabilitado não recebe foco e não abre o diálogo: a navegação por Tab
+pula os dois botões. Em pedidos já decididos os botões não aparecem.
+
+**O que a decisão faz**
+
+Aprovar uma Baixa a pagar não repete o pagamento: o pedido fica Aprovado, o
+detalhe orienta a repetir a baixa manualmente na parcela com o mesmo valor e
+oferece o link Ir para Parcelas ou Voltar ao título. Uma baixa nova exige novo
+pedido. Rejeitar encerra o pedido e também exige pedido novo para tentar de
+novo. Nos pedidos de caixa, a decisão aplica a transição do recurso no servidor;
+se a sessão ou o lote não estiver mais no estado que originou o pedido, o
+servidor recusa a decisão e nada é alterado.
+
+O motivo digitado é gravado com a decisão, mas não é exibido em nenhuma tela
+hoje — nem na fila, nem no detalhe, nem na confirmação. Não conte com ele para
+reconferir a justificativa; a decisão, o autor e a data são os registros
+visíveis.
+
+## Estados
+
+- `carregando`: "Carregando pedidos…" com marcação de ocupado enquanto a
+  primeira consulta acontece; nenhuma ação disponível.
+- `vazio pendentes`: "Nenhum pedido pendente." quando o filtro padrão não
+  encontra nada.
+- `vazio com filtros`: "Nenhum pedido encontrado com os filtros atuais." com o
+  botão Limpar filtros, que volta a Pendentes, Todos os tipos e empresa ativa.
+- `offline`: "Você está offline. Os pedidos exibidos podem estar desatualizados."
+  Os botões de decisão ficam bloqueados e nenhuma decisão é guardada para
+  enviar depois.
+- `erro de carga`: "Não foi possível carregar os pedidos de aprovação. Tente
+  novamente." com o botão Tentar de novo; os filtros escolhidos são mantidos.
+- `sem permissão`: "Você não tem permissão para ver aprovações financeiras.",
+  sem exibir pedidos parciais.
+- `enviando`: o botão mostra "Enviando…", o campo de motivo fica desabilitado e
+  o diálogo não fecha; um clique repetido não envia duas decisões.
+- `decidido`: "Pedido aprovado." ou "Pedido rejeitado.", a fila é recarregada e
+  o foco vai para o título da seção de aprovações.
+- `já decidido`: "Este pedido já foi decidido por outra pessoa.", o diálogo
+  fecha e o pedido é recarregado com a decisão real.
+- `pedido não encontrado`: "Pedido de aprovação não encontrado." quando o
+  identificador do detalhe não está entre os pedidos carregados.
+- `fila longa`: a paginação aparece só acima de 20 pedidos, com Anterior,
+  Próxima e o indicador de página.
+
+## Erros
+
+| Código | Quando aparece | O que a tela diz |
+|---|---|---|
+| `PERMISSION_DENIED` | falta `finance:read` ao carregar a fila | "Você não tem permissão para ver aprovações financeiras." |
+| `PERMISSION_DENIED` | falta a permissão de decisão do tipo ao enviar | "Você não tem permissão para decidir este pedido."; a tela recarrega |
+| `SELF_APPROVAL_NOT_ALLOWED` | o pedido é do próprio decisor | "Você não pode decidir um pedido que você mesmo solicitou."; a tela recarrega |
+| `COMPANY_NOT_ALLOWED` | pedido de empresa diferente da empresa ativa do decisor | "Você só pode decidir pedidos da empresa ativa."; nenhuma decisão é gravada |
+| `APPROVAL_ALREADY_DECIDED` | outro aprovador decidiu antes do envio | "Este pedido já foi decidido por outra pessoa."; a tela recarrega |
+| `APPROVAL_NOT_GRANTED` | a sessão ou o lote de caixa não está mais no estado que originou o pedido | "Não foi possível registrar a decisão. Tente de novo."; nada é alterado |
+| `FINANCE_REFERENCE_NOT_FOUND` | pedido inexistente, de outro tenant ou fora do escopo financeiro | "Pedido de aprovação não encontrado." |
+| `—` | limite de requisições | "Muitas tentativas. Aguarde um momento e tente de novo." |
+| `—` | falha de rede ou servidor indisponível | "Não foi possível carregar os pedidos de aprovação. Tente novamente." com nova tentativa |
+| `—` | envio sem resposta do servidor | "Não foi possível registrar a decisão. Tente de novo."; a decisão não é confirmada na tela |
+
+## Permissões
+
+Ver a fila e o detalhe exige `finance:read`. Decidir exige a permissão do tipo
+do pedido: `finance:approve_payment` para Baixa a pagar, `finance:approve_cash`
+para Fechamento de caixa e `finance:approve_cash_batch` para Lote de caixa. A
+permissão é resolvida pelo servidor a partir do tipo; a tela apenas reflete o
+que o usuário tem.
+
+Quatro olhos e empresa continuam valendo por identificador, nunca por nome: o
+servidor recusa o pedido do próprio solicitante e o pedido de empresa diferente
+da empresa ativa do decisor, mesmo que a tela seja burlada. O nome exibido não
+libera nem bloqueia nada. A fila respeita o escopo financeiro do usuário: no
+escopo restrito aparecem só as empresas atribuídas; pedido fora do escopo
+responde como inexistente.
+
+## Telas relacionadas
+
+- [erp-financeiro](erp-financeiro.md)
+- [erp-financeiro-parcelas](erp-financeiro-parcelas.md)
+- [erp-financeiro-contas-a-pagar](erp-financeiro-contas-a-pagar.md)
+- [caixa-sessoes-e-conciliacao](caixa-sessoes-e-conciliacao.md)

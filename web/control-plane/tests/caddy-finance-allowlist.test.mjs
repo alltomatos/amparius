@@ -44,3 +44,18 @@ const closed = [
 
 for (const [m, p] of open) test(`continua liberando ${m} ${p}`, () => assert.ok(allows(m, p)));
 for (const [m, p] of closed) test(`mantem fechada ${m} ${p}`, () => assert.ok(!allows(m, p)));
+
+// pK2PIlMh: o Caixa le o pedido vinculado (GET /v1/finance/approvals/{id}).
+const approvalDetail = [
+  "GET",
+  "/v1/finance/approvals/0123abcd-0123-4abc-8def-0123456789ab",
+];
+test(`libera ${approvalDetail[0]} ${approvalDetail[1]}`, () => assert.ok(allows(...approvalDetail)));
+
+const approvalDetailClosed = [
+  ["GET", "/v1/finance/approvals/0123abcd-0123-4abc-8def-0123456789ab/note"],
+  ["GET", "/v1/finance/approvals/x"],
+  ["PUT", "/v1/finance/approvals/0123abcd-0123-4abc-8def-0123456789ab"],
+];
+for (const [m, p] of approvalDetailClosed)
+  test(`mantem fechada ${m} ${p}`, () => assert.ok(!allows(m, p)));

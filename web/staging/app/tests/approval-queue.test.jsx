@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/preact-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/preact";
+import userEvent from "@testing-library/user-event";
 import { ApprovalQueue } from "@/modules/financeiro/ApprovalQueue";
 
 const read = "finance:read";
@@ -16,10 +17,10 @@ function mount({ permissions = [read, approve], rows = [pending], detailId, deci
   const claims = btoa(JSON.stringify({ tenant_id: "tenant", sub: user.id, company_id: user.companyId }));
   const session = { currentUser: () => user, getAccessToken: () => "header." + claims + ".signature" };
   const api = { listApprovals: vi.fn().mockResolvedValue(rows), decideApproval: decide || vi.fn() };
-  render(<QueryClientProvider client={new QueryClient()}>
+  const { unmount } = render(<QueryClientProvider client={new QueryClient()}>
     <ApprovalQueue ctx={{ session, clientAPI: api }} detailId={detailId} />
   </QueryClientProvider>);
-  return api;
+  return { ...api, unmount };
 }
 
 async function open() {
@@ -29,20 +30,65 @@ async function open() {
 
 afterEach(() => vi.restoreAllMocks());
 
-it("1: exibe a fila em modo de leitura", async () => {
-  mount({ permissions: [read] });
-  expect(await screen.findByRole("cell", { name: "Baixa a pagar" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: /Aprovar|Rejeitar/ })).toBeNull();
+it.each([
+  { view: "lista" },
+  { view: "detalhe", detailId: "a1" },
+])("$view: aplica as restricoes aos dois botoes", async ({ detailId }) => {
+  async function check(options, reason, allCompanies = false) {
+    const api = mount({ ...options, detailId });
+    if (allCompanies && !detailId) {
+      fireEvent.click(await screen.findByLabelText("Ver de todas as empresas"));
+    }
+    const approveButton = await screen.findByRole("button", { name: "Aprovar" });
+    const rejectButton = screen.getByRole("button", { name: "Rejeitar" });
+    if (reason) {
+      expect(screen.getByText(reason)).toBeVisible();
+      const keyboard = userEvent.setup();
+      for (const button of [approveButton, rejectButton]) {
+        expect(button).toBeDisabled();
+        expect(button).toHaveAttribute("title", reason);
+        fireEvent.click(button);
+      }
+      for (let step = 0; step < 10; step++) {
+        await keyboard.tab();
+        expect(approveButton).not.toHaveFocus();
+        expect(rejectButton).not.toHaveFocus();
+      }
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(api.decideApproval).not.toHaveBeenCalled();
+    } else {
+      expect(approveButton).toBeEnabled();
+      expect(rejectButton).toBeEnabled();
+    }
+    api.unmount();
+  }
+
+  await check({ rows: [{ ...pending, requested_by: "operator", requested_by_name: "Outra pessoa" }] },
+    "Você solicitou este pedido e não pode decidi-lo.");
+  await check({ permissions: [read] }, "Você não pode decidir este pedido.");
+  await check({ rows: [{ ...pending, company_id: "company2" }] },
+    "Você só pode decidir pedidos da empresa ativa.", true);
+  await check({ rows: [{ ...pending, requested_by_name: "operator" }] });
 });
 
-it("2: mantém a explicação da autoaprovação acessível", async () => {
-  const api = mount({ rows: [{ ...pending, requested_by: "operator" }] });
-  const button = await screen.findByRole("button", { name: "Aprovar" });
-  expect(button).toHaveAttribute("aria-disabled", "true");
-  expect(button).toHaveAttribute("title", "Você solicitou este pedido e não pode decidi-lo.");
-  fireEvent.click(button);
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(api.decideApproval).not.toHaveBeenCalled();
+it.each([
+  ["Nome do solicitante", "Nome do decisor"],
+  [undefined, undefined],
+])("exibe nomes ou IDs na fila e no detalhe (%s)", async (requestedName, decidedName) => {
+  const row = { ...pending, requested_by: "abcdef12-3456", requested_by_name: requestedName };
+  const requester = requestedName || "abcdef12";
+  const list = mount({ rows: [row] });
+  expect(await screen.findByText(requester, { selector: "td" })).toBeVisible();
+  list.unmount();
+
+  const detail = mount({ rows: [row], detailId: "a1", decide: vi.fn().mockResolvedValue({}) });
+  expect(await screen.findByText(requester)).toBeVisible();
+  const confirm = await open();
+  detail.listApprovals.mockResolvedValue([{
+    ...row, status: "approved", decided_by: "123456ab-cdef", decided_by_name: decidedName,
+  }]);
+  fireEvent.click(confirm);
+  expect(await screen.findByText(decidedName || "123456ab")).toBeVisible();
 });
 
 it("3: recarrega a decisão real após conflito concorrente", async () => {
@@ -100,9 +146,11 @@ it("8: o Retry-After bloqueia a confirmação até expirar", async () => {
 
 it("9: offline bloqueia a confirmação e não reenvia ao reconectar", async () => {
   const api = mount();
+  const approveButton = await screen.findByRole("button", { name: "Aprovar" });
   const confirm = await open();
   const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   fireEvent(window, new Event("offline"));
+  expect(approveButton).toBeDisabled();
   expect(confirm).toBeDisabled();
   fireEvent.submit(confirm.closest("form"));
   online.mockReturnValue(true);

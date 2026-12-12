@@ -50,17 +50,16 @@ export function ApprovalQueue({ ctx, detailId: detailRoute }) {
 function DecisionButtons({ row, user, blocked, onDecision, t }) {
   if (row.status !== "pending") return null;
   const permission = kindKeys[row.kind]?.[1];
-  if (!permission || !user.effectivePermissions.includes(permission)) {
-    return <p class="text-sm">{t("finance.approvals.error_cannot_decide")}</p>;
-  }
-  const reason = row.requested_by === user.id
-    ? t("finance.approvals.self_reason")
-    : row.company_id !== user.companyId ? t("finance.approvals.error_company_not_allowed") : "";
+  const reason = !permission || !user.effectivePermissions.includes(permission)
+    ? t("finance.approvals.error_cannot_decide")
+    : row.requested_by === user.id ? t("finance.approvals.self_reason")
+      : row.company_id !== user.companyId ? t("finance.approvals.error_company_not_allowed") : "";
+  const disabled = Boolean(reason) || blocked;
   return <div class="flex flex-wrap gap-2">
     {Object.entries(decisionKeys).map(([value, key]) => (
-      <Button key={value} size="sm" variant="outline" aria-disabled={Boolean(reason) || blocked}
-        title={reason || undefined} className="aria-disabled:opacity-60" onClick={(event) => {
-          if (!reason && !blocked) onDecision(row, value, event.currentTarget);
+      <Button key={value} size="sm" variant="outline" disabled={disabled}
+        title={reason || undefined} onClick={(event) => {
+          if (!disabled) onDecision(row, value, event.currentTarget);
         }}>{t(key)}</Button>
     ))}
     {reason && <span class="text-sm">{reason}</span>}
@@ -198,8 +197,8 @@ function Queue({ ctx, user, scope, detailId, titleId }) {
         {[
           [t("finance.approvals.field_type"), typeLabel(row, t)], [t("finance.approvals.field_amount"), formatCents(row.amount_cents)],
           [t("finance.approvals.field_company"), companyName(row.company_id)], [t("finance.approvals.field_reference"), row.subject_id],
-          [t("finance.approvals.field_requested_by"), abbreviated(row.requested_by)], [t("finance.approvals.field_requested_at"), formatPaymentDate(row.requested_at)],
-          ...(row.decided_by ? [[t("finance.approvals.field_decided_by"), abbreviated(row.decided_by)], [t("finance.approvals.field_decided_at"), formatPaymentDate(row.decided_at)]] : []),
+          [t("finance.approvals.field_requested_by"), row.requested_by_name || abbreviated(row.requested_by)], [t("finance.approvals.field_requested_at"), formatPaymentDate(row.requested_at)],
+          ...(row.decided_by ? [[t("finance.approvals.field_decided_by"), row.decided_by_name || abbreviated(row.decided_by)], [t("finance.approvals.field_decided_at"), formatPaymentDate(row.decided_at)]] : []),
           ...[["field_expected", row.expected_amount_cents], ["field_counted", row.counted_amount_cents], ["field_difference", row.difference_amount_cents]]
             .filter(([, value]) => value != null).map(([key, value]) => [t("finance.approvals." + key), formatCents(value)]),
         ].map(([label, value]) => <div key={label}><dt class="font-medium">{label}</dt><dd class="break-all">{value}</dd></div>)}
@@ -229,7 +228,7 @@ function Queue({ ctx, user, scope, detailId, titleId }) {
           <TableCell><Badge variant="outline">{typeLabel(item, t)}</Badge></TableCell>
           <TableCell>{formatCents(item.amount_cents)}{item.difference_amount_cents != null && <div>{t("finance.approvals.difference_inline", { value: formatCents(item.difference_amount_cents) })}</div>}</TableCell>
           <TableCell>{companyName(item.company_id)}</TableCell>
-          <TableCell>{abbreviated(item.requested_by)}<div>{formatPaymentDate(item.requested_at)}</div></TableCell>
+          <TableCell>{item.requested_by_name || abbreviated(item.requested_by)}<div>{formatPaymentDate(item.requested_at)}</div></TableCell>
           <TableCell>{renderStatus(item)}</TableCell>
           <TableCell><a class="underline" href={detailLink(item)}>{t("finance.approvals.view_detail")}</a>{renderActions(item)}</TableCell>
         </TableRow>)}</TableBody>
@@ -246,7 +245,7 @@ function Queue({ ctx, user, scope, detailId, titleId }) {
     {confirmation && <Dialog open onOpenChange={(open) => { if (!open && !sending.current) setConfirmation(null); }}>
       <DialogContent showCloseButton={false} onCloseAutoFocus={(event) => {
         event.preventDefault();
-        (trigger.current?.isConnected ? trigger.current : document.querySelector('[aria-label="' + title + '"] h2'))?.focus();
+        (trigger.current?.isConnected && !trigger.current.disabled ? trigger.current : document.querySelector('[aria-label="' + title + '"] h2'))?.focus();
       }}>
         <DialogTitle>{confirmation.value === "approved" ? t("finance.approvals.confirm_title_approved") : t("finance.approvals.confirm_title_rejected")}</DialogTitle>
         <DialogDescription>{confirmation.value === "approved" ? t("finance.approvals.confirm_desc_approved") : t("finance.approvals.confirm_desc_rejected")}</DialogDescription>

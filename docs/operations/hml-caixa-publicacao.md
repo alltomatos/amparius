@@ -993,11 +993,13 @@ ganha a consulta do pedido, que faltava no allowlist.
 | Fechamento aprovado e pedido único | `486253c` | 20 arquivos: API de aprovações/caixa, contratos, guias, locale, client web e testes |
 | C1: 409 devolve o formulário editável | `803b805` | 7 arquivos de web, contrato e guia |
 
-`main` antes: `7419b25`. Depois: `803b805`; localmente, `7f0532e`
-acrescenta o allowlist do Caddy descrito abaixo. Pareceres do Analista em
-`docs/qa/pk2pilmh-486253c-parecer.md` e
-`docs/qa/pk2pilmh-c1-803b805-reteste-2026-12-12.md` (não versionados neste
-corte).
+`main` antes: `7419b25`; entre as duas publicações entraram `356619b`,
+`f94c058` e `ec39be5` (docs e teste de ajuda). Publicado: `803b805`.
+`7f0532e` (allowlist do Caddy) e `c5a9d8e` (este runbook) entraram depois e
+já estão no `origin` (`main` = `c5a9d8e`). Pareceres do Analista em
+`docs/qa/pk2pilmh-486253c-parecer.md`,
+`docs/qa/pk2pilmh-c1-803b805-reteste-2026-12-12.md` e
+`docs/qa/pk2pilmh-edge-7f0532e-parecer.md` (não versionados neste corte).
 
 ### Gate local (12/12/2026)
 
@@ -1092,6 +1094,12 @@ curl -fsS https://hml.amparius.com/healthz
 O `caddy-cutover.sh rollback` exige as sete variáveis do topo do script
 (`NEXT_SRC`, `CUR_PORT`, `NEW_PORT`, `EXPECTED_RENDERED_SHA`…); por isso o
 caminho acima é o manual, mais curto. Não apagar contêiner ou imagem.
+
+O rollback do Caddy **rebaixa também a API**: `cab6c6b9` manda para a 18096
+(`8e4a65f`), que não tem `GET /approvals/{id}`. Com o web novo no ar, o Caixa
+passaria a receber 404 do pedido. Por isso o rollback do Caddy só vale junto
+com o rollback do web para `UDZTXSTB`; a ordem é web primeiro, Caddy depois
+(ou os dois no mesmo minuto).
 
 ### Não provado neste corte
 

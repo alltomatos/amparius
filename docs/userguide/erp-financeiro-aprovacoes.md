@@ -2,7 +2,7 @@
 help_id: erp-financeiro-aprovacoes
 title: Aprovações: fila, detalhe e decisão
 locale: pt-BR
-version: 3
+version: 4
 app: erp-web
 module: finance
 screen_id: erp.finance.approvals
@@ -95,13 +95,14 @@ Empresa, quando o nome não resolve, também aparece o identificador abreviado.
   encerra o pedido. O motivo é opcional; confirme em Confirmar rejeição.
 - **Cancelar** — Cancelar, Esc ou fechar o diálogo desistem da decisão e
   devolvem o foco ao botão que abriu o diálogo.
-- **Ajuda** — o "?" no cabeçalho do Financeiro abre este guia na aba
-  Aprovações, e F1 abre o mesmo guia. Ao abrir, o endereço passa a
-  `#/ajuda/erp-financeiro-aprovacoes`, que pode ser guardado ou compartilhado;
-  seguir uma Tela relacionada troca esse endereço. Fechar a ajuda restaura a
-  tela e o endereço de onde ela foi aberta, com o foco de volta no "?". O link
-  profundo direto também abre o guia; como ele não tem tela de origem, se a
-  sessão tiver expirado o login leva à Home.
+- **Ajuda** — o "?" no topo do conteúdo do Financeiro, logo abaixo das abas,
+  abre este guia na aba Aprovações, e F1 abre o mesmo guia. Ao abrir, o endereço
+  passa a `#/ajuda/erp-financeiro-aprovacoes`, que pode ser guardado ou
+  compartilhado; seguir uma Tela relacionada troca esse endereço. Fechar a ajuda
+  restaura a tela e o endereço de onde ela foi aberta, com o foco de volta no
+  "?". O link profundo direto também abre o guia, inclusive sem sessão: ele
+  aparece sobre a tela de login e, depois de entrar, continua aberto sobre a
+  Home, com o endereço ainda no guia; fechar leva à Home.
 
 **Por que um botão aparece desabilitado**
 

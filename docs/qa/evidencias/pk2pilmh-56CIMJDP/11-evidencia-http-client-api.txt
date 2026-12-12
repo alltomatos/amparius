@@ -1,0 +1,26 @@
+﻿Evidencia HTTP (12/12/2026, ~17:05 local)
+GET https://hml.amparius.com/client-api.js
+  status=200
+  content-type=text/javascript; charset=utf-8
+  content-length=31810
+  cache-control=no-store
+  last-modified=Thu, 10 Dec 2026 10:05:34 GMT
+  sha256=75a7963ef4d557c5de935b56571b771537e52960266f5593fb65c9df768c4491
+  contem requires_approval=false ; contem getApproval=false ; closeCashSession sem approvalId
+
+GET https://hml.amparius.com/dist/app-56CIMJDP.js
+  status=200 ; content-type=text/javascript; charset=utf-8 ; content-length=16132
+  last-modified=Sat, 12 Dec 2026 18:59:04 GMT
+
+GET https://hml.amparius.com/dist/financeiro-C35MGSPB.js
+  status=200 ; content-type=text/javascript; charset=utf-8 ; content-length=47870
+  last-modified=Sat, 12 Dec 2026 18:59:04 GMT
+  contem 'Concluir fechamento'=true ; 'approval_stale'=true ; 'approval_blocks_movement'=true
+
+Repositorio (main c5a9d8e): web/staging/client-api.js
+  tamanho=32506 ; sha256=b160154a878a3b38bd822624b049aa3215d49345cf995d63260f2c49a046b406
+  contem requires_approval=true ; getApproval=true ; closeCashSession com approvalId
+
+Conclusao: o bundle novo (entry/chunk) esta no ar, mas o script classico /client-api.js
+servido e o de 10/12, anterior a fatia pK2PIlMh. A tela nao mapeia
+requires_approval/approval_id e nao consegue ler o pedido nem enviar approval_id.

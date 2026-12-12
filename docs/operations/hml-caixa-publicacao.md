@@ -1253,6 +1253,125 @@ web primeiro). Para republicar depois do rollback, renomear/remover
   anterior era tela reprovada; esta correção é pré-requisito, não a prova).
 - CI do GitHub não é gate.
 
+## §7.15 API `0f5d624` e web `M75NDVUI` — fechar caixa com o número confirmado (12/12/2026)
+
+Corte conjunto de API e web na mesma janela. **Sem migração** (schema 75) e
+**sem mudança de código Go**: a fatia é só de web; a imagem nova da API entra
+porque o catálogo de ajuda vem de `/app/dist/help` no Dockerfile e os guias
+subiram para *Fechar caixa* v5 e *Aprovações* v6 (índice 34).
+
+### Commits
+
+| Commit | Conteúdo |
+| --- | --- |
+| `9e1ff0e` | revalida o fechamento de caixa e atualiza o texto da aprovação (VbO694o8, n9Hd1h2s, 1z8lMPab) |
+| `0f5d624` | documenta o recibo e testa o bloqueio do caixa |
+
+`main` antes: `803b805`. Publicado: `0f5d624` (`main` = `origin`).
+Parecer que liberou: `docs/qa/caixa-confirmado-9e1ff0e-parecer.md` (adendo).
+`git diff 803b805..0f5d624 -- migrations/` vazio.
+
+### Gate local (12/12/2026, sem CI do GitHub)
+
+```text
+go test ./internal/modules/finance/... -> ok 0.381s
+go build ./...                        -> exit 0
+npm test                              -> node 70/70 + vitest 344/344 (33 arquivos)
+npm run help:check                    -> HELP_OK: 34 páginas, índice 4371 B gzip
+npm run build                         -> gate OK, entry app-M75NDVUI.js
+```
+
+Bytes gzip medidos (`dist/bundle-report.json`, Node 22.22.3): app
+19.449/30.000; home-app 40.856/41.000; ativação 32.199/33.000; ajuda
+4.156/6.000; **financeiro 84.768/90.000**; CSS 9.035/11.000. CSP do Select
+igual (`sha256-441zG27rExd4/il+NvIqyL8zFx5XmyNQtE381kSkUJk=`). Os quatro
+primeiros fluxos ficaram 1–2 B abaixo do esperado no briefing (19.451/40.858/
+32.201/4.157); financeiro e CSS batem byte a byte; nenhum teto foi alterado.
+
+### Imagem e catálogo
+
+- Imagem `amparius-api:staging-0f5d624`, id
+  `sha256:9ca3c520c4fa0dbc2641af6d94695cb9600e1dd9b60d4731b24a012bc9c20951`,
+  linux/amd64, 9.796.167 B, usuário `amparius`; tar `api.tar` sha256
+  `f4aacaf63e729c400099da61827ecc65eccc3e1cb3fb65f3520a82eaa39e273c`
+  (9.812.992 B). `docker build --check`: sem avisos.
+- Conferido **dentro da imagem**: `indexVersion=34`, 34 páginas,
+  `erp-financeiro-caixa-fechar` versão 5 e `erp-financeiro-aprovacoes`
+  versão 6.
+- API `amparius-staging-api-live-0f5d624` na `127.0.0.1:18098` desde
+  `21:25:46Z`; `...-803b805` (18097) preservada e no ar. Nenhuma migração.
+
+### Web
+
+- Entry **`app-M75NDVUI.js`**, CSS `app-83a41ace6a7f.css` (inalterado).
+- Chunks das três abas: `ApprovalQueue-4CKDVHLQ.js` (15.404 B),
+  `ParcelasPanel-756QYO5P.js` (987 B), `PayablePanel-5QZTHFNW.js`
+  (2.445 B); rota estática `financeiro-LDRAER6C.js` (49.362 B).
+- Clássicos: `pack` de `0f5d624`, `publish` e `verify` OK (disco e servido,
+  7 arquivos). Bytes idênticos aos de `c5a9d8e` (`/client-api.js` 32.506 B
+  `b160154a…b406`); backups `classicos.pre-0f5d624/` e
+  `classicos.0f5d624/`.
+- `web-cutover.sh publish`: **859 arquivos públicos** conferidos; `dist` novo
+  do tar com 82 arquivos. `app.previous` guarda **`56CIMJDP`**.
+- `web.tar` 812.544 B, sha256
+  `b3d398cbbd9287cdc79645764799b8d6ef67db485f8accf62f943705801a880e`;
+  anterior `web.tar.prev-56CIMJDP` sha256
+  `fbbead6f11c64b5f7092844a56c2c3945b475d1be3e906411292b48f6f01ee17`. Corte
+  do web às `21:27Z`.
+
+### Caddy
+
+- Ativo `b3f292e8…1fbb78` (16 upstreams para 18098, 0 para 18097), às
+  `21:28:52Z`; `check` passou antes do `apply`. Anterior preservado para
+  rollback: `44c4bf1a…cad8d3` (16 upstreams para 18097).
+
+### Verificação (pela borda, sem token)
+
+```text
+/ = 200 ; entry app-M75NDVUI.js ; /dist/app-M75NDVUI.js = 200
+/dist/ApprovalQueue-4CKDVHLQ.js = 200 js=True
+/dist/ParcelasPanel-756QYO5P.js = 200 js=True
+/dist/PayablePanel-5QZTHFNW.js = 200 js=True
+/dist/financeiro-LDRAER6C.js = 200 js=True
+/client-api.js = 200 32506 b160154a ; /login.js = 200
+/login.html = 200 ; healthz = 200 ; readyz = 200 (4 checks ok) ; manager = 200
+/_dev/ = 404 ; /v1/context = 404 ; /v1/finance/approvals = 401
+/v1/help/index (sem token) = 401 ; página de ajuda (sem token) = 404
+/version 18098 = {"commit":"0f5d624"} ; 18097 = {"commit":"803b805"}
+goose = 75 ; amparius_app | f | f
+catálogo na imagem: indexVersion 34, 34 páginas, fechar caixa v5, aprovações v6
+0 resposta 5xx: API 0f5d624 em 15 min; Caddy em 10 min
+```
+
+### Rollback (nada executado)
+
+```sh
+# web: volta ao 56CIMJDP (clássicos de 0f5d624 são idênticos aos anteriores)
+cd /opt/amparius-staging-releases/detalhe-usuario-3525462 && bash web-cutover.sh rollback
+# se preciso, clássicos: bash web-classicos.sh rollback 0f5d624 <preview> .
+
+# Caddy: volta ao 44c4bf1a (16 upstreams para 18097)
+PREVIOUS=/opt/amparius-staging-releases/pub-caixa-0f5d624/Caddyfile.previous
+ACTIVE=/opt/amparius-staging-releases/prep-9ecde70.tJ2o2I/src/deploy/staging/Caddyfile
+sha256sum "$PREVIOUS"   # 44c4bf1a…cad8d3 antes de aplicar
+cat "$PREVIOUS" > "$ACTIVE" && docker restart amparius-staging-https
+curl -fsS https://hml.amparius.com/healthz
+```
+
+O rollback do Caddy rebaixa também a API para `803b805` (18097), que serve o
+catálogo com índice 34 e guias v3/v4 — o web antigo (`56CIMJDP`) espera v3/v4,
+então web e Caddy voltam juntos (web primeiro). Não apagar contêiner nem
+imagem.
+
+### Não provado neste corte
+
+- `/v1/help/index` **com sessão** (34 páginas, índice 34) e as páginas de
+  ajuda servidas pela borda: sem token dão 401/404; provado dentro da imagem
+  que está servindo. — **NEEDS EVIDENCE**
+- Navegador autenticado: confirmar com o número visto, aviso de divergência
+  alterada, recibo e "Concluir fechamento" — **NEEDS EVIDENCE**.
+- CI do GitHub não é gate.
+
 ## Pendências
 
 - Ronaldo valida no navegador, com sessão autenticada, a abertura, a

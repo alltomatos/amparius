@@ -142,6 +142,8 @@ func TestApprovalNames(t *testing.T) {
 	}
 
 	approvalSameTenant := insertApproval(tenantA.TenantID, tenantA.CompanyID, requesterA)
+	// Mesmo usuário em dois pedidos: prova a deduplicação de ids no lote.
+	approvalSameTenant2 := insertApproval(tenantA.TenantID, tenantA.CompanyID, requesterA)
 	approvalOtherTenant := insertApproval(tenantA.TenantID, tenantA.CompanyID, requesterB)
 	approvalMissing := insertApproval(tenantA.TenantID, tenantA.CompanyID, uuid.New())
 	approvalDecided := insertApproval(tenantA.TenantID, tenantA.CompanyID, requesterA2)
@@ -163,8 +165,8 @@ func TestApprovalNames(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listar aprovações: %v", err)
 	}
-	if len(items) != 4 {
-		t.Fatalf("esperava 4 aprovações, obteve %d", len(items))
+	if len(items) != 5 {
+		t.Fatalf("esperava 5 aprovações, obteve %d", len(items))
 	}
 	if counter.calls != 1 {
 		t.Fatalf("lista deveria resolver nomes numa única consulta, fez %d chamadas", counter.calls)
@@ -173,11 +175,18 @@ func TestApprovalNames(t *testing.T) {
 		t.Fatalf("ids do lote deveriam ser 5 (requesterA, requesterA2, requesterB, id inexistente e deciderA), obteve %v", counter.lastIDs)
 	}
 	seenIDs := map[uuid.UUID]struct{}{}
+	requesterACount := 0
 	for _, id := range counter.lastIDs {
 		if _, dup := seenIDs[id]; dup {
 			t.Fatalf("id repetido no lote de nomes: %s", id)
 		}
 		seenIDs[id] = struct{}{}
+		if id == requesterA {
+			requesterACount++
+		}
+	}
+	if requesterACount != 1 {
+		t.Fatalf("solicitante repetido em dois pedidos deveria aparecer uma vez no lote, obteve %d", requesterACount)
 	}
 
 	byID := map[uuid.UUID]finance.ApprovalWithDecision{}
@@ -186,6 +195,9 @@ func TestApprovalNames(t *testing.T) {
 	}
 	if got := byID[approvalSameTenant].RequestedByName; got != "Solicitante Alfa" {
 		t.Fatalf("nome do solicitante no mesmo tenant: %q", got)
+	}
+	if got := byID[approvalSameTenant2].RequestedByName; got != "Solicitante Alfa" {
+		t.Fatalf("nome do solicitante repetido em outro pedido: %q", got)
 	}
 	if got := byID[approvalOtherTenant].RequestedByName; got != "" {
 		t.Fatalf("usuário de outro tenant não pode resolver nome, obteve %q", got)

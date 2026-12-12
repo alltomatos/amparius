@@ -129,12 +129,6 @@ const appCssName = `app-${contentHash(cssBuffer)}.css`;
 writeFileSync(path.join("dist", appCssName), cssBuffer);
 rmSync(CACHE_DIR, { recursive: true, force: true });
 
-const template = readFileSync("index.html.template", "utf8");
-writeFileSync(
-  "index.html",
-  template.replace("__APP_CSS__", appCssName).replace("__APP_JS__", appJsName),
-);
-
 // 5. Medição por fluxo.
 //
 // Dois tipos de fluxo (budgets.json, campo `source`):
@@ -192,6 +186,21 @@ function closure(metaOutputs, entryPath, { includeDynamic = false } = {}) {
   walk(entryPath, includeDynamic);
   return [...seen];
 }
+
+// Antecipe apenas o grafo estático do login. Ativação, ajuda e shell
+// autenticado continuam sob demanda.
+const loginPreloads = closure(outputs, entryJs).map((file) => "./dist/" + path.basename(file));
+const template = readFileSync("index.html.template", "utf8");
+const html = template
+  .replace("__APP_CSS__", appCssName)
+  .replace("__APP_JS__", appJsName)
+  .replace("__APP_PRELOADS__", loginPreloads.map((href) =>
+    `  <link rel="modulepreload" href="${href}" />`).join("\n"));
+const preloaded = new Set(Array.from(html.matchAll(/<link rel="modulepreload" href="([^"]+)"/g), ([, href]) => href));
+for (const href of loginPreloads) {
+  if (!preloaded.has(href)) throw new Error(`modulepreload ausente no login: ${href}`);
+}
+writeFileSync("index.html", html);
 
 const measurementFlows = flows.filter(([, flow]) => flow.source !== "production");
 let measurement = null;

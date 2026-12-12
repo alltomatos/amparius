@@ -27,7 +27,7 @@ it("filtra contas a pagar e preserva o cursor ao voltar do detalhe", async () =>
   };
   const list = <FinanceiroModule ctx={ctx} activeTab="contas-a-pagar" />;
   const view = render(list);
-  fireEvent.change(screen.getByLabelText("Situa\u00e7\u00e3o"), { target: { value: "open" } });
+  fireEvent.change(await screen.findByLabelText("Situa\u00e7\u00e3o"), { target: { value: "open" } });
   fireEvent.input(screen.getByLabelText("Vencimento de"), { target: { value: "2026-12-01" } });
   fireEvent.input(screen.getByLabelText("Vencimento at\u00e9"), { target: { value: "2026-12-31" } });
 

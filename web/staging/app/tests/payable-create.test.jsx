@@ -39,7 +39,7 @@ function setup(statuses, permissions) {
   const panel = () => <FinanceiroModule ctx={ctx} activeTab="contas-a-pagar" />;
   const view = render(panel());
   const open = async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Nova conta" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Nova conta" }));
     return within(await screen.findByRole("dialog"));
   };
   return { open, posts, ctx, switchCompany: () => { user.companyId = "B"; view.rerender(panel()); } };
@@ -217,7 +217,8 @@ it("restaura o foco com Esc e descarta o rascunho ao trocar de CNPJ", async () =
   expect((await open()).getByLabelText("Valor (R$)")).toHaveValue("");
 });
 
-it("oculta a ação de criação sem finance:write", () => {
-  setup([], ["finance:read"]);
+it("oculta a ação de criação sem finance:write", async () => {
+  const { ctx } = setup([], ["finance:read"]);
+  await waitFor(() => expect(ctx.clientAPI.listTitles).toHaveBeenCalled());
   expect(screen.queryByRole("button", { name: "Nova conta" })).toBeNull();
 });

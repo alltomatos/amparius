@@ -2,13 +2,13 @@
 help_id: erp-login
 title: Entrar no ERP web
 locale: pt-BR
-version: 1
+version: 2
 app: erp-web
 module: platform
 screen_id: erp.login
 kind: screen
 status: published
-updated_at: 2026-12-04
+updated_at: 2026-12-12
 keywords: [login, entrar, senha, empresa, lembrar-me, mfa, offline]
 related: [client-web-navegacao-modulos, entitlement-modulo-bloqueado]
 ---
@@ -51,6 +51,9 @@ habilitado em vez de inventar o envio.
   reenvio com a empresa escolhida.
 - **Voltar** — retorna ao formulário de credenciais sem perder o e-mail.
 - **Lembrar-me** — guarda o e-mail no navegador; desmarcar apaga o valor.
+- **Ajuda** — o "?" no cabeçalho do cartão, ao lado do título, abre o guia desta
+  tela. O guia aparece sobre o login; fechá-lo devolve ao formulário com o que
+  já estava digitado.
 
 Repetir o clique durante o envio não dispara uma segunda autenticação.
 

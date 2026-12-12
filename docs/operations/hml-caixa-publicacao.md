@@ -648,6 +648,87 @@ PREVIOUS="$PREVIOUS" EXPECTED_ACTIVE_SHA="$EXPECTED_ACTIVE_SHA" \
 
 Sem banco (schema 75) e sem migração. Não apagar contêineres nem imagens.
 
+## §7.9 Web `CCMYQTW6` — bundle inicial do login (cartão Jsyfqvxu, 12/12/2026)
+
+Corte só de web. Sem migração (schema 75), sem mudança de API e sem
+mudança de regras do Caddy.
+
+### Merge
+
+| Etapa | Branch | PR | Merge na main |
+| --- | --- | --- | --- |
+| Bundle inicial do login | `perf/jsyfqvxu-entry` @ `41a25c2` | #316 | `aa53d0c` |
+
+`main` antes: `aa21eb2`. Depois: `aa53d0c`. O PR levou 4 arquivos de web
+(`Login.jsx`, `login.test.jsx`, `build.mjs`, `index.html.template`), 48
+inserções e 39 remoções. Nenhum arquivo Go, de migração ou de Caddy.
+
+### Build
+
+- Node 22.22.3, `npm run build` em `web/staging/app` no topo `aa53d0c`:
+  entry **`app-CCMYQTW6.js`** / CSS `app-83a41ace6a7f.css`, gate OK.
+- Bytes gzip (medidos): app **19.438 B** (soma dos 9 preloads; relatório do
+  build 19,4 KB), home 40.856, ativação 32.199, ajuda 4.156, financeiro
+  89.798, CSS 9.007. Tetos: 30.000 / 41.000 / 33.000 / 6.000 / 90.000 /
+  11.000.
+- CSP do Select igual: `sha256-441zG27rExd4/il+NvIqyL8zFx5XmyNQtE381kSkUJk=`
+  (`@radix-ui/react-select@2.4.1`).
+- Tar `web-entry-aa53d0c.tar`, 786.944 B, sha256
+  `53561810ba7a0a236e9a718f873dd364484af7f05832d820bcf56d340f2df99a`
+  (76 arquivos de `dist/` + `index.html`).
+- O `index.html` passa a ter 9 `modulepreload` do grafo estático do login.
+
+### Web
+
+- Corte pelo `web-cutover.sh` em `detalhe-usuario-3525462`, com o tar anterior
+  guardado em `web.tar.prev-*`: **706 arquivos públicos** conferidos pelo
+  script.
+- `app.previous` guarda **`JOPHWISG`**; o anterior de antes ficou em
+  `app.previous.<epoch>`. Índice antes `1dc440b1…`, depois `1d60c126…`
+  (1.531 B).
+- API e Caddy não foram tocados: API `9843811` na `127.0.0.1:18094`,
+  Caddy ativo `91ce5bb4…` (16 upstreams para 18094, 0 para 18093).
+
+### Verificação (pela borda, com login)
+
+```text
+login = 200 (aprovador de homologação)
+/ = 200, entry app-CCMYQTW6.js, 9 modulepreload no HTML
+./dist/app-CCMYQTW6.js = 200 js=sim
+./dist/chunk-6BOXYH4Z.js = 200 js=sim
+./dist/chunk-RDC2D3OZ.js = 200 js=sim
+./dist/chunk-4MAK7OBD.js = 200 js=sim
+./dist/chunk-5VOVUZHG.js = 200 js=sim
+./dist/chunk-WOT6VMZA.js = 200 js=sim
+./dist/chunk-R3MJ2VPR.js = 200 js=sim
+./dist/chunk-DVO6VY7N.js = 200 js=sim
+./dist/chunk-M2IKQLEZ.js = 200 js=sim
+/v1/help/index = 200, indexVersion=29, 34 páginas
+/healthz, /readyz = 200 ; manager = 200 ; /_dev/ = 404
+/version interno (18094) = {"commit":"9843811"}
+goose = 75 ; amparius_app | f | f
+```
+
+Janela de corte: 11:03Z–11:04Z (12/12/2026), sem 502 durante a troca.
+
+### Rollback (nada executado)
+
+```sh
+# web: volta ao JOPHWISG (API 9843811 e Caddy ficam como estão)
+cd /opt/amparius-staging-releases/detalhe-usuario-3525462 && bash web-cutover.sh rollback
+```
+
+Sem banco, sem Caddy, sem API. Tar deste corte e rollback descritos em
+`/opt/amparius-staging-releases/pub-entry-aa53d0c/`.
+
+### Não provado neste corte
+
+- Navegador real: formulário de login interativo, layout desktop/mobile,
+  foco visível, e ausência de requisições antecipadas de ativação, ajuda e
+  shell autenticado.
+- Tempo até o formulário interativo em carga fria.
+- CI do GitHub não é gate.
+
 ## Pendências
 
 - Ronaldo valida no navegador, com sessão autenticada, a abertura, a

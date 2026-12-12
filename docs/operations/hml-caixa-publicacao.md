@@ -572,6 +572,82 @@ PREVIOUS="$PREVIOUS" EXPECTED_ACTIVE_SHA="$EXPECTED_ACTIVE_SHA" \
 Rolar web e API juntos evita web novo (`GPMKVVOD`, catálogo 75b85ef9c4c4)
 contra o catálogo 25 da API anterior. Não apagar contêineres nem imagens.
 
+## §7.8 API `9843811` e web `JOPHWISG` — ajuda contextual do Financeiro e guias v3/v5 (12/12/2026)
+
+Corte "ajuda contextual do Financeiro + guias v3/v5". Sem migração (schema 75)
+e sem mudança de regras do Caddy; só a porta do upstream muda.
+
+### Merges
+
+| Etapa | Branch | PR | Merge na main |
+| --- | --- | --- | --- |
+| Ajuda contextual | `fix/finance-contextual-help` @ `1951815` | #314 | `d0bd7f8` |
+| Guias v3/v5 | `feat/finance-help-userguide` @ `062d680` | #315 | `9843811` |
+
+`main` antes: `f6f45a5`. Depois: `9843811`. O PR #314 levou só 5 arquivos de
+web; o #315, só os 3 de `docs/userguide` (Aprovações, Contas a pagar e
+`index-version.txt`).
+
+### Imagem e catálogo
+
+- Imagem `amparius-api:staging-9843811`, id `sha256:56bc8dee…`, linux/amd64,
+  9.788.361 B, usuário `amparius`; tar sha256 `279ac012…`; `docker build
+  --check` sem avisos.
+- Conferido **dentro da imagem**, antes do corte: `indexVersion=29`,
+  34 páginas; `erp-financeiro-aprovacoes` v3 (8 seções) e
+  `erp-financeiro-contas-a-pagar` v5 (8 seções).
+- API `amparius-staging-api-live-9843811` na `127.0.0.1:18094`;
+  `amparius-staging-api-live-4b23fcd` (18093) preservado e no ar.
+- Caddy: corte `18093` → `18094` pelo `caddy-cutover.sh apply`; ativo
+  `91ce5bb4…` (16 upstreams para 18094, 0 para 18093), anterior `b723a56b…`.
+  Sem janela de 502: o antigo atendeu até a troca.
+
+### Web
+
+- Tar `cd1449f0…`, entry `app-JOPHWISG.js` (esperado), CSS
+  `app-83a41ace6a7f.css`; 690 arquivos públicos conferidos.
+- `app.previous` guarda `GPMKVVOD`. Índice antes `bb43b5e3…`, depois
+  `1dc440b1…`.
+- Gate de bundle OK, mas o fluxo `app` ficou em **30,0/30,0 KB** (folga 0,0):
+  a próxima inclusão no shell do app estoura o teto.
+
+### Verificação (pela borda, com login)
+
+```text
+login = 200 com accessToken
+/v1/finance/cash-sessions = 401 ; /v1/finance/approvals = 401 sem token
+/v1/help/index = 200, indexVersion=29, 34 páginas
+/v1/help/erp-financeiro-aprovacoes?locale=pt-BR = 200, version=3, 8 seções
+/v1/help/erp-financeiro-contas-a-pagar?locale=pt-BR = 200, version=5, 8 seções
+/v1/help?screen_id=erp.finance.approvals (interno 18094) = 200
+/version interno (18094) = {"commit":"9843811"}
+/healthz, /readyz = 200 ; / = 200 com app-JOPHWISG.js
+manager = 200 ; /_dev/ = 404
+goose = 75 ; amparius_app | f | f
+```
+
+Nota de execução: a primeira rodada completa do `npm test` estourou por
+timeout em dois arquivos (2 falhas, 19 skips) sob carga; os mesmos arquivos
+passaram isolados e a segunda rodada completa passou 70/70 Node e 328/328
+Vitest (31 arquivos).
+
+### Rollback (nada executado)
+
+Script e caminhos em
+`/opt/amparius-staging-releases/pub-finhelp-9843811/ROLLBACK.txt`.
+
+```sh
+# web: volta ao GPMKVVOD
+cd /opt/amparius-staging-releases/detalhe-usuario-3525462 && bash web-cutover.sh rollback
+# API: Caddy de volta para a 18093 (4b23fcd preservado)
+PREVIOUS=/opt/amparius-staging-releases/pub-finhelp-9843811/Caddyfile.previous
+EXPECTED_ACTIVE_SHA=$(sha256sum "$PREVIOUS" | cut -d' ' -f1)
+PREVIOUS="$PREVIOUS" EXPECTED_ACTIVE_SHA="$EXPECTED_ACTIVE_SHA" \
+  bash /opt/amparius-staging-releases/pub-259-30485f4/caddy-cutover.sh rollback
+```
+
+Sem banco (schema 75) e sem migração. Não apagar contêineres nem imagens.
+
 ## Pendências
 
 - Ronaldo valida no navegador, com sessão autenticada, a abertura, a

@@ -489,6 +489,89 @@ PREVIOUS="$PREVIOUS" EXPECTED_ACTIVE_SHA="$EXPECTED_ACTIVE_SHA" \
 
 Nao apagar conteineres nem imagens. O rollback nao toca em banco.
 
+## §7.7 API `4b23fcd` e web `GPMKVVOD` — guia e ajuda de Aprovações (12/12/2026)
+
+Publicação da fatia de documentação de Aprovações: guia
+`erp-financeiro-aprovacoes` v2, ajuda contextual da aba, contrato
+`finance-approvals-v1`, `help-coverage.json` e catálogo de ajuda no índice 27
+(34 páginas). **Sem migração** (schema segue 75) e **sem mudança de rota no
+Caddy** — só a porta da API.
+
+### Merges
+
+| Etapa | Branch | PR | Merge na main |
+| --- | --- | --- | --- |
+| Guia e ajuda | `feat/approvals-userguide` @ `4581194` (com `243a5a8`) | #313 | `4b23fcd` |
+
+`main` antes: `fd8ebb6`. Depois: `4b23fcd`. A CI do GitHub não foi usada como
+gate (decisão de 06/12). O commit local `96d5fe7` (§7.6, runbook sem push)
+ficou **fora** deste PR: o PR partiu de `fd8ebb6`; o commit foi preservado na
+branch local `ops/preserva-runbook-96d5fe7` e reaplicado sobre a nova `main`
+como `d8922fb` antes deste §7.7.
+
+### Artefatos
+
+- Imagem `amparius-api:staging-4b23fcd`, id
+  `sha256:88383fcfb894c01bfe7ff902077aacf89a5080fc582b7c0e3c41258607dddb33`,
+  linux/amd64, 9.788.092 B, usuário `amparius`; tar 9.804.800 B, sha256
+  `e4892fd73d66d34401aec28db9fe0d1fa164756b77e40b78689227aab7f21ce1`;
+  `docker build --check` sem avisos.
+- Catálogo conferido **dentro da imagem**: `indexVersion=27`, 34 páginas (34
+  `helpId` únicos), `screens["erp.finance.approvals"] = ["erp-financeiro-aprovacoes"]`,
+  página `Aprovações: fila, detalhe e decisão` **v2** com 8 seções.
+- API `amparius-staging-api-live-4b23fcd` na `127.0.0.1:18093` (rede
+  `staging_default`, `api.env` copiado de `pub-approvals-fd8ebb6`);
+  `amparius-staging-api-live-fd8ebb6` (18092) **preservada e no ar**.
+- Borda: ativo `…/prep-9ecde70.tJ2o2I/src/deploy/staging/Caddyfile`
+  (sha256 `bde64bfb…`) idêntico a `main@4b23fcd` normalizado em LF e porta
+  (o blob do repo mantém 18082); próximo `b723a56b…` (só a porta, 16
+  `reverse_proxy` para 18093); `caddy validate` OK; corte
+  `03:03:23Z → 03:03:24Z`; `Caddyfile.previous` guarda `bde64bfb…`.
+- Web: `help:check` `HELP_OK: 34 páginas, índice 4369 bytes gzip`; gate de
+  bundle OK (app 29,9/30,0; financeiro 89,8/90,0; ajuda 4,0/6,0; CSS
+  9,0/11,0 KB; CSP Select `sha256-441zG27rExd4…`); entry `app-GPMKVVOD.js`,
+  CSS `app-83a41ace6a7f.css`, catálogo `dist/help-75b85ef9c4c4/` (34 arquivos);
+  tar 783.360 B, sha256
+  `ebe6281f189f28a1b31a5d54a86d57a4918aff58ef7868d6f2ab66064c44a5f9`; 652
+  arquivos públicos conferidos pelo `web-cutover.sh`; `app.previous.1797044626`
+  guarda `app-DPAZSATB.js`; índice `bb53bcb6…` → `bb43b5e3…`.
+
+### Verificação (pela borda, com login)
+
+```text
+healthz=200 readyz=200 ; /version interno (18093)={"commit":"4b23fcd"}
+login=200 com accessToken
+/v1/help/index = 200, indexVersion 27, 34 páginas, screens erp.finance.approvals
+GET /v1/help/erp-financeiro-aprovacoes?locale=pt-BR = 200, version 2, 8 seções, 15.874 B
+GET /v1/help?screen_id=erp.finance.approvals na porta interna (18093) = 200, helpId correto
+GET /v1/help?screen_id=... pela borda = 404 (matcher `path /v1/help/*` não cobre
+  `/v1/help` sem subcaminho; comportamento anterior, não introduzido nesta publicação)
+web / = 200, app-GPMKVVOD.js e app-83a41ace6a7f.css
+GET /dist/help-75b85ef9c4c4/erp-financeiro-aprovacoes.pt-BR.json = 200 (15.874 B)
+/login.html = 200 ; manager = 200 ; /_dev/ = 404 ; /v1/context = 404 ; /app = 308
+/v1/finance/cash-sessions = 401 ; /v1/finance/approvals = 401
+goose = 75 ; amparius_app | rolsuper=false | rolbypassrls=false
+```
+
+Janela: 12/12/2026, 00:03 a 00:04 em America/Fortaleza (03:03 a 03:04 UTC).
+Reinício do Caddy de cerca de 1 s; web trocado de forma atômica.
+
+### Rollback (nada executado)
+
+```sh
+# web: volta ao DPAZSATB
+cd /opt/amparius-staging-releases/detalhe-usuario-3525462 && bash web-cutover.sh rollback
+# API: Caddy de volta a 18092 (fd8ebb6 preservada e no ar)
+PREVIOUS=/opt/amparius-staging-releases/pub-approvals-docs-4b23fcd/Caddyfile.previous
+EXPECTED_ACTIVE_SHA=$(sha256sum "$PREVIOUS" | cut -d' ' -f1)
+PREVIOUS="$PREVIOUS" EXPECTED_ACTIVE_SHA="$EXPECTED_ACTIVE_SHA" \
+  bash /opt/amparius-staging-releases/pub-259-30485f4/caddy-cutover.sh rollback
+# banco: sem migração nesta publicação
+```
+
+Rolar web e API juntos evita web novo (`GPMKVVOD`, catálogo 75b85ef9c4c4)
+contra o catálogo 25 da API anterior. Não apagar contêineres nem imagens.
+
 ## Pendências
 
 - Ronaldo valida no navegador, com sessão autenticada, a abertura, a

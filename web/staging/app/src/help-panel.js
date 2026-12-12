@@ -72,9 +72,10 @@ export function showHelp({ value, trigger, deep, ctx, authenticated }) {
   return openHelp({
     id, trigger, locale: document.documentElement.lang || "pt-BR",
     load: (pageId, locale, signal) => {
-      if (deep || pageId !== id || helpHash) {
-        helpHash = "#/ajuda/" + pageId;
-        history.replaceState(history.state, "", (deep ? "/" : "") + helpHash);
+      const next = "#/ajuda/" + pageId;
+      if (helpHash !== next) {
+        helpHash = next;
+        history.replaceState(history.state, "", (deep ? "/" : "") + next);
       }
       return request(pageId, locale, signal);
     },

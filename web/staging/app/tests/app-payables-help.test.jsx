@@ -113,13 +113,16 @@ it("abre a ajuda de Contas a pagar na lista, no detalhe e no diálogo de criaç�
         () => fireEvent.click(trigger),
         () => fireEvent.keyDown(trigger, { key: "F1" }),
       ]) {
+        const origin = location.href;
         trigger.focus();
         open();
         const dialog = await screen.findByRole("dialog", { name: "Ajuda contextual" });
         await within(dialog).findByRole("heading", { name: helpTitle });
+        expect.soft(location.hash).toBe("#/ajuda/" + helpId);
         const close = within(dialog).getByRole("button", { name: "Fechar" });
         expect(close).toHaveFocus();
         fireEvent.click(close);
+        expect(location.href).toBe(origin);
         expect(trigger).toHaveFocus();
         expect(dialog).not.toBeInTheDocument();
       }
@@ -144,9 +147,15 @@ it("abre a ajuda de Contas a pagar na lista, no detalhe e no diálogo de criaç�
       expect(trigger).toBeVisible();
       expect(trigger).toHaveTextContent("?");
       vi.spyOn(trigger, "getClientRects").mockReturnValue([{}]);
-      fireEvent.keyDown(trigger, { key: "F1" });
+      const origin = location.href;
+      trigger.focus();
+      if (tab === "aprovacoes") fireEvent.click(trigger);
+      else fireEvent.keyDown(trigger, { key: "F1" });
       await screen.findByRole("heading", { name: id });
+      expect.soft(location.hash).toBe("#/ajuda/" + id);
       fireEvent.click(screen.getByRole("button", { name: "Fechar" }));
+      expect(location.href).toBe(origin);
+      expect(trigger).toHaveFocus();
       vi.restoreAllMocks();
     }
 

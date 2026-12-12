@@ -1112,9 +1112,151 @@ com o rollback do web para `UDZTXSTB`; a ordem é web primeiro, Caddy depois
   "Aprovação desatualizada", "Concluir fechamento" e sessão fechada sem CTA.
 - CI do GitHub não é gate.
 
+## §7.14 Raiz clássica republicada de `c5a9d8e` e guarda de commit (pK2PIlMh, 12/12/2026)
+
+Correção do achado crítico do parecer
+`docs/qa/hml-pk2pilmh-56CIMJDP-2026-12-12.md`: o bundle novo estava no ar,
+mas `/client-api.js` servido era de 10/12. Só o web clássico; API `803b805`
+(18097), Caddy `44c4bf1a`, banco e schema **não mudaram**.
+
+### Causa provada
+
+`web-cutover.sh` troca apenas `app/dist/` e `app/index.html` (o `web.tar`
+deste corte tinha 84 arquivos em `dist/` + `index.html`). Os sete `.js`
+clássicos da raiz e de `app/` só são instalados por
+`web-classicos.sh publish`, e **nenhum publish rodou neste corte**: não
+existiam `classicos-src-803b805`, `classicos-src-c5a9d8e`,
+`classicos.pre-803b805` nem `classicos.c5a9d8e`. A raiz servida era a última
+publicada, em 10/12 11:05 (local) a partir de `classicos-src-3d8535f`
+(`client-api.js` de `3d8535f`, 31.810 B, anterior a `486253c`).
+
+`prep-9ecde70` **não** é a origem da raiz: é o worktree do `Caddyfile`
+(307 commits atrás de `486253c`) e não foi usado para os clássicos.
+
+Consequência: bundle de `803b805` com `client-api.js` de `3d8535f`; o Caixa
+não lia `requires_approval`/`approval_id` nem chamava `getApproval`.
+
+### Arquivos clássicos: servido (antes) × repo
+
+Bytes e SHA-256 do preview `prep-6e0cad3.ONAIoB/preview` antes da correção;
+o repo é `web/staging/` em `c5a9d8e`.
+
+| Arquivo | Servido antes | Repo `c5a9d8e` | Situação |
+| --- | --- | --- | --- |
+| `client-api.js` (raiz e `app/`) | 31.810 B · `75a7963e…c4491` · 10/12 10:05Z | 32.506 B · `b160154a…b406` | **velho** (= `3d8535f`) |
+| `login.js` | 12.216 B · `15a74532…b299d9` | 12.216 B · `15a74532…b299d9` | igual |
+| `auth-catalog.js` | 4.686 B · `aae45f29…4808` | 4.686 B · `aae45f29…4808` | igual |
+| `auth-session.js` | 15.377 B · `19e85e38…efdc` | 15.377 B · `19e85e38…efdc` | igual |
+| `route-guard.js` | 2.131 B · `7d15f6c5…56ab` | 2.131 B · `7d15f6c5…56ab` | igual |
+| `company-switch.js` | 5.492 B · `315531ea…33df` | 5.492 B · `315531ea…33df` | igual |
+| `company-switch-ui.js` | 6.496 B · `06bd0b7b…8a1b` | 6.496 B · `06bd0b7b…8a1b` | igual |
+| `staging.css` | 3.248 B · `9d75dffb…bf40` | 3.181 B · `a9a2caee…4c56` | mesmo texto; servido em CRLF (67 linhas) |
+| `login.html` | 3.447 B · (CRLF) | 3.374 B · `ab8deb58…2cfb` | mesmo texto; servido em CRLF (73 linhas) |
+| `styles.css` | 6.825 B · `0bb331fd…c558` | não existe na raiz; só `app/src/styles.css` (5.826 B, usado pelo build) | não gerado por nenhum passo atual; só `login.html` o cita |
+
+`login.html`/`styles.css`/`staging.css` são restos da tela de login anterior
+ao rebuild shadcn: nenhum JS clássico nem `dist/` referencia `login.html`
+(respondem 200 só por URL direta). Não foram tocados: `web-classicos.sh` cobre
+os sete `.js`, e reescrever CSS/HTML legado mudaria bytes sem mudar
+comportamento.
+
+### O que foi republicado
+
+```sh
+# no repo, a partir de c5a9d8e (main; só docs depois de 803b805)
+bash deploy/staging/web-classicos.sh pack c5a9d8e . /tmp/classicos-src-c5a9d8e
+# COMMIT=c5a9d8ebee3a015f41f7dddbcc296ec0256f9179; 7 arquivos + SHA256SUMS
+
+# na VPS
+cd /opt/amparius-staging-releases/detalhe-usuario-3525462
+tar -xzf classicos-src-c5a9d8e.tar -C classicos-src-c5a9d8e
+bash web-classicos.sh publish c5a9d8e classicos-src-c5a9d8e \
+  /opt/amparius-staging-releases/prep-6e0cad3.ONAIoB/preview \
+  /opt/amparius-staging-releases/detalhe-usuario-3525462 \
+  https://hml.amparius.com
+# fonte commit c5a9d8e… — 11 disco OK, 7 servido OK, PUBLICADO c5a9d8e
+```
+
+- Backup da raiz anterior: `classicos.pre-c5a9d8e/` (raiz de `3d8535f`, com
+  `PRESENTES`). Cópia publicada: `classicos.c5a9d8e/` (7 `.js`, `PRESENTES`,
+  `COMMIT` e `SHA256SUMS`).
+- `app/client-api.js`, `app/auth-catalog.js`, `app/auth-session.js` e
+  `app/company-switch.js` também foram atualizados (mesmos hashes da raiz).
+  `/app/*` responde 308 e não é usado pelo cliente; servem de cópia.
+
+### Guarda contra raiz de outro commit
+
+Dois pontos, ambos testados:
+
+1. `web-classicos.sh` ganhou `pack`; `publish`/`verify` exigem `COMMIT` +
+   `SHA256SUMS` e recusam fonte de outro commit, arquivo adulterado ou
+   ausente (exit 3, nada é instalado). `publish` grava o manifesto em
+   `classicos.<commit>/`. Testes em `deploy/staging/web-classicos.test.sh`
+   (E1, E1b, E2, E3), rodados localmente: `TESTE_OK`.
+2. `web-cutover.sh` ganhou `check <classicos-src>` e o publish passou a
+   **exigir** a fonte: compara a raiz e `app/` do preview com o manifesto e
+   falha antes de trocar qualquer coisa; o `public-manifest.txt` agora inclui
+   os sete clássicos servidos.
+   Prova antes da correção: `check classicos-src-3d8535f` → `rc=3` (sem
+   manifesto); `check classicos-src-c5a9d8e` com o preview velho → `rc=1`
+   (`raiz /client-api.js difere da fonte c5a9d8e…`). Depois:
+   `CLASSICOS OK c5a9d8e…`.
+
+Scripts instalados na VPS (backup ao lado):
+
+| Script | Antes | Depois | Backup |
+| --- | --- | --- | --- |
+| `web-classicos.sh` | `3e0de504…df87` | `c0039946…1417` | `web-classicos.sh.pre-classicos-guard-20261212` (`3e0de504…df87`) |
+| `web-cutover.sh` | `b028b32f…0078` | `6acc88ef…15ca` | `web-cutover.sh.pre-classicos-guard-20261212` (`b028b32f…0078`) |
+
+### Verificação (pela borda)
+
+```text
+/client-api.js       200  32506  b160154a878a3b38bd822624b049aa3215d49345cf995d63260f2c49a046b406
+/login.js            200  12216  15a745324de99becc5de844c5fa88188c5ef2978374087003879c1d415b299d9
+/auth-catalog.js     200   4686  aae45f29535fde44f15a8c7f75596636d59b24ea631753560a5b1830c21b4808
+/auth-session.js     200  15377  19e85e388dd2d60c82fe4981039074fc636f7ac5fc26ee1ea1674499ddedefdc
+/route-guard.js      200   2131  7d15f6c535e9da8e6f7a21896fb1e9097b9eb2cd9579709adfbd2a53204e56ab
+/company-switch.js   200   5492  315531ea56ee6ef0f95cea3107b7b735c4e41af8c2150e6cb1c3cb09bb7f33df
+/company-switch-ui.js 200  6496  06bd0b7bec028015e9302d11accda32c88f405d2043128f813916063a4ae8a1b
+tokens no /client-api.js servido: requires_approval=1 getApproval=2 approvalId=5
+/ = 200 ; entry app-56CIMJDP.js ; /dist/app-56CIMJDP.js = 200
+/dist/financeiro-C35MGSPB.js ; ApprovalQueue-QOPVEXLG ; ParcelasPanel-VPXYGWNO ; PayablePanel-QCEPEPR5 = 200
+/login.html = 200 ; /healthz = 200 ; /readyz = 200 ; manager = 200
+/_dev/ = 404 ; /v1/context = 404 ; /v1/finance/approvals = 401
+/version (127.0.0.1:18097) = {"commit":"803b805"} ; (18096) = {"commit":"8e4a65f"}
+goose = 75 ; amparius_app super=false bypassrls=false
+API 803b805: 0 resposta 5xx em 20 min de log (docker logs --since 20m)
+Caddyfile ativo 44c4bf1a…cad8d3 (mesmo do §7.13); Caddy started 19:11:44Z e
+API started 19:04:13Z (inalterados); nenhuma migração.
+```
+
+### Rollback (nada executado)
+
+```sh
+cd /opt/amparius-staging-releases/detalhe-usuario-3525462
+bash web-classicos.sh rollback c5a9d8e \
+  /opt/amparius-staging-releases/prep-6e0cad3.ONAIoB/preview \
+  /opt/amparius-staging-releases/detalhe-usuario-3525462
+```
+
+Devolve a raiz de `3d8535f` (10/12), que **não** casa com o bundle
+`56CIMJDP`; só usar junto com o rollback do web para `UDZTXSTB` (§7.13,
+web primeiro). Para republicar depois do rollback, renomear/remover
+`classicos.pre-c5a9d8e` (o `publish` recusa sobrescrever o backup original).
+
+### Não provado neste corte
+
+- Navegador autenticado: painel pendente/aprovado/rejeitado, bloqueio de
+  movimento e fechamento, "Concluir fechamento", faixa "Aprovação
+  desatualizada" e `409` atravessando a borda — **NEEDS EVIDENCE** (parecer
+  anterior era tela reprovada; esta correção é pré-requisito, não a prova).
+- CI do GitHub não é gate.
+
 ## Pendências
 
 - Ronaldo valida no navegador, com sessão autenticada, a abertura, a
+
   movimentação e o fechamento. A publicação ainda carece dessa evidência.
 - Rotacionar a senha inicial do proprietário de homologação.
 - Definir no backend a regra de que quem abre opera o caixa e

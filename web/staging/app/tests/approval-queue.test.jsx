@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/preact-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/preact";
 import userEvent from "@testing-library/user-event";
@@ -171,4 +171,43 @@ it("trata COMPANY_NOT_ALLOWED retornado pelo servidor", async () => {
   fireEvent.click(await open());
   expect(await screen.findByText("Você só pode decidir pedidos da empresa ativa.")).toBeVisible();
   expect(api.decideApproval).toHaveBeenCalledTimes(1);
+});
+
+describe.each([
+  { view: "lista" },
+  { view: "detalhe", detailId: "a1" },
+])("foco ao fechar a confirmação na tela de $view", ({ detailId }) => {
+  it("devolve o foco ao título enquanto o refetch bloqueia o botão de origem", async () => {
+    const api = mount({ detailId, decide: vi.fn().mockResolvedValue({}) });
+    const trigger = await screen.findByRole("button", { name: "Aprovar" });
+    const heading = screen.getByRole("heading", { level: 2 });
+    const confirm = await open();
+    let finishRefetch;
+    api.listApprovals.mockImplementation(() => new Promise((resolve) => {
+      finishRefetch = resolve;
+    }));
+
+    try {
+      fireEvent.click(confirm);
+      await waitFor(() => expect(api.listApprovals).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(trigger).toBeDisabled();
+      await waitFor(() => expect(heading).toHaveFocus());
+    } finally {
+      finishRefetch?.([{ ...pending, status: "approved" }]);
+    }
+  });
+
+  it("ao cancelar, devolve o foco ao botão de origem habilitado", async () => {
+    const api = mount({ detailId });
+    const trigger = await screen.findByRole("button", { name: "Aprovar" });
+    await open();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(trigger).toBeEnabled();
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(api.decideApproval).not.toHaveBeenCalled();
+  });
 });

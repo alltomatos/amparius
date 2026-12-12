@@ -154,6 +154,7 @@ it("abre a ajuda de Contas a pagar na lista, no detalhe e no diálogo de criaç�
     const deep = await screen.findByRole("dialog", { name: "Ajuda contextual" });
     await within(deep).findByRole("heading", { name: "erp-financeiro-parcelas" });
     fireEvent.click(within(deep).getByRole("button", { name: "Fechar" }));
+    expect(location.pathname).toBe("/");
     expect(location.hash).toBe("");
   } finally {
     vi.restoreAllMocks();

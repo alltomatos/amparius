@@ -66,7 +66,7 @@ export function showHelp({ value, trigger, deep, ctx, authenticated }) {
     };
     loaders.set(ctx, load);
   }
-  const previous = deep ? "/app/" : location.href;
+  const previous = deep ? "/" : location.href;
   const request = authenticated ? load.authenticated : load.anonymous;
   let helpHash;
   return openHelp({
@@ -74,7 +74,7 @@ export function showHelp({ value, trigger, deep, ctx, authenticated }) {
     load: (pageId, locale, signal) => {
       if (deep || pageId !== id || helpHash) {
         helpHash = "#/ajuda/" + pageId;
-        history.replaceState(history.state, "", (deep ? "/app/" : "") + helpHash);
+        history.replaceState(history.state, "", (deep ? "/" : "") + helpHash);
       }
       return request(pageId, locale, signal);
     },

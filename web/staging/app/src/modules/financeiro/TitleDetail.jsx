@@ -144,7 +144,9 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
 
   function close() {
     setSelected(null);
-    requestAnimationFrame(() => trigger.current?.focus());
+    requestAnimationFrame(() => {
+      if (trigger.current?.isConnected) trigger.current.focus();
+    });
   }
 
   async function refreshConflict(id) {

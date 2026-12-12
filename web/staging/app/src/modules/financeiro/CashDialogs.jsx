@@ -131,7 +131,7 @@ export function OpenCashDialog({ open, onOpenChange, api, user, onOpened, onView
         closeLabel={t("finance.dialog.dismiss")}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          if (returnFocusRef && returnFocusRef.current) returnFocusRef.current.focus();
+          if (returnFocusRef?.current?.isConnected) returnFocusRef.current.focus();
         }}
       >
         <form class="grid gap-4" onSubmit={submit} noValidate>
@@ -272,7 +272,7 @@ export function MovementDialog({ open, onOpenChange, api, sessionId, onCreated, 
         closeLabel={t("finance.dialog.dismiss")}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          if (returnFocusRef && returnFocusRef.current) returnFocusRef.current.focus();
+          if (returnFocusRef?.current?.isConnected) returnFocusRef.current.focus();
         }}
       >
         <form class="grid gap-4" onSubmit={submit} noValidate>
@@ -390,9 +390,9 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
   const previousStepRef = useRef("form");
   useEffect(() => {
     if (step === "confirm") {
-      if (confirmRef.current) confirmRef.current.focus();
+      if (confirmRef.current?.isConnected) confirmRef.current.focus();
     } else if (previousStepRef.current === "confirm") {
-      if (countedRef.current) countedRef.current.focus();
+      if (countedRef.current?.isConnected) countedRef.current.focus();
     }
     previousStepRef.current = step;
   }, [step]);
@@ -452,7 +452,7 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
         closeLabel={t("finance.dialog.dismiss")}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          if (returnFocusRef && returnFocusRef.current) returnFocusRef.current.focus();
+          if (returnFocusRef?.current?.isConnected) returnFocusRef.current.focus();
         }}
       >
         <form class="grid gap-4" onSubmit={submit} noValidate>

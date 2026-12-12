@@ -1,12 +1,13 @@
+import { getQueryClient } from "../../tenant/query.js";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { useQuery, useQueryClient } from "@tanstack/preact-query";
+import { QueryClientProvider, useQuery, useQueryClient } from "@tanstack/preact-query";
 import { accessScope } from "../configuracoes/access-api.js";
 import { Badge } from "../../components/ui/badge.jsx";
 import { Button } from "../../components/ui/button.jsx";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../components/ui/dialog.jsx";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table.jsx";
 import { useMessages } from "../../i18n.js";
-import messages from "../../locales/finance.pt-BR.json";
+import messages from "../../locales/finance-approvals.pt-BR.json";
 import { formatCents } from "./format.js";
 import { formatPaymentDate, TITLE_LIST } from "./title-settlement.js";
 
@@ -263,4 +264,8 @@ function Queue({ ctx, user, scope, detailId, titleId, t }) {
       </DialogContent>
     </Dialog>}
   </section>;
+}
+
+export default function ApprovalPanel(props) {
+  return <QueryClientProvider client={getQueryClient()}><ApprovalQueue {...props} /></QueryClientProvider>;
 }

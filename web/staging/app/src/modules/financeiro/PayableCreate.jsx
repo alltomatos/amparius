@@ -120,8 +120,8 @@ export default function PayableCreate({ ctx, href, sameScope, onClose, onSuccess
   const duplicate = warning?.query === query ? warning.result : null;
   return <Dialog open onOpenChange={(open) => { if (!open && !sending.current) onClose(); }}>
     <DialogContent showCloseButton={false} className="flex max-h-[90dvh] flex-col"
-      onOpenAutoFocus={(event) => { event.preventDefault(); partySearch.current?.focus(); }}
-      onCloseAutoFocus={(event) => { event.preventDefault(); trigger.focus(); }}>
+      onOpenAutoFocus={(event) => { event.preventDefault(); if (partySearch.current?.isConnected) partySearch.current.focus(); }}
+      onCloseAutoFocus={(event) => { event.preventDefault(); if (trigger.isConnected) trigger.focus(); }}>
       <div class="flex items-center gap-3"><DialogTitle>{t("title")}</DialogTitle><HelpButton screen="erp.finance.payables" /></div>
       <DialogDescription>{t("intro")}</DialogDescription>
       <form class="flex min-h-0 flex-col gap-3" onSubmit={submit}>

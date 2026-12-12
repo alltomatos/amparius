@@ -8,6 +8,7 @@ const catalog = (name) => JSON.parse(readFileSync(new URL(`../src/locales/${name
 for (const [base, prefix] of [["login", "login."], ["shell", ""], ["finance", "finance."]]) {
   test(`os catálogos de ${base} têm as mesmas chaves e parâmetros`, () => {
     const fallback = catalog(`${base}.pt-BR`);
+    if (base === "finance") Object.assign(fallback, catalog("finance-approvals.pt-BR"));
     for (const locale of ["es-419"]) {
       const messages = catalog(prefix + locale);
       assert.deepEqual(Object.keys(messages).sort(), Object.keys(fallback).sort());

@@ -386,6 +386,109 @@ PREVIOUS="$PREVIOUS" EXPECTED_ACTIVE_SHA="$EXPECTED_ACTIVE_SHA" \
 
 Nao apagar conteineres nem imagens.
 
+## §7.6 API `fd8ebb6` e web `DPAZSATB` - nomes nas aprovacoes e tela (12/12/2026)
+
+Publicacao do conjunto liberado pelo Analista (parecer
+`docs/qa/approvals-ui-88f895f-parecer.md`): nomes de solicitante/decisor nas
+aprovacoes, tela com acoes desabilitadas e retorno de foco, e documento de
+design. Sem migracao (schema segue 75) e sem mudanca de Caddy na borda alem da
+porta da API.
+
+### Merges
+
+| Etapa | Branch | PR | Merge na main |
+| --- | --- | --- | --- |
+| Backend (nomes) | `feat/approvals-requested-by-name` @ `cf363ee` (com `5378574`) | #310 | `0c1b057` |
+| Tela e teste de foco | `feat/approvals-ui` @ `c2f0e98` (com `16a471d`) | #311 | `72a0d83` |
+| Doc de design | `feat/approvals-docs` @ `88f895f` (com `f9fc061`) | #312 | `fd8ebb6` |
+
+`main` antes: `15ee239`. Depois: `fd8ebb6`. A CI do GitHub nao foi usada como
+gate (decisao de 06/12).
+
+### Artefatos
+
+- Imagem `amparius-api:staging-fd8ebb6`, id
+  `sha256:cc7b55ecb469dd3a4d7ae689c29df28ca2dc9fed008e449f2eefb8a9823ca090`,
+  linux/amd64, 9.784.477 B, usuario `amparius`; tar 9.801.216 B, sha256
+  `456f8b4e3cacfd500bfdb6756d91143ecfc2df4deca5accc97385601cbf8fac6`;
+  `docker build --check` sem avisos. Catalogo conferido **dentro da imagem**:
+  indice **25**, **33 paginas**.
+- API `amparius-staging-api-live-fd8ebb6` na `127.0.0.1:18092`; `ad3b4c6`
+  (18091) preservado e no ar. `api.env` copiado do diretorio da publicacao
+  anterior (`pub-264b-ad3b4c6`), mesmas chaves.
+- Borda: ativo
+  `./prep-9ecde70.tJ2o2I/src/deploy/staging/Caddyfile` com sha256
+  `bde64bfb55e45027accd87ebc4d57e5b54789b11e398fd9102bf3f2d64fa6271`
+  (16 ocorrencias 18092), **identico a `main@fd8ebb6` normalizada em LF e
+  porta**; anterior com sha256 `4de0e6b4.` guardado em `Caddyfile.previous`.
+  `caddy validate` OK no ativo e no proximo; corte com `caddy-cutover.sh apply`
+  (`EXPECTED_BUILD_COMMIT=fd8ebb6`).
+- Web: build com gate **OK** (app 29,9/30,0 KB; financeiro 89,8/90,0 KB; CSS
+  9,0/11,0 KB; CSP Select `sha256-441zG27rExd4...`). tar 765.952 B, sha256
+  `d974104b2d434dfd82cad31abc1230fc4acaf8e305fe1b1f8dd392a5c56b7bb6`; entry
+  `app-DPAZSATB.js`, CSS `app-83a41ace6a7f.css`; 14 chunks `financeiro-*`
+  novos; 616 arquivos publicos conferidos pelo `web-cutover.sh`;
+  `app.previous` (em `detalhe-usuario-3525462`) guarda `app-4O74I3OG.js`.
+
+### Verificacao (pela borda, com login)
+
+```text
+healthz=200 readyz=200 (object_storage, postgres, rabbitmq, redis)
+version(18092)={"commit":"fd8ebb6"}
+login=200 (owner e aprovador de teste)
+GET /v1/finance/approvals (token) = 200; item:
+  requested_by=01a22c81-128b-... requested_by_name="Ronaldo Davi"
+  decided_by_name="Aprovador Homolog 0612" status=approved
+POST /v1/finance/approvals/{id}/decision = 200 com decided_by_name="Aprovador Homolog 0612"
+cache de nomes: 14 aprovados na lista, todos com name resolvido
+GET  /v1/finance/titles/duplicates sem token = 401
+POST /v1/finance/titles/duplicates sem token = 404 (borda so libera GET nesse caminho)
+GET  /v1/finance/cash-sessions sem token = 401
+GET  /v1/finance/approvals sem token = 401
+/v1/help/index (token) = 200, indexVersion 25, 33 paginas
+/v1/help/erp-financeiro-contas-a-pagar = 200, 20.037 B, "Nova conta" x7
+goose = 75 ; amparius_app | super=f | bypassrls=f
+web / = 200 app-DPAZSATB.js ; /dist/app-DPAZSATB.js = 200 ; /login.html = 200
+manager = 200 ; /_dev/ = 404 ; /v1/context = 404 ; /painel/ = 404
+```
+
+Janela: 12/12/2026, 01:57 a 02:05 em UTC (11/12/2026, 22:57 a 23:05 em
+America/Fortaleza). Reinicio do Caddy de cerca de 3 s; web trocado de forma
+atomica.
+
+### Dados de teste criados (permitido, nao apagar)
+
+Fluxo de aprovacao de caixa pelo fluxo online, ponto
+`01a24734-5d97-7594-805b-d13a7a595af1`, sessao `open` com diferenca de caixa,
+decidida pelo aprovador de teste e reaberta-fechada com `approval_id`:
+
+- sessao `01a267fc-5b6e-7e05-8065-eb0731d00a06`, pedido
+  `01a267fc-7b57-7b6f-885f-a5c1c05927d7` (cash_close, 10000/0/-10000),
+  decidido `approved`; sessao fechada.
+- sessao `01a267fd-f67d-75d4-aeaf-4e44eacf3c71`, pedido
+  `01a267fd-f88c-7785-9166-9cee0a6e5bc3` (cash_close, 5000/0/-5000),
+  decidido `approved`; sessao fechada.
+
+Registrado em `D:/dados_hml_amparius.txt`. Nenhum titulo, sessao ou usuario
+existente foi alterado.
+
+### Rollback (nada executado)
+
+```sh
+# 1) web: volta ao 4O74I3OG
+cd /opt/amparius-staging-releases/detalhe-usuario-3525462 && bash web-cutover.sh rollback
+# 2) Caddy de volta a 18091 (ad3b4c6 preservada)
+PREVIOUS=/opt/amparius-staging-releases/pub-approvals-fd8ebb6/Caddyfile.previous
+EXPECTED_ACTIVE_SHA=$(sha256sum "$PREVIOUS" | cut -d' ' -f1)
+PREVIOUS="$PREVIOUS" EXPECTED_ACTIVE_SHA="$EXPECTED_ACTIVE_SHA" \
+  bash /opt/amparius-staging-releases/pub-259-30485f4/caddy-cutover.sh rollback
+# 3) API: o Caddy volta a 18091; o container fd8ebb6 (18092) pode ficar parado
+#    no lugar, sem remover imagem nem container de outra publicacao.
+# banco: nao ha migracao nesta publicacao
+```
+
+Nao apagar conteineres nem imagens. O rollback nao toca em banco.
+
 ## Pendências
 
 - Ronaldo valida no navegador, com sessão autenticada, a abertura, a

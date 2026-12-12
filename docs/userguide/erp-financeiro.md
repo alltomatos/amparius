@@ -2,7 +2,7 @@
 help_id: erp-financeiro
 title: Módulo Financeiro e abas
 locale: pt-BR
-version: 3
+version: 4
 app: erp-web
 module: finance
 screen_id: erp.finance
@@ -10,7 +10,7 @@ kind: screen
 status: published
 updated_at: 2026-12-11
 keywords: [financeiro, abas, caixa, parcelas, pagamentos, contas]
-related: [caixa-sessoes-e-conciliacao, erp-financeiro-parcelas, erp-financeiro-caixa-abrir, erp-financeiro-contas-a-pagar]
+related: [caixa-sessoes-e-conciliacao, erp-financeiro-parcelas, erp-financeiro-caixa-abrir, erp-financeiro-contas-a-pagar, erp-financeiro-aprovacoes]
 ---
 
 ## Propósito
@@ -75,4 +75,5 @@ aba por conta própria: a API decide.
 - [caixa-sessoes-e-conciliacao](caixa-sessoes-e-conciliacao.md)
 - [erp-financeiro-parcelas](erp-financeiro-parcelas.md)
 - [erp-financeiro-contas-a-pagar](erp-financeiro-contas-a-pagar.md)
+- [erp-financeiro-aprovacoes](erp-financeiro-aprovacoes.md)
 - [erp-financeiro-caixa-abrir](erp-financeiro-caixa-abrir.md)

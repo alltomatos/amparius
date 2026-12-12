@@ -814,6 +814,101 @@ Sem banco, sem migração. Não apagar contêineres nem imagens.
   e o texto v4 das Aprovações em carga fria.
 - CI do GitHub não é gate.
 
+## §7.11 API `8e4a65f` e web `NW6QKZ72` — fila de Aprovações explica pedidos de caixa (DDJDZPdO, 12/12/2026)
+
+Corte conjunto de backend e tela. Sem migração (schema 75); o Caddy muda só
+a porta do upstream.
+
+### Merges
+
+| Etapa | Branch | PR | Merge na main |
+| --- | --- | --- | --- |
+| Backend actionable/blocked_reason | `feat/approvals-cash-actionability` @ `bba853a` | #318 | `0ddbdfb` |
+| Tela e testes | `feat/ddjdzpdo-approval-queue` @ `447e611` | #319 | `8e4a65f` |
+
+`main` antes: `c03aea3`. Depois: `8e4a65f`. O #318 levou o contrato
+`finance-approvals-v1.md` e 7 arquivos Go; o #319, as duas locales,
+`ApprovalQueue.jsx` e o teste novo. Nenhum parecer nos PRs.
+
+Gate local: `go build ./...` exit 0; `go test ./internal/modules/finance/...`
+ok (integração depende de DSN e fica fora do pacote).
+
+### Imagem e catálogo
+
+- Imagem `amparius-api:staging-8e4a65f`, id `sha256:86f6b0d5…`,
+  linux/amd64, 9.791.929 B, usuário `amparius`; tar sha256 `e6c870a2…`
+  (9.808.896 B); `docker build --check` sem avisos.
+- Conferido **dentro da imagem**: `indexVersion=30`, 34 páginas,
+  `erp-financeiro-aprovacoes` v4 e `erp-login` v2.
+- API `amparius-staging-api-live-8e4a65f` na `127.0.0.1:18096`;
+  `...-2484b45` (18095) preservado e no ar.
+- Caddy: corte `18095` → `18096`; ativo `cab6c6b9…` (16 upstreams para
+  18096, 0 para 18095), anterior `78ef25ba…`. Corte às `13:12:40Z`.
+
+### Web
+
+- Entry **`app-NW6QKZ72.js`**, CSS `app-83a41ace6a7f.css`; 746 arquivos
+  públicos conferidos pelo `web-cutover.sh`; 743 arquivos em `dist`.
+- `app.previous` guarda `VCWWF32C`. Índice antes `5705fc55…`, depois
+  `9ab023f3…`. Corte do web às `13:12:53Z`.
+- Gate OK: app 19.448/30.000; home 40.856/41.000; ativação 32.198/33.000;
+  ajuda 4.157/6.000; **financeiro 89.999/90.000 (folga 1 B)**; CSS
+  9.035/11.000. CSP do Select igual.
+
+### Verificação (pela borda, com login)
+
+```text
+login = 200 ; cash-sessions/approvals sem token = 401 ; 401
+GET /v1/finance/approvals: total=34 pending=15 pend_cash=9
+  os 9 pendentes de caixa devolvem actionable; 9 com blocked_reason:
+  cash_session_not_pending x7 ; cash_session_already_linked x2
+  payment_release=6, nenhum com actionable; decididos=19, nenhum com os campos
+POST create+replay (cash_session):
+  close criou A1 pendente; GET pending A1 actionable=True, sem blocked
+  replay da mesma Idempotency-Key: 201, mesmo approval_id, status=pending, actionable=True
+  decisão: 200, status=approved, decided_by presente, sem actionable/blocked_reason
+  replay após decisão: 201, mesmo id, status=approved, sem actionable/blocked, decided_by presente
+  decidir de novo: 409 APPROVAL_ALREADY_DECIDED
+/v1/help/index = 200, indexVersion=30, 34 paginas ; Aprovacoes v4
+/ = 200 ; entry app-NW6QKZ72.js ; 9 modulepreload, 0 falhas
+healthz/readyz = 200 ; manager = 200 ; /_dev/ = 404
+/version interno (18096) = {"commit":"8e4a65f"}
+goose = 75 ; amparius_app | f | f
+```
+
+Dados de teste criados em hml (permanecem): sessão de caixa
+`01a26a65-0821-7cbb-aaee-ed808241e90b` (ponto DEMO-38a837ca), aprovações
+`01a26a65-094f-72d2-a6cf-5d8fd10a4911` (A1, aprovada),
+`01a26a65-ded6-7746-881a-dba8a30bda30` (A4, pendente/obsoleta) e
+`01a26a66-226f-7054-9de4-038f65df3d2b` (A5, aprovada). Nada existente foi
+apagado.
+
+Observação para o Analista (não é falha de publicação): após a aprovação, a
+sessão de teste continuou `open`; nova abertura pelo mesmo usuário responde
+`409 CASH_SESSION_ALREADY_OPEN`. Nenhum 5xx no log da API.
+
+### Rollback (nada executado)
+
+Script e caminhos em `/opt/amparius-staging-releases/pub-ddjd-8e4a65f/ROLLBACK.txt`.
+
+```sh
+# web: volta ao VCWWF32C
+cd /opt/amparius-staging-releases/detalhe-usuario-3525462 && bash web-cutover.sh rollback
+# API: Caddy de volta para a 18095 (2484b45 preservado)
+PREVIOUS=/opt/amparius-staging-releases/pub-ddjd-8e4a65f/Caddyfile.previous
+EXPECTED_ACTIVE_SHA=$(sha256sum "$PREVIOUS" | cut -d' ' -f1)
+PREVIOUS="$PREVIOUS" EXPECTED_ACTIVE_SHA="$EXPECTED_ACTIVE_SHA" \
+  bash /opt/amparius-staging-releases/pub-259-30485f4/caddy-cutover.sh rollback
+```
+
+Sem banco, sem migração. Não apagar contêineres nem imagens.
+
+### Não provado neste corte
+
+- Navegador: motivos na lista e no detalhe, badges, botões desabilitados,
+  ordenação dos bloqueados no fim e paginação.
+- CI do GitHub não é gate.
+
 ## Pendências
 
 - Ronaldo valida no navegador, com sessão autenticada, a abertura, a

@@ -1,4 +1,5 @@
 {
+  "finance.tabs.load_error": "No se pudo cargar esta pestaña.",
   "finance.cash.point_company_required": "Este punto de caja no está vinculado a una empresa. Seleccione un punto de la empresa activa.",
   "finance.cash.already_open_at_point": "Ya hay una caja abierta para este usuario en este punto.",
   "finance.cash.loading": "Cargando…",

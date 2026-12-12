@@ -82,7 +82,7 @@ it("401 de Aprovacoes volta ao login com a mensagem e limpa a sessao", async () 
   expect(ctx.session.isAuthenticated()).toBe(true);
 
   render(<AppHarness ctx={ctx} initialEmail="marina@exemplo.test" />);
-  expect(await screen.findByRole("status", {}, { timeout: 5000 }))
+  expect(await screen.findByText("Sessão expirada. Entre novamente.", { selector: '[role="status"]' }, { timeout: 5000 }))
     .toHaveTextContent("Sessão expirada. Entre novamente.");
   await waitFor(() => expect(ctx.session.isAuthenticated()).toBe(false));
   expect(screen.getByLabelText("E-mail")).toHaveValue("marina@exemplo.test");

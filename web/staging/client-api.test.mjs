@@ -919,6 +919,30 @@ test("caixa: closeCashSession envia valor contado, observação e chave", async 
   assert.equal(closed.differenceAmountCents, -1950n);
 });
 
+test("caixa: closeCashSession com approval_id envia o pedido aprovado", async () => {
+  const fetch = captureFetch([mockResponse(200, cashSessionPayload({ status: "closed" }))]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  await api.closeCashSession("s1", {
+    countedAmountCents: 78050n, idempotencyKey: "fechar-2", approvalId: "a-9",
+  });
+  assert.deepEqual(JSON.parse(fetch.calls[0].init.body), {
+    counted_amount_cents: 78050, approval_id: "a-9",
+  });
+});
+
+test("aprovação: getApproval lê o pedido pelo id e normaliza centavos", async () => {
+  const fetch = captureFetch([mockResponse(200, {
+    approval_id: "a-9", status: "approved", expected_amount_cents: 80000,
+    counted_amount_cents: 78050, difference_amount_cents: -1950,
+  })]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  const item = await api.getApproval("a-9");
+  assert.equal(fetch.calls[0].url, "http://api/v1/finance/approvals/a-9");
+  assert.equal(item.status, "approved");
+  assert.equal(item.counted_amount_cents, 78050n);
+  assert.equal(item.difference_amount_cents, -1950n);
+});
+
 test("caixa: 409 de tolerância preserva approval_id e a sessão pendente em details", async () => {
   const fetch = captureFetch([mockResponse(409, {
     code: "CASH_TOLERANCE_EXCEEDED",

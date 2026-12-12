@@ -348,6 +348,76 @@ func TestCashCloseOfflineApprovalHTTP_CAIXA02(t *testing.T) {
 	// tem approval_id) e uma nova sessão aberta não usa este caminho.
 	request(http.MethodPost, "/v1/finance/approvals", "owner", "approval-again-"+uuid.NewString(),
 		`{"cash_session_id":"`+syncedID.String()+`"}`, http.StatusConflict, "CASH_SESSION_APPROVAL_NOT_PENDING")
+
+	// 7. Fluxo online (pK2PIlMh): o 409 mantém a sessão aberta; repetir a
+	// mesma diferença reusa o pedido em vez de criar outro; aprovado, o close
+	// definitivo com approval_id conclui a sessão e o pedido é legível pelo
+	// id (é o que a tela do Caixa consulta para mostrar o desfecho).
+	onlineOpen := request(http.MethodPost, cashSessions, "owner", "online-open-"+uuid.NewString(),
+		`{"opening_amount_cents":2000,"point_id":"`+pointID.String()+`"}`, http.StatusCreated, "")
+	var online struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(onlineOpen.Body.Bytes(), &online); err != nil || online.ID == "" {
+		t.Fatalf("abertura online inválida: %s", onlineOpen.Body)
+	}
+	onlineID := uuid.MustParse(online.ID)
+
+	firstClose := request(http.MethodPost, cashSessions+"/"+onlineID.String()+"/close", "owner",
+		"online-close-1-"+uuid.NewString(), `{"counted_amount_cents":1800}`, http.StatusConflict, "CASH_TOLERANCE_EXCEEDED")
+	var first struct {
+		ApprovalID string `json:"approval_id"`
+		Details    struct {
+			Status           string `json:"status"`
+			RequiresApproval bool   `json:"requires_approval"`
+		} `json:"details"`
+	}
+	if err := json.Unmarshal(firstClose.Body.Bytes(), &first); err != nil || first.ApprovalID == "" {
+		t.Fatalf("409 sem approval_id: %s", firstClose.Body)
+	}
+	if first.Details.Status != "open" || !first.Details.RequiresApproval {
+		t.Fatalf("sessão deveria continuar aberta e exigindo aprovação: %s", firstClose.Body)
+	}
+
+	secondClose := request(http.MethodPost, cashSessions+"/"+onlineID.String()+"/close", "owner",
+		"online-close-2-"+uuid.NewString(), `{"counted_amount_cents":1800}`, http.StatusConflict, "CASH_TOLERANCE_EXCEEDED")
+	if !strings.Contains(secondClose.Body.String(), first.ApprovalID) {
+		t.Fatalf("repetição deveria reusar o pedido %s: %s", first.ApprovalID, secondClose.Body)
+	}
+	var approvalCount int
+	if err := database.WithTenantTx(ctxA, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM finance.approval
+			WHERE tenant_id=$1 AND kind='cash_close' AND subject_id=$2`, tenantID, onlineID).Scan(&approvalCount)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if approvalCount != 1 {
+		t.Fatalf("repetição criou %d pedidos; esperado 1", approvalCount)
+	}
+
+	request(http.MethodPost, "/v1/finance/approvals/"+first.ApprovalID+"/decision", "approver", "",
+		`{"decision":"approved"}`, http.StatusOK, "")
+
+	detail := request(http.MethodGet, "/v1/finance/approvals/"+first.ApprovalID, "owner", "", "", http.StatusOK, "")
+	if !strings.Contains(detail.Body.String(), `"status":"approved"`) {
+		t.Fatalf("GET do pedido não refletiu a aprovação: %s", detail.Body)
+	}
+
+	request(http.MethodPost, cashSessions+"/"+onlineID.String()+"/close", "owner",
+		"online-close-3-"+uuid.NewString(),
+		`{"counted_amount_cents":1800,"approval_id":"`+first.ApprovalID+`"}`, http.StatusOK, "")
+	closed := request(http.MethodGet, cashSessions+"/"+onlineID.String(), "owner", "", "", http.StatusOK, "")
+	var closedBody struct {
+		Status     string `json:"status"`
+		Counted    int64  `json:"counted_amount_cents"`
+		Difference int64  `json:"difference_amount_cents"`
+	}
+	if err := json.Unmarshal(closed.Body.Bytes(), &closedBody); err != nil {
+		t.Fatal(err)
+	}
+	if closedBody.Status != "closed" || closedBody.Counted != 1800 || closedBody.Difference != -200 {
+		t.Fatalf("sessão não concluiu com o snapshot aprovado: %s", closed.Body)
+	}
 }
 
 func itoa(value int64) string {

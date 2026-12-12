@@ -90,6 +90,14 @@ decisão, com segregação (quem fechou não aprova). Aprovado, o cliente repete
 close com `approval_id` e chave nova e recebe 200; se a contagem mudar em
 relação ao snapshot, o close responde `409 APPROVAL_NOT_GRANTED`.
 
+Repetir o close com a **mesma** contagem e uma chave nova não cria outro
+pedido: o servidor reusa o `cash_close` de mesmo snapshot (pendente, aprovado
+ou rejeitado) e responde `409 CASH_TOLERANCE_EXCEEDED` com o mesmo
+`approval_id`. O `details` traz a sessão real (aberta, `requires_approval=true`
+e `approval_id`), e o desfecho é lido em `GET /v1/finance/approvals/{id}`. Só
+uma contagem diferente gera pedido novo. É a proteção contra o ciclo de repetir
+o fechamento e criar pedidos em série (pK2PIlMh).
+
 O relay pode sincronizar a sessão já `closed` com `requires_approval=true` e
 `approval_id` nulo (ADR §6.1). Esse estado é aceito, o evento
 `finance.cash_session.closed` v1 é publicado e a sessão fica **fora do lote**

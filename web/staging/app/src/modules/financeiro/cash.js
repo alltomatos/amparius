@@ -123,6 +123,17 @@ export function differenceView(value, t = defaultText) {
     : { text: `+${formatted}`, symbol: "▲", tone: "positive", words: t("finance.cash.difference_positive") };
 }
 
+/** Centavos -> texto do campo de valor ("780,50"), sem símbolo de moeda. */
+export function centsToInput(value) {
+  const cents = toCents(value);
+  if (cents === null) return "";
+  const negative = cents < 0n;
+  const absolute = negative ? -cents : cents;
+  const whole = absolute / 100n;
+  const fraction = (absolute % 100n).toString().padStart(2, "0");
+  return (negative ? "-" : "") + whole.toString() + "," + fraction;
+}
+
 /** Diferença prevista do fechamento, em centavos, sem tocar no servidor. */
 export function previewDifference(countedCents, expectedCents) {
   const counted = toCents(countedCents);
@@ -159,6 +170,10 @@ export function writeErrorMessage(err, t = defaultText) {
       return t("finance.cash.not_opener");
     case "IDEMPOTENCY_CONFLICT":
       return t("finance.cash.conflict");
+    case "APPROVAL_NOT_GRANTED":
+      return t("finance.cash.approval_not_granted");
+    case "APPROVAL_ALREADY_USED":
+      return t("finance.cash.approval_already_used");
     case "VALIDATION_ERROR":
       return t("finance.cash.validation");
     case "PERMISSION_DENIED":

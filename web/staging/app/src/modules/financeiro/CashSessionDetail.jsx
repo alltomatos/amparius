@@ -15,7 +15,7 @@ import { useRef, useState } from "preact/hooks";
 import { useQuery } from "@tanstack/preact-query";
 
 import { Badge } from "../../components/ui/badge.jsx";
-import { Button } from "../../components/ui/button.jsx";
+import { Button, buttonVariants } from "../../components/ui/button.jsx";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table.jsx";
 import { DifferenceCell } from "./CashDifference.jsx";
 import { CloseSessionDialog, MovementDialog } from "./CashDialogs.jsx";
@@ -26,7 +26,7 @@ import {
   toCents,
 } from "./cash.js";
 import { formatCents, formatDateTime } from "./format.js";
-import { financeCashMovementsKey, financeCashSessionKey } from "../../tenant/query.js";
+import { financeCashApprovalKey, financeCashMovementsKey, financeCashSessionKey } from "../../tenant/query.js";
 
 
 function EmptyValue() {
@@ -77,6 +77,38 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
     : !ownsSession
       ? t("finance.cash.not_opener")
       : null;
+
+  // Pedido de fechamento vinculado: o desfecho não cabe na sessão (que segue
+  // aberta), então a tela lê o pedido pelo id. Sem essa leitura, repetir o
+  // fechamento criava outro pedido em vez de concluir o aprovado (pK2PIlMh).
+  const hasApproval = Boolean(session && session.requiresApproval && session.approvalId);
+  const approval = useQuery({
+    queryKey: financeCashApprovalKey({ tenantId, userId, approvalId: session && session.approvalId }),
+    queryFn: () => api.getApproval(session.approvalId),
+    enabled: hasApproval,
+    // O desfecho muda por decisão de outra pessoa: ao remontar o detalhe, não
+    // reaproveita um "pendente" do cache por 30 s.
+    staleTime: 0,
+  });
+  const approvalItem = approval.data || null;
+  const approvalStatus = approvalItem && approvalItem.status ? String(approvalItem.status) : "";
+  const approvalApproved = approvalStatus === "approved";
+  const approvalRejected = approvalStatus === "rejected";
+  const approvalUnknown = hasApproval && approval.isError;
+  // O esperado da sessão pode mudar depois do pedido (movimento/baixa em outra
+  // aba). Nesse caso o snapshot aprovado não fecha mais: a tela libera um novo
+  // fechamento em vez de insistir num pedido que o servidor vai recusar.
+  const approvalStale = approvalApproved && approvalItem &&
+    approvalItem.expected_amount_cents !== null && approvalItem.expected_amount_cents !== undefined &&
+    session && session.expectedAmountCents !== null && session.expectedAmountCents !== undefined &&
+    toCents(approvalItem.expected_amount_cents) !== toCents(session.expectedAmountCents);
+  const approvalEffective = approvalApproved && !approvalStale;
+  // Enquanto o pedido não é lido, a tela não oferece um novo fechamento:
+  // repetir às cegas é justamente o ciclo que esta fatia elimina.
+  const approvalPendingLike = hasApproval && !approvalUnknown && !approvalRejected && !approvalStale &&
+    (approval.isPending || !approvalStatus || approvalStatus === "pending");
+  const awaitingDecision = (approvalPendingLike || approvalApproved) && !approvalStale;
+
   const canAct = isOpen && !blockReason;
 
   function afterChange(id) {
@@ -162,6 +194,63 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
 
           {session.note ? <p class="text-sm text-muted-foreground">{t("finance.detail.note")} {session.note}</p> : null}
 
+          {hasApproval ? (
+            <div class="grid gap-2 rounded-lg border p-3" role="status" aria-live="polite">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-sm font-medium">{t("finance.detail.approval_title")}</span>
+                <Badge variant={approvalRejected || approvalStale ? "outline" : "secondary"}>
+                  {approvalUnknown
+                    ? t("finance.detail.approval_unknown")
+                    : approval.isPending
+                      ? t("finance.detail.approval_loading")
+                      : approvalStale
+                        ? t("finance.detail.approval_stale")
+                        : approvalApproved
+                          ? t("finance.detail.approval_approved")
+                          : approvalRejected
+                            ? t("finance.detail.approval_rejected")
+                            : t("finance.detail.approval_pending")}
+                </Badge>
+              </div>
+              {approvalItem && approvalItem.difference_amount_cents !== null && approvalItem.difference_amount_cents !== undefined ? (
+                <p class="text-sm">
+                  {t("finance.detail.approval_difference")} <DifferenceCell value={approvalItem.difference_amount_cents} />
+                </p>
+              ) : null}
+              <p class="text-sm text-muted-foreground">
+                {approvalStale
+                  ? t("finance.detail.approval_stale_hint")
+                  : approvalApproved
+                    ? t("finance.detail.approval_approved_hint")
+                    : approvalRejected
+                      ? t("finance.detail.approval_rejected_hint")
+                      : approvalUnknown
+                        ? t("finance.detail.approval_unknown_hint")
+                        : t("finance.detail.approval_pending_hint")}
+              </p>
+              {approvalItem && approvalItem.note ? (
+                <p class="text-sm text-muted-foreground">{t("finance.detail.approval_note")} {approvalItem.note}</p>
+              ) : null}
+              {approvalUnknown ? (
+                <div role="alert" class="flex items-center justify-between gap-3 text-sm">
+                  <span class="text-muted-foreground">{t("finance.detail.approval_error")}</span>
+                  <Button type="button" variant="outline" size="sm" onClick={() => approval.refetch()}>
+                    {t("finance.detail.retry")}
+                  </Button>
+                </div>
+              ) : (
+                <div class="flex flex-wrap gap-2">
+                  <a
+                    class={buttonVariants({ variant: "outline", size: "sm" }) + " w-fit"}
+                    href={"#/m/financeiro/aprovacoes?id=" + encodeURIComponent(session.approvalId)}
+                  >
+                    {t("finance.detail.approval_link")}
+                  </a>
+                </div>
+              )}
+            </div>
+          ) : null}
+
           {isOpen ? (
             <div class="grid gap-2">
               <div class="flex flex-wrap gap-2">
@@ -170,27 +259,32 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
                   type="button"
                   size="sm"
                   variant="outline"
-                  disabled={!canAct}
+                  disabled={!canAct || awaitingDecision || approvalUnknown}
                   aria-describedby={blockReason ? "cash-action-block" : undefined}
                   onClick={() => setMovementOpen(true)}
                 >
                   {t("finance.detail.register")}
                 </Button>
-                <Button
-                  ref={closeTriggerRef}
-                  type="button"
-                  size="sm"
-                  disabled={!canAct}
-                  aria-describedby={blockReason ? "cash-action-block" : undefined}
-                  onClick={() => setCloseOpen(true)}
-                >
-                  {t("finance.detail.close")}
-                </Button>
+                {approvalPendingLike || approvalUnknown ? null : (
+                  <Button
+                    ref={closeTriggerRef}
+                    type="button"
+                    size="sm"
+                    disabled={!canAct}
+                    aria-describedby={blockReason ? "cash-action-block" : undefined}
+                    onClick={() => setCloseOpen(true)}
+                  >
+                    {approvalEffective ? t("finance.detail.approval_conclude") : t("finance.detail.close")}
+                  </Button>
+                )}
               </div>
               {blockReason ? (
                 <p id="cash-action-block" class="text-xs text-muted-foreground">
                   {blockReason}
                 </p>
+              ) : null}
+              {awaitingDecision ? (
+                <p class="text-xs text-muted-foreground">{t("finance.detail.approval_blocks_movement")}</p>
               ) : null}
             </div>
           ) : null}
@@ -269,6 +363,13 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
         api={api}
         session={session}
         returnFocusRef={closeTriggerRef}
+        approval={approvalEffective && approvalItem
+          ? {
+              id: session.approvalId,
+              countedAmountCents: approvalItem.counted_amount_cents,
+              differenceAmountCents: approvalItem.difference_amount_cents,
+            }
+          : null}
         onClosed={(closed) => afterChange(closed && closed.id ? closed.id : sessionId)}
       />
     </section>

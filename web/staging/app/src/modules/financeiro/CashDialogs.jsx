@@ -29,6 +29,7 @@ import {
 import { DifferenceCell } from "./CashDifference.jsx";
 import {
   cashCloseApproval,
+  centsToInput,
   errorCode,
   newIdempotencyKey,
   parseAmountToCents,
@@ -357,12 +358,18 @@ export function MovementDialog({ open, onOpenChange, api, sessionId, onCreated, 
  * Com diferença diferente de zero, o envio exige um segundo passo explícito —
  * o fechamento nunca "resolve" a diferença em silêncio: ela é persistida.
  */
-export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed, returnFocusRef }) {
+export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed, returnFocusRef, approval }) {
   const t = useMessages(messages);
+  // approval.id existe quando a tela já sabe que o fechamento foi aprovado:
+  // o diálogo vira "concluir" e envia approval_id com o valor aprovado.
+  const concluding = Boolean(approval && approval.id);
+  const approvedCounted = approval && approval.countedAmountCents !== null && approval.countedAmountCents !== undefined
+    ? approval.countedAmountCents
+    : null;
   const [counted, setCounted] = useState("");
   const [note, setNote] = useState("");
   const [step, setStep] = useState("form");
-  const [approval, setApproval] = useState(null);
+  const [approvalState, setApprovalState] = useState(null);
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState(() => newIdempotencyKey());
@@ -370,10 +377,10 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
 
   useEffect(() => {
     if (!open) return;
-    setCounted("");
+    setCounted(concluding && approvedCounted !== null ? centsToInput(approvedCounted) : "");
     setNote("");
     setStep("form");
-    setApproval(null);
+    setApprovalState(null);
     setError(null);
     setSaving(false);
     setIdempotencyKey(newIdempotencyKey());
@@ -397,7 +404,8 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
     previousStepRef.current = step;
   }, [step]);
 
-  async function send(cents) {
+  async function send(cents, approvalId) {
+    const effectiveApprovalId = approvalId || (concluding ? approval.id : null);
     setSaving(true);
     setError(null);
     try {
@@ -405,20 +413,38 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
         countedAmountCents: cents,
         note: note.trim(),
         idempotencyKey,
+        ...(effectiveApprovalId ? { approvalId: effectiveApprovalId } : {}),
       });
       if (typeof onClosed === "function") onClosed(closed);
       onOpenChange(false);
     } catch (err) {
-      // Diferença acima da tolerância não é falha: o servidor criou o pedido
-      // de aprovação e manteve a sessão aberta. A tela informa e leva à fila;
-      // repetir o fechamento aqui só duplicaria a tentativa.
+      // Diferença acima da tolerância não é falha: o servidor criou (ou
+      // reusou) o pedido de aprovação e manteve a sessão aberta. A tela lê o
+      // desfecho e leva à fila; repetir o fechamento aqui só duplicaria a
+      // tentativa (pK2PIlMh).
       const created = cashCloseApproval(err);
       if (created) {
         const localDifference = previewDifference(cents, session && session.expectedAmountCents);
-        setApproval({
+        let detail = null;
+        try {
+          detail = await api.getApproval(created.approvalId);
+        } catch {
+          // Sem o detalhe, a tela ainda informa o pedido e leva à fila.
+        }
+        setApprovalState({
           id: created.approvalId,
-          differenceCents: created.differenceCents === null ? localDifference : created.differenceCents,
+          status: detail && typeof detail.status === "string" ? detail.status : "pending",
+          countedCents: detail && detail.counted_amount_cents !== null && detail.counted_amount_cents !== undefined
+            ? detail.counted_amount_cents
+            : cents,
+          differenceCents: detail && detail.difference_amount_cents !== null && detail.difference_amount_cents !== undefined
+            ? detail.difference_amount_cents
+            : (created.differenceCents === null ? localDifference : created.differenceCents),
+          note: detail && typeof detail.note === "string" ? detail.note : "",
         });
+        // O close definitivo com approval_id usa uma chave nova (ADR 0058
+        // §6.1); a chave do 409 fica com o pedido de aprovação.
+        setIdempotencyKey(newIdempotencyKey());
         setStep("approval");
         return;
       }
@@ -436,6 +462,10 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
     if (step === "approval") return;
     if (parsed.error) {
       setError({ message: parsed.error });
+      return;
+    }
+    if (concluding) {
+      await send(parsed.cents, approval.id);
       return;
     }
     if (difference !== null && difference !== 0n) {
@@ -457,9 +487,12 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
       >
         <form class="grid gap-4" onSubmit={submit} noValidate>
           <DialogHeader>
-            <div class="flex items-center gap-3 pr-8"><DialogTitle>{t("finance.dialog.close")}</DialogTitle><HelpButton screen="erp.finance.cash.close" /></div>
+            <div class="flex items-center gap-3 pr-8">
+              <DialogTitle>{concluding ? t("finance.dialog.approval_conclude_title") : t("finance.dialog.close")}</DialogTitle>
+              <HelpButton screen="erp.finance.cash.close" />
+            </div>
             <DialogDescription>
-              {t("finance.dialog.close_hint")}
+              {concluding ? t("finance.dialog.approval_conclude_hint") : t("finance.dialog.close_hint")}
             </DialogDescription>
           </DialogHeader>
 
@@ -479,10 +512,14 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
                   autoComplete="off"
                   placeholder="0,00"
                   value={counted}
+                  disabled={concluding}
                   aria-invalid={invalidFields ? "true" : undefined}
                   aria-describedby={error ? "cash-close-error" : undefined}
                   onInput={(event) => setCounted(event.currentTarget.value)}
                 />
+                {concluding ? (
+                  <p class="text-xs text-muted-foreground">{t("finance.dialog.approval_counted_locked")}</p>
+                ) : null}
               </div>
 
               <div class="grid gap-2">
@@ -503,25 +540,42 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
                 </p>
               ) : null}
             </div>
-          ) : step === "approval" ? (
+          ) : step === "approval" && approvalState ? (
             <div class="grid gap-3 rounded-lg border p-4" role="status">
-              <p class="text-sm font-medium">{t("finance.dialog.approval_title")}</p>
-              {approval && approval.differenceCents !== null && approval.differenceCents !== undefined ? (
+              <p class="text-sm font-medium">
+                {approvalState.status === "approved"
+                  ? t("finance.dialog.approval_granted_title")
+                  : approvalState.status === "rejected"
+                    ? t("finance.dialog.approval_rejected_title")
+                    : t("finance.dialog.approval_title")}
+              </p>
+              {approvalState.differenceCents !== null && approvalState.differenceCents !== undefined ? (
                 <p class="text-sm">
-                  {t("finance.dialog.approval_before")} <DifferenceCell value={approval.differenceCents} />{" "}
-                  {t("finance.dialog.approval_after")}
+                  {t("finance.dialog.approval_before")} <DifferenceCell value={approvalState.differenceCents} />{" "}
+                  {approvalState.status === "approved"
+                    ? t("finance.dialog.approval_granted_after")
+                    : approvalState.status === "rejected"
+                      ? t("finance.dialog.approval_rejected_after")
+                      : t("finance.dialog.approval_after")}
                 </p>
               ) : (
-                <p class="text-sm">{t("finance.dialog.approval_plain")}</p>
+                <p class="text-sm">
+                  {approvalState.status === "approved"
+                    ? t("finance.dialog.approval_granted_plain")
+                    : approvalState.status === "rejected"
+                      ? t("finance.dialog.approval_rejected_plain")
+                      : t("finance.dialog.approval_plain")}
+                </p>
               )}
-              {approval ? (
-                <a
-                  class={buttonVariants({ variant: "outline", size: "sm" }) + " w-fit"}
-                  href={"#/m/financeiro/aprovacoes?id=" + encodeURIComponent(approval.id)}
-                >
-                  {t("finance.dialog.approval_queue")}
-                </a>
+              {approvalState.note ? (
+                <p class="text-sm text-muted-foreground">{t("finance.dialog.approval_note")} {approvalState.note}</p>
               ) : null}
+              <a
+                class={buttonVariants({ variant: "outline", size: "sm" }) + " w-fit"}
+                href={"#/m/financeiro/aprovacoes?id=" + encodeURIComponent(approvalState.id)}
+              >
+                {t("finance.dialog.approval_queue")}
+              </a>
             </div>
           ) : (
             <div class="grid gap-2 rounded-lg border p-4" role="group" aria-label={t("finance.dialog.confirm_label")}>
@@ -539,9 +593,24 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
 
           <DialogFooter>
             {step === "approval" ? (
-              <Button type="button" onClick={() => onOpenChange(false)}>
-                {t("finance.dialog.dismiss")}
-              </Button>
+              approvalState && approvalState.status === "rejected" ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setStep("form");
+                    setApprovalState(null);
+                    setError(null);
+                  }}
+                  disabled={saving}
+                >
+                  {t("finance.dialog.back")}
+                </Button>
+              ) : (
+                <Button type="button" onClick={() => onOpenChange(false)}>
+                  {t("finance.dialog.dismiss")}
+                </Button>
+              )
             ) : step === "confirm" ? (
               <Button type="button" variant="outline" onClick={() => setStep("form")} disabled={saving}>
                 {t("finance.dialog.back")}
@@ -551,13 +620,19 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
                 {t("finance.dialog.cancel")}
               </Button>
             )}
-            {step === "approval" ? null : step === "confirm" ? (
+            {step === "approval" ? (
+              approvalState && approvalState.status === "approved" ? (
+                <Button type="button" onClick={() => send(approvalState.countedCents, approvalState.id)} disabled={saving}>
+                  {saving ? t("finance.dialog.closing") : t("finance.dialog.approval_conclude")}
+                </Button>
+              ) : null
+            ) : step === "confirm" ? (
               <Button ref={confirmRef} type="button" onClick={() => send(parsed.cents)} disabled={saving}>
                 {saving ? t("finance.dialog.closing") : t("finance.dialog.confirm")}
               </Button>
             ) : (
               <Button type="submit" disabled={saving}>
-                {saving ? t("finance.dialog.closing") : t("finance.dialog.close")}
+                {saving ? t("finance.dialog.closing") : concluding ? t("finance.dialog.approval_conclude") : t("finance.dialog.close")}
               </Button>
             )}
           </DialogFooter>

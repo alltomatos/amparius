@@ -2,7 +2,7 @@
 help_id: erp-financeiro-aprovacoes
 title: Aprovações: fila, detalhe e decisão
 locale: pt-BR
-version: 4
+version: 5
 app: erp-web
 module: finance
 screen_id: erp.finance.approvals
@@ -23,10 +23,11 @@ exibe quem solicitou (nome), quando, o tipo, o valor, a empresa e a situação, 
 oferece o detalhe do pedido com as ações Aprovar e Rejeitar.
 
 A decisão não executa a operação: aprovar uma baixa apenas libera a repetição
-manual da baixa por quem tem `finance:write` no título; aprovar um fechamento de
-caixa ou um lote aplica a transição do recurso de caixa no servidor. A tela
-também é o histórico: com o filtro de situação é possível ver pedidos aprovados
-e rejeitados.
+manual da baixa por quem tem `finance:write` no título. Aprovar um fechamento de
+caixa mantém a sessão aberta até quem a abriu concluir o fechamento no Caixa com
+o valor aprovado; aprovar um lote de caixa aplica a transição do lote no
+servidor. A tela também é o histórico: com o filtro de situação é possível ver
+pedidos aprovados e rejeitados.
 
 ## Quando usar
 
@@ -126,14 +127,20 @@ Aprovar uma Baixa a pagar não repete o pagamento: o pedido fica Aprovado, o
 detalhe orienta a repetir a baixa manualmente na parcela com o mesmo valor, por
 quem tem `finance:write` no título, e oferece o link Ir para Parcelas ou Voltar
 ao título. Uma baixa nova exige novo pedido. Rejeitar encerra o pedido e também
-exige pedido novo para tentar de novo. Nos pedidos de caixa, a decisão aplica a
-transição do recurso no servidor; se a sessão ou o lote não estiver mais no
-estado que originou o pedido, o servidor recusa a decisão e nada é alterado.
+exige pedido novo para tentar de novo.
 
-O motivo digitado é gravado com a decisão, mas não é exibido em nenhuma tela
-hoje — nem na fila, nem no detalhe, nem na confirmação. Não conte com ele para
-reconferir a justificativa; a decisão, o autor e a data são os registros
-visíveis.
+Aprovar um Fechamento de caixa **não** fecha a sessão no fluxo online: a sessão
+continua Aberta até quem a abriu voltar ao Caixa e clicar em Concluir
+fechamento, no painel do pedido aprovado. O valor contado é o do pedido e não
+pode ser alterado; repetir o fechamento com a mesma diferença reusa o pedido em
+vez de criar outro. Rejeitar mostra o motivo no Caixa e libera a correção da
+contagem, que gera um novo pedido. Aprovar um Lote de caixa aplica a transição
+do lote no servidor. Se a sessão ou o lote não estiver mais no estado que
+originou o pedido, o servidor recusa a decisão e nada é alterado.
+
+O motivo digitado é gravado com a decisão. Ele aparece no Caixa, no painel do
+fechamento vinculado, para quem vai concluir a operação; a fila e o detalhe de
+Aprovações ainda não o exibem.
 
 ## Estados
 
@@ -160,6 +167,12 @@ visíveis.
   identificador do detalhe não está entre os pedidos carregados.
 - `fila longa`: a paginação aparece só acima de 20 pedidos, com Anterior,
   Próxima e o indicador de página.
+- `fechamento pendente` (no Caixa): "Aguardando aprovação"; a sessão continua
+  Aberta e não oferece novo fechamento nem movimento.
+- `fechamento aprovado` (no Caixa): "Aprovação concedida" com o botão Concluir
+  fechamento; o valor contado é o do pedido.
+- `fechamento rejeitado` (no Caixa): "Pedido rejeitado" com o motivo e o
+  fechamento liberado para corrigir a contagem.
 
 ## Erros
 

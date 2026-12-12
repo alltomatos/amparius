@@ -142,6 +142,34 @@ func scanApprovalWithDecision(row pgx.Row, tenantID uuid.UUID) (ApprovalWithDeci
 	return item, nil
 }
 
+// scanApprovalWithDecisionAndActionability lê o pedido, a decisão e o motivo
+// de bloqueio calculado por approvalCashActionabilityColumns, na ordem usada
+// pela fila e pelo detalhe. Pedido decidido não recebe actionable: a decisão
+// já aconteceu e a tela não precisa de opinião de aplicabilidade.
+func scanApprovalWithDecisionAndActionability(row pgx.Row, tenantID uuid.UUID) (ApprovalWithDecision, error) {
+	var item ApprovalWithDecision
+	var decisionID *uuid.UUID
+	var decision, note *string
+	var decidedBy *uuid.UUID
+	var decidedAt *time.Time
+	var blockedReason *string
+	if err := row.Scan(&item.ID, &item.TenantID, &item.CompanyID, &item.Kind, &item.SubjectType, &item.SubjectID,
+		&item.AmountCents, &item.ExpectedAmountCents, &item.CountedAmountCents, &item.DifferenceAmountCents,
+		&item.ReasonCode, &item.RequestedBy, &item.RequestedAt, &item.IdempotencyKey,
+		&decisionID, &decision, &decidedBy, &decidedAt, &note,
+		&blockedReason); err != nil {
+		return ApprovalWithDecision{}, err
+	}
+	if decisionID != nil {
+		item.Decision = &ApprovalDecision{ID: *decisionID, TenantID: tenantID, ApprovalID: item.ID,
+			Decision: *decision, DecidedBy: *decidedBy, DecidedAt: *decidedAt, Note: *note}
+	}
+	if item.Decision == nil {
+		item.Actionable, item.BlockedReason = approvalCashActionability(item.Kind, blockedReason)
+	}
+	return item, nil
+}
+
 // approvalBlocked* são os motivos exibidos na fila de aprovação quando um
 // pedido de caixa já não pode ser decidido (fatia DDJDZPdO). São rótulos de
 // estado calculados para exibição; a decisão continua revalidando o estado de
@@ -837,27 +865,9 @@ func (r *Repository) ListApprovals(ctx context.Context, status string) ([]Approv
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var item ApprovalWithDecision
-			var decisionID *uuid.UUID
-			var decision, note *string
-			var decidedBy *uuid.UUID
-			var decidedAt *time.Time
-			var blockedReason *string
-			if err := rows.Scan(&item.ID, &item.TenantID, &item.CompanyID, &item.Kind, &item.SubjectType, &item.SubjectID,
-				&item.AmountCents, &item.ExpectedAmountCents, &item.CountedAmountCents, &item.DifferenceAmountCents,
-				&item.ReasonCode, &item.RequestedBy, &item.RequestedAt, &item.IdempotencyKey,
-				&decisionID, &decision, &decidedBy, &decidedAt, &note,
-				&blockedReason); err != nil {
+			item, err := scanApprovalWithDecisionAndActionability(rows, tenantID)
+			if err != nil {
 				return err
-			}
-			if decisionID != nil {
-				item.Decision = &ApprovalDecision{ID: *decisionID, TenantID: tenantID, ApprovalID: item.ID,
-					Decision: *decision, DecidedBy: *decidedBy, DecidedAt: *decidedAt, Note: *note}
-			}
-			// Pedido já decidido não emite actionable/blocked_reason: a decisão
-			// já aconteceu e a tela não precisa de opinião de aplicabilidade.
-			if item.Decision == nil {
-				item.Actionable, item.BlockedReason = approvalCashActionability(item.Kind, blockedReason)
 			}
 			currentStatus := "pending"
 			if item.Decision != nil {
@@ -875,6 +885,42 @@ func (r *Repository) ListApprovals(ctx context.Context, status string) ([]Approv
 	}
 	r.enrichApprovalNames(ctx, tenantID, result)
 	return result, nil
+}
+
+// GetApproval devolve um pedido pelo id com a mesma visibilidade da fila:
+// global vê todo o tenant; restrito vê somente as empresas da lista. Pedido
+// invisível responde como inexistente (ErrNotFound), sem revelar existência.
+func (r *Repository) GetApproval(ctx context.Context, id uuid.UUID) (ApprovalWithDecision, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return ApprovalWithDecision{}, err
+	}
+	var item ApprovalWithDecision
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		scopeCompanyIDs, err := financeScopeFilter(ctx)
+		if err != nil {
+			return err
+		}
+		item, err = scanApprovalWithDecisionAndActionability(tx.QueryRow(ctx, `
+			SELECT `+approvalQualifiedColumns+`,
+				d.id, d.decision, d.decided_by, d.decided_at, COALESCE(d.note,''),
+				`+approvalCashActionabilityColumns+`
+			FROM finance.approval a
+			LEFT JOIN finance.approval_decision d ON d.tenant_id = a.tenant_id AND d.approval_id = a.id`+approvalCashJoins+`
+			WHERE a.tenant_id = $1 AND a.id = $2
+			  AND ($3::uuid[] IS NULL OR a.company_id = ANY($3))`,
+			tenantID, id, scopeCompanyIDs), tenantID)
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ApprovalWithDecision{}, ErrNotFound
+	}
+	if err != nil {
+		return ApprovalWithDecision{}, fmt.Errorf("obter aprovação: %w", err)
+	}
+	items := []ApprovalWithDecision{item}
+	r.enrichApprovalNames(ctx, tenantID, items)
+	return items[0], nil
 }
 
 // SettlePayableInstallment executa a baixa a pagar com porta de aprovação

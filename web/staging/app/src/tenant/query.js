@@ -79,6 +79,13 @@ export function financeCashMovementsKey({ tenantId, userId, sessionId } = {}) {
   return ["finance", "cash-movements", tenantId, userId, sessionId];
 }
 
+// Pedido de aprovação vinculado a uma sessão de caixa. Mesmo escopo
+// tenant+user: o desfecho (pendente/aprovado/rejeitado) é lido por id.
+export function financeCashApprovalKey({ tenantId, userId, approvalId } = {}) {
+  requireScope({ tenantId, userId });
+  return ["finance", "cash-approval", tenantId, userId, approvalId];
+}
+
 /**
  * Cancela o que está em voo e limpa o cache. Ordem é contrato.
  * Sem cliente explícito, usa a instância existente — e não cria uma à toa: se

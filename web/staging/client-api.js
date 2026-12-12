@@ -451,6 +451,13 @@
       return privateWrite("/v1/finance/approvals/" + requireId(id, "Pedido de aprovação") + "/decision", { decision, note });
     }
 
+    async function getApproval(id) {
+      const payload = await privateRead(
+        "/v1/finance/approvals/" + requireId(id, "Pedido de aprovação"), undefined, readCentsJSON);
+      if (!payload?.approval_id) throw invalidReadResponse();
+      return payload;
+    }
+
     function settleInstallment(fields, key) {
       const { installment_id, amount_cents, method, reference, cash_session_id, paid_at, approval_id } = fields;
       return privateWrite("/v1/finance/payments", {
@@ -511,6 +518,11 @@
         differenceAmountCents: requireCents(raw.difference_amount_cents, "difference_amount_cents", { nullable: true }),
         closedBy: raw.closed_by || null,
         note: raw.note || "",
+        // Sessão aberta com fechamento acima da tolerância: o pedido de
+        // aprovação fica vinculado e é o que a tela consulta para mostrar o
+        // desfecho (pendente/aprovado/rejeitado) e concluir o fechamento.
+        requiresApproval: raw.requires_approval === true,
+        approvalId: raw.approval_id || null,
       };
     }
 
@@ -618,10 +630,11 @@
       return cashSessionFrom(payload);
     }
 
-    async function closeCashSession(id, { countedAmountCents, note, idempotencyKey } = {}) {
+    async function closeCashSession(id, { countedAmountCents, note, idempotencyKey, approvalId } = {}) {
       const safeId = requireId(id, "Sessão de caixa");
       const body = { counted_amount_cents: wireCents(countedAmountCents, "counted_amount_cents") };
       if (note) body.note = String(note);
+      if (approvalId) body.approval_id = String(approvalId);
       const payload = await privateWrite(
         "/v1/finance/cash-sessions/" + safeId + "/close", body, idempotencyHeaders(idempotencyKey));
       return cashSessionFrom(payload);
@@ -751,6 +764,7 @@
       listTitleSettlements: (id, query) => listTitleItems(id, "settlements", query),
       listApprovals,
       decideApproval,
+      getApproval,
       settleInstallment,
       listCompanies,
       listCashSessions,

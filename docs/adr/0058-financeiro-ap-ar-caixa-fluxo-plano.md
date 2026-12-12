@@ -439,6 +439,30 @@ O ADR 0047 deixou "política de tolerância" para outra fatia. Esta é a fatia.
   divergência de custódia, com log estruturado e contador Prometheus sem
   rótulos (padrão do ADR 0047).
 
+#### Emenda de 12/12/2026 — fechamento de caixa aprovado (pK2PIlMh)
+
+A decisão de §6.1 fica confirmada: a aprovação de um `cash_close` **não**
+aplica a transição de uma sessão online aberta. Quem abriu conclui o
+fechamento no Caixa com o pedido aprovado; o servidor revalida o snapshot e
+fecha em 200. O lote (`cash_batch`) continua sendo a exceção já prevista em
+§6.2: a decisão aplica a transição do lote no mesmo commit.
+
+A tela do Caixa passa a ser parte do contrato de operação:
+
+- a sessão aberta com `requires_approval=true` e `approval_id` mostra o pedido
+  vinculado e o desfecho (`pending`/`approved`/`rejected`), lido em
+  `GET /v1/finance/approvals/{id}`;
+- aprovado, o Caixa oferece **Concluir fechamento** com o valor contado do
+  pedido, sem pedir uma nova contagem; o close usa `approval_id` e chave nova;
+- pendente, o Caixa não oferece novo fechamento nem movimento, porque qualquer
+  mudança invalida o snapshot;
+- rejeitado, o Caixa explica o motivo e libera a correção da contagem;
+- repetir o close com a mesma contagem e chave nova reusa o pedido existente
+  (não cria outro); só uma contagem diferente gera pedido novo.
+
+O guia de Aprovações v4 afirmava que a aprovação de fechamento de caixa aplica
+a transição; a frase foi corrigida (v5). A regra do lote em §6.2 não muda.
+
 ### 6.2 Pontos de caixa e lote (CAIXA-02)
 
 Regra baseada na pesquisa de conferência de caixa (Vixen/PWI, "Conferência de

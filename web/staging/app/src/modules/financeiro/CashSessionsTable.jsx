@@ -60,9 +60,14 @@ const createColumns = (t) => helper.columns([
   helper.accessor("status", {
     header: t("finance.sessions.status"),
     cell: (ctx) => (
-      <Badge variant={SESSION_STATUS_VARIANT[ctx.getValue()] || "outline"}>
-        {sessionStatusLabel(ctx.getValue(), t)}
-      </Badge>
+      <div class="flex flex-wrap items-center gap-1">
+        <Badge variant={SESSION_STATUS_VARIANT[ctx.getValue()] || "outline"}>
+          {sessionStatusLabel(ctx.getValue(), t)}
+        </Badge>
+        {ctx.row.original.requiresApproval ? (
+          <Badge variant="outline">{t("finance.sessions.approval")}</Badge>
+        ) : null}
+      </div>
     ),
   }),
 ]);

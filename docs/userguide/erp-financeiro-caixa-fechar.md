@@ -2,14 +2,14 @@
 help_id: erp-financeiro-caixa-fechar
 title: Fechar caixa com valor contado
 locale: pt-BR
-version: 1
+version: 2
 app: erp-web
 module: finance
 screen_id: erp.finance.cash.close
 kind: modal
 status: published
-updated_at: 2026-12-04
-keywords: [fechar caixa, valor contado, diferença, conferência, observação]
+updated_at: 2026-12-12
+keywords: [fechar caixa, valor contado, diferença, conferência, observação, aprovação]
 related: [caixa-sessoes-e-conciliacao, erp-financeiro-caixa-movimento, erp-financeiro-caixa-abrir]
 ---
 
@@ -17,24 +17,30 @@ related: [caixa-sessoes-e-conciliacao, erp-financeiro-caixa-movimento, erp-finan
 
 Fecha a sessão de caixa registrando o valor efetivamente contado na gaveta. O
 sistema compara com o esperado e **persiste** a diferença; ela não é corrigida
-automaticamente.
+automaticamente. Acima da tolerância configurada, o fechamento não conclui:
+cria um pedido de aprovação e mantém a sessão aberta.
 
 ## Quando usar
 
 No fim do turno, depois de conferir a gaveta e de lançar todos os movimentos e
-baixas em dinheiro. A sessão precisa estar aberta e pertencer ao usuário.
+baixas em dinheiro. A sessão precisa estar aberta e pertencer ao usuário. Depois
+de uma aprovação, use Concluir fechamento no painel do pedido aprovado — não
+feche de novo por conta própria.
 
 Pré-requisitos: `finance:write`, sessão aberta, valor contado conferido e, se
-houver diferença, uma observação que ajude a revisão.
+houver diferença, uma observação que ajude a revisão. Para concluir um
+fechamento aprovado, a sessão precisa ainda estar Aberta e o valor aprovado não
+pode ter mudado.
 
 ## Campos
 
 | Campo | Obrigatório | Formato | Exemplo fictício |
 |---|---|---|---|
-| Valor contado (R$) | sim | valor em reais, inclusive zero | 1.480,00 |
+| Valor contado (R$) | sim | valor em reais, inclusive zero; no fechamento aprovado, fica fixo no valor do pedido | 1.480,00 |
 | Observação | não | texto curto, sem dado pessoal | conferência com o gerente |
 | Esperado | não (exibição) | calculado pelo servidor | R$ 1.500,00 |
 | Diferença prevista | não (exibição) | contado − esperado, com sinal e palavra | −R$ 20,00 · faltou |
+| Nota da decisão | não (exibição) | motivo gravado pelo aprovador, quando houver | valor confere com o comprovante |
 
 ## Ações
 
@@ -42,12 +48,19 @@ houver diferença, uma observação que ajude a revisão.
   de zero, abre o passo de confirmação.
 - **Confirmar fechamento** — segundo passo explícito quando há diferença;
   registra o valor contado, a observação e a diferença.
-- **Voltar** — retorna ao formulário a partir do passo de confirmação.
+- **Concluir fechamento** — aparece quando o pedido de aprovação já foi
+  aprovado; envia o valor contado do pedido com o `approval_id`, sem pedir uma
+  nova contagem.
+- **Ir para Aprovações** — abre a fila no pedido vinculado, para acompanhar a
+  decisão.
+- **Voltar** — retorna ao formulário a partir do passo de confirmação ou de um
+  pedido rejeitado.
 - **Cancelar** — fecha o modal sem fechar a sessão.
 
 O foco vai para o botão de confirmação ao entrar no segundo passo e volta ao
 campo do valor ao retornar. Repetir o envio reusa a mesma chave e não fecha duas
-vezes.
+vezes. No fechamento aprovado, o valor contado fica desabilitado; a chave do
+close definitivo é nova, como o pedido de aprovação exige.
 
 ## Estados
 
@@ -56,9 +69,15 @@ vezes.
 - `confirm`: bloco com a diferença que será registrada, o contado e o esperado;
   botão "Confirmar fechamento".
 - `saving`: "Fechando…", campos desabilitados.
+- `approval`: o servidor respondeu 409 `CASH_TOLERANCE_EXCEEDED`; o modal mostra
+  o pedido, o desfecho (pendente, aprovado ou rejeitado) e a diferença. A sessão
+  continua Aberta.
+- `conclude`: pedido aprovado; o valor contado vem preenchido e desabilitado, e
+  o botão Concluir fechamento envia o close com `approval_id`.
 - `success`: o modal fecha, a lista e o detalhe são atualizados e a sessão
   aparece como Fechada, com contado e diferença persistidos.
-- `erro`: volta ao formulário com a mensagem do código devolvido.
+- `erro`: volta ao formulário com a mensagem do código devolvido; no pedido
+  rejeitado, Voltar libera a correção da contagem.
 
 ## Erros
 
@@ -70,6 +89,9 @@ vezes.
 | `FINANCE_REFERENCE_NOT_FOUND` | sessão não existe mais | atualize a lista |
 | `PERMISSION_DENIED` | falta `finance:write` | perfil sem permissão |
 | `IDEMPOTENCY_CONFLICT` | mesma chave com outro conteúdo | recarregue e tente novamente |
+| `CASH_TOLERANCE_EXCEEDED` | diferença acima da tolerância | não é falha: mostra o pedido de aprovação criado e mantém a sessão aberta |
+| `APPROVAL_NOT_GRANTED` | o valor contado ou o esperado mudou desde o pedido aprovado | feche novamente para criar um novo pedido |
+| `APPROVAL_ALREADY_USED` | o pedido aprovado já foi usado em outro fechamento | faça um novo pedido |
 
 ## Permissões
 

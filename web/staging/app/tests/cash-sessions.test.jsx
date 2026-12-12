@@ -75,6 +75,13 @@ function fakeApi(overrides = {}) {
     ]),
     openCashSession: vi.fn().mockResolvedValue(session({ id: "s-new" })),
     closeCashSession: vi.fn().mockResolvedValue(closedSession()),
+    getApproval: vi.fn().mockResolvedValue({
+      approval_id: "a-9",
+      status: "pending",
+      counted_amount_cents: 78050n,
+      difference_amount_cents: -1950n,
+      note: "",
+    }),
     recordCashMovement: vi.fn().mockResolvedValue({
       id: "m1",
       sessionId: "s1",
@@ -123,6 +130,20 @@ describe("CashSessionsTable", () => {
     expect(within(table).getByRole("cell", { name: "Marina Alves" })).toBeInTheDocument();
     expect(within(table).getByRole("cell", { name: "Nome não informado" })).toBeInTheDocument();
     expect(api.listCashSessions).toHaveBeenCalledWith(expect.objectContaining({ cursor: null, limit: 10 }));
+  });
+
+  it("sessão com pedido de fechamento mostra o selo 'Com aprovação'", async () => {
+    const api = fakeApi({
+      listCashSessions: vi.fn().mockResolvedValue(page([
+        session({ requiresApproval: true, approvalId: "a-1" }),
+      ])),
+    });
+    renderWithClient(
+      <CashSessionsTable tenantId={TENANT_ID} userId={USER_ID} api={api} onSelect={() => {}} />,
+    );
+
+    expect(await screen.findByText("Com aprovação")).toBeInTheDocument();
+    expect(screen.getByText("Aberta")).toBeInTheDocument();
   });
 
   it("pagina por cursor do servidor", async () => {
@@ -488,6 +509,143 @@ describe("CashSessionDetail", () => {
       .toHaveAttribute("href", "#/m/financeiro/aprovacoes?id=a-9");
     expect(form.queryByRole("alert")).toBeNull();
     expect(api.closeCashSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("sessão aberta com pedido pendente mostra o estado e não oferece novo fechamento", async () => {
+    const api = fakeApi({
+      getCashSession: vi.fn().mockResolvedValue(
+        detailOf(session({ requiresApproval: true, approvalId: "a-1" })),
+      ),
+      getApproval: vi.fn().mockResolvedValue({
+        approval_id: "a-1",
+        status: "pending",
+        counted_amount_cents: 78050n,
+        difference_amount_cents: -1950n,
+        note: "",
+      }),
+    });
+    renderDetail(api);
+
+    expect(await screen.findByText("Aguardando aprovação")).toBeInTheDocument();
+    expect(screen.getByText(/A sessão continua aberta até a decisão/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Ver pedido" }))
+      .toHaveAttribute("href", "#/m/financeiro/aprovacoes?id=a-1");
+    expect(screen.queryByRole("button", { name: "Fechar caixa" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Concluir fechamento" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Registrar movimento" })).toBeDisabled();
+  });
+
+  it("pedido aprovado: 'Concluir fechamento' envia approval_id e o valor aprovado", async () => {
+    const user = userEvent.setup();
+    const api = fakeApi({
+      getCashSession: vi.fn().mockResolvedValue(
+        detailOf(session({ requiresApproval: true, approvalId: "a-1" })),
+      ),
+      getApproval: vi.fn().mockResolvedValue({
+        approval_id: "a-1",
+        status: "approved",
+        counted_amount_cents: 78050n,
+        difference_amount_cents: -1950n,
+        note: "confere com o comprovante",
+      }),
+    });
+    renderDetail(api);
+
+    expect(await screen.findByText("Aprovação concedida")).toBeInTheDocument();
+    expect(screen.getByText(/não feche de novo para não criar outro pedido/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Concluir fechamento" }));
+
+    const form = within(dialog());
+    expect(form.getByLabelText("Valor contado (R$)")).toHaveValue("780,50");
+    expect(form.getByLabelText("Valor contado (R$)")).toBeDisabled();
+    await user.click(form.getByRole("button", { name: "Concluir fechamento" }));
+
+    await waitFor(() =>
+      expect(api.closeCashSession).toHaveBeenCalledWith("s1", {
+        countedAmountCents: 78050n,
+        note: "",
+        idempotencyKey: expect.any(String),
+        approvalId: "a-1",
+      }),
+    );
+  });
+
+  it("pedido rejeitado mostra o motivo e permite fechar de novo", async () => {
+    const api = fakeApi({
+      getCashSession: vi.fn().mockResolvedValue(
+        detailOf(session({ requiresApproval: true, approvalId: "a-1" })),
+      ),
+      getApproval: vi.fn().mockResolvedValue({
+        approval_id: "a-1",
+        status: "rejected",
+        counted_amount_cents: 78050n,
+        difference_amount_cents: -1950n,
+        note: "valor não confere",
+      }),
+    });
+    renderDetail(api);
+
+    expect(await screen.findByText("Pedido rejeitado")).toBeInTheDocument();
+    expect(screen.getByText(/valor não confere/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Fechar caixa" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Registrar movimento" })).toBeEnabled();
+  });
+
+  it("pedido aprovado com esperado alterado libera um novo fechamento", async () => {
+    const api = fakeApi({
+      getCashSession: vi.fn().mockResolvedValue(
+        detailOf(session({ requiresApproval: true, approvalId: "a-1", expectedAmountCents: 82000n })),
+      ),
+      getApproval: vi.fn().mockResolvedValue({
+        approval_id: "a-1",
+        status: "approved",
+        expected_amount_cents: 80000n,
+        counted_amount_cents: 78050n,
+        difference_amount_cents: -1950n,
+        note: "",
+      }),
+    });
+    renderDetail(api);
+
+    expect(await screen.findByText("Aprovação desatualizada")).toBeInTheDocument();
+    expect(screen.getByText(/Feche novamente para criar um novo pedido/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Fechar caixa" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Concluir fechamento" })).toBeNull();
+  });
+
+  it("409 de pedido já aprovado: o diálogo conclui o fechamento com approval_id", async () => {
+    const user = userEvent.setup();
+    const api = fakeApi();
+    api.closeCashSession.mockRejectedValueOnce({
+      status: 409,
+      code: "CASH_TOLERANCE_EXCEEDED",
+      approvalId: "a-9",
+      details: { difference_amount_cents: -1950 },
+    });
+    api.getApproval.mockResolvedValueOnce({
+      approval_id: "a-9",
+      status: "approved",
+      counted_amount_cents: 78050n,
+      difference_amount_cents: -1950n,
+      note: "",
+    });
+    renderDetail(api);
+
+    await user.click(await screen.findByRole("button", { name: "Fechar caixa" }));
+    const form = within(dialog());
+    await user.type(form.getByLabelText("Valor contado (R$)"), "780,50");
+    await user.click(form.getByRole("button", { name: "Fechar caixa" }));
+    await user.click(form.getByRole("button", { name: "Confirmar fechamento" }));
+
+    expect(await form.findByText("Aprovação concedida")).toBeInTheDocument();
+    await user.click(form.getByRole("button", { name: "Concluir fechamento" }));
+
+    await waitFor(() =>
+      expect(api.closeCashSession).toHaveBeenLastCalledWith("s1", expect.objectContaining({
+        countedAmountCents: 78050n,
+        approvalId: "a-9",
+      })),
+    );
   });
 
   it("outro 409 sem pedido de aprovação no corpo continua erro e preserva os campos", async () => {

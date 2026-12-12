@@ -19,6 +19,7 @@ type ApprovalOperationalService interface {
 	RequestCashCloseApproval(ctx context.Context, idempotencyKey string, sessionID, requestedBy uuid.UUID) (ApprovalWithDecision, error)
 	DecideApproval(ctx context.Context, approvalID, decidedBy, decidedByCompanyID uuid.UUID, decision, note string) (Approval, ApprovalDecision, error)
 	ListApprovals(ctx context.Context, status string) ([]ApprovalWithDecision, error)
+	GetApproval(ctx context.Context, id uuid.UUID) (ApprovalWithDecision, error)
 	ApprovalKind(ctx context.Context, id uuid.UUID, scope auth.FinanceCompanyScope) (string, error)
 }
 
@@ -41,6 +42,7 @@ func ApprovalAuthenticatedRoutes(service ApprovalOperationalService, resolvers .
 		{Pattern: "POST /v1/finance/approvals", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.requestApproval)},
 		{Pattern: "POST /v1/finance/approvals/{id}/decision", PermissionFunc: h.decisionPermission, Handler: h.available(h.decideApproval)},
 		{Pattern: "GET /v1/finance/approvals", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listApprovals)},
+		{Pattern: "GET /v1/finance/approvals/{id}", Permission: auth.PermissionFinanceRead, Handler: h.available(h.getApproval)},
 	}
 }
 
@@ -198,6 +200,24 @@ func (h approvalHandler) decideApproval(w http.ResponseWriter, r *http.Request) 
 	writeFinanceProductionJSON(w, http.StatusOK, approvalResponse(approval, &decision))
 }
 
+// getApproval devolve um pedido pelo id para a tela que precisa do desfecho
+// (Caixa: sessão com fechamento pendente/aprovado). A visibilidade é a mesma
+// da fila: o repositório aplica o escopo financeiro efetivo e pedido fora do
+// escopo responde como inexistente.
+func (h approvalHandler) getApproval(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(strings.TrimSpace(r.PathValue("id")))
+	if err != nil || id == uuid.Nil {
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "id de aprovação inválido")
+		return
+	}
+	item, err := h.service.GetApproval(r.Context(), id)
+	if err != nil {
+		writeApprovalServiceError(w, r, err)
+		return
+	}
+	writeFinanceProductionJSON(w, http.StatusOK, approvalResponse(item.Approval, item.Decision))
+}
+
 func (h approvalHandler) listApprovals(w http.ResponseWriter, r *http.Request) {
 	status := strings.TrimSpace(r.URL.Query().Get("status"))
 	items, err := h.service.ListApprovals(r.Context(), status)
@@ -237,6 +257,9 @@ func approvalResponse(item Approval, decision *ApprovalDecision) map[string]any 
 		response["decided_at"] = decision.DecidedAt.UTC().Format(time.RFC3339Nano)
 		if decision.DecidedByName != "" {
 			response["decided_by_name"] = decision.DecidedByName
+		}
+		if decision.Note != "" {
+			response["note"] = decision.Note
 		}
 	}
 	if item.ExpectedAmountCents != nil {

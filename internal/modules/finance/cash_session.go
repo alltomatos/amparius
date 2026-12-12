@@ -417,17 +417,43 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 				if pointCompany == uuid.Nil {
 					return ErrCashPointCompanyRequired
 				}
-				approval, err = requestCashCloseApproval(ctx, tx, tenantID, pointCompany, id, closure.UserID, key,
+				// Repetir o fechamento com a mesma diferença não pode criar um
+				// segundo pedido: reusa o pedido existente (pendente, aprovado
+				// ou rejeitado) e deixa a tela mostrar o desfecho. Só uma
+				// contagem diferente gera pedido novo.
+				existingApproval, _, err := findCashCloseApprovalForSnapshot(ctx, tx, tenantID, id,
 					expectedCents, closure.CountedCents, differenceCents)
 				if err != nil {
 					return err
 				}
+				if existingApproval.ID != uuid.Nil {
+					approval = existingApproval
+				} else {
+					approval, err = requestCashCloseApproval(ctx, tx, tenantID, pointCompany, id, closure.UserID, key,
+						expectedCents, closure.CountedCents, differenceCents)
+					if err != nil {
+						return err
+					}
+					if err := recordCashSessionCounts(ctx, tx, tenantID, id, closure.UserID, counts); err != nil {
+						return err
+					}
+				}
 				if _, err := tx.Exec(ctx, `UPDATE finance.cash_session
 					SET requires_approval=true, approval_id=$3, version=version+1, updated_at=statement_timestamp()
-					WHERE tenant_id=$1 AND id=$2`, tenantID, id, approval.ID); err != nil {
+					WHERE tenant_id=$1 AND id=$2 AND (approval_id IS NULL OR approval_id<>$3)`,
+					tenantID, id, approval.ID); err != nil {
 					return err
 				}
-				if err := recordCashSessionCounts(ctx, tx, tenantID, id, closure.UserID, counts); err != nil {
+				// O detalhe do 409 precisa refletir a sessão real (aberta,
+				// requires_approval e o pedido vinculado), não um zero value.
+				result, err = scanCashSession(tx.QueryRow(ctx,
+					`SELECT `+cashSessionColumns+` FROM finance.cash_session WHERE tenant_id=$1 AND id=$2`,
+					tenantID, id))
+				if err != nil {
+					return err
+				}
+				result.OpenedByName, err = r.appUserName(ctx, tenantID, result.UserID)
+				if err != nil {
 					return err
 				}
 				// O pedido e o estado requires_approval precisam ser
@@ -601,6 +627,33 @@ func requestCashCloseApproval(ctx context.Context, tx pgx.Tx, tenantID, companyI
 		tenantID, companyID, sessionID, centsToNumericMust(absInt64(differenceCents)),
 		centsToNumericMust(expectedCents), centsToNumericMust(countedCents), centsToNumericMust(differenceCents),
 		requestedBy, key))
+}
+
+// findCashCloseApprovalForSnapshot devolve o pedido cash_close mais recente da
+// sessão com o mesmo snapshot (expected/counted/difference) ainda existente.
+// É a rede de segurança contra ciclo: repetir o fechamento com a mesma
+// diferença e uma Idempotency-Key nova reusa o pedido em vez de criar outro.
+// Pedido rejeitado também é devolvido: a tela mostra o desfecho e o operador
+// corrige a contagem; só uma contagem diferente gera pedido novo.
+func findCashCloseApprovalForSnapshot(ctx context.Context, tx pgx.Tx, tenantID, sessionID uuid.UUID, expectedCents, countedCents, differenceCents int64) (Approval, *ApprovalDecision, error) {
+	item, err := scanApprovalWithDecision(tx.QueryRow(ctx, `
+		SELECT `+approvalQualifiedColumns+`,
+			d.id, d.decision, d.decided_by, d.decided_at, COALESCE(d.note,'')
+		FROM finance.approval a
+		LEFT JOIN finance.approval_decision d ON d.tenant_id = a.tenant_id AND d.approval_id = a.id
+		WHERE a.tenant_id=$1 AND a.kind='cash_close' AND a.subject_id=$2
+		  AND (a.expected_amount*100)::bigint=$3
+		  AND (a.counted_amount*100)::bigint=$4
+		  AND (a.difference_amount*100)::bigint=$5
+		ORDER BY a.requested_at DESC, a.id DESC
+		LIMIT 1`, tenantID, sessionID, expectedCents, countedCents, differenceCents), tenantID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Approval{}, nil, nil
+	}
+	if err != nil {
+		return Approval{}, nil, err
+	}
+	return item.Approval, item.Decision, nil
 }
 
 var paymentMethods = map[string]bool{"cash": true, "pix": true, "bank_transfer": true, "card": true, "boleto": true}

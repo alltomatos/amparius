@@ -19,6 +19,13 @@ resultado continuam por id, com a decisão revalidando o estado e respondendo
 `409` quando obsoleto. O replay da criação devolve o mesmo pedido com o
 `status`/decisão atuais e não emite os campos quando já decidido.
 
+Revisão de 12/12/2026 (fatia pK2PIlMh): acrescenta
+`GET /v1/finance/approvals/{id}` — o Caixa lê o desfecho do pedido vinculado a
+uma sessão aberta (pendente/aprovado/rejeitado) — e o campo opcional `note`
+(nota da decisão) na resposta. O fechamento de caixa repetido com o mesmo
+snapshot reusa o pedido existente; a decisão continua não aplicando a
+transição online, como o ADR 0058 §6.1 define.
+
 Base `/v1`. Todas as rotas exigem `Authorization: Bearer <token>`; tenant e
 empresa (empresa ativa do principal, nunca do corpo) vêm da sessão
 autenticada. `finance.approval` e `finance.approval_decision` são
@@ -78,6 +85,17 @@ ator (global = todo o tenant; restrito = a lista; restrito vazio = nenhum),
 mais recentes primeiro, com `status` opcional (`pending`/`approved`/`rejected`;
 omitido lista todos). Não usa a empresa ativa como filtro de segurança; a
 coluna `company_id` continua em cada item para a UI.
+
+## `GET /v1/finance/approvals/{id}`
+
+Exige `finance:read`. Devolve **um** pedido pelo id, com a mesma visibilidade
+da fila: global vê todo o tenant; restrito vê somente as empresas da lista;
+restrito vazio não vê nenhum. Pedido inexistente e pedido fora do escopo
+respondem de forma equivalente (`404 FINANCE_REFERENCE_NOT_FOUND`), sem revelar
+existência. A resposta tem o mesmo formato de um item da lista, incluindo
+`status` e, quando já decidido, `decided_by`/`decided_at`; `note` é opcional e
+só aparece quando a decisão registrou uma nota. É a leitura usada pelo Caixa
+para mostrar o desfecho de um fechamento vinculado (`approval_id` na sessão).
 
 ### Campos de exibição: `requested_by_name` e `decided_by_name`
 

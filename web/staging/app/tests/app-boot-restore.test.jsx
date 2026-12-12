@@ -3,7 +3,8 @@
 // expiração com refresh inválido, login sem limpar o token quando offline e
 // nenhuma restauração na rota de ativação.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/preact";
+import { screen, waitFor, within } from "@testing-library/preact";
+import userEvent from "@testing-library/user-event";
 import "../../auth-session.js";
 import "../../client-api.js";
 
@@ -136,4 +137,58 @@ it("T6: rota de ativação não tenta restaurar a sessão", async () => {
   await new Promise((resolve) => setTimeout(resolve, 150));
 
   expect(refreshCalls(calls)).toHaveLength(0);
+}, 30000);
+
+it("fecha a ajuda estática se a restauração da sessão falhar na carga fria", async () => {
+  const helpId = "erp-financeiro-aprovacoes";
+  sessionStorage.setItem(KEY, "revogado");
+  history.replaceState(null, "", "/#/ajuda/" + helpId);
+  let rejectRefresh;
+  const refresh = new Promise(resolve => { rejectRefresh = resolve; });
+  const calls = fetchFor({ refresh: () => refresh });
+  const fetchApp = window.fetch;
+  vi.stubGlobal("HELP_CATALOG_HASH", "test");
+  vi.stubGlobal("fetch", async (url, init) => {
+    if (url === "/dist/help-test/" + helpId + ".pt-BR.json") {
+      return Response.json({ helpId, title: "Guia de Aprovações", locale: "pt-BR", version: 1,
+        updatedAt: "2026-12-12", sections: [] });
+    }
+    if (String(url).endsWith("/v1/auth/login")) {
+      return Response.json({ accessToken: tokenFor(USER.id), refreshToken: "novo",
+        accessTokenExpiresIn: 600, user: USER });
+    }
+    return fetchApp(url, init);
+  });
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+    this.dispatchEvent(new Event("close"));
+  };
+
+  try {
+    const ctx = await bootApp();
+    await waitFor(() => expect(refreshCalls(calls)).toHaveLength(1));
+    const dialog = await screen.findByRole("dialog", { name: "Ajuda contextual" });
+    await within(dialog).findByRole("heading", { name: "Guia de Aprovações" });
+    expect(ctx.session.isAuthenticated()).toBe(false);
+    expect(history.state).toEqual({ helpOrigin: "" });
+
+    rejectRefresh(json(401, { code: "REFRESH_INVALID" }));
+    const password = await screen.findByLabelText("Senha");
+    expect(location.hash).toBe("#/");
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(history.state?.helpOrigin).toBeUndefined();
+
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("E-mail"), USER.email);
+    await user.type(password, "senha");
+    await user.click(screen.getByRole("button", { name: "Entrar" }));
+    await waitFor(() => expect(location.hash).toBe("#/home"));
+    expect(ctx.session.isAuthenticated()).toBe(true);
+    expect(screen.queryByRole("dialog", { name: "Ajuda contextual" })).not.toBeInTheDocument();
+  } finally {
+    delete HTMLDialogElement.prototype.showModal;
+    delete HTMLDialogElement.prototype.close;
+    vi.unstubAllGlobals();
+  }
 }, 30000);

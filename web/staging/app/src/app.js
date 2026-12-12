@@ -71,7 +71,8 @@ function App() {
       if (outcome === "expired") {
         // Mesma navegação do onSessionExpired (faixa + destino em memória),
         // mas aqui a AuthenticatedApp ainda não montou para ouvir o expire().
-        const { redirectTo, destination } = expiryNavigation(location.hash);
+        const origin = history.state?.helpOrigin ?? location.hash;
+        const { redirectTo, destination } = expiryNavigation(origin);
         savedLoginDestination = destination;
         setSessionExpired(true);
         location.hash = redirectTo;
@@ -138,7 +139,8 @@ function App() {
       onSessionExpired: (locale) => {
         // D745hd8w + R1: guarda a rota em memoria e manda a URL para a raiz;
         // o login bem-sucedido volta a ela. Nada vai para storage.
-        const { redirectTo, destination } = expiryNavigation(location.hash);
+        const origin = history.state?.helpOrigin ?? location.hash;
+        const { redirectTo, destination } = expiryNavigation(origin);
         savedLoginDestination = destination;
         setSessionLocale(locale || null);
         setSessionExpired(true);

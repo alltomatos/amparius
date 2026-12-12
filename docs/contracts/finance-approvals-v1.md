@@ -45,6 +45,35 @@ mais recentes primeiro, com `status` opcional (`pending`/`approved`/`rejected`;
 omitido lista todos). Não usa a empresa ativa como filtro de segurança; a
 coluna `company_id` continua em cada item para a UI.
 
+### Campos de exibição: `requested_by_name` e `decided_by_name`
+
+Toda resposta que devolve um pedido (a lista, a criação/replay por
+`POST /v1/finance/approvals` e a decisão) acrescenta dois campos **opcionais**
+de exibição:
+
+| Campo | Quando aparece | Semântica |
+| --- | --- | --- |
+| `requested_by_name` | O usuário de `requested_by` resolve no tenant do ator. | `identity.app_user.name` resolvido pelo serviço público do módulo Identity (`AppUserNames`), nunca por JOIN/SELECT de `identity.*` a partir do Financeiro (AGENTS.md §4). |
+| `decided_by_name` | Há decisão e o usuário de `decided_by` resolve no tenant do ator. | Mesmo serviço público. `decided_by` já é opcional por só existir após decisão. |
+
+Regras:
+
+- **Tenant do ator.** O nome só é devolvido se o usuário pertence ao tenant do
+  pedido/o do contexto; usuário de outro tenant e id inexistente são omitidos
+  pelo próprio serviço público, e o campo sai ausente — nunca um nome de fora
+  do tenant.
+- **Fail-open só de exibição.** Se o resolvedor não estiver configurado ou a
+  resolução falhar, a resposta sai **sem** `requested_by_name`/`decided_by_name`
+  e continua `200` (a fila não cai). A falha é registrada no log estruturado.
+  Como o campo é ausente e não vazio, o cliente trata ausência como "não
+  resolvido".
+- **Uma consulta por resposta.** Solicitante e decisor de todos os itens são
+  resolvidos numa única consulta (ids deduplicados); não há N+1 na lista.
+- **Autorização continua por id.** `requested_by`/`decided_by` permanecem no
+  payload e são a única fonte para autoaprovação/segregação de funções
+  (`SELF_APPROVAL_NOT_ALLOWED`) e para a checagem de empresa. Nome é rótulo:
+  ausente, repetido ou divergente não altera permissão nem decisão.
+
 ## `POST /v1/finance/approvals/{id}/decision`
 
 Permissão resolvida dinamicamente pelo `kind` do pedido (ADR 0058 §8, L4):

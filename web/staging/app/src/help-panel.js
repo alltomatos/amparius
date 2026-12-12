@@ -88,6 +88,6 @@ export function showHelp({ value, trigger, deep, ctx, authenticated }) {
   function closeOnExpiry() {
     if (!ctx.session.isAuthenticated() && location.hash !== helpHash) dialog.close();
   }
-  if (authenticated) window.addEventListener("hashchange", closeOnExpiry);
+  window.addEventListener("hashchange", closeOnExpiry);
   return dialog;
 }

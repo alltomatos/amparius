@@ -118,17 +118,29 @@ it("abre a ajuda de Contas a pagar na lista, no detalhe e no diálogo de criaç�
         () => fireEvent.keyDown(trigger, { key: "F1" }),
       ]) {
         const origin = location.href;
+        const addListener = vi.spyOn(window, "addEventListener");
+        const removeListener = vi.spyOn(window, "removeEventListener");
         trigger.focus();
         open();
         const dialog = await screen.findByRole("dialog", { name: "Ajuda contextual" });
         await within(dialog).findByRole("heading", { name: helpTitle });
         expect.soft(location.hash).toBe("#/ajuda/" + helpId);
+        const registrations = addListener.mock.calls.filter(([type]) => type === "hashchange");
+        expect(registrations).toHaveLength(1);
+        const guideUrl = location.href;
+        history.replaceState(history.state, "", origin);
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+        expect(dialog).toBeInTheDocument();
+        history.replaceState(history.state, "", guideUrl);
         const close = within(dialog).getByRole("button", { name: "Fechar" });
         expect(close).toHaveFocus();
         fireEvent.click(close);
+        expect(removeListener).toHaveBeenCalledWith(...registrations[0]);
         expect(location.href).toBe(origin);
         expect(trigger).toHaveFocus();
         expect(dialog).not.toBeInTheDocument();
+        addListener.mockRestore();
+        removeListener.mockRestore();
       }
       vi.restoreAllMocks();
     }

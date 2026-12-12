@@ -16,12 +16,13 @@
   [fin-title-detail-settlement-screen.md](fin-title-detail-settlement-screen.md)).
 - **Fontes:** [AGENTS.md](../../AGENTS.md), [docs/AI-AGENT-GOVERNANCE.md](../AI-AGENT-GOVERNANCE.md),
   [ADR 0058](../adr/0058-financeiro-ap-ar-caixa-fluxo-plano.md) §3/§6/§8,
-  código em `internal/modules/finance/approval_http.go` e
-  `internal/modules/finance/approval_repository.go` (lidos nesta fatia — **não
-  existe contrato versionado em `docs/contracts/` para estes endpoints**, ver
-  §7 e dúvida Q1), `internal/platform/auth/auth.go` (nomes de permissão),
-  `internal/platform/http/ratelimit.go` (confirma que há limitação de taxa
-  genérica na API, usada para o estado 429 do §6).
+  contrato [finance-approvals-v1.md](../contracts/finance-approvals-v1.md)
+  (v1, implementado em 06/12/2026 e atualizado em `5378574`), código em
+  `internal/modules/finance/approval_http.go`,
+  `internal/modules/finance/approval_repository.go` e
+  `internal/modules/finance/scope.go`, `internal/platform/auth/auth.go` (nomes
+  de permissão), `internal/platform/http/ratelimit.go` (confirma que há
+  limitação de taxa genérica na API, usada para o estado 429 do §6).
 
 ## 1. Fluxo ponta a ponta
 
@@ -30,9 +31,11 @@
    `409 APPROVAL_REQUIRED` e cria (ou repete, por idempotência) um
    `finance.approval` com `kind=payment_release`, `subject_type=installment`,
    `amount_cents` igual ao valor pedido. **Nenhum pagamento é gravado.** O
-   corpo do erro inclui `approval_id` (ver desenho da tela de título,
+   corpo do erro inclui `approval_id` — emitido pelo código
+   (`production_http.go`), embora o campo ainda não esteja documentado no
+   contrato de pagamentos (Q6). Ver o desenho da tela de título,
    [fin-title-detail-settlement-screen.md §6](fin-title-detail-settlement-screen.md),
-   que já leva o usuário a um link "Ver pedido de aprovação" para esta tela).
+   que já leva o usuário a um link "Ver pedido de aprovação" para esta tela.
 2. **Fila:** qualquer usuário com `finance:read` vê a fila
    (`GET /v1/finance/approvals`). Quem tem a permissão de decisão do `kind`
    (`finance:approve_payment` para `payment_release`) vê as ações Aprovar/
@@ -42,8 +45,9 @@
    `rejected` e `note` opcional).
    - **Aprovado:** o pedido fica com `status=approved`. Nada é repetido
      automaticamente — a repetição da baixa é uma ação manual de quem tem
-     `finance:write` (ver passo 4). Isto é intencional no contrato atual: o
-     aprovador decide, mas não executa o pagamento.
+     `finance:write` (ver passo 4). Isto é intencional no desenho: a decisão
+     grava só a decisão (`finance.approval_decision`), e a baixa é outra rota —
+     o aprovador decide, mas não executa o pagamento.
    - **Rejeitado:** o pedido fica `status=rejected`, encerrado; para tentar
      de novo, o solicitante precisa de um novo pedido (nova tentativa de
      baixa, nova `Idempotency-Key`).
@@ -51,8 +55,9 @@
    `finance:write` para aquele título) volta à tela de detalhe do título e
    clica "Baixar parcela" novamente, agora informando o mesmo valor; o client
    web anexa o `approval_id` aprovado à chamada
-   `POST /v1/finance/payments` (campo já previsto no contrato de pagamentos,
-   consumido por `SettlePayableInstallment`). Sucesso grava o pagamento e
+   `POST /v1/finance/payments` — campo aceito pelo código e consumido por
+   `SettlePayableInstallment`, mas **ainda não documentado** em
+   `finance-titles-payments-v1.md` (Q6). Sucesso grava o pagamento e
    consome o `approval_id` (não pode ser reusado — `409 APPROVAL_ALREADY_USED`
    se tentar de novo com outro valor/parcela).
    - **Esta etapa é fora do escopo desta tela** — pertence ao desenho já
@@ -114,7 +119,8 @@ clique (§6.6), nunca assume permissão só pela aparência da UI.
   (filtro de cliente pré-aplicado) com a opção de trocar para "Todos os
   tipos", já que o fluxo detalhado aqui é o de pagamento.
 - **Empresa ativa do usuário** — a API filtra pelo **escopo financeiro
-  efetivo** do usuário (`financeScopeFilter`, em `ListApprovals`), não pela
+  efetivo** do usuário (`financeScopeFilter` em `scope.go`, aplicado em
+  `ListApprovals`), não pela
   empresa ativa: escopo global vê todas; escopo restrito vê só as empresas da
   lista. O client mantém o recorte por empresa ativa como padrão de exibição
   (ver §3.2).
@@ -129,7 +135,8 @@ Q3.
 ### 3.2 Filtro de empresa no cliente (exibição) e escopo no servidor (segurança)
 
 O endpoint devolve os pedidos das empresas cobertas pelo **escopo financeiro
-efetivo** do usuário (`financeScopeFilter` em `approval_repository.go`:
+efetivo** do usuário (`financeScopeFilter` em
+`internal/modules/finance/scope.go`, aplicado em `ListApprovals`:
 escopo global → sem recorte; escopo restrito → `company_id = ANY(empresas)`),
 não a lista inteira do tenant. Para manter a leitura focada, a tela ainda
 filtra no cliente por `company_id == empresa ativa do usuário` **por padrão**,
@@ -161,10 +168,12 @@ título — ver Q2, §8) com:
   (`decided_by_name` com o mesmo fallback) e data da decisão.
 - Para `cash_close`/`cash_batch`: `expected_amount_cents`,
   `counted_amount_cents`, `difference_amount_cents` lado a lado (com sinal).
-- Campo "Motivo" (`note`), opcional, texto livre, visível só no formulário de
-  decisão — **nunca pré-populado e nunca mostrado para o solicitante
-  original** no histórico/payload de evento (confirmado no código: a nota
-  nunca entra no outbox nem no audit log, mantendo-se interna à decisão).
+- Campo "Motivo" (`note`), opcional, texto livre, enviado no corpo da decisão
+  e visível só no formulário — nunca pré-populado. O código grava a nota em
+  `finance.approval_decision.note` e garante que ela não entra no outbox nem no
+  `audit.log`; **a API não serializa a nota em nenhuma resposta** (a fila, o
+  detalhe e a resposta da decisão não a devolvem), então nada de "decisor vê a
+  nota depois": não existe essa exibição nesta fatia (pendência Q5).
 - Botões "Aprovar" e "Rejeitar", cada um pedindo confirmação explícita (a
   rejeição não é reversível — pedido rejeitado não pode ser reaberto, só
   recriado pela baixa de novo) antes de enviar.
@@ -188,9 +197,9 @@ título — ver Q2, §8) com:
     de cliente seja burlada.
   - **Ausentes (não renderizados)** quando o pedido já foi decidido
     (`status != pending`), substituídos pelo badge de status — não há ação
-    possível, então não há botão a desabilitar. Mostrar quem decidiu, quando, e
-    a nota se o próprio decisor a estiver vendo (a tela não esconde a nota do
-    decisor para ele mesmo, só do solicitante).
+    possível, então não há botão a desabilitar. Mostrar quem decidiu e quando
+    (`decided_by_name`/`decided_at`); a nota da decisão **não é exibida** por
+    nenhuma visão nesta fatia (Q5).
 - **Foco ao fechar a confirmação:** o diálogo devolve o foco ao botão de
   origem quando ele continua habilitado (ex.: cancelar); quando o botão de
   origem está desabilitado (ex.: decisão concluída e refetch em voo deixa a
@@ -209,8 +218,8 @@ título — ver Q2, §8) com:
 | 6.6 | 403 sem permissão | Acesso à rota sem `finance:read` | Página inteira substituída por "Você não tem permissão para ver aprovações financeiras." sem vazar dados parciais. |
 | 6.6B | 403 na decisão — autoaprovação | `SELF_APPROVAL_NOT_ALLOWED` ao tentar decidir (ex.: permissão mudou, ou a checagem de cliente falhou por dado desatualizado) | Aviso textual "Você não pode decidir um pedido que você mesmo solicitou."; recarrega o detalhe para refletir o estado real. |
 | 6.6C | 403 na decisão — empresa | `COMPANY_NOT_ALLOWED` ao decidir pedido de empresa fora do escopo/da empresa ativa | Aviso textual "Você só pode decidir pedidos da empresa ativa."; recarrega a lista/detalhe; nenhuma decisão é gravada. |
-| 6.7 | 409 — já decidido | `APPROVAL_ALREADY_DECIDED` (ex.: outro aprovador decidiu entre a tela abrir e o clique) | Toast "Este pedido já foi decidido por outra pessoa." + recarrega o detalhe mostrando a decisão real; não deixa o formulário reenviar. |
-| 6.8 | Duplo clique / idempotência | Clique duplo em Aprovar/Rejeitar | Botão desabilitado imediatamente ao primeiro clique (estado de carregamento), igual ao padrão da tela de título — a API de decisão não tem `Idempotency-Key` própria (não é necessária: a segunda chamada do mesmo usuário vira `409 APPROVAL_ALREADY_DECIDED`, tratado no estado 6.7, que é seguro mas gera um toast de erro evitável; o botão desabilitado no cliente evita isso na prática). |
+| 6.7 | 409 — já decidido | `APPROVAL_ALREADY_DECIDED` (ex.: outro aprovador decidiu entre a tela abrir e o clique) | Aviso textual "Este pedido já foi decidido por outra pessoa." + recarrega o detalhe mostrando a decisão real; não deixa o formulário reenviar. |
+| 6.8 | Duplo clique / idempotência | Clique duplo em Aprovar/Rejeitar | Botão desabilitado imediatamente ao primeiro clique (estado de carregamento), igual ao padrão da tela de título — a API de decisão não tem `Idempotency-Key` própria (não é necessária: a segunda chamada do mesmo usuário vira `409 APPROVAL_ALREADY_DECIDED`, tratado no estado 6.7, que é seguro mas gera um aviso de erro evitável; o botão desabilitado no cliente evita isso na prática). |
 | 6.9 | Pedido inexistente/outro tenant | `404` ao abrir detalhe por link direto | "Pedido de aprovação não encontrado." com botão "Voltar para a fila". |
 | 6.10 | Offline | Sem conectividade | A fila e a decisão **não funcionam offline** — ação de rede obrigatória, sem fila local de decisões (decisão financeira não deve ser enfileirada sem confirmação do servidor, dado o risco de duplicidade/ordem). A tela mostra o aviso padrão de offline do client web e bloqueia os botões de decisão; a leitura da última lista carregada em cache pode continuar visível, mas marcada como "Pode estar desatualizada". |
 
@@ -225,28 +234,45 @@ título — ver Q2, §8) com:
   (`tabIndex=-1`). O foco nunca fica no `body`.
 - Botões desabilitados não entram na ordem de tabulação (efeito do `disabled`
   nativo); a navegação por teclado percorre apenas alvos válidos.
-- Toda ação de decisão tem feedback textual (toast) além de qualquer mudança
+- Toda ação de decisão tem feedback textual (aviso na tela) além de qualquer mudança
   visual, para leitores de tela.
 - Navegação por teclado completa na tabela da fila e no painel de detalhe
   (tab order lógico: filtros → linhas → ação da linha focada).
 
-## 7. Contrato de API — existente vs. faltante
+## 7. Contrato de API — versionado em `docs/contracts/`
 
-**Nenhum contrato para estes endpoints está versionado em
-`docs/contracts/`** (só existem `finance-titles-payments-v1.md`,
-`finance-cash-sessions-v2.md` e `outbox-event-v1.md`). O que segue foi lido
-diretamente do código (`approval_http.go`, `approval_repository.go`) e não
-deve ser tratado como contrato formal — é uma leitura de implementação atual,
-sujeita a mudar sem aviso de versão.
+**Contrato:** [`docs/contracts/finance-approvals-v1.md`](../contracts/finance-approvals-v1.md)
+(v1, status implementado desde 06/12/2026; atualizado em `5378574` para incluir
+`requested_by_name`/`decided_by_name`). Ele é a fonte formal e cobre:
+
+- `POST /v1/finance/approvals` — `finance:write`, idempotência por
+  `Idempotency-Key`, criação por `installment_id` **ou** `cash_session_id`
+  (exatamente um), visibilidade/escopo da parcela ou da sessão;
+- `GET /v1/finance/approvals` — `finance:read`, lista visível pelo escopo
+  financeiro (global = todo o tenant; restrito = a lista; restrito vazio =
+  nenhum), `status` opcional, sem paginação por cursor, com os campos opcionais
+  de exibição `requested_by_name`/`decided_by_name` (fail-open de exibição, uma
+  consulta por resposta, autorização por id);
+- `POST /v1/finance/approvals/{id}/decision` — permissão dinâmica pelo `kind`,
+  corpo `{"decision","note"}`, `note` fora do outbox e do `audit.log`,
+  checagem de empresa (`COMPANY_NOT_ALLOWED`), autoaprovação
+  (`SELF_APPROVAL_NOT_ALLOWED`), `APPROVAL_ALREADY_DECIDED`, ordem de checagem
+  e códigos de erro.
+
+**Lacunas fora do contrato v1:** não existe `GET /v1/finance/approvals/{id}`
+(detalhe isolado); não há filtro por `kind` nem paginação server-side; a
+resposta não serializa a `note` da decisão (Q5); e o campo `approval_id`
+(aceito por `POST /v1/finance/payments` e emitido no 409 `APPROVAL_REQUIRED`)
+não está documentado em `finance-titles-payments-v1.md` (Q6).
 
 | Endpoint | Existe? | Observação |
 | --- | --- | --- |
-| `GET /v1/finance/approvals?status=` | Sim | Filtra pelo escopo financeiro efetivo (`financeScopeFilter`), sem filtro por `kind` nem paginação por cursor (§3.1, §3.2). |
-| `POST /v1/finance/approvals/{id}/decision` | Sim | Permissão resolvida dinamicamente pelo `kind` do pedido. |
+| `GET /v1/finance/approvals?status=` | Sim | Filtra pelo escopo financeiro efetivo (`financeScopeFilter` em `scope.go`), sem filtro por `kind` nem paginação por cursor (§3.1, §3.2). Contrato: seção `GET /v1/finance/approvals`. |
+| `POST /v1/finance/approvals/{id}/decision` | Sim | Permissão resolvida dinamicamente pelo `kind`; empresa, autoaprovação e concorrência cobertas pelo contrato. |
 | `GET /v1/finance/approvals/{id}` (detalhe isolado) | **Não existe** | A tela de detalhe precisa reaproveitar a lista já carregada (buscar o item pelo id na resposta de `GET /v1/finance/approvals`) ou chamar a lista filtrando no cliente — **não há como buscar um pedido isolado por id sem listar tudo**. Isso é uma limitação real para o link direto (estado 6.9: um 404 "de verdade" não é distinguível de "não está na primeira página", se algum dia houver paginação server-side). |
-| `POST /v1/finance/approvals` (criação manual pela UI) | Existe no código, mas fora do escopo desta tela | Hoje só o backend cria pedidos (ao recusar a baixa); nenhuma tela desta fatia expõe criação manual. |
+| `POST /v1/finance/approvals` (criação manual pela UI) | Existe no código **e no contrato** (`finance:write`), mas fora do escopo desta tela | Hoje só o backend cria pedidos (ao recusar a baixa); nenhuma tela desta fatia expõe criação manual. |
 
-## 8. Dúvidas de negócio e lacunas técnicas (Q1 decidida; Q2–Q4 em aberto)
+## 8. Dúvidas de negócio e lacunas técnicas (Q1 decidida; Q2–Q6 em aberto)
 
 ### Q1 — Aprovador decide pedido de empresa que não é a sua ativa (decidido em 06/12/2026)
 
@@ -270,7 +296,8 @@ lateral), não bloqueia o início da implementação.
 
 ### Q3 — Paginação server-side da fila
 
-`ListApprovals` devolve a lista inteira do tenant sem cursor. Enquanto o
+`ListApprovals` devolve, sem cursor, toda a lista visível ao escopo financeiro
+do usuário. Enquanto o
 volume for baixo (fila de aprovação tende a ser pequena por natureza), a
 paginação só no cliente (§3.1) é um default seguro. **Lacuna de fatia
 futura**, não bloqueia: se o volume crescer, precisa de paginação
@@ -281,6 +308,26 @@ server-side (mudança de contrato, fora do escopo deste desenho).
 Lacuna técnica (§7); não é uma decisão de negócio, é uma lacuna de contrato.
 **Confirmar em paralelo** com o Analista de Sistemas Amparius se vale a pena
 abrir já ou se o reaproveitamento da lista (§7) é aceitável para esta fatia.
+
+### Q5 — Exibição da nota de decisão (não implementada nesta fatia)
+
+A `note` é aceita e gravada em `finance.approval_decision.note`, mas **não é
+serializada** por `approvalResponse` (`approval_http.go`) — nem na lista, nem
+no detalhe, nem na resposta da decisão — e o client não a renderiza. Portanto a
+tela não pode prometer "nota visível ao decisor" hoje: o motivo digitado fica
+só no banco e fora do outbox/`audit.log`. **Pendência de fatia futura:** expor
+a nota (a quem? solicitante não deve vê-la, pelo desenho original) exige mudar
+o contrato v1 e o payload; não foi feito aqui.
+
+### Q6 — `approval_id` fora do contrato de pagamentos
+
+O 409 `APPROVAL_REQUIRED` emite `approval_id` no corpo
+(`production_http.go`) e `POST /v1/finance/payments` aceita `approval_id` no
+payload (consumido por `SettlePayableInstallment`, com
+`409 APPROVAL_ALREADY_USED` na reutilização), mas
+`finance-titles-payments-v1.md` não documenta esse campo nem no corpo do erro
+nem no schema do pagamento. **Lacuna de contrato**, não de código: a
+documentação formal do pagamento precisa ser atualizada numa fatia própria.
 
 ## 9. Critérios de aceite testáveis
 
@@ -293,7 +340,7 @@ abrir já ou se o reaproveitamento da lista (§7) é aceitável para esta fatia.
    desabilitados com o motivo de autoaprovação, mesmo com a permissão; a
    checagem é por id — `requested_by_name` preenchido com outro nome não muda o
    estado do botão.
-3. Decidir um pedido já decidido por outra sessão simultânea mostra o toast
+3. Decidir um pedido já decidido por outra sessão simultânea mostra o aviso
    de "já decidido" (6.7) e recarrega o estado real, sem erro não tratado.
 4. Clique duplo em "Aprovar" dispara **uma única** requisição de decisão
    (botão desabilitado após o primeiro clique).
@@ -331,7 +378,7 @@ abrir já ou se o reaproveitamento da lista (§7) é aceitável para esta fatia.
 - Isolamento entre tenants na listagem (RLS) — requer teste de backend com
   dois tenants, não é observável só pela tela.
 - Comportamento sob concorrência real (dois aprovadores decidindo o mesmo
-  pedido ao mesmo tempo) além do que o toast de erro cobre — precisa de teste
+  pedido ao mesmo tempo) além do que o aviso de erro cobre — precisa de teste
   de carga/concorrência no backend.
 
 ## 11. Revisões
@@ -343,8 +390,10 @@ abrir já ou se o reaproveitamento da lista (§7) é aceitável para esta fatia.
 | 11/12/2026 | §4 falava em botões "ocultos"/"desabilitados com tooltip" e não descrevia o foco ao fechar; §3.3 e §4 diziam que o nome do solicitante dependia de cache do client. | §4 reescrita (disabled nativo, três camadas, checagem por id, ausência quando já decidido, foco para o `h2` quando a origem está desabilitada); nomes por `requested_by_name`/`decided_by_name` com fallback. |
 | 11/12/2026 | §3.1, §3.2, §7 e Q1 diziam que a API não filtrava por empresa e que a decisão de outra empresa não era bloqueada no servidor. | Atualizados para o escopo financeiro efetivo na listagem e o `403 COMPANY_NOT_ALLOWED` na decisão (decisão de 06/12/2026, implementada). |
 | 11/12/2026 | AC1 pedia que os botões "não aparecessem"; não havia AC de foco, empresa ou nomes. | AC1 reescrito (botões desabilitados, motivo visível, clique/Tab sem decisão); AC2 ajustado para id; AC11–AC13 adicionados. |
+| 11/12/2026 (2ª revisão) | §7 e as Fontes diziam que não existia contrato versionado para as aprovações, embora `docs/contracts/finance-approvals-v1.md` exista desde 06/12/2026 (atualizado em `5378574`). | §7 e Fontes apontam o contrato e o que ele cobre; lacunas fora dele listadas (detalhe por id, `kind`, paginação, nota, `approval_id`). |
+| 11/12/2026 (2ª revisão) | §4 prometia mostrar a nota da decisão ao decisor; a API não serializa `note` e a tela não a renderiza. | §4 descreve o comportamento real (nota só no formulário, gravada e não serializada) e a lacuna vira Q5. |
+| 11/12/2026 (2ª revisão) | §3.2 atribuía `financeScopeFilter` a `approval_repository.go`; a função está em `scope.go`. §1 dizia que `approval_id` estava "previsto no contrato de pagamentos"; não está. | Caminho corrigido (§3.1 e §3.2) e referência a `approval_id` corrigida: existe no código, não no contrato (Q6). |
 
-**Verificação:** este documento é de desenho; o gate `node
-scripts/help/build.mjs --check` não se aplica (nenhuma página de
-`docs/userguide/` foi alterada — não existe página de Aprovações e nenhuma
-página descreve os botões de decisão).
+**Verificação:** `node scripts/help/build.mjs --check` → `HELP_OK: 33 páginas`,
+índice 25. O guia não muda: não existe página de Aprovações e nenhuma página
+de `docs/userguide/` descreve os botões de decisão.

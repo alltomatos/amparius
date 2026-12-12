@@ -16,8 +16,12 @@ it("abre a ajuda de Contas a pagar na lista, no detalhe e no diálogo de criaç�
   const token = "x." + btoa(JSON.stringify({ tenant_id: "tenant", sub: user.id, company_id: user.companyId })) + ".x";
   const title = { id: "payable", direction: "payable", status: "open", description: "Fornecedor",
     amount_cents: 10000, paid_cents: 0, balance_cents: 10000 };
+  let rejectHelp = false;
   const fetchImpl = vi.fn(async (url) => {
     const path = new URL(url, location.origin).pathname;
+    if (rejectHelp && path.startsWith("/v1/help/")) {
+      return Response.json({ code: "UNAUTHENTICATED" }, { status: 401 });
+    }
     switch (path) {
       case "/v1/auth/login":
         return Response.json({ accessToken: token, refreshToken: "refresh", accessTokenExpiresIn: 600, user });
@@ -165,6 +169,40 @@ it("abre a ajuda de Contas a pagar na lista, no detalhe e no diálogo de criaç�
     fireEvent.click(within(deep).getByRole("button", { name: "Fechar" }));
     expect(location.pathname).toBe("/");
     expect(location.hash).toBe("");
+
+    async function signInAgain(expectedHash) {
+      const password = await screen.findByLabelText("Senha");
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Ajuda contextual" })).not.toBeInTheDocument());
+      fireEvent.input(screen.getByLabelText("E-mail"), { target: { value: "user@exemplo.test" } });
+      fireEvent.input(password, { target: { value: "senha" } });
+      fireEvent.click(screen.getByRole("button", { name: "Entrar" }));
+      await waitFor(() => expect(location.hash).toBe(expectedHash));
+      await screen.findByRole("button", { name: "Abrir ajuda desta tela" });
+      expect(screen.queryByRole("dialog", { name: "Ajuda contextual" })).not.toBeInTheDocument();
+    }
+
+    const approvalsHash = "#/m/financeiro/aprovacoes";
+    for (const [hash, tab] of [[payableHash, "Contas a pagar"], [approvalsHash, "Aprovações"]]) {
+      location.hash = hash;
+      await screen.findByRole("tab", { name: tab, selected: true });
+      if (hash === payableHash) await screen.findByRole("heading", { name: "Parcelas" });
+      rejectHelp = true;
+      fireEvent.click(screen.getByRole("button", { name: "Abrir ajuda desta tela" }));
+      await signInAgain(hash);
+      rejectHelp = false;
+    }
+
+    location.hash = payableHash;
+    await screen.findByRole("heading", { name: "Parcelas" });
+    fireEvent.click(screen.getByRole("button", { name: "Abrir ajuda desta tela" }));
+    await screen.findByRole("heading", { name: helpTitle });
+    fireEvent.click(screen.getByRole("button", { name: "Fechar" }));
+    // Reutiliza a entrada para que a navegação não descarte um estado residual.
+    history.replaceState(history.state, "", approvalsHash);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await screen.findByRole("tab", { name: "Aprovações", selected: true });
+    ctx.session.expire();
+    await signInAgain(approvalsHash);
   } finally {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();

@@ -66,21 +66,28 @@ export function showHelp({ value, trigger, deep, ctx, authenticated }) {
     };
     loaders.set(ctx, load);
   }
-  const previous = deep ? "/" : location.href;
+  const originHash = deep ? "" : location.hash;
+  const originUrl = deep ? "/" : location.href;
   const request = authenticated ? load.authenticated : load.anonymous;
   let helpHash;
-  return openHelp({
+  const dialog = openHelp({
     id, trigger, locale: document.documentElement.lang || "pt-BR",
     load: (pageId, locale, signal) => {
       const next = "#/ajuda/" + pageId;
       if (helpHash !== next) {
         helpHash = next;
-        history.replaceState(history.state, "", (deep ? "/" : "") + next);
+        history.replaceState({ helpOrigin: originHash }, "", (deep ? "/" : "") + next);
       }
       return request(pageId, locale, signal);
     },
     onClose: () => {
-      if (helpHash && location.hash === helpHash) history.replaceState(history.state, "", previous);
+      window.removeEventListener("hashchange", closeOnExpiry);
+      if (helpHash && location.hash === helpHash) history.replaceState(null, "", originUrl);
     },
   });
+  function closeOnExpiry() {
+    if (!ctx.session.isAuthenticated() && location.hash !== helpHash) dialog.close();
+  }
+  if (authenticated) window.addEventListener("hashchange", closeOnExpiry);
+  return dialog;
 }

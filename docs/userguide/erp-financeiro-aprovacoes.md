@@ -2,13 +2,13 @@
 help_id: erp-financeiro-aprovacoes
 title: Aprovações: fila, detalhe e decisão
 locale: pt-BR
-version: 2
+version: 3
 app: erp-web
 module: finance
 screen_id: erp.finance.approvals
 kind: screen
 status: published
-updated_at: 2026-12-11
+updated_at: 2026-12-12
 keywords: [aprovações, fila, aprovar, rejeitar, quatro olhos, segregação de funções, empresa ativa, baixa a pagar, fechamento de caixa, lote de caixa]
 related: [erp-financeiro, erp-financeiro-parcelas, erp-financeiro-contas-a-pagar, caixa-sessoes-e-conciliacao]
 ---
@@ -85,7 +85,8 @@ Empresa, quando o nome não resolve, também aparece o identificador abreviado.
   desabilitados com o motivo de empresa. A marcação é só de exibição: quem
   decide de verdade é o servidor.
 - **Abrir detalhe** — o link Ver detalhe abre o pedido com o identificador no
-  endereço. Enquanto o detalhe está aberto, a fila não consulta de novo.
+  endereço. Com o detalhe aberto, a fila consulta a lista sem o filtro de
+  situação, o que pode carregar ou revalidar os pedidos exibidos.
 - **Voltar para a fila** — o link do topo do detalhe devolve à fila.
 - **Aprovar** — abre o diálogo Aprovar pedido, com o aviso de que a baixa
   deverá ser repetida manualmente. Informe um motivo se quiser e confirme em
@@ -94,11 +95,13 @@ Empresa, quando o nome não resolve, também aparece o identificador abreviado.
   encerra o pedido. O motivo é opcional; confirme em Confirmar rejeição.
 - **Cancelar** — Cancelar, Esc ou fechar o diálogo desistem da decisão e
   devolvem o foco ao botão que abriu o diálogo.
-- **Ajuda** — esta página está no catálogo de ajuda e abre por link profundo
-  (`#/ajuda/erp-financeiro-aprovacoes`) e pelos links da página do Financeiro.
-  A aba Aprovações ainda não tem botão de ajuda nem F1; nas abas do Financeiro,
-  só Contas a pagar tem acionador hoje. O acionador desta aba é pendência
-  registrada no cartão 68VRzHUG.
+- **Ajuda** — o "?" no cabeçalho do Financeiro abre este guia na aba
+  Aprovações, e F1 abre o mesmo guia. Ao abrir, o endereço passa a
+  `#/ajuda/erp-financeiro-aprovacoes`, que pode ser guardado ou compartilhado;
+  seguir uma Tela relacionada troca esse endereço. Fechar a ajuda restaura a
+  tela e o endereço de onde ela foi aberta, com o foco de volta no "?". O link
+  profundo direto também abre o guia; como ele não tem tela de origem, se a
+  sessão tiver expirado o login leva à Home.
 
 **Por que um botão aparece desabilitado**
 

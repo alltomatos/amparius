@@ -2,13 +2,13 @@
 help_id: erp-financeiro-contas-a-pagar
 title: Contas a pagar: lista, detalhe e nova conta
 locale: pt-BR
-version: 3
+version: 5
 app: erp-web
 module: finance
 screen_id: erp.finance.payables
 kind: screen
 status: published
-updated_at: 2026-12-11
+updated_at: 2026-12-12
 keywords: [contas a pagar, nova conta, contraparte, vencimento, parcelamento, duplicata, idempotência, escopo, CNPJ]
 related: [erp-financeiro, erp-financeiro-parcelas]
 ---
@@ -106,10 +106,12 @@ aparece no detalhe do título quando foi preenchido.
 
 **Nova conta**
 
-- **Abrir** — o botão "Nova conta" fica no topo da aba, ao lado do "?", e só
-  aparece para quem tem `finance:write`. O formulário é carregado na hora em que
-  o diálogo abre; se esse carregamento falhar, a tela mostra "Não foi possível
-  abrir o formulário. Tente novamente.".
+- **Abrir** — o botão "Nova conta" fica no topo da aba e só aparece para quem
+  tem `finance:write`. O "?" da ajuda não fica ao lado dele: é um só, no topo
+  do conteúdo do Financeiro, logo abaixo das abas, e abre o guia da aba ativa
+  (aqui, esta página, tanto na lista quanto no detalhe). O formulário é
+  carregado na hora em que o diálogo abre; se esse carregamento falhar, a tela
+  mostra "Não foi possível abrir o formulário. Tente novamente.".
 - **Fechar sem gravar** — "Cancelar", Esc ou o clique fora do diálogo fecham o
   formulário e devolvem o foco ao botão "Nova conta". Enquanto um envio está em
   andamento o diálogo não fecha.
@@ -147,9 +149,15 @@ aparece no detalhe do título quando foi preenchido.
   "Salve novamente para consultar o resultado do mesmo envio". Depois de um
   sucesso, um novo lançamento igual gera outro título, e isso é o comportamento
   esperado.
-- **Ajuda** — o "?" ao lado do título do diálogo e a tecla F1 abrem esta página.
-  Fechar a ajuda com Esc mantém o diálogo de criação aberto com o que já foi
-  preenchido.
+- **Ajuda** — o "?" no topo do conteúdo do Financeiro abre este guia na aba
+  Contas a pagar (lista e detalhe), e F1 abre o mesmo guia. Dentro do diálogo
+  Nova conta, o "?" ao lado do título e F1 abrem esse mesmo guia; ele começa no
+  topo, em "Propósito", e as instruções do formulário estão em "Ações", no
+  trecho "Nova conta". Abrir a ajuda troca o endereço para
+  `#/ajuda/erp-financeiro-contas-a-pagar`; fechar restaura a tela e o endereço
+  de origem, com o foco de volta no "?". Fechar a ajuda com Esc mantém o
+  diálogo de criação aberto com o que já foi preenchido e devolve o foco ao
+  acionador do diálogo.
 
 ## Estados
 

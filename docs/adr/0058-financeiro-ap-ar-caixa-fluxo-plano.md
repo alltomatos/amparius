@@ -463,6 +463,31 @@ A tela do Caixa passa a ser parte do contrato de operação:
 O guia de Aprovações v4 afirmava que a aprovação de fechamento de caixa aplica
 a transição; a frase foi corrigida (v5). A regra do lote em §6.2 não muda.
 
+#### Emenda de 12/12/2026 — pré-condição do esperado no fechamento (78nd6DmA)
+
+O fechamento **sem** `approval_id` recalculava o esperado na transação e fechava
+com o contado informado: se o caixa mudasse entre a conferência na tela e o
+POST, o operador confirmava uma diferença e o servidor gravava outra (o recibo
+só aparece depois). O caminho com aprovação já revalidava o snapshot; o caminho
+direto não tinha proteção.
+
+Decisão: o corpo do close aceita `expected_amount_cents` **opcional**. Quando
+vem e diverge do esperado calculado na transação, o servidor responde
+`409 CASH_EXPECTED_CHANGED` com `status`, `expected_amount_cents`,
+`counted_amount_cents` e `difference_amount_cents` do estado real, **sem**
+qualquer efeito colateral: sessão continua `open`, sem contagem gravada, sem
+pedido criado ou reusado e sem evento publicado. A comparação acontece antes da
+tolerância e da criação do pedido.
+
+Por que opcional: o relay fecha offline com o esperado da própria réplica e
+sincroniza a sessão já `closed` (§11). Exigir o campo quebraria o caminho
+offline e o cliente antigo; sem o campo o comportamento é exatamente o anterior.
+Com `approval_id` a semântica não muda — o snapshot aprovado é que governa
+(`APPROVAL_NOT_GRANTED`). O campo, quando informado, entra no fingerprint da
+`Idempotency-Key`; a repetição com o mesmo corpo continua devolvendo o mesmo
+fechamento. O web passa a enviar o campo depois (fatia do Frontend); nenhuma
+migração é necessária. Contrato: `docs/contracts/finance-cash-sessions-v2.md`.
+
 ### 6.2 Pontos de caixa e lote (CAIXA-02)
 
 Regra baseada na pesquisa de conferência de caixa (Vixen/PWI, "Conferência de

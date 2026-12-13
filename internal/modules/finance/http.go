@@ -834,6 +834,20 @@ func financeAmount(raw json.RawMessage, positive bool) (int64, error) {
 	return amount, nil
 }
 
+// optionalFinanceAmount lê um valor em centavos opcional: ausente ou null
+// resulta em nil, sem inventar zero (que teria significado próprio).
+func optionalFinanceAmount(raw json.RawMessage) (*int64, error) {
+	value := bytes.TrimSpace(raw)
+	if len(value) == 0 || string(value) == "null" {
+		return nil, nil
+	}
+	amount, err := financeAmount(raw, false)
+	if err != nil {
+		return nil, err
+	}
+	return &amount, nil
+}
+
 func requiredFinanceString(field string, raw *string) (string, error) {
 	value := optionalFinanceString(raw)
 	if value == "" {

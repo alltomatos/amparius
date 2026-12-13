@@ -50,17 +50,19 @@ func (h productionHandler) closeCashSession(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	payload, err := decodeFinanceBody[struct {
-		Amount json.RawMessage `json:"counted_amount_cents"`
-		Note   *string         `json:"note"`
-		Counts []struct {
+		Amount   json.RawMessage `json:"counted_amount_cents"`
+		Expected json.RawMessage `json:"expected_amount_cents"`
+		Note     *string         `json:"note"`
+		Counts   []struct {
 			Method      string          `json:"method"`
 			AmountCents json.RawMessage `json:"counted_amount_cents"`
 		} `json:"counts"`
 		ApprovalID *string `json:"approval_id"`
 	}](w, r)
 	amount, amountErr := financeAmount(payload.Amount, false)
+	expectedCents, expectedErr := optionalFinanceAmount(payload.Expected)
 	approvalID, approvalErr := optionalFinanceUUID("approval_id", payload.ApprovalID)
-	if err != nil || amountErr != nil || approvalErr != nil {
+	if err != nil || amountErr != nil || expectedErr != nil || approvalErr != nil {
 		writeFinanceProductionServiceError(w, r, ErrInvalidHTTPFinanceRequest)
 		return
 	}
@@ -75,7 +77,7 @@ func (h productionHandler) closeCashSession(w http.ResponseWriter, r *http.Reque
 	}
 	item, approval, err := h.service.CloseCashSession(r.Context(), id, key, CashClosure{
 		CountedCents: amount, UserID: userID, Note: optionalFinanceString(payload.Note),
-		Counts: counts, ApprovalID: approvalID,
+		Counts: counts, ApprovalID: approvalID, ExpectedCents: expectedCents,
 	})
 	if errors.Is(err, ErrCashToleranceExceeded) {
 		writeFinanceProductionJSON(w, http.StatusConflict, map[string]any{
@@ -84,6 +86,21 @@ func (h productionHandler) closeCashSession(w http.ResponseWriter, r *http.Reque
 			"approval_id": approval.ID,
 			"details":     cashSessionProductionResponse(item),
 			"traceId":     observability.TraceIDFromContext(r.Context()),
+		})
+		return
+	}
+	var expectedChanged *CashExpectedChangedError
+	if errors.As(err, &expectedChanged) {
+		writeFinanceProductionJSON(w, http.StatusConflict, map[string]any{
+			"code":    "CASH_EXPECTED_CHANGED",
+			"message": "o esperado do caixa mudou desde a conferência: recarregue e confirme a contagem",
+			"details": map[string]any{
+				"status":                  expectedChanged.Status,
+				"expected_amount_cents":   expectedChanged.ExpectedCents,
+				"counted_amount_cents":    expectedChanged.CountedCents,
+				"difference_amount_cents": expectedChanged.DifferenceCents,
+			},
+			"traceId": observability.TraceIDFromContext(r.Context()),
 		})
 		return
 	}

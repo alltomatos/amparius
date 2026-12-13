@@ -43,6 +43,13 @@ type CashClosure struct {
 	// ApprovalID fecha a sessão com aprovação concedida quando a diferença
 	// excede a tolerância vigente (ADR 0058 §6.1).
 	ApprovalID uuid.UUID
+	// ExpectedCents é a pré-condição opcional do fechamento (78nd6DmA): o
+	// esperado que a tela mostrou ao operador. Quando informado, o servidor
+	// compara com o esperado calculado na transação e recusa o fechamento com
+	// ErrCashExpectedChanged se divergir, sem nenhum efeito colateral. Nil
+	// preserva o comportamento anterior (relay/legado), porque o esperado
+	// offline pode ser de outra réplica (ADR 0058 §6.1).
+	ExpectedCents *int64
 }
 
 type CashReconciliation struct {
@@ -325,6 +332,29 @@ func (r *Repository) appUserName(ctx context.Context, tenantID, userID uuid.UUID
 
 const cashDifferenceCounter = "amparius_finance_cash_session_close_difference_total"
 
+// ErrCashExpectedChanged indica que o esperado enviado pelo cliente no
+// fechamento não confere com o calculado pelo servidor na transação: a tela
+// mostrou um número e o caixa mudou antes do POST (78nd6DmA). O fechamento é
+// recusado sem efeito colateral — a sessão continua aberta, sem contagem e sem
+// pedido de aprovação — para que o operador confirme a diferença correta.
+var ErrCashExpectedChanged = errors.New("esperado do caixa mudou desde a conferência")
+
+// CashExpectedChangedError carrega o estado real da sessão no momento da
+// recusa. CountedCents/DifferenceCents são a projeção do corpo recusado contra
+// o esperado real, nunca estado persistido: nada foi gravado.
+type CashExpectedChangedError struct {
+	Status          string
+	ExpectedCents   int64
+	CountedCents    int64
+	DifferenceCents int64
+}
+
+func (e *CashExpectedChangedError) Error() string {
+	return "esperado do caixa divergente do informado no fechamento"
+}
+
+func (e *CashExpectedChangedError) Is(target error) bool { return target == ErrCashExpectedChanged }
+
 var ErrCashToleranceExceeded = errors.New("diferen�a de caixa acima da toler�ncia vigente")
 
 func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key string, closure CashClosure) (CashSession, Approval, error) {
@@ -337,6 +367,11 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 	}
 	if err := validateAmount(closure.CountedCents, false); err != nil {
 		return CashSession{}, Approval{}, err
+	}
+	if closure.ExpectedCents != nil {
+		if err := validateAmount(*closure.ExpectedCents, false); err != nil {
+			return CashSession{}, Approval{}, err
+		}
 	}
 	counts, err := normalizeCashCounts(closure.Counts, closure.CountedCents)
 	if err != nil {
@@ -368,7 +403,9 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 			if existing.ID != id || existing.ClosedBy != closure.UserID ||
 				existing.CountedAmountCents == nil || *existing.CountedAmountCents != closure.CountedCents ||
 				existing.CloseNote != closure.Note ||
-				(closure.ApprovalID != uuid.Nil && existing.ApprovalID != closure.ApprovalID) {
+				(closure.ApprovalID != uuid.Nil && existing.ApprovalID != closure.ApprovalID) ||
+				(closure.ExpectedCents != nil && (existing.ExpectedAmountCents == nil ||
+					*existing.ExpectedAmountCents != *closure.ExpectedCents)) {
 				return ErrIdempotencyConflict
 			}
 			result = existing
@@ -402,6 +439,21 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 			return err
 		}
 		differenceCents := closure.CountedCents - expectedCents
+
+		// Pré-condição opcional (78nd6DmA): o esperado que a tela mostrou precisa
+		// ser o mesmo calculado aqui. A recusa acontece antes de qualquer
+		// escrita — sem contagem, sem pedido de aprovação, sessão aberta — e só
+		// vale para o fechamento sem approval_id; com aprovação quem manda é o
+		// snapshot do pedido (APPROVAL_NOT_GRANTED), e sem o campo o
+		// comportamento segue o legado/relay.
+		if closure.ApprovalID == uuid.Nil && closure.ExpectedCents != nil && *closure.ExpectedCents != expectedCents {
+			return &CashExpectedChangedError{
+				Status:          status,
+				ExpectedCents:   expectedCents,
+				CountedCents:    closure.CountedCents,
+				DifferenceCents: differenceCents,
+			}
+		}
 
 		if closure.ApprovalID == uuid.Nil {
 			toleranceCents, err := resolveCashToleranceCents(ctx, tx, tenantID, "session", time.Now())

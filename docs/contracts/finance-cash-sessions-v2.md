@@ -29,10 +29,11 @@ código.
 
 > **Versão.** Este é o contrato v2 do caixa (ADR 0058 §6/§8). Ele substitui
 > `finance-cash-sessions-v1.md`: a abertura de sessão passa a exigir `point_id`;
-> o fechamento aceita contagem por forma de pagamento, `approval_id` e pode
-> responder `409 CASH_TOLERANCE_EXCEEDED`; entram os endpoints de ponto de caixa
-> e de lote de conferência. Um corpo v1 de abertura sem ponto é recusado com
-> `400 VALIDATION_ERROR`.
+> o fechamento aceita contagem por forma de pagamento, `approval_id`,
+> `expected_amount_cents` opcional (pré-condição do esperado) e pode
+> responder `409 CASH_TOLERANCE_EXCEEDED` ou `409 CASH_EXPECTED_CHANGED`; entram
+> os endpoints de ponto de caixa e de lote de conferência. Um corpo v1 de
+> abertura sem ponto é recusado com `400 VALIDATION_ERROR`.
 
 ## Sessões de caixa
 
@@ -41,7 +42,7 @@ código.
 | `POST /v1/finance/cash-sessions` | `{"opening_amount_cents":10000,"point_id":"<uuid>"}` | 201 e sessão aberta |
 | `GET /v1/finance/cash-sessions` | `status=open\|closed`, `limit`, `cursor` opcionais | 200 com `items` e `next_cursor` quando houver outra página |
 | `GET /v1/finance/cash-sessions/{id}` | UUID no caminho | 200 com sessão e totais |
-| `POST /v1/finance/cash-sessions/{id}/close` | `{"counted_amount_cents":14470,"note":"...","counts":[{"method":"pix","counted_amount_cents":4000}],"approval_id":"<uuid>"}` | 200 e sessão fechada; 409 `CASH_TOLERANCE_EXCEEDED` com `approval_id` quando a diferença excede a tolerância |
+| `POST /v1/finance/cash-sessions/{id}/close` | `{"counted_amount_cents":14470,"expected_amount_cents":14500,"note":"...","counts":[{"method":"pix","counted_amount_cents":4000}],"approval_id":"<uuid>"}` | 200 e sessão fechada; 409 `CASH_EXPECTED_CHANGED` quando o esperado enviado diverge do calculado; 409 `CASH_TOLERANCE_EXCEEDED` com `approval_id` quando a diferença excede a tolerância |
 | `POST /v1/finance/cash-movements` | `{"session_id":"<uuid>","kind":"out","amount_cents":500,"reason":"Sangria"}` | 201 e movimento (`in` = suprimento, `out` = sangria) |
 | `GET /v1/finance/cash-sessions/{id}/movements` | `limit` opcional | 200 com `items` em ordem de `occurred_at,id` |
 | `GET /v1/finance/cash-sessions/{id}/reconciliation` | UUID no caminho | 200 com sessão e totais |
@@ -74,6 +75,41 @@ alterada nem apagada.
 Apenas o usuário que abriu a sessão pode registrar movimento ou fechá-la
 enquanto estiver aberta; outro usuário do mesmo tenant recebe
 `403 CASH_SESSION_NOT_OPENER`.
+
+### Pré-condição do esperado (opcional)
+
+O corpo do close aceita `expected_amount_cents` (inteiro, centavos) opcional;
+ausente ou `null` equivale a não enviar. É o esperado que a tela mostrou ao
+operador na conferência. Quando informado, o
+servidor compara com o esperado calculado na transação (abertura + movimentos +
+baixas em dinheiro da sessão) e, se divergir, responde
+`409 CASH_EXPECTED_CHANGED` com `details` lidos do estado real:
+
+| Campo | Significado |
+| --- | --- |
+| `status` | status atual da sessão (`open`; nada foi gravado) |
+| `expected_amount_cents` | esperado calculado pelo servidor na transação |
+| `counted_amount_cents` | contado enviado no corpo recusado (projeção; não é persistido) |
+| `difference_amount_cents` | contado enviado − esperado real |
+
+A recusa é anterior a qualquer efeito colateral: a sessão continua `open`, sem
+`counted_amount_cents`/`difference_amount_cents` persistidos, sem linhas novas
+em `finance.cash_session_count`, sem criar nem reusar pedido `cash_close` e sem
+publicar `finance.cash_session.closed`. O operador recarrega a conferência e
+confirma a diferença correta com uma chave nova; a sessão recusada continua
+fechável.
+
+Sem o campo, o comportamento é o anterior — é o caso do relay e de clientes
+legados, cujo esperado pode vir de outra réplica (ADR 0058 §6.1). Com
+`approval_id`, a semântica também é a anterior: o snapshot do pedido aprovado é
+quem governa (`409 APPROVAL_NOT_GRANTED` quando contagem, esperado ou diferença
+não são os aprovados) e o campo novo não é comparado.
+
+Quando informado, `expected_amount_cents` faz parte do fingerprint da
+`Idempotency-Key`: repetir a chave com o mesmo corpo devolve o mesmo fechamento
+(200) e o mesmo `closed_at`; o mesmo par chave/sessão com esperado diferente
+responde `409 IDEMPOTENCY_CONFLICT`. Omitir o campo mantém o fingerprint
+anterior.
 
 ### Tolerância de fechamento
 
@@ -243,6 +279,7 @@ Erros usam o envelope `{code, message, details, traceId}`.
 | 409 | `CASH_SESSION_ALREADY_OPEN` | Nova abertura no mesmo ponto para quem já tem sessão aberta |
 | 409 | `CASH_SESSION_ALREADY_CLOSED` | Operação em sessão fechada |
 | 409 | `CASH_SESSION_APPROVAL_NOT_PENDING` | Pedido `cash_close` para sessão que não está `closed` com `requires_approval=true` e sem `approval_id` |
+| 409 | `CASH_EXPECTED_CHANGED` | `expected_amount_cents` enviado no close sem `approval_id` diverge do esperado calculado na transação; a sessão não muda e `details` traz `status`, `expected_amount_cents`, `counted_amount_cents` e `difference_amount_cents` |
 | 409 | `CASH_TOLERANCE_EXCEEDED` | Diferença de sessão/lote acima da tolerância; corpo traz `approval_id` |
 | 409 | `CASH_BATCH_INVALID_STATE` | Transição inválida, lote importado, totais/justificativa divergentes, destino inválido |
 | 409 | `CASH_BATCH_SESSION_INELIGIBLE` | Sessão aberta, de outra empresa/tenant, já em lote ativo ou com aprovação de fechamento pendente |

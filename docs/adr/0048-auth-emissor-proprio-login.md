@@ -940,13 +940,27 @@ era revogada e **as duas abas** caíam para a tela de login no meio do trabalho.
    `Cache-Control: no-store`. Nada é revogado e **nenhuma auditoria de reuso é
    gravada** — corrida não é comprometimento.
 3. **O vencedor não muda.** `200` com o par novo, como sempre.
-4. **Fora da janela, geração anterior ou família revogada: reuso.** Mantém o
+4. **Fora da janela: reuso.** Token rotacionado há mais de 15 s mantém o
    comportamento do §7 — revoga a família inteira, grava
    `login_audit.result = refresh_reuse_detected` e responde
-   `401 REFRESH_REUSE_DETECTED`.
-5. **Revogação explícita vence a janela.** Se o token (ou a família) foi
-   revogado no intervalo — logout, `revoke` ou reuso anterior — a resposta é
-   `401 REFRESH_INVALID`; corrida nunca ressuscita sessão revogada.
+   `401 REFRESH_REUSE_DETECTED`. O modelo não tem coluna de geração nem
+   `replaced_by`: a única idade verificável é `rotated_at`, então "token
+   anterior" aqui significa exatamente "token já rotacionado, com `rotated_at`
+   há mais de 15 s" — um token duas gerações atrás rotacionado há menos de
+   15 s é tratado como corrida, não como reuso, e não ganha nada com isso
+   porque não recebe credencial.
+5. **Revogação explícita vence a janela**, e a resposta distingue dois casos,
+   sem nenhum caminho que ressuscite sessão revogada:
+   - **o próprio token tem `revoked_at`** (logout, `revoke` ou família revogada
+     por reuso anterior, que revoga todas as linhas): `401 REFRESH_INVALID`,
+     sem auditoria de reuso;
+   - **o token não está revogado, mas a família já tem alguma linha revogada**
+     (decisão explícita que não passou por este token): `401
+     REFRESH_REUSE_DETECTED`, família inteira revogada e auditoria
+     `refresh_reuse_detected`. É o fail-closed de `isRefreshRace`
+     (`familyRevoked = true`), provado por
+     `TestRefreshFamilyRevokedIsNeverARace`; não é reuso novo do atacante, é o
+     registro de que a família foi revogada depois de uma decisão explícita.
 6. **Fail-closed.** Erro ao consultar a família, relógio do banco à frente ou
    rotação no futuro caem no caminho de reuso (revoga), nunca no de corrida.
 7. **Sem migration.** A decisão usa `rotated_at`/`revoked_at` já existentes em
@@ -984,6 +998,17 @@ uma janela maior.
   global). O `409 REFRESH_RACE` é o contrato para o cliente coordenar —
   `sessionStorage`, `BroadcastChannel`/`storage` event, repetir com o token
   vencedor — em fatia própria do Frontend. Nenhum retry automático no servidor.
+- **Falha residual: a janela não fecha o caso sozinha.** Aba parada ou em
+  background por mais de 15 s (timer throttling do navegador) que tente o token
+  velho ainda cai em reuso e revoga a família. O fechamento depende da
+  coordenação no cliente; publicar a API sem esse cliente coordenado gera
+  rajada de `409` e a sessão ainda cai quando a janela fecha. A API sozinha
+  não corrige o defeito de homologação — só deixa de revogar a família por uma
+  corrida imediata.
+- **Observabilidade da corrida é pendência.** Hoje o `409` aparece apenas no
+  log genérico de requisição HTTP; não há evento nem métrica `refresh_race`.
+  Medir a frequência de `409` (e usá-la como proxy de que o cliente passou a
+  coordenar) fica como follow-up, fora desta fatia.
 
 ### Alternativas descartadas
 
@@ -1026,4 +1051,3 @@ go test ./cmd/api ./internal/platform/http -count=1
 go build ./...
 go vet ./...
 ```
-

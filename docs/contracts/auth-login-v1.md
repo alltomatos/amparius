@@ -213,11 +213,34 @@ guarda o token perdedor nem faz logout por causa do `409`.
 
 - A janela (`15 s`, constante `refreshRaceWindow` em
   `internal/modules/identity/refresh.go`) cobre a distância real entre as duas
-  requisições e não emite credencial nenhuma para o perdedor; por isso não
-  amplia a superfície de replay de token roubado.
-- Fora da janela, token de geração anterior ou família já revogada continuam
-  sendo **reuso**: a família inteira é revogada e a resposta é
-  `401 REFRESH_REUSE_DETECTED` (auditoria `refresh_reuse_detected`).
+  requisições e **nunca emite credencial ao perdedor**. Ela **adia em até 15 s
+  a revogação** da família: um replay de token roubado nesse intervalo recebe
+  `409` (sem token novo) em vez de disparar revogação. O trade-off é a perda
+  temporária do sinal "possível token roubado"; a próxima rotação legítima ou
+  qualquer replay depois de 15 s continua revogando a família.
+- O modelo **não tem coluna de geração nem `replaced_by`**: a única idade
+  verificável é `rotated_at`. "Token anterior" aqui significa "token já
+  rotacionado, cujo `rotated_at` está há mais de 15 s". Um token duas gerações
+  atrás rotacionado há menos de 15 s cai em corrida (`409`), não em reuso, e
+  não ganha nada com isso porque não recebe credencial.
+- Token rotacionado fora da janela continua sendo **reuso**: a família inteira
+  é revogada e a resposta é `401 REFRESH_REUSE_DETECTED` (auditoria
+  `refresh_reuse_detected`).
+- Se **o próprio token** já tem `revoked_at` (logout, `revoke` ou família
+  revogada por reuso anterior), a resposta é `401 REFRESH_INVALID`, sem
+  auditoria de reuso. Se o token não está revogado mas a família tem alguma
+  linha revogada, a resposta é `401 REFRESH_REUSE_DETECTED` com auditoria e
+  revogação do resto da família — revogação explícita nunca perde para a
+  janela.
+- **Falha residual:** a janela não fecha o caso sozinha. Aba parada ou em
+  background por mais de 15 s (timer throttling) que tente o token velho ainda
+  cai em reuso e revoga a família. O fechamento depende da coordenação no
+  cliente; a API sozinha não corrige a homologação e, sem o cliente
+  coordenado, o `409` vira rajada de retries e a sessão cai quando a janela
+  fecha.
+- **Pendência:** não há métrica nem evento `refresh_race` dedicado (só o log
+  genérico de requisição HTTP). Medir a frequência de `409` é follow-up, fora
+  desta fatia.
 - `409 REFRESH_RACE` não é `REFRESH_INVALID`: o cliente **não** deve limpar a
   sessão nem mandar o usuário ao login. Só `401` encerra a sessão.
 - Nenhuma auditoria de reuso é gravada para a corrida benigna; a auditoria
@@ -239,8 +262,8 @@ Erros:
 
 | HTTP | code | Quando |
 |---|---|---|
-| 401 | `REFRESH_INVALID` | token inexistente, expirado ou já revogado |
-| 401 | `REFRESH_REUSE_DETECTED` | token rotacionado fora da janela de corrida (15 s), geração anterior ou família já revogada — família toda revogada nesta resposta |
+| 401 | `REFRESH_INVALID` | token inexistente, expirado ou com `revoked_at` preenchido no **próprio token** (logout, `revoke` ou família revogada por reuso anterior); sem auditoria de reuso |
+| 401 | `REFRESH_REUSE_DETECTED` | token rotacionado há mais de 15 s, ou família com alguma linha revogada e o próprio token ainda não revogado — família toda revogada nesta resposta, com auditoria `refresh_reuse_detected` |
 | 409 | `REFRESH_RACE` | rotação concorrente benigna: mesmo token rotacionado há ≤ 15 s e família sadia. Nada é revogado, nenhum token vai no corpo; repetir com o token da vencedora |
 | 403 | `COMPANY_NOT_ALLOWED` | `companyId` informado não vinculado ao usuário |
 
@@ -465,9 +488,12 @@ bloquear login legítimo quando o Redis está fora do ar.
 - Replay do mesmo token antigo depois da janela de 15 s: `401
   REFRESH_REUSE_DETECTED`, família toda revogada e exatamente uma auditoria
   `refresh_reuse_detected`.
-- Família revogada (logout, revoke ou reuso anterior): `401 REFRESH_INVALID`
-  para qualquer token dela, inclusive replay imediato; revogação explícita
-  vence a janela.
+- Família revogada por logout/`revoke` (todas as linhas com `revoked_at`):
+  `401 REFRESH_INVALID` para qualquer token dela, inclusive replay imediato;
+  revogação explícita vence a janela e não grava auditoria de reuso.
+- Família com revogação em outra linha e o token replayado ainda não revogado:
+  `401 REFRESH_REUSE_DETECTED` com auditoria, nunca `409`
+  (`TestRefreshFamilyRevokedIsNeverARace`).
 - `Idempotency-Key` repetida com o mesmo token: mesma sessão devolvida, sem
   rotação nova.
 - Corrida e reuso de um tenant não revogam família, token nem auditoria de

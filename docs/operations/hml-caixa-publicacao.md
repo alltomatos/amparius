@@ -1513,3 +1513,148 @@ Sem banco, sem migração. Não apagar `0f5d624`, `b30c585`, imagens ou volumes.
   e o segundo envio com a chave rotacionada.
 - O `web-cutover.sh` não terminou a própria conferência pública (conexão SSH caiu); a equivalência
   foi provada pelo manifest externo (`892/0`), que é a mesma checagem (hash + bytes por arquivo).
+
+## §7.17 API `61d3e96` e web `6DLAOP4R` — sessão entre abas (S3hQIh2c, 13/12/2026)
+
+Corte conjunto com ordem obrigatória **web → API → Caddy**, na mesma janela. Sem migração
+(schema 75) e sem código Go novo: `3e9f284` já está na imagem anterior? Não — a API publicada
+era `b30c585` (anterior a `3e9f284`); a imagem nova entra por causa do 409 `REFRESH_RACE` e do
+catálogo de ajuda (índice 36). Ordem ditada por `docs/qa/s3hqih2c-web-dd2f87e-parecer.md` §8:
+API nova + web antigo faz a aba perdedora martelar `/v1/auth/refresh` até a família cair.
+
+### Commits
+
+| Commit | Conteúdo |
+| --- | --- |
+| `3e9f284` | trata a corrida de refresh como 409 em vez de reuso (API) |
+| `cdc3313` | alinha ADR 0048 e contrato ao comportamento real do refresh |
+| `dd2f87e` | coordena a renovação da sessão entre abas (web, BroadcastChannel) |
+| `61d3e96` | documenta sessão única por origem entre abas |
+
+`main` = `origin/main` = `61d3e96` antes do corte. `git diff b30c585..61d3e96 -- migrations/`
+vazio. Parecer que liberou: `docs/qa/s3hqih2c-web-dd2f87e-parecer.md` (MERGE LIBERADO,
+publicação liberada com a ordem web→API).
+
+### Gate local (13/12/2026, sem CI do GitHub)
+
+```text
+go test ./internal/modules/identity -count=1 -> ok 58.548s (Postgres local 55433, amparius_app)
+go build ./...                               -> exit 0
+go vet ./internal/modules/identity/... ./cmd/api/... -> exit 0
+npm test                                     -> node 70/70 + vitest 352/352 (34 arquivos)
+npm run help:check                           -> HELP_OK: 34 páginas, índice 4376 B gzip
+npm run build                                -> gate OK, entry app-6DLAOP4R.js
+```
+
+Bytes gzip (`dist/bundle-report.json`): app 19.566/30.000; **home-app 40.985/41.000 (15 B)**;
+ativação 32.316/33.000; ajuda 4.157/6.000; financeiro 84.901/90.000; CSS 9.035/11.000. CSP do
+Select igual (`sha256-441zG27rExd4/il+NvIqyL8zFx5XmyNQtE381kSkUJk=`). `dist` com 82 arquivos,
+746.984 B.
+
+### Imagem e catálogo
+
+- Construída **na VPS**, no worktree `/opt/amparius-staging-releases/build-61d3e96` (novo,
+  `git worktree add --detach ... 61d3e96`), pelo Dockerfile do commit:
+  `docker build --platform linux/amd64 --build-arg SERVICE=api --build-arg BUILD_COMMIT=61d3e96`.
+  Imagem `amparius-api:staging-61d3e96`, id
+  `sha256:c3b1aec7089f0232ad90c2045138d48777e3cc61b24b892e81b24b45693c6a3a`, 9.800.618 B,
+  linux/amd64, usuário `amparius`. `strings` do binário contém `61d3e96`.
+- Catálogo **dentro da imagem**: `indexVersion=36`, 34 páginas, `erp-login` **versão 3**,
+  `client-web-navegacao-modulos` **versão 6** com "todas as abas" na saída.
+
+### Web (primeiro)
+
+- Clássicos: `pack` de `61d3e96` em `classicos-src-61d3e96` (`COMMIT` + `SHA256SUMS`), `publish`
+  com base `https://hml.amparius.com` → **11 conferências de disco OK e 7 de hash servido OK**.
+  Backup `classicos.pre-61d3e96` (11 `PRESENTES`) e cópia `classicos.61d3e96`.
+  `/auth-session.js` **18.896 B, sha256 `de40774fd6e2…e43af5`** (antes 15.377 B `19e85e38…`);
+  `client-api.js`, `login.js`, `auth-catalog.js`, `route-guard.js`, `company-switch.js` e
+  `company-switch-ui.js` idênticos aos de `b30c585`.
+- `web.tar` 814.592 B, sha256 `fae0c3cc19f6ceb3dddb140566ee729589615a0c0c9fc308ee25ddabaaccc505`;
+  anterior guardado em `web.tar.prev-E4AP6IAN` (sha256 `742e2cfb8898fa77…251be4`).
+- `web-cutover.sh publish classicos-src-61d3e96`: `CLASSICOS OK 61d3e96…`, corte aplicado,
+  **939 arquivos conferidos** pela conferência pública do próprio script (hash + bytes) e
+  `/healthz` e `/readyz` 200. Terminou dentro do script, sem refazer manifest externo.
+- Entry **`app-6DLAOP4R.js`**, CSS `app-83a41ace6a7f.css` (inalterado); `index.html` 1.531 B,
+  sha256 `de6ffaaf52dae5389cb1fd2d53df407516a042c77434bdb564efe1a625dfb343`.
+  `app.previous` guarda **`E4AP6IAN`**. Chunks mantidos: `ApprovalQueue-4CKDVHLQ.js` (15.404 B),
+  `ParcelasPanel-ZJBQ5OOQ.js` (987 B), `PayablePanel-HNYSLRFD.js` (2.445 B),
+  `financeiro-5CSGLJKZ.js` (49.767 B).
+
+### API (depois, porta nova)
+
+- `amparius-staging-api-live-61d3e96` em `127.0.0.1:18100`, `--network staging_default`,
+  `--restart unless-stopped`, ambiente extraído de `b30c585` para
+  `/root/.amparius-api-61d3e96.env` (0600, 20 linhas). Início `17:18:56Z`.
+- `amparius-staging-api-live-b30c585` (18099) **preservada e no ar**.
+- `/version`: `18100={"commit":"61d3e96"}`; `18099={"commit":"b30c585"}`.
+- `/readyz` na 18100: `ready` com postgres, redis, rabbitmq e object_storage.
+
+### Caddy (por último)
+
+- Ativo antes: `96df4ccd…ccc7231` (16 `reverse_proxy` para 18099, 0 para 18098).
+- Render a partir do ativo, só a porta: `fcb3bbde096d2a8fd83df2b5875051bbb466a20503e98da4424edb204f299966`
+  (16 para 18100). `caddy validate` com a imagem pinada da borda: *Valid configuration*.
+  `caddy-cutover.sh check` → `guardas OK`; `apply` com `EXPECTED_BUILD_COMMIT=61d3e96`; borda
+  reiniciada. Anterior preservado em `pub-61d3e96/Caddyfile.previous`.
+
+### Verificação (pela borda, sem token)
+
+```text
+/ = 200 ; entry app-6DLAOP4R.js ; 10 refs do index (/dist) todas 200 text/javascript
+/dist/app-6DLAOP4R.js 200 16440 ; financeiro-5CSGLJKZ 200 49767 ; ApprovalQueue-4CKDVHLQ 200 15404
+ParcelasPanel-ZJBQ5OOQ 200 987 ; PayablePanel-HNYSLRFD 200 2445
+/client-api.js      200  32675  219334ec2baf
+/login.js           200  12216  15a745324de9
+/auth-catalog.js    200   4686  aae45f29535f
+/auth-session.js    200  18896  de40774fd6e2   <- novo
+/route-guard.js     200   2131  7d15f6c535e9
+/company-switch.js  200   5492  315531ea56ee
+/company-switch-ui.js 200 6496  06bd0b7bec02
+/app/auth-session.js = 308 -> / (@legacy_app do Caddyfile; /app/* nao e servido por desenho)
+/healthz 200 ; /readyz 200 ; /login.html 200 ; manager.amparius.com 200
+/_dev/ 404 ; /painel/ 404 ; /v1/context 404
+/v1/finance/approvals 401 ; /v1/finance/cash-sessions 401 ; /v1/help/index 401
+/version 18100 = 61d3e96 ; 18099 = b30c585
+goose celula 75 ; amparius_app rolsuper=f rolbypassrls=f ; amparius_control_app f/f ; goose control 4
+5xx: 0 em 20 min nos logs de 61d3e96, b30c585 e da borda
+help na imagem: 34 páginas, indexVersion 36, erp-login v3, navegacao v6
+```
+
+### Rollback (nada executado)
+
+```sh
+# 1) web volta ao E4AP6IAN
+cd /opt/amparius-staging-releases/detalhe-usuario-3525462 && bash web-cutover.sh rollback
+
+# 2) clássicos voltam ao conjunto de 61d3e96 (os anteriores eram iguais, menos auth-session)
+bash /opt/amparius-staging-releases/build-61d3e96/deploy/staging/web-classicos.sh rollback \
+  61d3e96 /opt/amparius-staging-releases/prep-6e0cad3.ONAIoB/preview \
+  /opt/amparius-staging-releases/detalhe-usuario-3525462
+
+# 3) Caddy volta ao 96df4ccd (16 upstreams para 18099)
+PREVIOUS=/opt/amparius-staging-releases/pub-61d3e96/Caddyfile.previous
+ACTIVE=/opt/amparius-staging-releases/prep-9ecde70.tJ2o2I/src/deploy/staging/Caddyfile
+sha256sum "$PREVIOUS"   # 96df4ccd… antes de aplicar
+cat "$PREVIOUS" > "$ACTIVE" && docker restart amparius-staging-https
+curl -fsS https://hml.amparius.com/healthz
+
+# 4) API: a b30c585/18099 nunca saiu do ar; parar a nova
+docker stop amparius-staging-api-live-61d3e96
+```
+
+Ordem de rollback: web e clássicos primeiro, Caddy depois (a API `b30c585` não emite 409, então
+voltar a API antes do web deixa o web novo sem o par — sem regressão, mas o estado coerente é
+web antigo + API antiga). Sem banco, sem migração. Não apagar `b30c585`, `61d3e96`, imagens ou
+volumes.
+
+### Não provado neste corte
+
+- `GET /v1/help/index` e páginas de ajuda **pela borda com sessão** (sem token dão 401):
+  34 páginas, `indexVersion 36`, `erp-login` v3 e navegação v6 provados dentro da imagem. — **NEEDS EVIDENCE**
+- Duas abas reais no navegador (BroadcastChannel entre abas, throttle de aba em background,
+  retomada após suspensão) e o 409 real contra a API publicada, com web e API no ar juntos. — **NEEDS EVIDENCE**
+- Fallback de marcador em navegador sem BroadcastChannel (Safari < 15.4): não roda em jsdom
+  nem foi testado em dispositivo. — **NEEDS EVIDENCE**
+- UX "sair encerra todas as abas" com duas abas reais. — **NEEDS EVIDENCE**
+- CI do GitHub não é gate.

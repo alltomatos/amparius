@@ -30,7 +30,7 @@ function App() {
     history.replaceState(history.state, "", "#/ativar-conta");
     return { token };
   });
-  const ctxRef = useBootstrap();
+  const ctx = useBootstrap();
   const [authenticated, setAuthenticated] = useState(false);
   // "restoring" enquanto o refreshToken do sessionStorage é trocado por um
   // accessToken (F5). Sem esse estado o login pisca antes da restauração.
@@ -60,7 +60,6 @@ function App() {
   // login e app (auth-01d §3.2/§3.3). O estado "restoring" segura o login para
   // não piscar a tela.
   useEffect(() => {
-    const ctx = ctxRef.current;
     if (!ctx || activation) {
       setBoot("ready");
       return undefined;
@@ -77,17 +76,48 @@ function App() {
         setSessionExpired(true);
         location.hash = redirectTo;
       }
-      setAuthenticated(outcome === "authenticated");
-      if (outcome === "authenticated") setUserEmail(ctx.session.currentUser()?.email || "");
+      setAuthenticated(ctx.session.isAuthenticated());
+      if (ctx.session.isAuthenticated()) setUserEmail(ctx.session.currentUser()?.email || "");
       setBoot("ready");
     }).catch(() => {
       if (active) setBoot("ready");
     });
     return () => { active = false; };
-  }, [ctxRef.current, activation]);
+  }, [ctx, activation]);
 
-  const ctx = ctxRef.current;
+  function loggedOut() {
+    setUserEmail("");
+    savedLoginDestination = null;
+    setSessionLocale(null);
+    setAuthenticated(false);
+    location.hash = "#/";
+  }
+  const [peerVersion, setPeerVersion] = useState(0);
+  useEffect(() => {
+    if (!ctx?.session.setOnPeerSession) return undefined;
+    let generation = 0;
+    const unsubscribe = ctx.session.setOnPeerSession(async () => {
+      const update = ++generation;
+      setPeerVersion(-1);
+      window.__cwSwitcher?.reset?.();
+      await ctx.resetTenantSession?.().catch(() => {});
+      if (update !== generation) return;
+      if (ctx.session.isAuthenticated()) {
+        setUserEmail(ctx.session.currentUser()?.email || "");
+        setAuthenticated(true);
+      } else loggedOut();
+      setSessionExpired(false);
+      setPeerVersion(update);
+    });
+    return () => {
+      generation += 1;
+      unsubscribe();
+    };
+  }, [ctx]);
+
   if (!ctx) return h("div", { class: "cw-skeleton" }, loginMessages["auth.login.boot"]);
+
+  if (peerVersion < 0) return null;
 
   if (activation) {
     return h(Suspense, { fallback: h("div", { class: "cw-skeleton", role: "status" }, loginMessages["auth.login.boot"]) },
@@ -126,16 +156,11 @@ function App() {
     Suspense,
     { fallback: h("div", { class: "cw-skeleton", "aria-busy": "true" }, loginMessages["auth.login.boot"]) },
     h(AuthenticatedApp, {
+      key: peerVersion,
       ctx,
-      switcher: ctxRef.switcher,
+      switcher: window.__cwSwitcher,
       userEmail,
-      onLoggedOut: () => {
-        setUserEmail("");
-        savedLoginDestination = null; // Sair nao volta ao modulo anterior
-        setSessionLocale(null);
-        setAuthenticated(false);
-        location.hash = "#/";
-      },
+      onLoggedOut: loggedOut,
       onSessionExpired: (locale) => {
         // D745hd8w + R1: guarda a rota em memoria e manda a URL para a raiz;
         // o login bem-sucedido volta a ela. Nada vai para storage.
@@ -173,7 +198,6 @@ function AnonymousLogin({ initialLocale, ...props }) {
 }
 
 function useBootstrap() {
-  const ref = { current: null };
   if (!window.__cwCtx) {
     try {
       window.__cwCtx = bootstrapSession(window);
@@ -185,9 +209,7 @@ function useBootstrap() {
       window.__cwCtx = null;
     }
   }
-  ref.current = window.__cwCtx;
-  ref.switcher = window.__cwSwitcher;
-  return ref;
+  return window.__cwCtx;
 }
 
 function help(event) {

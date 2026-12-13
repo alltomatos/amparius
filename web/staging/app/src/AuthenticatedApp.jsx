@@ -164,6 +164,7 @@ export function AuthenticatedApp({ ctx, switcher, userEmail, onLoggedOut, onSess
   }
 
   useEffect(() => {
+    ctx.resetTenantSession = resetTenantSession;
     if (!ctx.session?.setOnSessionExpired) return;
     // 401/expiração: o auth-session já fez o logout local (epoch++ e storage
     // limpo) antes de notificar; aqui só resta limpar cache/lista e avisar o

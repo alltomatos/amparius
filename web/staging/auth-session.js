@@ -27,6 +27,10 @@
   "use strict";
 
   const REFRESH_TOKEN_KEY = "amparius.auth.refreshToken";
+  const AUTH_CHANNEL = "amparius.auth.session.v1";
+  const AUTH_SIGNAL_KEY = AUTH_CHANNEL + ".signal";
+  const REFRESH_RACE_WAIT_MS = 3000;
+
   const DEFAULT_REFRESH_LEAD_MS = 2 * 60 * 1000; // renova no minuto 8 de um TTL de 10 min.
 
   function memoryStorage() {
@@ -95,6 +99,75 @@
     // sem isto, um switchTo em voo que termina depois do logout reaplicaria
     // tokens/usuário na sessão já encerrada.
     let epoch = 0;
+    let waitForPeer = null;
+    let onPeerSession = null;
+    const browser = typeof window !== "undefined" ? window : null;
+    let channel = null;
+    try {
+      if (browser?.BroadcastChannel) channel = new browser.BroadcastChannel(AUTH_CHANNEL);
+    } catch {
+      // Storage events continuam disponíveis quando o canal é bloqueado.
+    }
+
+    function publish(type, previousToken) {
+      if (channel) {
+        channel.postMessage(type === "logout" ? { type } : {
+          type, previousToken, session: currentSession(), expiresAt: accessTokenExpiresAt,
+        });
+        if (type !== "logout") return;
+      }
+      try {
+        browser?.localStorage.setItem(AUTH_SIGNAL_KEY, type + ":" + randomToken());
+      } catch {
+        // O navegador pode bloquear storage. A sessão local segue normalmente.
+      }
+    }
+
+    function endLocalSession() {
+      epoch += 1;
+      refreshInFlight = null;
+      lastRefreshIdempotencyKey = { forToken: null, key: null };
+      clearSession();
+      waitForPeer?.();
+    }
+
+    function receive({ type, previousToken, session, expiresAt } = {}) {
+      if (type === "logout") {
+        endLocalSession();
+        onPeerSession?.();
+        return;
+      }
+      if (type !== "login" && (type !== "refresh" || !previousToken || previousToken !== getRefreshToken())) return;
+      if (!session?.accessToken || !session.refreshToken || !(expiresAt > now())) return;
+
+      const scopeChanged = type === "login" || user?.companyId !== session.user?.companyId;
+      if (type === "login") endLocalSession();
+      applySession(session, expiresAt, true);
+      waitForPeer?.();
+      if (scopeChanged) onPeerSession?.();
+    }
+
+    if (channel) channel.onmessage = (event) => receive(event.data);
+    else browser?.addEventListener("storage", (event) => {
+      if (event.key === AUTH_SIGNAL_KEY && event.newValue?.startsWith("logout:")) receive({ type: "logout" });
+    });
+
+    function currentSession() {
+      return { accessToken, refreshToken: getRefreshToken(), user,
+        accessTokenExpiresIn: Math.max(0, (accessTokenExpiresAt - now()) / 1000) };
+    }
+
+    function waitForRotation(token, requestEpoch) {
+      if (epoch !== requestEpoch || getRefreshToken() !== token) return Promise.resolve();
+      return new Promise((resolve) => {
+        const timer = scheduleTimeout(() => waitForPeer?.(), REFRESH_RACE_WAIT_MS);
+        waitForPeer = () => {
+          clearScheduledTimeout(timer);
+          waitForPeer = null;
+          resolve();
+        };
+      });
+    }
 
     function setRefreshToken(token) {
       if (token) storage.setItem(REFRESH_TOKEN_KEY, token);
@@ -120,19 +193,21 @@
       clearTimer();
     }
 
-    function applySession(sessionResult) {
+    function applySession(sessionResult, expiresAt, fromPeer = false) {
       accessToken = sessionResult.accessToken;
       const ttlSeconds = Number(sessionResult.accessTokenExpiresIn) || 0;
-      accessTokenExpiresAt = now() + ttlSeconds * 1000;
+      accessTokenExpiresAt = expiresAt ?? (now() + ttlSeconds * 1000);
       user = sessionResult.user || null;
       setRefreshToken(sessionResult.refreshToken || null);
-      scheduleRefresh();
+      scheduleRefresh(undefined, fromPeer);
     }
 
-    function scheduleRefresh(retryDelay) {
+    function scheduleRefresh(retryDelay, fromPeer = false) {
       clearTimer();
       if (!accessToken) return;
-      const delay = retryDelay ?? Math.max(0, (accessTokenExpiresAt - now()) - refreshLeadMs);
+      const remaining = accessTokenExpiresAt - now();
+      const peerDelay = fromPeer ? Math.min(REFRESH_RACE_WAIT_MS, refreshLeadMs) : 0;
+      const delay = retryDelay ?? Math.max(0, remaining - refreshLeadMs + peerDelay);
       // Devolve a própria promise (em vez de só disparar e ignorar) para que
       // um scheduler de teste com relógio controlado consiga aguardar o
       // ciclo inteiro de uma renovação preventiva de forma determinística.
@@ -166,7 +241,7 @@
     async function doRefresh(companyId) {
       const target = companyId ? String(companyId).trim() : null;
       const startEpoch = epoch;
-      if (refreshInFlight) {
+      while (refreshInFlight && epoch === startEpoch) {
         // Só o MESMO alvo pode reaproveitar a renovação em voo. A troca de
         // empresa nunca herda o refresh preventivo da empresa atual: ele
         // responde sem companyId e a UI ativaria a empresa antiga (P1.2).
@@ -200,25 +275,9 @@
         err.code = epoch !== startEpoch ? "SESSION_CLOSED" : "REFRESH_INVALID";
         throw err;
       }
-      if (lastRefreshIdempotencyKey.forToken !== token) {
-        lastRefreshIdempotencyKey = { forToken: token, key: randomToken() };
-      }
-      const idempotencyKey = lastRefreshIdempotencyKey.key;
       const requestEpoch = epoch;
       const entry = { target, promise: null };
-      entry.promise = api.refresh(token, target, idempotencyKey)
-        .then((result) => {
-          if (epoch !== requestEpoch) {
-            // logout() avançou a geração enquanto este refresh estava em
-            // voo: a sessão local já foi encerrada, então o resultado
-            // (tokens/usuário novos) nunca é aplicado (SHjZNXBg).
-            const stale = new Error("Sessão encerrada antes da renovação concluir.");
-            stale.code = "SESSION_CLOSED";
-            throw stale;
-          }
-          applySession(result);
-          return result;
-        })
+      entry.promise = renew(token, target, requestEpoch)
         .then(
           (result) => {
             if (refreshInFlight === entry) refreshInFlight = null;
@@ -231,6 +290,39 @@
         );
       refreshInFlight = entry;
       return entry.promise;
+    }
+
+    async function renew(token, target, requestEpoch, canRetry = true) {
+      if (lastRefreshIdempotencyKey.forToken !== token) {
+        lastRefreshIdempotencyKey = { forToken: token, key: randomToken() };
+      }
+      let result;
+      try {
+        result = await api.refresh(token, target, lastRefreshIdempotencyKey.key);
+      } catch (err) {
+        if (err?.status !== 409 || err.code !== "REFRESH_RACE") throw err;
+        await waitForRotation(token, requestEpoch);
+        if (epoch !== requestEpoch) throw sessionClosed();
+        const adopted = getRefreshToken();
+        if (!adopted || adopted === token) {
+          endLocalSession();
+          onSessionExpired("REFRESH_RACE_TIMEOUT");
+          throw Object.assign(new Error("Sessão expirada. Entre novamente."), { code: "REFRESH_RACE_TIMEOUT" });
+        }
+        if (!target || user?.companyId === target) return currentSession();
+        if (canRetry) return renew(adopted, target, requestEpoch, false);
+        throw Object.assign(new Error("A empresa foi alterada em outra aba."), { code: "TENANT_MISMATCH" });
+      }
+      if (epoch !== requestEpoch) throw sessionClosed();
+      // A resposta pode ser um replay idempotente já superado por outra aba.
+      if (getRefreshToken() !== token) return currentSession();
+      applySession(result);
+      publish("refresh", token);
+      return result;
+    }
+
+    function sessionClosed() {
+      return Object.assign(new Error("Sessão encerrada antes da renovação concluir."), { code: "SESSION_CLOSED" });
     }
 
     // Troca de empresa na tela principal (correção de fluxo, decisão de
@@ -272,34 +364,34 @@
     }
 
     async function login(email, password, companyId) {
-      return finishAuthentication(await api.login(email, password, companyId));
+      const generation = epoch;
+      const payload = await api.login(email, password, companyId);
+      if (epoch !== generation) throw sessionClosed();
+      return finishAuthentication(payload);
     }
 
     async function completeActivation(token, password, companyId) {
-      return finishAuthentication(await api.completeActivation(token, password, companyId));
+      const generation = epoch;
+      const payload = await api.completeActivation(token, password, companyId);
+      if (epoch !== generation) throw sessionClosed();
+      return finishAuthentication(payload);
     }
 
     function finishAuthentication(payload) {
       if (payload && payload.status === "company_selection_required") {
         return { status: "company_selection_required", companies: payload.companies || [] };
       }
+      endLocalSession();
       applySession(payload);
+      publish("login");
       return { status: "authenticated", user: payload.user || null };
     }
 
-    async function logout() {
-      epoch += 1; // SHjZNXBg: invalida qualquer renovação (preventiva ou switchCompany) já em voo.
-      // refreshInFlight pertence à geração que está sendo encerrada: sem
-      // zerar aqui, um login() OU refreshNow() seguinte (mesmo alvo, ex. a
-      // renovação preventiva de um novo usuário B) reaproveitaria a promise
-      // antiga em doRefresh() e herdaria o SESSION_CLOSED de A, em vez de
-      // disparar uma chamada nova (parecer do Analista em 9e1bc2d).
-      refreshInFlight = null;
+    async function logout(broadcast = true) {
       const tokenAtLogout = accessToken;
       const refreshTokenAtLogout = getRefreshToken();
-      // Limpa o armazenamento ANTES de chamar a rede: logout precisa encerrar
-      // a sessão local mesmo que /v1/auth/logout responda 500 ou dê timeout.
-      clearSession();
+      endLocalSession();
+      if (broadcast) publish("logout");
       if (tokenAtLogout && refreshTokenAtLogout) {
         try {
           await api.logout(tokenAtLogout, refreshTokenAtLogout);
@@ -315,7 +407,7 @@
     // de 401 depois da primeira não fazem nada.
     function expire(reason) {
       if (!accessToken && !getRefreshToken()) return false;
-      void logout();
+      void logout(false);
       onSessionExpired(reason || "UNAUTHORIZED");
       return true;
     }
@@ -348,6 +440,10 @@
       logout,
       expire,
       setOnSessionExpired,
+      setOnPeerSession(handler) {
+        onPeerSession = handler;
+        return () => { onPeerSession = null; };
+      },
       refreshNow,
       switchCompany,
       getAccessToken,

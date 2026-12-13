@@ -42,3 +42,6 @@ if (!window.DOMRect) {
     }
   };
 }
+
+// Isola os workers do Vitest do BroadcastChannel nativo do Node.
+window.BroadcastChannel = undefined;

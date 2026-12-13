@@ -31,6 +31,7 @@ export async function restoreSession(session) {
       session.expire?.(code);
       return "expired";
     }
+    if (code === "REFRESH_RACE_TIMEOUT") return "expired";
     if (code === "SESSION_CLOSED") return "anonymous";
     return "offline";
   }

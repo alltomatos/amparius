@@ -232,19 +232,25 @@ guarda o token perdedor nem faz logout por causa do `409`.
   linha revogada, a resposta é `401 REFRESH_REUSE_DETECTED` com auditoria e
   revogação do resto da família — revogação explícita nunca perde para a
   janela.
-- **Falha residual:** a janela não fecha o caso sozinha. Aba parada ou em
-  background por mais de 15 s (timer throttling) que tente o token velho ainda
-  cai em reuso e revoga a família. O fechamento depende da coordenação no
-  cliente; a API sozinha não corrige a homologação e, sem o cliente
-  coordenado, o `409` vira rajada de retries e a sessão cai quando a janela
-  fecha.
 - **Pendência:** não há métrica nem evento `refresh_race` dedicado (só o log
   genérico de requisição HTTP). Medir a frequência de `409` é follow-up, fora
   desta fatia.
-- `409 REFRESH_RACE` não é `REFRESH_INVALID`: o cliente **não** deve limpar a
-  sessão nem mandar o usuário ao login. Só `401` encerra a sessão.
 - Nenhuma auditoria de reuso é gravada para a corrida benigna; a auditoria
   continua exclusiva do reuso real.
+
+**Coordenação do cliente web.** As abas da mesma origem trocam o par de
+tokens, a expiração absoluta e a empresa ativa pelo `BroadcastChannel`
+`amparius.auth.session.v1`. O login e a saída também são propagados. A
+renovação é aceita pela aba que ainda tem o token anterior. O access token
+continua em memória e o refresh token em `sessionStorage` por aba. O canal
+transporta credenciais em memória e é acessível a scripts da mesma origem.
+
+Diante de `409 REFRESH_RACE`, a perdedora espera até 3 s pelo par da vencedora.
+Se a empresa adotada difere do destino de uma troca explícita, tenta essa
+troca uma vez com o novo token. Sem receber o par, encerra somente a sessão
+da aba e exibe “Sessão expirada. Entre novamente.”. Sem `BroadcastChannel`,
+um marcador sem credenciais em storage permite propagar a saída. Nesse
+modo, uma colisão de refresh termina pelo mesmo timeout local.
 
 Sessão restrita (#260-A2): se o token anterior não tem empresa (`companyId`
 `null`), o refresh sem `companyId` promove automaticamente quando o usuário

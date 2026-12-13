@@ -34,6 +34,7 @@ import {
   newIdempotencyKey,
   parseAmountToCents,
   previewDifference,
+  toCents,
   writeErrorMessage,
 } from "./cash.js";
 import { formatCents } from "./format.js";
@@ -373,6 +374,7 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState(() => newIdempotencyKey());
+  const [updatedExpected, setUpdatedExpected] = useState(null);
   const [review, setReview] = useState(null);
   const [receipt, setReceipt] = useState(null);
   const sending = useRef(false);
@@ -382,6 +384,7 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
     if (!open) return;
     setCounted(concluding && approvedCounted !== null ? centsToInput(approvedCounted) : "");
     setNote("");
+    setUpdatedExpected(null);
     setReview(null);
     setReceipt(null);
     setStep("form");
@@ -392,7 +395,8 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
   }, [open]);
 
   const parsed = parseAmountToCents(counted, { t });
-  const difference = parsed.error ? null : previewDifference(parsed.cents, session && session.expectedAmountCents);
+  const expected = updatedExpected ?? session?.expectedAmountCents;
+  const difference = parsed.error ? null : previewDifference(parsed.cents, expected);
 
   // Foco do passo de confirmação: ao revisar uma diferença ≠ 0, o foco vai
   // para o botão de confirmação; ao voltar, volta ao campo do valor contado.
@@ -409,34 +413,33 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
     previousStepRef.current = step;
   }, [step]);
 
-  async function send(cents, effectiveApprovalId, confirmedDifference) {
+  async function send(cents, effectiveApprovalId, confirmedDifference, previewExpected) {
     if (sending.current) return;
     sending.current = true;
     setSaving(true);
     setError(null);
-    let freshDifference = null;
+    let freshDifference = confirmedDifference ?? previewDifference(cents, previewExpected);
     try {
-      const latest = await api.getCashSession(session.id);
-      freshDifference = previewDifference(cents, latest.expectedAmountCents);
-      if (freshDifference !== null && (
-        confirmedDifference !== undefined
-          ? freshDifference !== confirmedDifference
-          : !effectiveApprovalId && freshDifference !== 0n
-      )) {
-        setReview({ cents, effectiveApprovalId, difference: freshDifference, expected: latest.expectedAmountCents });
-        setStep("confirm");
-        if (confirmedDifference !== undefined) setError({ message: t("finance.dialog.expected_changed") });
-        return;
-      }
-      if (confirmedDifference !== undefined && freshDifference === null) {
-        setError({ message: t("finance.detail.error") });
-        return;
+      if (effectiveApprovalId) {
+        const latest = await api.getCashSession(session.id);
+        freshDifference = previewDifference(cents, latest.expectedAmountCents);
+        if (confirmedDifference !== undefined && freshDifference === null) {
+          setError({ message: t("finance.detail.error") });
+          return;
+        }
+        if (confirmedDifference !== undefined && freshDifference !== confirmedDifference) {
+          setReview({ cents, effectiveApprovalId, difference: freshDifference, expected: latest.expectedAmountCents });
+          setStep("confirm");
+          setError({ message: t("finance.dialog.expected_changed") });
+          return;
+        }
       }
       const closed = await api.closeCashSession(session.id, {
         countedAmountCents: cents,
         note: note.trim(),
         idempotencyKey,
         ...(effectiveApprovalId ? { approvalId: effectiveApprovalId } : {}),
+        ...(!effectiveApprovalId && previewExpected != null ? { expectedAmountCents: previewExpected } : {}),
       });
       if (typeof onClosed === "function") onClosed(closed);
       const recorded = closed?.differenceAmountCents;
@@ -478,6 +481,17 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
         return;
       }
       const code = errorCode(err);
+      if (!effectiveApprovalId && err.status === 409 && code === "CASH_EXPECTED_CHANGED") {
+        const nextExpected = toCents(err.details?.expected_amount_cents);
+        if (nextExpected !== null) {
+          setUpdatedExpected(nextExpected);
+          setReview({ cents, difference: previewDifference(cents, nextExpected), expected: nextExpected });
+          setStep("confirm");
+          setIdempotencyKey(newIdempotencyKey());
+          setError({ message: t("finance.dialog.expected_changed") });
+          return;
+        }
+      }
       if (effectiveApprovalId && err.status === 409 && code === "APPROVAL_NOT_GRANTED") {
         onApprovalStale(effectiveApprovalId);
         setCounted(centsToInput(cents));
@@ -506,7 +520,12 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
       await send(parsed.cents, approval.id, difference ?? undefined);
       return;
     }
-    await send(parsed.cents);
+    if (difference !== null && difference !== 0n) {
+      setReview({ cents: parsed.cents, difference, expected });
+      setStep("confirm");
+      return;
+    }
+    await send(parsed.cents, undefined, difference, expected);
   }
 
   return (
@@ -530,7 +549,7 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
           </DialogHeader>
 
           <p class="text-sm">
-            {t("finance.dialog.expected")} <span class="tabular-nums font-medium">{formatCents(step === "confirm" ? review.expected : session?.expectedAmountCents)}</span>
+            {t("finance.dialog.expected")} <span class="tabular-nums font-medium">{formatCents(step === "confirm" ? review.expected : expected)}</span>
           </p>
 
           {step === "receipt" ? (
@@ -670,7 +689,7 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
                 </Button>
               ) : null
             ) : step === "confirm" ? (
-              <Button ref={confirmRef} type="button" onClick={() => send(review.cents, review.effectiveApprovalId, review.difference)} disabled={saving}>
+              <Button ref={confirmRef} type="button" onClick={() => send(review.cents, review.effectiveApprovalId, review.difference, review.expected)} disabled={saving}>
                 {saving ? t("finance.dialog.closing") : t("finance.dialog.confirm")}
               </Button>
             ) : (

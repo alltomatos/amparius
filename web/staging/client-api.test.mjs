@@ -902,28 +902,32 @@ test("caixa: recordCashMovement exige kind in/out, motivo e valor positivo", asy
   assert.equal(fetch.calls.length, 1, "validação local não pode ir à rede");
 });
 
-test("caixa: closeCashSession envia valor contado, observação e chave", async () => {
-  const fetch = captureFetch([mockResponse(200, cashSessionPayload({
-    status: "closed", closed_at: "2026-12-01T22:10:00Z", expected_amount_cents: 80000,
-    counted_amount_cents: 78050, difference_amount_cents: -1950, closed_by: "u1", note: "conferência",
-  }))]);
-  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
-  const closed = await api.closeCashSession("s1", {
-    countedAmountCents: 78050n, note: "conferência", idempotencyKey: "fechar-1",
-  });
-  assert.equal(fetch.calls[0].url, "http://api/v1/finance/cash-sessions/s1/close");
-  assert.equal(fetch.calls[0].init.headers["Idempotency-Key"], "fechar-1");
-  assert.deepEqual(JSON.parse(fetch.calls[0].init.body), {
-    counted_amount_cents: 78050, note: "conferência",
-  });
-  assert.equal(closed.differenceAmountCents, -1950n);
+for (const expectedAmountCents of [80000n, 0n, null, undefined]) {
+  test(`caixa: closeCashSession serializa esperado opcional (${expectedAmountCents})`, async () => {
+    const fetch = captureFetch([mockResponse(200, cashSessionPayload({
+      status: "closed", closed_at: "2026-12-01T22:10:00Z", expected_amount_cents: 80000,
+      counted_amount_cents: 78050, difference_amount_cents: -1950, closed_by: "u1", note: "conferência",
+    }))]);
+    const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+    const closed = await api.closeCashSession("s1", {
+      countedAmountCents: 78050n, expectedAmountCents, note: "conferência", idempotencyKey: "fechar-1",
+    });
+    assert.equal(fetch.calls[0].url, "http://api/v1/finance/cash-sessions/s1/close");
+    assert.equal(fetch.calls[0].init.headers["Idempotency-Key"], "fechar-1");
+    assert.deepEqual(JSON.parse(fetch.calls[0].init.body), {
+      counted_amount_cents: 78050, note: "conferência",
+      ...(expectedAmountCents == null ? {} : { expected_amount_cents: Number(expectedAmountCents) }),
+    });
+    assert.equal(closed.differenceAmountCents, -1950n);
 });
+
+}
 
 test("caixa: closeCashSession com approval_id envia o pedido aprovado", async () => {
   const fetch = captureFetch([mockResponse(200, cashSessionPayload({ status: "closed" }))]);
   const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
   await api.closeCashSession("s1", {
-    countedAmountCents: 78050n, idempotencyKey: "fechar-2", approvalId: "a-9",
+    countedAmountCents: 78050n, idempotencyKey: "fechar-2", approvalId: "a-9", expectedAmountCents: 80000n,
   });
   assert.deepEqual(JSON.parse(fetch.calls[0].init.body), {
     counted_amount_cents: 78050, approval_id: "a-9",

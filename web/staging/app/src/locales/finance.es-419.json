@@ -176,7 +176,7 @@
   "finance.cash.approval_already_used": "Esta solicitud de aprobación ya se usó en otro cierre. Cree una nueva solicitud.",
   "finance.dialog.close_hint": "Ingrese el importe contado en la caja. El sistema lo compara con el esperado y registra la diferencia; no la corrige automáticamente.",
   "finance.dialog.difference_before": "La diferencia de",
-  "finance.dialog.expected_changed": "El importe esperado cambió. Revise la nueva diferencia y vuelva a confirmar.",
+  "finance.dialog.expected_changed": "El importe esperado cambió. Revise el nuevo importe esperado y la diferencia y vuelva a confirmar.",
   "finance.dialog.closed_difference_changed": "La caja se cerró con una diferencia distinta de la confirmada.",
   "finance.dialog.confirmed_difference": "Diferencia confirmada:",
   "finance.dialog.recorded_difference": "Diferencia registrada:",

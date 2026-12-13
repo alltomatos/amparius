@@ -2,7 +2,7 @@
 help_id: erp-financeiro-caixa-fechar
 title: Fechar caixa com valor contado
 locale: pt-BR
-version: 5
+version: 6
 app: erp-web
 module: finance
 screen_id: erp.finance.cash.close
@@ -46,8 +46,8 @@ pode ter mudado.
 
 ## Ações
 
-- **Fechar caixa** — com diferença zero após a consulta do esperado, envia direto. Com diferença diferente
-  de zero, abre o passo de confirmação.
+- **Fechar caixa** — com diferença prevista de zero, envia direto. Se houver
+  diferença, abre o passo de confirmação.
 - **Confirmar fechamento** — segundo passo explícito quando há diferença;
   registra o valor contado, a observação e a diferença.
 - **Concluir fechamento** — aparece quando o pedido de aprovação já foi
@@ -70,8 +70,8 @@ close definitivo é nova, como o pedido de aprovação exige.
 - `form`: campos de contagem e observação, com a diferença prevista calculada no
   navegador.
 - `confirm`: bloco com a diferença prevista, o contado e o esperado. Se o esperado
-  mudar antes do envio, confira a diferença atualizada e confirme novamente
-  quando a tela pedir confirmação.
+  mudar durante a conferência, a tela reapresenta o novo esperado e a nova
+  diferença. Confira os valores e confirme novamente.
 - `saving`: "Fechando…", campos desabilitados.
 - `approval`: o servidor respondeu 409 `CASH_TOLERANCE_EXCEEDED`; o modal mostra
   o pedido, o desfecho (pendente, aprovado ou rejeitado) e a diferença. A sessão
@@ -98,6 +98,7 @@ close definitivo é nova, como o pedido de aprovação exige.
 | `FINANCE_REFERENCE_NOT_FOUND` | sessão não existe mais | atualize a lista |
 | `PERMISSION_DENIED` | falta `finance:write` | perfil sem permissão |
 | `IDEMPOTENCY_CONFLICT` | mesma chave com outro conteúdo | recarregue e tente novamente |
+| `CASH_EXPECTED_CHANGED` | o valor esperado mudou durante a conferência | confira o novo valor esperado e a nova diferença que a tela apresenta e confirme novamente |
 | `CASH_TOLERANCE_EXCEEDED` | diferença acima da tolerância | não é falha: mostra o pedido de aprovação criado e mantém a sessão aberta |
 | `APPROVAL_NOT_GRANTED` | o valor contado ou o esperado mudou desde o pedido aprovado | informe a contagem novamente para solicitar uma nova aprovação, quando necessária |
 | `APPROVAL_ALREADY_USED` | o pedido aprovado já foi usado em outro fechamento | faça um novo pedido |

@@ -630,11 +630,14 @@
       return cashSessionFrom(payload);
     }
 
-    async function closeCashSession(id, { countedAmountCents, note, idempotencyKey, approvalId } = {}) {
+    async function closeCashSession(id, { countedAmountCents, expectedAmountCents, note, idempotencyKey, approvalId } = {}) {
       const safeId = requireId(id, "Sessão de caixa");
       const body = { counted_amount_cents: wireCents(countedAmountCents, "counted_amount_cents") };
       if (note) body.note = String(note);
       if (approvalId) body.approval_id = String(approvalId);
+      else if (expectedAmountCents != null) {
+        body.expected_amount_cents = wireCents(expectedAmountCents, "expected_amount_cents");
+      }
       const payload = await privateWrite(
         "/v1/finance/cash-sessions/" + safeId + "/close", body, idempotencyHeaders(idempotencyKey));
       return cashSessionFrom(payload);

@@ -351,7 +351,6 @@ describe("CaixaPanel — abrir sessão", () => {
       getCashSession: vi
         .fn()
         .mockResolvedValueOnce(detailOf(openSession))
-        .mockResolvedValueOnce(detailOf(openSession))
         .mockResolvedValue(detailOf(persisted)),
       closeCashSession: vi.fn().mockResolvedValue(persisted),
     });
@@ -369,7 +368,7 @@ describe("CaixaPanel — abrir sessão", () => {
     );
     // O detalhe volta a consultar o servidor (invalidação) e mostra o
     // fechamento persistido — nada é "resolvido" só na tela.
-    await waitFor(() => expect(api.getCashSession).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(api.getCashSession).toHaveBeenCalledTimes(2));
     const detail = await screen.findByRole("region", { name: "Detalhe da sessão de caixa" });
     expect(within(detail).getByText(/Sem diferença/)).toBeInTheDocument();
     expect(within(detail).getByText("Fechada")).toBeInTheDocument();
@@ -448,9 +447,13 @@ describe("CashSessionDetail", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("fecha com diferença zero sem pedir segunda confirmação", async () => {
+  it.each([80000n, null])("envia direto com o esperado exibido (%s)", async (expectedAmountCents) => {
     const user = userEvent.setup();
-    const api = fakeApi();
+    const api = fakeApi({
+      getCashSession: vi.fn()
+        .mockResolvedValueOnce(detailOf(session(), { expectedAmountCents }))
+        .mockResolvedValue(detailOf(session({ expectedAmountCents: 85000n }))),
+    });
     renderDetail(api);
 
     await user.click(await screen.findByRole("button", { name: "Fechar caixa" }));
@@ -460,6 +463,7 @@ describe("CashSessionDetail", () => {
     await waitFor(() =>
       expect(api.closeCashSession).toHaveBeenCalledWith("s1", {
         countedAmountCents: 80000n,
+        ...(expectedAmountCents === null ? {} : { expectedAmountCents }),
         note: "",
         idempotencyKey: expect.any(String),
       }),
@@ -494,6 +498,7 @@ describe("CashSessionDetail", () => {
     await waitFor(() =>
       expect(api.closeCashSession).toHaveBeenCalledWith("s1", {
         countedAmountCents: 78050n,
+        expectedAmountCents: 80000n,
         note: "",
         idempotencyKey: expect.any(String),
       }),
@@ -839,20 +844,23 @@ describe("CashSessionDetail", () => {
     expect(screen.getAllByText(/finance:write/).length).toBeGreaterThan(0);
   });
 
-  it.each([false, true])("revalida a diferença antes do envio e informa divergência persistida: %s", async (changedDuringWrite) => {
+  it.each([false, true])("reconfirma após o 409 e informa divergência persistida: %s", async (changedDuringWrite) => {
     const user = userEvent.setup();
-    let expectedAmountCents = 9500n;
+    let expectedAmountCents = 10000n;
     const api = fakeApi({
       getCashSession: vi.fn(async () => detailOf(session({ expectedAmountCents }))),
       closeCashSession: vi.fn(async () => closedSession({
         differenceAmountCents: changedDuringWrite ? -4600n : -4500n,
-      })),
+      })).mockRejectedValueOnce({
+        status: 409,
+        code: "CASH_EXPECTED_CHANGED",
+        details: { expected_amount_cents: 10500 },
+      }),
     });
     renderDetail(api);
     await user.click(await screen.findByRole("button", { name: "Fechar caixa" }));
     const form = within(dialog());
     await user.type(form.getByLabelText("Valor contado (R$)"), "60,00");
-    expectedAmountCents = 10000n;
     await user.click(form.getByRole("button", { name: "Fechar caixa" }));
     expect(await form.findByRole("group")).toHaveTextContent("40,00");
 
@@ -860,11 +868,19 @@ describe("CashSessionDetail", () => {
     await user.click(form.getByRole("button", { name: "Confirmar fechamento" }));
     expect(await form.findByText(/confirme novamente/)).toBeInTheDocument();
     expect(form.getByRole("group")).toHaveTextContent("45,00");
-    expect(api.closeCashSession).not.toHaveBeenCalled();
+    expect(form.getByRole("group")).toHaveTextContent("105,00");
+    expect(api.closeCashSession).toHaveBeenCalledTimes(1);
+    expect(api.closeCashSession).toHaveBeenNthCalledWith(1, "s1", expect.objectContaining({
+      countedAmountCents: 6000n,
+      expectedAmountCents: 10000n,
+    }));
 
     await user.click(form.getByRole("button", { name: "Confirmar fechamento" }));
-    expect(api.closeCashSession).toHaveBeenCalledTimes(1);
-    expect(api.closeCashSession).toHaveBeenCalledWith("s1", expect.objectContaining({ countedAmountCents: 6000n }));
+    expect(api.closeCashSession).toHaveBeenCalledTimes(2);
+    expect(api.closeCashSession).toHaveBeenNthCalledWith(2, "s1", expect.objectContaining({
+      countedAmountCents: 6000n,
+      expectedAmountCents: 10500n,
+    }));
     if (changedDuringWrite) {
       const receipt = await form.findByRole("alert");
       expect(receipt).toHaveTextContent(/Diferença confirmada:.*45,00/);

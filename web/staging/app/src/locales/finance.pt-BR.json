@@ -176,7 +176,7 @@
   "finance.cash.approval_already_used": "Este pedido de aprovação já foi usado em outro fechamento. Faça um novo pedido.",
   "finance.dialog.close_hint": "Informe o valor contado na gaveta. O sistema compara com o esperado e registra a diferença; ela não é corrigida automaticamente.",
   "finance.dialog.difference_before": "A diferença de",
-  "finance.dialog.expected_changed": "O valor esperado mudou. Confira a nova diferença e confirme novamente.",
+  "finance.dialog.expected_changed": "O valor esperado mudou. Confira o novo valor esperado e a diferença e confirme novamente.",
   "finance.dialog.closed_difference_changed": "O caixa foi fechado com uma diferença diferente da confirmada.",
   "finance.dialog.confirmed_difference": "Diferença confirmada:",
   "finance.dialog.recorded_difference": "Diferença registrada:",

@@ -1658,3 +1658,120 @@ volumes.
   nem foi testado em dispositivo. — **NEEDS EVIDENCE**
 - UX "sair encerra todas as abas" com duas abas reais. — **NEEDS EVIDENCE**
 - CI do GitHub não é gate.
+
+## §7.18 Web `5CXHQG2B` — follow-up da sessão entre abas (S3hQIh2c, 13/12/2026)
+
+Corte **só web**, sem API, sem migração e sem Caddy. A API `61d3e96` continua em
+`127.0.0.1:18100` e o Caddy ativo é `fcb3bbde`. O `git diff 61d3e96..da40d77` não toca `cmd/`,
+`internal/`, `migrations/` nem `deploy/staging/`: só `web/staging/` e `docs/`.
+
+### Commits
+
+| Commit | Conteúdo |
+| --- | --- |
+| `7e4094d` | restaura a sessão em novas abas e avisa sobre saída (web + `auth-session.js`) |
+| `a981785` | registra a publicação da sessão entre abas em hml (§7.17) |
+| `da40d77` | guia v7 da navegação (aviso "Sessão encerrada em outra aba") e índice 37 |
+
+`main` = `origin/main` = `da40d77` antes e depois do corte. Parecer que liberou:
+`docs/qa/s3hqih2c-followup-7e4094d-parecer.md` (MERGE LIBERADO, publicação SÓ WEB).
+
+### Gate local (13/12/2026, sem CI do GitHub)
+
+```text
+npm test (padrão)                  -> node 70/70 + vitest 336/336, 19 skipped
+                                     (title-detail: HookTimeoutError de 10 s — falha conhecida
+                                     e pré-existente, igual em a981785)
+npx vitest run --hookTimeout=120000 -> 34 arquivos, 355/355
+npm run build                      -> Gate de bundle: OK, entry app-5CXHQG2B.js
+npm run help:check                 -> HELP_OK: 34 páginas, índice 4365 B gzip (repo em 37)
+```
+
+Bytes gzip (`dist/bundle-report.json`): app 19.426/30.000; **home-app 40.845/41.000 (155 B)**;
+ativação 32.176/33.000; ajuda 4.156/6.000; financeiro 84.901/90.000; CSS 9.035/11.000. CSP do
+Select igual (`sha256-441z…`). `dist` com 82 arquivos, 746.631 B. Build reproduzido duas vezes com
+o mesmo entry.
+
+### Web (clássicos antes do corte)
+
+O entry novo chama `window.AmpariusAuthSession.restoreSession` sem fallback: entry novo + clássico
+velho deixa a tela em branco. Por isso os clássicos foram publicados **antes** do `dist`.
+
+- Clássicos: `pack` de `da40d77` em `pub-da40d77/classicos-src-da40d77` (`COMMIT` +
+  `SHA256SUMS`), `publish` com base `https://hml.amparius.com` → **11 conferências de disco OK e
+  7 de hash servido OK**. Backup `classicos.pre-da40d77` e cópia `classicos.da40d77`.
+  `/auth-session.js` **22.589 B, sha256 `d103ed1101e8…969d51`** (antes 18.896 B `de40774fd6e2…`);
+  `client-api.js` (32.675 B `219334ec`), `login.js` (12.216 B `15a74532`), `auth-catalog.js`
+  (4.686 B `aae45f29`), `route-guard.js` (2.131 B `7d15f6c5`), `company-switch.js` (5.492 B
+  `315531ea`) e `company-switch-ui.js` (6.496 B `06bd0b7b`) idênticos aos de `61d3e96`.
+- Primeira execução do `publish` gravou os 11 arquivos em disco mas não conseguiu conferir o hash
+  servido (saída 4, `PUBLICADO_SEM_CONFERIR_SERVIDO`); o `verify` repetido deu **servido OK** nos
+  7 arquivos. Nada foi republicado nessa repetição.
+- `web.tar` 814.592 B, sha256 `d87f7b41fffc90d2…b1f297`; anterior guardado em
+  `web.tar.prev-6DLAOP4R` (sha256 `fae0c3cc19f6ceb3…ccc505`).
+- `web-cutover.sh publish classicos-src-da40d77`: `CLASSICOS OK da40d778a006b…`, corte aplicado,
+  **975 arquivos conferidos** (hash + bytes) por dentro do próprio script, `/healthz` e `/readyz`
+  200.
+- Entry **`app-5CXHQG2B.js`** 16.033 B, sha256 `53a307d14607…f0250c48`; CSS
+  `app-83a41ace6a7f.css` (45.045 B, inalterado); `index.html` 1.531 B, sha256
+  `aa16a6b1a79a…1ef3bc61`. `app.previous` guarda **`6DLAOP4R`**. Chunks mantidos:
+  `financeiro-5CSGLJKZ.js` (49.767 B), `ApprovalQueue-4CKDVHLQ.js` (15.404 B),
+  `ParcelasPanel-ZJBQ5OOQ.js` (987 B), `PayablePanel-HNYSLRFD.js` (2.445 B).
+
+### Verificação (pela borda, sem token)
+
+```text
+/ = 200 ; entry app-5CXHQG2B.js ; 10 refs do index (/dist, config.js, bfcache-reload.js) todas 200
+/dist/app-5CXHQG2B.js 200 16033 ; app-83a41ace6a7f.css 200 45045
+financeiro-5CSGLJKZ 200 49767 ; ApprovalQueue-4CKDVHLQ 200 15404
+ParcelasPanel-ZJBQ5OOQ 200 987 ; PayablePanel-HNYSLRFD 200 2445
+/client-api.js      200  32675  219334ec2baf
+/login.js           200  12216  15a745324de9
+/auth-catalog.js    200   4686  aae45f29535f
+/auth-session.js    200  22589  d103ed1101e8   <- novo
+/route-guard.js     200   2131  7d15f6c535e9
+/company-switch.js  200   5492  315531ea56ee
+/company-switch-ui.js 200 6496  06bd0b7bec02
+/healthz 200 ; /readyz 200 (postgres, redis, rabbitmq, object_storage ok) ; /login.html 200
+manager.amparius.com 200 ; /_dev/ 404 ; /painel/ 404 ; /v1/context 404 ; /manager/ 404 em hml
+/v1/finance/approvals 401 (GET e POST) ; /v1/finance/cash-sessions POST 401 ; /v1/help/index 401
+/version público 404 (rota não exposta pelo Caddy); direto na 18100 = {"commit":"61d3e96"}
+goose célula 75 ; goose control 4 ; amparius_app super=f bypassrls=f ; amparius_control_app f/f
+5xx: 0 desde o corte nos logs da borda e da API
+help na imagem: 34 páginas, indexVersion 36 (o repo já está em 37 — sai no próximo build da API)
+```
+
+Dois POSTs de sonda (approvals e cash-sessions) responderam 000/timeout na primeira tentativa e
+401 na repetição, ~1,3 s; os GETs e as demais rotas nunca falharam. Sem 5xx nos logs.
+
+### Rollback (nada executado)
+
+```sh
+# 1) entry volta ao 6DLAOP4R
+cd /opt/amparius-staging-releases/detalhe-usuario-3525462 && bash web-cutover.sh rollback
+
+# 2) clássicos voltam ao conjunto de 61d3e96 (só auth-session muda: 22.589 -> 18.896)
+bash /opt/amparius-staging-releases/detalhe-usuario-3525462/web-classicos.sh rollback \
+  da40d77 /opt/amparius-staging-releases/prep-6e0cad3.ONAIoB/preview \
+  /opt/amparius-staging-releases/detalhe-usuario-3525462
+```
+
+Os dois lados vão juntos: o `app.previous` guarda `6DLAOP4R` e o `classicos.pre-da40d77` guarda
+`auth-session.js` de 18.896 B `de40774fd6e2…` na raiz e em `app/` (ambos conferidos por hash).
+Reverter só um dos lados reproduz o mesmo estado quebrado que o parecer descreve. Sem Caddy, sem
+API, sem banco: a API `61d3e96`/18100 e o Caddy `fcb3bbde` não foram tocados. Não apagar
+`classicos.pre-da40d77`, `classicos.da40d77` nem imagens.
+
+### Não provado neste corte
+
+- Aba nova digitada em navegador real (sessionStorage vazio), com 1, 2 e 3 abas, e duas abas novas
+  ao mesmo tempo. — **NEEDS EVIDENCE**
+- Aviso "Sessão encerrada em outra aba" visível nos dois idiomas e o Sair vindo de aba em outra
+  empresa. — **NEEDS EVIDENCE**
+- F5 indo pelo refresh (não pelo handshake) com o clássico novo e `/login.html` legado aberto na
+  mesma origem. — **NEEDS EVIDENCE**
+- Guia v7 e índice 37 **pela borda**: o repositório está em 37, mas a imagem da API ainda serve
+  `indexVersion 36` com 34 páginas. Sai no próximo build da API, como o Líder definiu. — pendência
+  registrada, não é falha deste corte.
+- `web-cutover.sh` continua fora do repositório (cartão F5); só o runbook e o script na VPS.
+- CI do GitHub não é gate.

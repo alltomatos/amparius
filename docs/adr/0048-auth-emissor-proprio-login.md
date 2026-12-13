@@ -236,7 +236,9 @@ recomendado pela OWASP para refresh rotativo, já citado no pedido de
 Ronaldo): cada `refresh` consome o token atual e emite um novo na mesma
 `family_id`; usar um token já rotacionado revoga **toda a família** e grava
 `login_audit` com `result=refresh_reuse_detected` — tratado como possível
-token roubado, não como erro de concorrência.
+token roubado, não como erro de concorrência. **Exceção:** rotação perdida
+dentro da janela de corrida entre abas do mesmo usuário não é reuso — ver
+"Emenda de 13/12/2026 — janela de corrida do refresh", ao final.
 
 `logout` revoga só o refresh token da sessão atual. `revoke` (autenticado,
 exige a própria senha ou é disparado pelo admin SaaS) revoga todas as famílias
@@ -514,7 +516,9 @@ para a senha de cada um.
    sucesso zera o contador.
 3. `refresh` rotaciona o token (hash antigo marcado `rotated_at`, novo hash
    gravado); reusar um refresh já rotacionado revoga toda a família e é
-   auditado como `refresh_reuse_detected`.
+   auditado como `refresh_reuse_detected` — salvo corrida benigna dentro da
+   janela de 15 s, que responde `409 REFRESH_RACE` sem revogar
+   (emenda de 13/12/2026).
 4. `refresh` com `companyId` diferente, mas vinculado ao usuário, emite access
    token da nova empresa sem novo login; `companyId` não vinculado é recusado.
 5. `logout` revoga só a sessão atual; `revoke` revoga todas as sessões do
@@ -905,3 +909,121 @@ comandos acima são os que AUTH-01B deve manter verdes ao final, reproduzindo
 o padrão já usado pelo ADR 0024/0038. A emenda de 30/11/2026 acrescenta os
 critérios de aceite testáveis listados em cada item acima, a implementar em
 AUTH-01B.x — nenhum código de produção é alterado por este ADR.
+
+## Emenda de 13/12/2026 — janela de corrida do refresh (S3hQIh2c)
+
+Status: aceita · 13/12/2026 · referência: cartão S3hQIh2c · complementa o §7
+(sessão, rotação e revogação) e o contrato `auth-login-v1.md`.
+
+### Fato que motivou a emenda
+
+A homologação de 13/12/2026 (`docs/qa/hml-78nd6dma-b30c585-2026-12-13.md`)
+reproduziu o defeito: duas abas do mesmo usuário, com o mesmo refresh token
+(sessionStorage copiado ao abrir a segunda aba), disparam `POST /v1/auth/refresh`
+concorrentes. A vencedora rotaciona; a perdedora recebe
+`ErrRefreshTokenAlreadyRotated` e o código tratava isso como reuso:
+`RevokeRefreshFamily("refresh_reuse_detected")`. Resultado: a família inteira
+era revogada e **as duas abas** caíam para a tela de login no meio do trabalho.
+
+### Decisão
+
+1. **Janela explícita e curta.** Uma rotação perdida é tratada como **corrida
+   benigna** — não como reuso — quando, e somente quando, todas as condições
+   valem:
+   - o token foi rotacionado há no máximo **`refreshRaceWindow = 15 s`**
+     (constante em `internal/modules/identity/refresh.go`);
+   - o próprio token não está revogado;
+   - a família não tem nenhuma linha revogada
+     (`Repository.RefreshFamilyRevoked`).
+2. **O que a perdedora recebe.** `409 REFRESH_RACE` (código novo), mensagem
+   neutra, `details` objeto, sem `accessToken`/`refreshToken`, com
+   `Cache-Control: no-store`. Nada é revogado e **nenhuma auditoria de reuso é
+   gravada** — corrida não é comprometimento.
+3. **O vencedor não muda.** `200` com o par novo, como sempre.
+4. **Fora da janela, geração anterior ou família revogada: reuso.** Mantém o
+   comportamento do §7 — revoga a família inteira, grava
+   `login_audit.result = refresh_reuse_detected` e responde
+   `401 REFRESH_REUSE_DETECTED`.
+5. **Revogação explícita vence a janela.** Se o token (ou a família) foi
+   revogado no intervalo — logout, `revoke` ou reuso anterior — a resposta é
+   `401 REFRESH_INVALID`; corrida nunca ressuscita sessão revogada.
+6. **Fail-closed.** Erro ao consultar a família, relógio do banco à frente ou
+   rotação no futuro caem no caminho de reuso (revoga), nunca no de corrida.
+7. **Sem migration.** A decisão usa `rotated_at`/`revoked_at` já existentes em
+   `identity.refresh_token`; nenhuma coluna, índice ou contrato de banco muda.
+
+### Por que 15 s
+
+Duas abas do mesmo navegador fazem o refresh a milissegundos de distância; a
+distância real inclui latência, retry de rede e fila do pool — segundos, não
+minutos. 15 s cobre com folga esse intervalo e é curto o bastante para não ser
+uma janela útil a um atacante: o perdedor **não recebe token nenhum**, então o
+único efeito da janela é postergar a revogação da família quando o replay
+acontece imediatamente após a rotação legítima. A comparação usa o relógio do
+processo contra `rotated_at` gravado por `now()` do Postgres; atraso do nó da
+API acima de 15 s degrada para o comportamento anterior (reuso), nunca para
+uma janela maior.
+
+### Trade-off de segurança (aceito)
+
+- **Replay de token roubado dentro de 15 s não revoga a família.** O atacante
+  recebe `409` e nenhum token; a sessão legítima continua viva. Nesse intervalo
+  o servidor perde o sinal "possível token roubado" — mas ganha a garantia de
+  que uma corrida benigna não derruba o usuário. O risco é limitado: o
+  atacante não obtém credencial (não há token no 409) e a próxima rotação
+  legítima ou qualquer replay posterior a 15 s continua revogando tudo. A
+  alternativa anterior (revogar sempre) provou-se pior na prática: derrubava
+  sessões legítimas em uso normal (duas abas).
+- **Não emitir token ao perdedor.** Emitir um segundo par para o mesmo token
+  criaria duas famílias/dois tokens válidos a partir de uma única credencial —
+  exatamente o que a rotação existe para evitar — e mascararia reuso real como
+  sucesso. A perdedora só é liberada com o token que a vencedora já recebeu.
+- **Coordenação entre abas é do cliente.** O servidor não tem canal para saber
+  que duas requisições vêm do mesmo usuário na mesma máquina, e não deve
+  serializar refresh por usuário (transformaria concorrência legítima em fila
+  global). O `409 REFRESH_RACE` é o contrato para o cliente coordenar —
+  `sessionStorage`, `BroadcastChannel`/`storage` event, repetir com o token
+  vencedor — em fatia própria do Frontend. Nenhum retry automático no servidor.
+
+### Alternativas descartadas
+
+- **Idempotência automática por hash de token** (devolver a resposta da
+  vencedora ao perdedor): exigiria guardar o par emitido em claro no servidor
+  ou um cache compartilhado entre réplicas, e transformaria replay de token
+  roubado em entrega de credencial nova.
+- **Lock distribuído por token/usuário**: resolve a corrida mas adiciona
+  dependência de infraestrutura e serializa o refresh; não é necessária para o
+  problema, que é de decisão (revogar ou não), não de exclusão mútua.
+- **Grace period mais longo (minutos)**: amplia sem necessidade a janela em
+  que replay não revoga; 15 s já cobre a distância real entre abas.
+
+### Critérios de aceite testáveis
+
+- Duas rotações concorrentes do mesmo token (PostgreSQL real): exatamente uma
+  `200` e uma `409 REFRESH_RACE`; família sem nenhuma revogação; o token da
+  vencedora rotaciona de novo com `200`
+  (`TestRefreshRaceWindowTwoTabsKeepFamilyAlive`).
+- Replay do token antigo depois da janela: `401 REFRESH_REUSE_DETECTED`,
+  família toda revogada, exatamente uma auditoria `refresh_reuse_detected`
+  (`TestRefreshReplayOutsideWindowRevokesFamily`).
+- Família com qualquer revogação recente nunca vira corrida
+  (`TestRefreshFamilyRevokedIsNeverARace`); logout seguido de replay é
+  `401 REFRESH_INVALID` (`TestRefreshFamilyRevokedByLogoutRejectsReplay`).
+- `Idempotency-Key` repetida devolve a mesma sessão sem rotação nova
+  (`TestRefreshIdempotencyKeyReplayReturnsSameSession`).
+- Reuso/corrida de um tenant não toca família, token nem auditoria de outro
+  (`TestRefreshRaceDoesNotLeakAcrossTenants`).
+- Contrato HTTP do `409` (código, corpo sem token, `Cache-Control: no-store`)
+  e códigos posteriores (`TestRefreshRaceHTTPContract`).
+- Regra pura da janela (limites, futuro, revogado, família revogada)
+  (`TestRefreshRaceWindowBoundaries`).
+
+### Verificação
+
+```text
+go test ./internal/modules/identity/... -count=1      # com DSN local
+go test ./cmd/api ./internal/platform/http -count=1
+go build ./...
+go vet ./...
+```
+

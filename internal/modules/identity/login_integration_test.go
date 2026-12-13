@@ -327,11 +327,23 @@ func TestAUTH01BRefreshRotationReuseDetectionAndIdempotentReplay(t *testing.T) {
 		t.Fatal("rotação deveria emitir um novo refresh token")
 	}
 
-	// Reuso do token já rotacionado revoga a família inteira.
-	if _, err := f.service.Refresh(f.ctx, session.RefreshToken, nil, ""); !errors.Is(err, identity.ErrRefreshReuseDetected) {
-		t.Fatalf("reuso do token antigo deveria devolver ErrRefreshReuseDetected, obtido %v", err)
+	// Replay imediato do token já rotacionado é corrida de abas, não reuso
+	// (ADR 0048, emenda de 13/12/2026): 409 REFRESH_RACE, nada é revogado.
+	if _, err := f.service.Refresh(f.ctx, session.RefreshToken, nil, ""); !errors.Is(err, identity.ErrRefreshRace) {
+		t.Fatalf("replay dentro da janela de corrida deveria devolver ErrRefreshRace, obtido %v", err)
 	}
-	if _, err := f.service.Refresh(f.ctx, rotated.RefreshToken, nil, ""); !errors.Is(err, identity.ErrRefreshInvalid) {
+	afterRace, err := f.service.Refresh(f.ctx, rotated.RefreshToken, nil, "")
+	if err != nil {
+		t.Fatalf("corrida benigna não pode revogar a família: %v", err)
+	}
+
+	// Fora da janela, o mesmo replay é reuso de verdade: revoga a família
+	// inteira e audita.
+	f.ageRotatedTokens(t, owner.TenantID)
+	if _, err := f.service.Refresh(f.ctx, session.RefreshToken, nil, ""); !errors.Is(err, identity.ErrRefreshReuseDetected) {
+		t.Fatalf("reuso do token antigo fora da janela deveria devolver ErrRefreshReuseDetected, obtido %v", err)
+	}
+	if _, err := f.service.Refresh(f.ctx, afterRace.RefreshToken, nil, ""); !errors.Is(err, identity.ErrRefreshInvalid) {
 		t.Fatalf("token novo da mesma família deveria ter sido revogado pelo reuso detectado, obtido %v", err)
 	}
 

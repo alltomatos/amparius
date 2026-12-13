@@ -202,6 +202,27 @@ diferente, valida contra `identity.user_company` antes de emitir. Resposta
 `200` igual ao login (novo `accessToken` + novo `refreshToken` — rotação
 sempre acontece, mesmo sem troca de empresa).
 
+**Corrida entre abas do mesmo usuário (emenda do ADR 0048 de 13/12/2026):**
+duas abas/dispositivos que copiam o mesmo refresh token podem rotacionar ao
+mesmo tempo. Só uma vence (`200` com o par novo). A perdedora **não recebe
+token** e **não revoga nada**: se o token foi rotacionado há no máximo 15 s e a
+família não tem nenhuma revogação, a resposta é `409 REFRESH_RACE` e a sessão
+continua viva. O cliente é quem coordena as abas — publica o par novo (ex.:
+`BroadcastChannel`) e repete a chamada com o refresh token da vencedora; nunca
+guarda o token perdedor nem faz logout por causa do `409`.
+
+- A janela (`15 s`, constante `refreshRaceWindow` em
+  `internal/modules/identity/refresh.go`) cobre a distância real entre as duas
+  requisições e não emite credencial nenhuma para o perdedor; por isso não
+  amplia a superfície de replay de token roubado.
+- Fora da janela, token de geração anterior ou família já revogada continuam
+  sendo **reuso**: a família inteira é revogada e a resposta é
+  `401 REFRESH_REUSE_DETECTED` (auditoria `refresh_reuse_detected`).
+- `409 REFRESH_RACE` não é `REFRESH_INVALID`: o cliente **não** deve limpar a
+  sessão nem mandar o usuário ao login. Só `401` encerra a sessão.
+- Nenhuma auditoria de reuso é gravada para a corrida benigna; a auditoria
+  continua exclusiva do reuso real.
+
 Sessão restrita (#260-A2): se o token anterior não tem empresa (`companyId`
 `null`), o refresh sem `companyId` promove automaticamente quando o usuário
 passou a ter exatamente um vínculo em `identity.user_company` — é o caminho
@@ -219,8 +240,14 @@ Erros:
 | HTTP | code | Quando |
 |---|---|---|
 | 401 | `REFRESH_INVALID` | token inexistente, expirado ou já revogado |
-| 401 | `REFRESH_REUSE_DETECTED` | token já havia sido rotacionado (família toda revogada nesta resposta) |
+| 401 | `REFRESH_REUSE_DETECTED` | token rotacionado fora da janela de corrida (15 s), geração anterior ou família já revogada — família toda revogada nesta resposta |
+| 409 | `REFRESH_RACE` | rotação concorrente benigna: mesmo token rotacionado há ≤ 15 s e família sadia. Nada é revogado, nenhum token vai no corpo; repetir com o token da vencedora |
 | 403 | `COMPANY_NOT_ALLOWED` | `companyId` informado não vinculado ao usuário |
+
+`409 REFRESH_RACE` não contém `accessToken` nem `refreshToken`; a mensagem é
+neutra e não revela usuário, token ou família. Detalhe em
+`docs/adr/0048-auth-emissor-proprio-login.md`, emenda "Janela de corrida do
+refresh".
 
 Cliente pode enviar `Idempotency-Key` opcional (1–200 caracteres): uma
 repetição com a mesma chave e o mesmo `refreshToken` dentro de uma janela
@@ -428,3 +455,22 @@ bloquear login legítimo quando o Redis está fora do ar.
 - Dois tenants com o mesmo e-mail, cada um tornado ambíguo
   independentemente: a lista de seleção devolvida para a senha de um nunca
   contém empresa do outro tenant (PostgreSQL descartável).
+
+## Testes de contrato mínimos (corrida de refresh entre abas, 13/12/2026)
+
+- Duas rotações concorrentes do mesmo refresh token: exatamente uma `200` e
+  uma `409 REFRESH_RACE`; nenhuma linha da família revogada, nenhuma auditoria
+  `refresh_reuse_detected` e o refresh token da vencedora rotaciona de novo
+  com `200` (PostgreSQL descartável).
+- Replay do mesmo token antigo depois da janela de 15 s: `401
+  REFRESH_REUSE_DETECTED`, família toda revogada e exatamente uma auditoria
+  `refresh_reuse_detected`.
+- Família revogada (logout, revoke ou reuso anterior): `401 REFRESH_INVALID`
+  para qualquer token dela, inclusive replay imediato; revogação explícita
+  vence a janela.
+- `Idempotency-Key` repetida com o mesmo token: mesma sessão devolvida, sem
+  rotação nova.
+- Corrida e reuso de um tenant não revogam família, token nem auditoria de
+  outro tenant.
+- Corpo do `409`: `code=REFRESH_RACE`, `details` objeto, sem `accessToken` e
+  sem `refreshToken`, `Cache-Control: no-store`.

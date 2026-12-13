@@ -325,6 +325,12 @@ func writeAuthServiceError(w http.ResponseWriter, r *http.Request, err error) {
 		writeAuthProductionError(w, r, http.StatusUnauthorized, "REFRESH_INVALID", "refresh token inválido")
 	case errors.Is(err, ErrRefreshReuseDetected):
 		writeAuthProductionError(w, r, http.StatusUnauthorized, "REFRESH_REUSE_DETECTED", "reuso de refresh token detectado")
+	case errors.Is(err, ErrRefreshRace):
+		// Corrida benigna entre abas do mesmo usuário (ADR 0048, emenda de
+		// 13/12/2026): nada foi revogado e nenhum token vai no corpo. O
+		// cliente sincroniza as abas (BroadcastChannel) e repete com o token
+		// que a vencedora recebeu. Mensagem neutra, sem token/usuário.
+		writeAuthProductionError(w, r, http.StatusConflict, "REFRESH_RACE", "outra renovação desta sessão está em andamento; repita com o token mais recente")
 	case errors.Is(err, ErrCredentialTokenExpired):
 		writeAuthProductionError(w, r, http.StatusGone, "TOKEN_EXPIRED", "token expirado")
 	case errors.Is(err, ErrCredentialTokenConsumed):

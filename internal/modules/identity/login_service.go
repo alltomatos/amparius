@@ -39,6 +39,14 @@ var (
 	ErrCompanyNotAllowed    = errors.New("empresa não vinculada ao usuário")
 	ErrRefreshInvalid       = errors.New("refresh token inválido")
 	ErrRefreshReuseDetected = errors.New("reuso de refresh token detectado")
+	// ErrRefreshRace é a rotação perdida dentro da janela de corrida
+	// (refreshRaceWindow, emenda do ADR 0048 de 13/12/2026): outro pedido
+	// rotacionou o mesmo refresh token há poucos segundos e a família está
+	// sadia. Não é reuso: nada é revogado e nenhum token é emitido para o
+	// perdedor; o cliente repete com o token vencedor (409 REFRESH_RACE no
+	// contrato auth-login-v1). Fora da janela, geração anterior ou família
+	// revogada continuam caindo em ErrRefreshReuseDetected.
+	ErrRefreshRace = errors.New("rotação de refresh concorrente em andamento")
 	// ErrNoPermission cobre indistintamente "usuário sem grupo" e "grupo sem
 	// permissão efetiva" (ADR 0056 §4, RBAC-01B): a mensagem e a auditoria são
 	// idênticas nos dois casos para não revelar qual se aplica.
@@ -423,6 +431,10 @@ func restrictedSessionPermissions(permissions []string) []string {
 // rotaciona para um novo par. Sem companyID, mantém a empresa gravada no
 // token anterior; com companyID diferente, valida contra identity.user_company
 // antes de emitir.
+//
+// Rotação perdida dentro de refreshRaceWindow e com a família sadia não é
+// reuso: responde ErrRefreshRace (409 REFRESH_RACE) sem revogar nada e sem
+// emitir token — o cliente coordena as abas e repete com o token vencedor.
 func (s *LoginService) Refresh(ctx context.Context, rawToken string, companyID *uuid.UUID, idempotencyKey string) (SessionResult, error) {
 	tokenHash := hashOpaqueToken(rawToken)
 	if cached, ok := s.idempotency.Get(idempotencyKey, tokenHash); ok {
@@ -440,6 +452,12 @@ func (s *LoginService) Refresh(ctx context.Context, rawToken string, companyID *
 	ctxTenant := db.WithTenant(ctx, record.TenantID)
 
 	if record.Reused() {
+		// A segunda aba chega depois de a vencedora já ter rotacionado: o
+		// token resolvido já traz rotated_at e a janela decide entre corrida
+		// (não revoga) e reuso (revoga + audita).
+		if s.refreshRaceAllowed(ctxTenant, record) {
+			return SessionResult{}, ErrRefreshRace
+		}
 		_ = s.repo.RevokeRefreshFamily(ctxTenant, record.FamilyID, "refresh_reuse_detected")
 		_ = s.repo.WriteLoginAudit(ctxTenant, record.UserID, LoginAuditRefreshReuseDetect)
 		return SessionResult{}, ErrRefreshReuseDetected
@@ -487,8 +505,19 @@ func (s *LoginService) Refresh(ctx context.Context, rawToken string, companyID *
 	rawNext, err := s.repo.RotateRefreshToken(ctxTenant, record, finalCompanyID, refreshTokenTTL)
 	if err != nil {
 		if errors.Is(err, ErrRefreshTokenAlreadyRotated) {
-			// Corrida perdida contra outra rotação concorrente do mesmo
-			// token: trata como reuso, já que a vencedora já rotacionou.
+			// Corrida contra outra rotação concorrente do mesmo token: o
+			// UPDATE condicional perdeu porque a vencedora marcou rotated_at
+			// (ou revogou a linha) entre a resolução acima e o UPDATE. Reler
+			// a linha diz qual dos dois casos é e se a rotação é recente.
+			raced, rerr := s.repo.ResolveRefreshToken(ctx, rawToken)
+			if rerr == nil && raced.Revoked() {
+				// Revogada por logout/revoke/reuso no intervalo: não é
+				// corrida nem reuso novo; a sessão simplesmente não vale mais.
+				return SessionResult{}, ErrRefreshInvalid
+			}
+			if rerr == nil && s.refreshRaceAllowed(ctxTenant, raced) {
+				return SessionResult{}, ErrRefreshRace
+			}
 			_ = s.repo.RevokeRefreshFamily(ctxTenant, record.FamilyID, "refresh_reuse_detected")
 			_ = s.repo.WriteLoginAudit(ctxTenant, record.UserID, LoginAuditRefreshReuseDetect)
 			return SessionResult{}, ErrRefreshReuseDetected
@@ -539,6 +568,26 @@ func (s *LoginService) Refresh(ctx context.Context, rawToken string, companyID *
 		s.idempotency.Put(idempotencyKey, tokenHash, result)
 	}
 	return result, nil
+}
+
+// refreshRaceAllowed responde se a rotação já ocorrida deve ser tratada como
+// corrida benigna (409 REFRESH_RACE) em vez de reuso. Consulta a família só
+// quando a janela já bate — o caminho normal (token ainda válido) não paga
+// essa query. Erro ao consultar a família ou família revogada cai em reuso:
+// fail-closed, nunca deixa de revogar por falta de informação.
+func (s *LoginService) refreshRaceAllowed(ctxTenant context.Context, rec RefreshRecord) bool {
+	now := time.Now().UTC()
+	if rec.RotatedAt == nil || rec.RevokedAt != nil {
+		return false
+	}
+	if !rec.RotatedWithin(now, refreshRaceWindow) {
+		return false
+	}
+	familyRevoked, err := s.repo.RefreshFamilyRevoked(ctxTenant, rec.FamilyID)
+	if err != nil {
+		return false
+	}
+	return isRefreshRace(rec, familyRevoked, now)
 }
 
 // Logout revoga a família do refresh token informado. Token desconhecido,

@@ -19,9 +19,29 @@ var ErrRefreshTokenNotFound = errors.New("refresh token não encontrado")
 // concorrentes do mesmo token: só uma vence o UPDATE condicional.
 var ErrRefreshTokenAlreadyRotated = errors.New("refresh token já rotacionado")
 
+// refreshRaceWindow é a janela em que perder a rotação de um refresh token é
+// tratada como corrida legítima entre abas/dispositivos do mesmo usuário, e
+// não como reuso (ADR 0048, emenda "Janela de corrida do refresh", 13/12/2026).
+//
+// Por que 15 s: duas abas do mesmo navegador copiam o mesmo refresh token de
+// sessionStorage e disparam o refresh praticamente juntas; a distância entre as
+// duas requisições é de milissegundos a poucos segundos (latência, retry de
+// rede, fila do pool). 15 s cobre esse intervalo com folga sem criar janela
+// útil para replay de token roubado: o perdedor não recebe token nenhum (409
+// REFRESH_RACE) — a janela só evita revogar a família inteira por uma corrida
+// benigna. Fora dela, geração anterior ou família já revogada continuam sendo
+// reuso: revoga tudo, audita e responde 401.
+//
+// A comparação usa o relógio do processo contra rotated_at gravado pela
+// própria transação de rotação (now() do Postgres). Relógio do nó da API
+// atrasado em mais de 15 s em relação ao banco degrada para o comportamento
+// anterior (reuso, fail-closed), nunca para uma janela maior.
+const refreshRaceWindow = 15 * time.Second
+
 // RefreshRecord é uma linha de identity.resolve_refresh_token (ADR 0048 §7).
-// A decisão entre REFRESH_INVALID e REFRESH_REUSE_DETECTED cabe a quem chama,
-// a partir de RotatedAt/RevokedAt/ExpiresAt.
+// A decisão entre REFRESH_INVALID, REFRESH_RACE e REFRESH_REUSE_DETECTED cabe
+// a quem chama, a partir de RotatedAt/RevokedAt/ExpiresAt e da saúde da família
+// (isRefreshRace).
 type RefreshRecord struct {
 	TenantID  uuid.UUID
 	ID        uuid.UUID
@@ -39,9 +59,36 @@ func (rec RefreshRecord) Expired() bool {
 }
 
 // Reused informa se o token já havia sido rotacionado (replay de um token
-// substituído) — sinal de reuso que deve revogar a família inteira.
+// substituído) — sinal de reuso que deve revogar a família inteira, salvo
+// quando isRefreshRace reconhece uma corrida recente e saudável.
 func (rec RefreshRecord) Reused() bool {
 	return rec.RotatedAt != nil
+}
+
+// RotatedWithin informa se rotated_at está a no máximo window no passado de
+// at. Rotação futura (relógio do banco à frente do processo) não conta.
+func (rec RefreshRecord) RotatedWithin(at time.Time, window time.Duration) bool {
+	if rec.RotatedAt == nil {
+		return false
+	}
+	age := at.UTC().Sub(rec.RotatedAt.UTC())
+	return age >= 0 && age <= window
+}
+
+// isRefreshRace decide se um token já rotacionado deve ser respondido como
+// corrida benigna (409 REFRESH_RACE: nada é revogado, nada é emitido) em vez
+// de reuso (401 REFRESH_REUSE_DETECTED: família revogada + auditoria).
+//
+// Só é corrida quando TODAS as condições valem: a rotação é recente
+// (refreshRaceWindow), o próprio token não está revogado e a família não tem
+// nenhuma revogação — família revogada é decisão explícita (logout, revoke ou
+// reuso anterior) e nunca pode ser mascarada como corrida. Qualquer dúvida cai
+// no caminho de reuso (fail-closed).
+func isRefreshRace(rec RefreshRecord, familyRevoked bool, at time.Time) bool {
+	if rec.RevokedAt != nil || familyRevoked {
+		return false
+	}
+	return rec.RotatedWithin(at, refreshRaceWindow)
 }
 
 // Revoked informa se a família já foi revogada (logout, reuso detectado ou
@@ -155,6 +202,30 @@ func nullableCompany(companyID uuid.UUID) any {
 		return nil
 	}
 	return companyID
+}
+
+// RefreshFamilyRevoked informa se algum token da família já está revogado.
+// É a condição de "família sã" da janela de corrida (isRefreshRace): uma
+// família com revogação é decisão explícita e prevalece sobre a corrida.
+// Tenant vem do contexto, como nas demais operações de refresh_token.
+func (r *Repository) RefreshFamilyRevoked(ctx context.Context, familyID uuid.UUID) (bool, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return false, err
+	}
+	var revoked bool
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1
+				  FROM identity.refresh_token
+				 WHERE tenant_id = $1 AND family_id = $2 AND revoked_at IS NOT NULL
+			)`, tenantID, familyID).Scan(&revoked)
+	})
+	if err != nil {
+		return false, fmt.Errorf("checar família de refresh revogada: %w", err)
+	}
+	return revoked, nil
 }
 
 // RevokeRefreshFamily revoga todos os tokens de uma família (reuso detectado

@@ -373,28 +373,29 @@ func TestCompany02ABootstrapWithoutCompany(t *testing.T) {
 	}
 	wg.Wait()
 	close(results)
-	var winners, reuses int
+	var winners, races int
 	var winner identity.SessionResult
 	for result := range results {
 		switch {
 		case result.err == nil:
 			winners++
 			winner = result.session
-		case errors.Is(result.err, identity.ErrRefreshReuseDetected):
-			reuses++
+		case errors.Is(result.err, identity.ErrRefreshRace):
+			races++
 		default:
 			t.Fatalf("erro inesperado na promoção concorrente: %v", result.err)
 		}
 	}
-	if winners != 1 || reuses != 1 {
-		t.Fatalf("promoção concorrente: winners=%d reuses=%d", winners, reuses)
+	if winners != 1 || races != 1 {
+		t.Fatalf("promoção concorrente: winners=%d races=%d", winners, races)
 	}
 	if winner.CompanyID != companyC.CompanyID {
 		t.Fatalf("vencedor deveria promover para %s, veio %s", companyC.CompanyID, winner.CompanyID)
 	}
-	// O perdedor revoga a família inteira, inclusive o token do vencedor.
-	if _, err := loginService.Refresh(f.ctx, winner.RefreshToken, nil, "company02a-race-post-"+uuid.NewString()); !errors.Is(err, identity.ErrRefreshInvalid) {
-		t.Fatalf("refresh do vencedor deveria estar revogado, obteve %v", err)
+	// A perdedora da corrida não revoga a família (ADR 0048, emenda de
+	// 13/12/2026): o token do vencedor continua utilizável.
+	if _, err := loginService.Refresh(f.ctx, winner.RefreshToken, nil, "company02a-race-post-"+uuid.NewString()); err != nil {
+		t.Fatalf("token da vencedora deveria continuar utilizável após a corrida: %v", err)
 	}
 	rec = company02ARequest(router, http.MethodGet, "/v1/identity/company", promoted.AccessToken, "", "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"hasCompany":true`) {

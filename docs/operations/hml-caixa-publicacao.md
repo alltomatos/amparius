@@ -1384,3 +1384,132 @@ imagem.
 [Publicação inicial](hml-app-publicacao.md) ·
 [ADR 0052](../adr/0052-shadcn-tailwind-preact-compat.md) ·
 [Guia de caixa](../userguide/caixa-sessoes-e-conciliacao.md)
+
+## §7.16 API `b30c585` e web `E4AP6IAN` — esperado confirmado no fechamento de caixa (78nd6DmA, 13/12/2026)
+
+Commit único `b30c585` (`fix(financeiro): confirma o valor esperado no fechamento do caixa`),
+sobre `b6c3d20`. `main` = `origin/main` = `b30c585`. **Sem migração** (schema 75).
+A ordem foi obrigatória: **API primeiro**, porque a API publicada (`0f5d624`) recusa
+`expected_amount_cents` com 400 (`DisallowUnknownFields`); web e clássicos depois; Caddy por último.
+
+### Gate local (12/12/2026, sem CI do GitHub)
+
+```text
+go test ./internal/modules/finance -count=1   -> ok 34.066s (Postgres local 55433, amparius_app)
+go build ./...                                -> exit 0
+go vet ./internal/modules/finance/...         -> exit 0
+npm test                                      -> node 70/70 + vitest 345/345 (33 arquivos)
+npm run help:check                            -> HELP_OK: 34 páginas, índice 4369 B gzip (indexVersion 35)
+npm run build                                 -> gate OK, entry app-E4AP6IAN.js
+financeiro 84,9/90,0 KB; app 19,5/30,0; home 40,9/41,0; ativação 32,2/33,0; ajuda 4,2/6,0; CSS 9,0/11,0
+CSP Select: sha256-441zG27rExd4/il+NvIqyL8zFx5XmyNQtE381kSkUJk= (igual ao publicado)
+```
+
+### Imagem e catálogo
+
+- O build **local** falhou por `unexpected EOF` ao baixar módulos Go dentro do Docker Desktop
+  (proxy.golang.org e espelhos; três tentativas). Registrado como limitação de rede da estação,
+  não do repositório.
+- Imagem construída **na VPS**, pelo Dockerfile real do commit, em worktree
+  `/opt/amparius-staging-releases/build-b30c585`:
+  `docker build --platform linux/amd64 --build-arg SERVICE=api --build-arg BUILD_COMMIT=b30c585`.
+  Imagem `amparius-api:staging-b30c585`, id
+  `sha256:4dcae3e5c2b9b23e4c98bf1b51a896e353518c395ebd5fdce9346d628e6c17e9`, 36,2 MB,
+  linux/amd64, usuário `amparius`.
+- Conferido **dentro da imagem**: `indexVersion=35`, 34 páginas,
+  `erp-financeiro-caixa-fechar` **versão 6** (com a linha `CASH_EXPECTED_CHANGED`), binário com `b30c585`.
+
+### API (primeiro)
+
+- `amparius-staging-api-live-b30c585` em `127.0.0.1:18099`, `--network staging_default`,
+  `--restart unless-stopped`, ambiente extraído da `0f5d624` para `/root/.amparius-api-b30c585.env`
+  (0600, removível). Início `03:34:29Z`.
+- `amparius-staging-api-live-0f5d624` (18098) **preservada e no ar**.
+- `/version`: `18099={"commit":"b30c585"}`; `18098={"commit":"0f5d624"}`.
+- `/readyz` na 18099: `ready` com postgres, redis, rabbitmq e object_storage.
+
+### Web e clássicos (depois)
+
+- `web.tar` 813.568 B, sha256 `742e2cfb8898fa774c8351047d2f7553fbcb6ccbd9da4c81d492e45d79251be4`;
+  anterior guardado em `web.tar.prev-M75NDVUI` (sha256 `b3d398cb…`).
+- Clássicos publicados a partir de `classicos-src-b30c585` (pack com `COMMIT` + `SHA256SUMS`):
+  **11 conferências de disco OK** e **7 de hash servido OK**. Backup `classicos.pre-b30c585`
+  (11 `PRESENTES`) e cópia `classicos.b30c585`.
+- `web-cutover.sh publish` passou no `check` (`CLASSICOS OK b30c585…`) e trocou o `app`;
+  a conferência pública interna do script caiu no meio por **reset da conexão SSH** (rede da estação),
+  não por divergência. O corte ficou aplicado às `03:41:55Z` e a conferência foi refeita em
+  separado, arquivo por arquivo (`TOTAL=892 FAIL=0`).
+- Entry **`app-E4AP6IAN.js`**, CSS `app-83a41ace6a7f.css` (inalterado). `index.html` 1.531 B,
+  sha256 `bb023123959cfcdac7e2d8870398904925604be28ce92562df85b84f72799150`.
+- Chunks novos das abas e da rota: `ApprovalQueue-4CKDVHLQ.js`, `ParcelasPanel-ZJBQ5OOQ.js`,
+  `PayablePanel-HNYSLRFD.js`, `financeiro-5CSGLJKZ.js` (49.767 B) — todos 200 `text/javascript`.
+- `app.previous` guarda **`M75NDVUI`**.
+- `dist` com 892 arquivos públicos (os chunks antigos continuam no diretório; o `index.html`
+  referencia só os novos — comportamento já existente do `web-cutover.sh`).
+
+### Caddy (por último)
+
+- O Caddyfile do repo em `b30c585` ainda aponta para `18082` (LF); o ativo na borda é CRLF e aponta
+  para `18098`. Normalizados CRLF e porta, ativo e repo são **iguais**.
+- Render feito **a partir do ativo**, só a porta (`18098` → `18099`): sha256
+  `96df4ccd3f0a0c8a7156e33945abe157aed77cd859bc0796de165db34ccc7231`, 16 `reverse_proxy` para
+  `18099` e 0 para `18098`. `caddy validate` OK; `caddy-cutover.sh check` → `guardas OK`;
+  `apply` com `EXPECTED_BUILD_COMMIT=b30c585`. Borda reiniciada às `03:49:08Z`.
+- Anterior preservado em `pub-b30c585/Caddyfile.previous` com sha256
+  `b3f292e864791d7026c619e08479722eff524af8478dba93be202aa0631fbb78`.
+
+### Verificação (pela borda, sem token)
+
+```text
+/ = 200, entry app-E4AP6IAN.js, CSS app-83a41ace6a7f.css
+refs do index (app, css e 8 chunks) todas 200 text/javascript
+/client-api.js      200  32675  219334ec2baf…
+/login.js           200  12216  15a745324de9…
+/auth-catalog.js    200   4686  aae45f29535f…
+/auth-session.js    200  15377  19e85e388dd2…
+/route-guard.js     200   2131  7d15f6c535e9…
+/company-switch.js  200   5492  315531ea56ee…
+/company-switch-ui.js 200 6496  06bd0b7bec02…
+client-api.js servido: expected_amount_cents=6, getApproval=2, requires_approval=1
+/healthz 200 ; /readyz 200 ; /login.html 200 ; manager.amparius.com 200
+/_dev/ 404 ; /v1/context 404 ; /painel/ 404
+/v1/finance/approvals 401 ; /v1/finance/cash-sessions 401 ; /v1/help/index 401
+/version 18099 = b30c585 ; 18098 = 0f5d624
+goose 75 ; amparius_app rolsuper=f rolbypassrls=f ; amparius_control_app f/f
+5xx: 0 em 30 min nos logs de b30c585 e de 0f5d624
+manifest público do dist: TOTAL=892 FAIL=0 (03:53:25Z)
+help na imagem: 34 páginas, indexVersion 35, guia v6 com CASH_EXPECTED_CHANGED
+```
+
+### Rollback (nada executado)
+
+```sh
+# 1) web volta ao M75NDVUI (app.previous atual)
+cd /opt/amparius-staging-releases/detalhe-usuario-3525462 && bash web-cutover.sh rollback
+
+# 2) clássicos voltam ao conjunto anterior (raiz de 56CIMJDP, PUBLICADO antes deste corte)
+bash web-classicos.sh rollback b30c585 \
+  /opt/amparius-staging-releases/prep-6e0cad3.ONAIoB/preview \
+  /opt/amparius-staging-releases/detalhe-usuario-3525462
+
+# 3) Caddy volta ao b3f292e8 (16 upstreams para 18098)
+PREVIOUS=/opt/amparius-staging-releases/pub-b30c585/Caddyfile.previous
+ACTIVE=/opt/amparius-staging-releases/prep-9ecde70.tJ2o2I/src/deploy/staging/Caddyfile
+sha256sum "$PREVIOUS"   # b3f292e8… antes de aplicar
+cat "$PREVIOUS" > "$ACTIVE" && docker restart amparius-staging-https
+curl -fsS https://hml.amparius.com/healthz
+
+# 4) API: a 0f5d624/18098 nunca saiu do ar; parar a nova
+docker stop amparius-staging-api-live-b30c585
+```
+
+Sem banco, sem migração. Não apagar `0f5d624`, `b30c585`, imagens ou volumes.
+
+### Não provado neste corte
+
+- `GET /v1/help/index` e as páginas de ajuda **pela borda com sessão** (sem token dão 401):
+  34 páginas, `indexVersion 35` e guia v6 foram provados dentro da imagem que está servindo.
+- Navegador: o 409 `CASH_EXPECTED_CHANGED` reapresentando o novo esperado e a nova diferença,
+  e o segundo envio com a chave rotacionada.
+- O `web-cutover.sh` não terminou a própria conferência pública (conexão SSH caiu); a equivalência
+  foi provada pelo manifest externo (`892/0`), que é a mesma checagem (hash + bytes por arquivo).

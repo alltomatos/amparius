@@ -2,7 +2,7 @@
 help_id: client-web-navegacao-modulos
 title: Home e navegação por módulos
 locale: pt-BR
-version: 6
+version: 7
 app: erp-web
 module: platform
 screen_id: erp.home
@@ -67,7 +67,8 @@ interface, não de texto solto no código.
   fica em Configurações e é gravada por usuário e empresa.
 - **Sair** — encerra a sessão, limpa o cache de empresas do seletor e volta ao
   login; o próximo login não mostra empresas da sessão anterior. A saída vale
-  para todas as abas do mesmo navegador: as outras abas também voltam ao login.
+  para todas as abas do mesmo navegador: as outras abas também voltam ao login e
+  mostram o aviso "Sessão encerrada em outra aba".
   Do mesmo jeito, entrar ou trocar de empresa em uma aba vale para as demais.
 - **Tentar novamente** — repete a consulta de módulos quando ela falha.
 

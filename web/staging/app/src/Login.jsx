@@ -64,7 +64,9 @@ export function Login({ ctx, catalog, onAuthenticated, initialEmail, sessionExpi
   const [message, setMessage] = useState("");
   // gntFjdb1: a faixa de sessao expirada vale so para a tentativa seguinte;
   // some no primeiro envio (erro de credenciais mostra so o alerta dele).
-  const [showExpired, setShowExpired] = useState(Boolean(sessionExpired));
+  const peerNotice = ctx.session?.peerLogoutNotice?.(locale);
+  const [showExpired, setShowExpired] = useState(sessionExpired || peerNotice);
+  const sessionNotice = showExpired && (peerNotice || sessionExpiredText(locale));
   const [attempts, setAttempts] = useState(0);
   const [companies, setCompanies] = useState([]);
   const [pendingCompany, setPendingCompany] = useState("");
@@ -246,9 +248,9 @@ export function Login({ ctx, catalog, onAuthenticated, initialEmail, sessionExpi
           </div>
 
           <div data-slot="card-content" class="px-6">
-            {showExpired && (
+            {sessionNotice && (
               <div role="status" class="cw-notice">
-                {sessionExpiredText(locale)}
+                {sessionNotice}
               </div>
             )}
 

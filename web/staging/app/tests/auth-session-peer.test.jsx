@@ -1,8 +1,9 @@
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-const { createAuthSession, REFRESH_TOKEN_KEY } = createRequire(import.meta.url)("../../auth-session.js");
+const { createAuthSession, restoreSession, REFRESH_TOKEN_KEY } = createRequire(import.meta.url)("../../auth-session.js");
 const peers = [];
+const messages = [];
 const storage = () => {
   const data = new Map();
   return {
@@ -37,6 +38,7 @@ beforeEach(() => {
       peers.push(this);
     }
     postMessage(data) {
+      messages.push(data.type);
       for (const peer of peers) {
         if (peer !== this && peer.name === this.name) {
           Promise.resolve().then(() => peer.onmessage?.({ data: structuredClone(data) }));
@@ -48,6 +50,7 @@ beforeEach(() => {
 
 afterEach(() => {
   peers.length = 0;
+  messages.length = 0;
   localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -104,6 +107,7 @@ test("replica login e saída sem gravar ou registrar tokens", async () => {
   await a.session.logout();
   expect(b.session.hasRefreshToken()).toBe(false);
   expect(b.logout).toHaveBeenCalledTimes(0);
+  expect(b.session.peerLogoutNotice("pt-BR")).toBe("Sessão encerrada em outra aba");
   expect(write.mock.calls).toEqual([["amparius.auth.session.v1.signal", expect.stringMatching(/^logout:/)]]);
   for (const log of logs) expect(log).toHaveBeenCalledTimes(0);
 });
@@ -145,4 +149,35 @@ test("duas corridas seguidas limitam a troca explicita a dois POSTs", async () =
   expect(await outcome).toMatchObject({ code: "TENANT_MISMATCH" });
   expect(b.refresh).toHaveBeenCalledTimes(2);
   expect(b.session.getAccessToken()).toBe("access-segundo");
+});
+
+test("duas abas novas convergem com a aba autenticada, sem refresh próprio", async () => {
+  const a = tab(vi.fn());
+  await a.session.login();
+  const b = tab(vi.fn());
+  const c = tab(vi.fn());
+  await expect(Promise.all([restoreSession(b.session), restoreSession(c.session)]))
+    .resolves.toEqual(["authenticated", "authenticated"]);
+  for (const peer of [b, c]) {
+    expect(peer.session.getAccessToken()).toBe("access-login");
+    expect(peer.session.currentUser().companyId).toBe("empresa-a");
+    expect(peer.sessionStorage.getItem(REFRESH_TOKEN_KEY)).toBe("refresh-login");
+    expect(peer.refresh).not.toHaveBeenCalled();
+  }
+  expect(messages.filter((type) => type === "session-request")).toHaveLength(2);
+  expect(localStorage.length).toBe(0);
+});
+
+test("sem par, o boot volta ao login em 300 ms e nunca repete o pedido", async () => {
+  const { session } = tab(vi.fn());
+  const outcome = vi.fn();
+  const restoring = restoreSession(session).then(outcome);
+  await vi.advanceTimersByTimeAsync(299);
+  expect(outcome).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(outcome).toHaveBeenCalledWith("anonymous");
+  await restoring;
+  await expect(restoreSession(session)).resolves.toBe("anonymous");
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(messages).toEqual(["session-request"]);
 });

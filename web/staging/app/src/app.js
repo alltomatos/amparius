@@ -9,7 +9,6 @@ import { Suspense, lazy } from "preact/compat";
 import { useEffect, useState } from "preact/hooks";
 import { DEFAULT_LOCALE, Language, normalizeLocale } from "./i18n.js";
 import { bootstrapSession } from "./session.js";
-import { restoreSession } from "./session-restore.js";
 import loginMessages from "./locales/login.pt-BR.json";
 import { Login } from "./Login.jsx";
 import { expiryNavigation, loginDestination } from "./login-redirect.js";
@@ -65,7 +64,7 @@ function App() {
       return undefined;
     }
     let active = true;
-    restoreSession(ctx.session).then((outcome) => {
+    window.AmpariusAuthSession.restoreSession(ctx.session).then((outcome) => {
       if (!active) return;
       if (outcome === "expired") {
         // Mesma navegação do onSessionExpired (faixa + destino em memória),

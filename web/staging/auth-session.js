@@ -101,6 +101,9 @@
     let epoch = 0;
     let waitForPeer = null;
     let onPeerSession = null;
+    let peerRequest;
+    let acceptPeer;
+    let peerLogout = false;
     const browser = typeof window !== "undefined" ? window : null;
     let channel = null;
     try {
@@ -109,9 +112,24 @@
       // Storage events continuam disponíveis quando o canal é bloqueado.
     }
 
+    function restoreFromPeer() {
+      if (!channel) return "anonymous";
+      return peerRequest ??= new Promise((resolve) => {
+        const requestId = randomToken();
+        const timer = scheduleTimeout(() => finish("anonymous"), 300);
+        function finish(outcome) {
+          clearScheduledTimeout(timer);
+          acceptPeer = null;
+          resolve(outcome);
+        }
+        acceptPeer = { requestId, finish };
+        channel.postMessage({ type: "session-request", requestId });
+      });
+    }
+
     function publish(type, previousToken) {
       if (channel) {
-        channel.postMessage(type === "logout" ? { type } : {
+        channel.postMessage(type === "logout" ? { type, reason: "logout" } : {
           type, previousToken, session: currentSession(), expiresAt: accessTokenExpiresAt,
         });
         if (type !== "logout") return;
@@ -124,6 +142,8 @@
     }
 
     function endLocalSession() {
+      acceptPeer?.finish("anonymous");
+      peerLogout = false;
       epoch += 1;
       refreshInFlight = null;
       lastRefreshIdempotencyKey = { forToken: null, key: null };
@@ -131,9 +151,25 @@
       waitForPeer?.();
     }
 
-    function receive({ type, previousToken, session, expiresAt } = {}) {
+    function receive({ type, previousToken, session, expiresAt, requestId, reason } = {}) {
+      if (type === "session-request") {
+        if (requestId && isAuthenticated() && hasRefreshToken()) {
+          channel.postMessage({ type: "session-response", requestId,
+            session: currentSession(), expiresAt: accessTokenExpiresAt });
+        }
+        return;
+      }
+      if (type === "session-response") {
+        if (!acceptPeer || requestId !== acceptPeer.requestId || getRefreshToken()
+            || !session?.accessToken || !session.refreshToken || !(expiresAt > now())) return;
+        applySession(session, expiresAt, true);
+        acceptPeer.finish("authenticated");
+        return;
+      }
       if (type === "logout") {
+        const hadSession = !!(accessToken || getRefreshToken());
         endLocalSession();
+        peerLogout = hadSession && reason === "logout";
         onPeerSession?.();
         return;
       }
@@ -149,7 +185,7 @@
 
     if (channel) channel.onmessage = (event) => receive(event.data);
     else browser?.addEventListener("storage", (event) => {
-      if (event.key === AUTH_SIGNAL_KEY && event.newValue?.startsWith("logout:")) receive({ type: "logout" });
+      if (event.key === AUTH_SIGNAL_KEY && event.newValue?.startsWith("logout:")) receive({ type: "logout", reason: "logout" });
     });
 
     function currentSession() {
@@ -444,6 +480,10 @@
         onPeerSession = handler;
         return () => { onPeerSession = null; };
       },
+      restoreFromPeer,
+      peerLogoutNotice: (locale) => peerLogout ? ({
+        "es-419": "Sesión cerrada en otra pestaña",
+      }[locale] || "Sessão encerrada em outra aba") : "",
       refreshNow,
       switchCompany,
       getAccessToken,
@@ -456,5 +496,45 @@
     };
   }
 
-  return { createAuthSession, REFRESH_TOKEN_KEY };
+  // Restauração da sessão no boot do SPA (cartão Qr8O3EIX).
+  //
+  // O accessToken vive só em memória (auth-session.js), então todo F5 o perde.
+  // O refreshToken sobrevive no sessionStorage; o desenho (auth-01d-telas-login
+  // §3.2/§3.3) exige renovação silenciosa ao abrir, antes de decidir entre o
+  // login e o app. Este módulo é o ponto único dessa decisão, fora do entry para
+  // poder ser testado sem montar a tela.
+  //
+  // Saídas:
+  //   "authenticated"  sessão válida (já estava ou a renovação confirmou);
+  //   "anonymous"      sem refreshToken, ou a geração mudou durante a renovação;
+  //   "expired"        REFRESH_INVALID/REUSE: refreshToken revogado; a sessão
+  //                    já foi encerrada e o chamador mostra a faixa de expiração;
+  //   "offline"        falha não autenticacional (rede/5xx): NÃO limpa o token.
+
+  async function restoreSession(session) {
+    if (!session || typeof session.isAuthenticated !== "function") return "anonymous";
+    if (session.isAuthenticated()) return "authenticated";
+    if (!session.hasRefreshToken()) return session.restoreFromPeer();
+    // Geração que pediu a restauração: no reload o accessToken é null. Se um
+    // login/logout acontecer enquanto o refresh está em voo, a sessão já é
+    // outra e a recusa desta geração não pode encerrá-la (mesma guarda de epoch
+    // usada na troca de empresa e na renovação preventiva).
+    const generationToken = session.getAccessToken();
+    try {
+      await session.refreshNow();
+    } catch (err) {
+      const code = err && err.code;
+      if (session.getAccessToken() !== generationToken) return "anonymous";
+      if (code === "REFRESH_INVALID" || code === "REFRESH_REUSE_DETECTED") {
+        session.expire?.(code);
+        return "expired";
+      }
+      if (code === "REFRESH_RACE_TIMEOUT") return "expired";
+      if (code === "SESSION_CLOSED") return "anonymous";
+      return "offline";
+    }
+    return session.isAuthenticated() ? "authenticated" : "anonymous";
+  }
+
+  return { createAuthSession, restoreSession, REFRESH_TOKEN_KEY };
 });

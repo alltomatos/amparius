@@ -192,3 +192,50 @@ it("fecha a ajuda estática se a restauração da sessão falhar na carga fria",
     vi.unstubAllGlobals();
   }
 }, 30000);
+
+it("aba nova entra pela sessão da outra e exibe o aviso quando ela sai", async () => {
+  const channels = [];
+  vi.stubGlobal("BroadcastChannel", class {
+    constructor() { channels.push(this); }
+    postMessage(data) {
+      for (const channel of channels) {
+        if (channel !== this) queueMicrotask(() => channel.onmessage?.({ data }));
+      }
+    }
+  });
+  const source = window.AmpariusAuthSession.createAuthSession({
+    storage: fakeStorage(),
+    clientAPI: {
+      login: async () => ({
+        accessToken: tokenFor(USER.id), refreshToken: "peer-secret",
+        accessTokenExpiresIn: 600, user: USER,
+      }),
+      logout: async () => {},
+    },
+  });
+  try {
+    await source.login();
+    const calls = fetchFor();
+    await bootApp();
+    await screen.findByRole("button", { name: "Sair" }, { timeout: 15000 });
+    expect(refreshCalls(calls)).toHaveLength(0);
+    await source.logout();
+    expect(await screen.findByText("Sessão encerrada em outra aba")).toBeVisible();
+    expect(screen.getByLabelText("E-mail")).toBeVisible();
+    expect(screen.queryByText("Sessão expirada. Entre novamente.")).toBeNull();
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+    expect(localStorage.getItem("amparius.auth.session.v1.signal")).toMatch(/^logout:[a-f\d]+$/);
+    expect(JSON.stringify(localStorage)).not.toContain("peer-secret");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}, 30000);
+
+function fakeStorage() {
+  const values = new Map();
+  return {
+    getItem: (key) => values.get(key),
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key),
+  };
+}

@@ -4,7 +4,7 @@
 // app-boot-restore.test.jsx.
 import { expect, it, vi } from "vitest";
 import "../../auth-session.js";
-import { restoreSession } from "@/session-restore";
+const { restoreSession } = window.AmpariusAuthSession;
 
 const KEY = "amparius.auth.refreshToken";
 

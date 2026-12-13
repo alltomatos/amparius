@@ -252,6 +252,15 @@ da aba e exibe “Sessão expirada. Entre novamente.”. Sem `BroadcastChannel`,
 um marcador sem credenciais em storage permite propagar a saída. Nesse
 modo, uma colisão de refresh termina pelo mesmo timeout local.
 
+**Uma origem, uma sessão (decisão de Ronaldo, 13/12/2026).** As abas do mesmo
+navegador compartilham uma única sessão. Entrar em qualquer aba substitui a
+sessão das outras; trocar de empresa vale para todas; e sair em qualquer aba
+encerra a sessão de todas (pelo canal ou, sem ele, pelo marcador sem
+credenciais). O `sessionStorage` por aba é só o transporte do refresh token
+daquela aba, não uma sessão independente. Duas pessoas no mesmo navegador se
+separam por perfil do navegador, não por abas; sessões independentes na mesma
+origem, se algum cliente precisar, são decisão de produto separada.
+
 Sessão restrita (#260-A2): se o token anterior não tem empresa (`companyId`
 `null`), o refresh sem `companyId` promove automaticamente quando o usuário
 passou a ter exatamente um vínculo em `identity.user_company` — é o caminho

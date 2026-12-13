@@ -2,13 +2,13 @@
 help_id: erp-login
 title: Entrar no ERP web
 locale: pt-BR
-version: 2
+version: 3
 app: erp-web
 module: platform
 screen_id: erp.login
 kind: screen
 status: published
-updated_at: 2026-12-12
+updated_at: 2026-12-13
 keywords: [login, entrar, senha, empresa, lembrar-me, mfa, offline]
 related: [client-web-navegacao-modulos, entitlement-modulo-bloqueado]
 ---
@@ -27,6 +27,10 @@ expira. Não existe login pelo control plane: ele recebe a sessão pronta.
 Pré-requisitos: usuário cadastrado, com senha ativa e ao menos um grupo com
 permissão na empresa que será resolvida. O endereço da API precisa estar
 configurado no pacote da aplicação.
+
+O navegador tem uma sessão só: entrar, trocar de empresa ou sair em uma aba vale
+para todas as abas do mesmo navegador. Para trabalhar com duas contas ao mesmo
+tempo, use um perfil do navegador (ou outro navegador), não duas abas.
 
 ## Campos
 

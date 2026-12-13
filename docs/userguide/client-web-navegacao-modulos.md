@@ -2,13 +2,13 @@
 help_id: client-web-navegacao-modulos
 title: Home e navegação por módulos
 locale: pt-BR
-version: 5
+version: 6
 app: erp-web
 module: platform
 screen_id: erp.home
 kind: screen
 status: published
-updated_at: 2026-12-09
+updated_at: 2026-12-13
 keywords: [home, módulos, navegação, empresa, sair, barra]
 related: [erp-login, erp-configuracoes, entitlement-modulo-bloqueado]
 ---
@@ -66,7 +66,9 @@ interface, não de texto solto no código.
 - **Preferência de navegação** — alterna entre ícones no topo e menu lateral;
   fica em Configurações e é gravada por usuário e empresa.
 - **Sair** — encerra a sessão, limpa o cache de empresas do seletor e volta ao
-  login; o próximo login não mostra empresas da sessão anterior.
+  login; o próximo login não mostra empresas da sessão anterior. A saída vale
+  para todas as abas do mesmo navegador: as outras abas também voltam ao login.
+  Do mesmo jeito, entrar ou trocar de empresa em uma aba vale para as demais.
 - **Tentar novamente** — repete a consulta de módulos quando ela falha.
 
 ## Estados

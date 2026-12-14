@@ -2,7 +2,7 @@
 help_id: erp-financeiro-aprovacoes
 title: Aprovações: fila, detalhe e decisão
 locale: pt-BR
-version: 7
+version: 8
 app: erp-web
 module: finance
 screen_id: erp.finance.approvals
@@ -143,6 +143,14 @@ mostrar **Aprovação consumida** e não pode ser reutilizado
 encerra o pedido e também exige pedido novo para tentar de novo. O link de
 volta do detalhe do pedido leva ao título na aba Contas a pagar quando o
 pedido foi aberto por lá; nos demais casos, leva à aba Parcelas.
+
+Na fila e no detalhe de Aprovações o pedido ainda aparece apenas com o selo de
+status (Pendente, Aprovado ou Rejeitado) e, nos pedidos de baixa, com a
+orientação de repetir a baixa manualmente; a indicação **Aprovação consumida**
+e o botão **Retomar baixa** ficam no bloco de aprovações da parcela, em Contas
+a pagar. Aberto pela fila, o detalhe oferece **Ir para Parcelas**; o retorno
+direto ao título em Contas a pagar aparece quando o pedido é aberto pelo link
+**Ver pedido de aprovação** no detalhe do título.
 
 Aprovar um Fechamento de caixa **não** fecha a sessão no fluxo online: a sessão
 continua Aberta até quem a abriu voltar ao Caixa e clicar em Concluir

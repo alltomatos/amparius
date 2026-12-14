@@ -2000,13 +2000,49 @@ dados de teste ou volumes.
   host nem exposto pelo Caddy:
   `docker exec amparius-staging-api-live-29fdbc9 wget -qO- http://127.0.0.1:9100/metrics | grep amparius_http_request_duration_seconds`.
 
-### Não provado
+### Homologação em hml (14/12/2026)
 
-- Navegador autenticado: retomada pelo solicitante em nova aba/após recarga, recusa 403 para outro
-  operador, 409 de aprovação já usada/conflito, selo de consumida, prévia com encargos/desconto e
-  prévia 409, retry após 503, atualização de saldo/histórico, ida e volta à fila de Aprovações e
-  ajuda índice 40 pela borda com token. → **NEEDS EVIDENCE (Testador de Homologação)**.
+**APROVADO COM RESSALVAS** pelo Testador de Homologação no parecer
+`docs/qa/hml-ap-265-retomada-29fdbc9-2026-12-14.md`, com 10 prints e
+`evidencias-tecnicas.md` em `docs/qa/evidencias/f2-265-29fdbc9/`: 8 itens
+provados, item 10 provado com ressalva e item 6 parcial. A retomada pelo
+solicitante, em nova aba e após recarga, a recusa 403 para outro operador
+(`APPROVAL_REQUESTER_MISMATCH`), o 409 de aprovação já usada
+(`APPROVAL_ALREADY_USED`), o selo de consumida no bloco de Contas a pagar, a
+prévia ao alterar a data, a prévia 409 bloqueando o POST, o retry após 503
+simulado no cliente com mesmo corpo e chave, a atualização de saldo e
+histórico, o vínculo ao Caixa, a ausência de regressão em Contas a receber e a
+ajuda índice 40 (guia contas-a-pagar v6) pela borda com token foram
+observados no navegador autenticado.
+
+Ressalvas registradas no parecer: (a) a fila/detalhe de Aprovações não indica
+que o pedido já foi consumido, mantém a frase de repetir a baixa e, aberta
+pela fila, só oferece “Ir para Parcelas” (o bloco de Contas a pagar é que
+mostra “Aprovação consumida” e “Retomar baixa”); (b) a cobertura de
+desconto/multa/juros reais na retomada ficou limitada em hml porque não há
+regra de encargo de contas a pagar acessível no ambiente — a prévia retornou
+zeros e `rule_id=null`; zero saldo e saldo insuficiente foram provados em hml,
+e a composição com encargos/desconto foi validada em testes locais.
+
+### Não provado em hml
+
+- Prévia/retomada com desconto, multa ou juros reais: sem regra de encargo de
+  contas a pagar em hml (prévia só com zeros e `rule_id=null`); validada em
+  testes locais, não em hml.
+- POST de retomada com 409 `FINANCE_CONFLICT` disparado pela UI: a tela
+  bloqueou antes na prévia 409 com 0 POST; o 409 de POST foi provado por API.
+- Mensagens de UI de `APPROVAL_REQUESTER_MISMATCH`/`APPROVAL_ALREADY_USED`/
+  `APPROVAL_NOT_GRANTED` em corrida real de duas abas ou duas sessões; o
+  bloqueio foi provado pela ocultação do botão e pela API.
+- 503 real de infraestrutura/offline e replay idempotente no servidor após 201:
+  a falha 503 foi simulada no cliente; o retry do diálogo preservou corpo e
+  chave e gravou 1 pagamento.
+- Escopo restrito por CNPJ na retomada, troca de empresa/CNPJ durante a
+  retomada, duas abas disputando a mesma aprovação, sessão expirada no meio do
+  diálogo, teclado completo/leitor de tela/largura estreita, lote de
+  conferência na UI, isolamento entre tenants distintos, auditoria no browser
+  e `duration_ms`/`/metrics`/logs no servidor (sem VPS).
 - `go test ./...` completo não ficou verde por falha de grant de `identity.tenant` no banco
   descartável em módulos fora do diff (`fiscal`, `fiscal/nfse`, `outbox`, `party`); CI do GitHub
   não é gate.
-- Runbook registrado em commit local (sem push).
+- Runbook registrado no commit `20a9d55`, publicado na `main` junto com o parecer de hml.

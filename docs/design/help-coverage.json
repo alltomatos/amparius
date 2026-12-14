@@ -198,7 +198,7 @@
       "kind": "screen",
       "status": "published",
       "specRef": "CW-03",
-      "note": "Aba Aprovações: fila de pendentes com filtros de situação, tipo e empresa ativa, nomes de solicitante e decisor como rótulo, botões Aprovar/Rejeitar desabilitados com motivo, detalhe e decisão com motivo opcional (nota não exibida), foco devolvido ao botão ou ao título; aprovação de baixa liberada para retomada pelo solicitante em Contas a pagar, com valor fixado e indicação de consumida."
+      "note": "Aba Aprovações: fila de pendentes com filtros de situação, tipo e empresa ativa, nomes de solicitante e decisor como rótulo, botões Aprovar/Rejeitar desabilitados com motivo, detalhe e decisão com motivo opcional (nota não exibida), foco devolvido ao botão ou ao título; aprovação de baixa liberada para retomada pelo solicitante em Contas a pagar, com valor fixado. Ressalva atual: a fila/detalhe ainda mostra só o status (sem indicação de consumida) e, aberto pela fila, oferece Ir para Parcelas; a indicação de consumida e o retorno direto ao título ficam no bloco de Contas a pagar."
     },
     {
       "app": "erp-web",

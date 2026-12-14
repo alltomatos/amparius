@@ -2,7 +2,7 @@
 help_id: erp-financeiro-contas-a-pagar
 title: Contas a pagar: lista, detalhe, nova conta e retomada
 locale: pt-BR
-version: 6
+version: 7
 app: erp-web
 module: finance
 screen_id: erp.finance.payables
@@ -294,6 +294,8 @@ aparece no detalhe do título quando foi preenchido.
 | `APPROVAL_REQUESTER_MISMATCH` | outra pessoa, mesmo com `finance:write` e na mesma empresa, tenta retomar aprovação de outro solicitante (403) | "Somente quem solicitou a aprovação pode retomar esta baixa."; nenhum pagamento é gravado |
 | `APPROVAL_ALREADY_USED` | aprovação já consumida por outro pagamento ou reutilizada com chave nova (409) | "Esta aprovação já foi usada em outra baixa."; nenhum pagamento é gravado |
 | `APPROVAL_NOT_GRANTED` | pedido ainda pendente, rejeitado, de outro tenant ou com parcela/valor divergente da aprovação (409) | "A aprovação ainda não foi concedida para esta baixa." |
+
+Quando o estado já é conhecido na carga da tela, o botão **Retomar baixa** não aparece para outro usuário, para aprovação consumida ou para pedido pendente ou rejeitado. As mensagens de tela de `APPROVAL_REQUESTER_MISMATCH`, `APPROVAL_ALREADY_USED` e `APPROVAL_NOT_GRANTED` aparecem quando esse estado muda entre a carga e o envio, por exemplo se outra aba consumir a aprovação ou se o vínculo do usuário mudar antes de confirmar; nesse caso o servidor recusa sem gravar pagamento.
 | `FINANCE_SCOPE_DENIED` | empresa ativa fora do escopo financeiro do usuário (403) | no detalhe, "Você não tem permissão para ver este título"; na lista, a mensagem de erro com nova tentativa |
 | `FINANCE_UNAVAILABLE` | criação com serviço ou validação de contraparte indisponível (503) | "O serviço está indisponível. Tente salvar novamente."; nada é gravado |
 | `UNAVAILABLE` | financeiro indisponível | "Não foi possível carregar os títulos." com nova tentativa |

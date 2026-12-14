@@ -59,3 +59,24 @@ const approvalDetailClosed = [
 ];
 for (const [m, p] of approvalDetailClosed)
   test(`mantem fechada ${m} ${p}`, () => assert.ok(!allows(m, p)));
+
+// F1 (Contas a receber): previa oficial de baixa por parcela.
+const titleId = "0123abcd-0123-4abc-8def-0123456789ab";
+const installmentId = "9876fedc-9876-4fed-8abc-9876543210fe";
+const receivablePreview = [
+  "GET",
+  `/v1/finance/titles/${titleId}/installments/${installmentId}/settlement-preview`,
+];
+test(`libera ${receivablePreview[0]} ${receivablePreview[1]}`, () => assert.ok(allows(...receivablePreview)));
+
+const receivablePreviewClosed = [
+  ["POST", receivablePreview[1]],
+  ["PUT", receivablePreview[1]],
+  ["GET", `/v1/finance/titles/${titleId}/installments/x/settlement-preview`],
+  ["GET", `/v1/finance/titles/x/installments/${installmentId}/settlement-preview`],
+  ["GET", `/v1/finance/titles/${titleId}/installments/${installmentId}/settlement-preview/extra`],
+  ["GET", `/v1/finance/titles/${titleId}/installments/${installmentId}/settlement-preview/`],
+  ["GET", `/v1/finance/titles/${titleId}/settlement-preview`],
+];
+for (const [m, p] of receivablePreviewClosed)
+  test(`mantem fechada ${m} ${p}`, () => assert.ok(!allows(m, p)));

@@ -1846,3 +1846,33 @@ Sem banco e sem web. Não apagar `61d3e96`, `7977c42`, imagens ou o dado de test
 - Latência do caixa **logado** (login + `GET /v1/finance/cash-sessions` autenticado com
   `duration_ms`/histograma): sem sessão nesta execução. — **NEEDS EVIDENCE** (Testador).
 - CI do GitHub não é gate.
+
+### Medição servidor x Testador (H3NKEMrq, só leitura, 14/12/2026)
+
+Fonte: logs `http_request` de `amparius-staging-api-live-7977c42` (18101), janelas UTC das séries
+do parecer `docs/qa/hml-h3nkemrq-7977c42-2026-12-14.md`. `duration_ms` é inteiro (ms).
+
+| Série | Rota | n | Servidor p50 / p95 / máx (ms) | Testador p50 / p95 (ms) | Status |
+|---|---|---|---|---|---|
+| 1 ativa (13:24:39) | lista | 11 | 58,0 / 89,0 / 90 | 176,9 / 271,5 | 200×11 |
+| 1 | detalhe | 11 | 44,0 / 76,0 / 96 | 157,2 / 175,7 | 200×11 |
+| 2 (~7 min, 13:31:48) | lista | 10 | 35,5 / 54,6 / 56 | 156,0 / 182,7 | 200×10 |
+| 2 | detalhe | 10 | 40,0 / 83,2 / 103 | 159,6 / 248,4 | 200×10 |
+| 3 (~2 min, 13:34:56) | lista | 10 | 28,0 / 40,2 / 47 | 145,9 / 248,1 | 200×10 |
+| 3 | detalhe | 10 | 49,5 / 93,5 / 98 | 178,8 / 253,2 | 200×10 |
+
+- Leitura: o servidor responde em ~28–58 ms (p50) e ≤103 ms (máx); a diferença de ~100–130 ms até
+  o que o navegador mediu é rede/borda/TLS, fora do handler. A série 1 tem 11 linhas (uma
+  requisição a mais na janela, provavelmente a carga da tela).
+- Janela 13:24:30–13:45:00, rotas do caixa: 162 requisições = 200×159, 201×2, 409×1, **5xx 0**;
+  todas as rotas da API na janela: 213 linhas, **5xx 0**.
+- Histograma `amparius_http_request_duration_seconds` (porta 9100 interna, acumulado desde o
+  início do contêiner), status 200:
+  - lista: count 106, sum 5,552 s (média ~52 ms); ≤0,1 s: 97; ≤0,25 s: 106; 0 acima de 0,25 s.
+  - detalhe `{id}`: count 42, sum 2,226 s (média ~53 ms); ≤0,1 s: 40; ≤0,25 s: 42.
+  - `{id}/movements`: count 9, sum 0,623 s; ≤0,1 s: 7; ≤0,25 s: 9.
+  - lista com 401 (smoke sem token): count 1.
+- `amparius_identity_name_lookup_failed_total` = **0**.
+- PII: as linhas do log têm só as chaves `bytes, duration_ms, level, method, msg, request_id,
+  route, status, tenant_id, time, trace_id`; **0 ocorrências de `@`** (sem e-mail), `route` é o
+  padrão (`{id}`), **0 `?`** (sem query string) e não há campo de nome. `tenant_id` é opaco.

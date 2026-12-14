@@ -1775,3 +1775,74 @@ API, sem banco: a API `61d3e96`/18100 e o Caddy `fcb3bbde` não foram tocados. N
   registrada, não é falha deste corte.
 - `web-cutover.sh` continua fora do repositório (cartão F5); só o runbook e o script na VPS.
 - CI do GitHub não é gate.
+
+## §7.19 API `7977c42` — latência do caixa e instrumentação (H3NKEMrq, 14/12/2026)
+
+Só API; sem web, sem migração. Parecer do Analista: aprovado em `7977c42`.
+
+### Merge e imagem
+
+- `main` antes `fa7694b`; branch `fix/cash-endpoints-latency` @ `7977c42` (a008b0c + 7977c42):
+  PR #321, merge **`40a8412`** (árvore idêntica à de `7977c42`; 14 arquivos).
+- Construída **na VPS** em worktree novo `/opt/amparius-staging-releases/build-7977c42`:
+  `docker build --platform linux/amd64 --build-arg SERVICE=api --build-arg BUILD_COMMIT=7977c42`.
+  Imagem `amparius-api:staging-7977c42`, id
+  `sha256:7e40faf3211c9b16e7996e8471dcf07ff736a844ef0c1309995fe8116bfd3594`, 9.802.814 B,
+  amd64, usuário `amparius`; `docker build --check` sem avisos.
+- Ajuda dentro da imagem: `indexVersion` **37** (a `61d3e96` tinha 36; o 37 vem de `da40d77`,
+  guia v7 do aviso de sessão encerrada, que só tinha ido no web). Não é regressão.
+
+### API e Caddy
+
+- `amparius-staging-api-live-7977c42` em `127.0.0.1:18101`, `--network staging_default`,
+  `--restart unless-stopped`; env em `/root/.amparius-api-7977c42.env` (0600), copiada de
+  `61d3e96` + `API_METRICS_PORT=9100`. Início `13:21:07Z`.
+- `61d3e96`/18100 **preservada e no ar**.
+- Caddy ativo `/opt/amparius-staging-releases/prep-9ecde70.tJ2o2I/src/deploy/staging/Caddyfile`:
+  antes `fcb3bbde096d2a8fd83df2b5875051bbb466a20503e98da4424edb204f299966` (16 para 18100),
+  depois `d4a57954bb2d4d453e5ec481f09f30e6f9e9d7ba215533f53e2278d6137dcd65` (16 para 18101, 0 para
+  18100). `caddy validate` OK; `caddy-cutover.sh check` → `guardas OK`; `apply` com
+  `EXPECTED_BUILD_COMMIT=7977c42`. Corte `13:21:31Z`. Anterior em `pub-7977c42/Caddyfile.previous`.
+
+### Verificação (pela borda)
+
+```text
+healthz/readyz 200 ; / 200 ; login.html 200 ; manager 200
+/_dev/ 404 ; /painel/ 404 ; /v1/context 404 ; /metrics 404 ; /version 404 (nao expostos)
+cash-sessions / approvals / help/index sem token = 401 ; POST login vazio = 400
+/version 18101 = 7977c42 ; 18100 = 61d3e96
+goose 75 ; amparius_app rolsuper=f rolbypassrls=f
+5xx: 0 (api nova) ; 0 (borda, 5 min)
+web publico igual a 5CXHQG2B: auth-session.js 22589 B d103ed11, client-api.js 32675 B 219334ec
+```
+
+### Observabilidade (coleta)
+
+- **Log `http_request`** (JSON, 1 linha por requisição: method, route, status, bytes, duration_ms,
+  tenant_id, request_id, trace_id): `docker logs amparius-staging-api-live-7977c42`.
+- **Histograma `amparius_http_request_duration_seconds`** (labels method, route, status; mais
+  `amparius_finance_cash_session_close_difference_total`): o listener `API_METRICS_PORT=9100`
+  escuta **127.0.0.1 dentro do container** e **não é publicado no host** (a 9100 do host é do
+  `node_exporter`, de outro projeto). Coleta:
+  `docker exec amparius-staging-api-live-7977c42 wget -qO- http://127.0.0.1:9100/metrics`.
+  Não exposto pelo Caddy.
+
+### Rollback
+
+```sh
+R=/opt/amparius-staging-releases
+PREVIOUS=$R/pub-7977c42/Caddyfile.previous
+ACTIVE=$R/prep-9ecde70.tJ2o2I/src/deploy/staging/Caddyfile
+sha256sum "$PREVIOUS"   # fcb3bbde... antes de aplicar
+cat "$PREVIOUS" > "$ACTIVE" && docker restart amparius-staging-https
+curl -fsS https://hml.amparius.com/healthz
+docker stop amparius-staging-api-live-7977c42   # opcional; 61d3e96/18100 nunca saiu do ar
+```
+
+Sem banco e sem web. Não apagar `61d3e96`, `7977c42`, imagens ou o dado de teste.
+
+### Não provado
+
+- Latência do caixa **logado** (login + `GET /v1/finance/cash-sessions` autenticado com
+  `duration_ms`/histograma): sem sessão nesta execução. — **NEEDS EVIDENCE** (Testador).
+- CI do GitHub não é gate.

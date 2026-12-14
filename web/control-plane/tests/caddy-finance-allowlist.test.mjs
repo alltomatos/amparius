@@ -80,3 +80,22 @@ const receivablePreviewClosed = [
 ];
 for (const [m, p] of receivablePreviewClosed)
   test(`mantem fechada ${m} ${p}`, () => assert.ok(!allows(m, p)));
+
+// F2 fatia 2 (xxTlZHo6/#269): Pagamentos somente leitura (lista e detalhe).
+const paymentId = "11112222-3333-4444-8555-666677778888";
+test(`libera GET /v1/finance/payments`, () => assert.ok(financeList.paths.includes("/v1/finance/payments")));
+test(`libera GET /v1/finance/payments/${paymentId}`, () => assert.ok(allows("GET", `/v1/finance/payments/${paymentId}`)));
+test("mantem POST /v1/finance/payments existente", () => assert.ok(allows("POST", "/v1/finance/payments")));
+
+const paymentsClosed = [
+  ["GET", "/v1/finance/payments/x"],
+  ["GET", `/v1/finance/payments/${paymentId}/`],
+  ["GET", `/v1/finance/payments/${paymentId}/extra`],
+  ["PUT", "/v1/finance/payments"],
+  ["PUT", `/v1/finance/payments/${paymentId}`],
+  ["PATCH", `/v1/finance/payments/${paymentId}`],
+  ["DELETE", `/v1/finance/payments/${paymentId}`],
+  ["POST", `/v1/finance/payments/${paymentId}`],
+];
+for (const [m, p] of paymentsClosed)
+  test(`mantem fechada ${m} ${p}`, () => assert.ok(!allows(m, p)));

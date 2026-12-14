@@ -129,15 +129,9 @@ test("findModule resolve por id e devolve null para id desconhecido", () => {
   assert.equal(findModule("inexistente"), null);
 });
 
-test("Pagamentos é 'em breve' e nenhuma aba 'em breve' tem função de busca (nunca dispara rede)", () => {
-  const pagamentos = FINANCEIRO_TABS.find((t) => t.id === "pagamentos");
-  assert.equal(pagamentos.status, "coming_soon");
-  const comingSoon = FINANCEIRO_TABS.filter((t) => t.status === "coming_soon");
-  assert.equal(comingSoon.length, 1);
+test("Pagamentos e Contas a receber estão disponíveis", () => {
+  assert.equal(FINANCEIRO_TABS.find((t) => t.id === "pagamentos").status, "ready");
   assert.equal(FINANCEIRO_TABS.find((t) => t.id === "contas-a-receber").status, "ready");
-  for (const tab of comingSoon) {
-    assert.equal(Object.keys(tab).sort().join(","), "id,label,status");
-  }
 });
 
 test("aba padrão do Financeiro é a primeira habilitada (Caixa/sessões)", () => {

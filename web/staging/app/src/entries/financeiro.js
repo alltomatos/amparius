@@ -5,3 +5,4 @@ export { AppShell } from "../AppShell.jsx";
 export { ModuleShell } from "../ModuleShell.js";
 export { visibleModules } from "../modules.js";
 export { default as FinanceiroModule } from "../modules/financeiro/index.js";
+export { default as PaymentsPanel } from "../modules/financeiro/PaymentsPanel.jsx";

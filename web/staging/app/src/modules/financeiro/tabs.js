@@ -1,14 +1,6 @@
-// Metadados das abas do Financeiro (CW-03 §5). Separado do componente de
-// render para ser testável sem DOM: a regra "em breve" nunca dispara rede é
-// garantida aqui por não ter nenhuma função de fetch associada ao status
-// coming_soon.
-//
-// Pagamentos é "em breve": o backend só tem POST /v1/finance/payments nesta
-// fatia (internal/modules/finance/production_http.go); não existe GET, então a
-// aba não pode ficar "ready" nem chamar a rede (B5).
 export const FINANCEIRO_TABS = [
   { id: "caixa", label: "Caixa/sessões", status: "ready" },
-  { id: "pagamentos", label: "Pagamentos", status: "coming_soon" },
+  { id: "pagamentos", label: "Pagamentos", status: "ready" },
   { id: "aprovacoes", label: "Aprovações", status: "ready" },
   { id: "parcelas", label: "Parcelas", status: "ready" },
   { id: "contas-a-pagar", label: "Contas a pagar", status: "ready" },

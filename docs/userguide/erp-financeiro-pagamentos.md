@@ -1,0 +1,142 @@
+---
+help_id: erp-financeiro-pagamentos
+title: Consultar pagamentos
+locale: pt-BR
+version: 2
+app: erp-web
+module: finance
+screen_id: erp.finance.payments
+kind: screen
+status: published
+updated_at: 2026-12-14
+keywords: [pagamentos, baixas, recebimentos, filtros, cursor, detalhe, composição, juros, multa, desconto, contraparte]
+related: [erp-financeiro, erp-financeiro-contas-a-pagar, erp-financeiro-contas-a-receber, erp-financeiro-parcelas]
+---
+
+## Propósito
+
+Mostra as baixas (pagamentos) já registradas em Contas a pagar e Contas a
+receber, com filtros por período, método, direção e empresa, lista paginada e
+detalhe somente leitura com a composição registrada da baixa. A tela não cria,
+altera, estorna nem exporta pagamentos: o estorno auditado e a exportação CSV
+ainda não existem e não há botão para essas ações aqui.
+
+## Quando usar
+
+Abra **Financeiro → Pagamentos** para conferir o valor registrado, a forma de
+pagamento, a direção, a contraparte e a data de uma baixa, ou para abrir o
+detalhe e conferir a composição de principal, multa, juros e desconto quando
+ela foi registrada. A consulta é somente leitura e exige conexão com o
+servidor.
+
+Pré-requisitos: licença `finance` ativa, permissão `finance:read` e empresa
+ativa resolvida. O resultado respeita o escopo financeiro de CNPJs do usuário
+(`global` = todo o tenant, inclusive baixas antigas sem CNPJ; `restrito` = só
+os CNPJs atribuídos, sem as baixas antigas sem CNPJ).
+
+## Campos
+
+| Campo | Obrigatório | Formato | Exemplo fictício |
+|---|---|---|---|
+| Data inicial (filtro) | não | data civil no seletor do navegador, inclusiva no fuso de São Paulo | 05/12/2026 |
+| Data final (filtro) | não | data civil no seletor do navegador, inclusiva no fuso de São Paulo | 06/12/2026 |
+| Método (filtro) | não | Todos, Dinheiro, Pix, Transferência bancária, Cartão ou Boleto | Pix |
+| Direção (filtro) | não | Todos, Entrada ou Saída | Saída |
+| Empresa (filtro) | não | Todos ou um identificador de empresa do escopo financeiro; aparece quando o usuário tem empresas financeiras na sessão | Identificador da Funerária Exemplo |
+| Data da baixa (coluna e detalhe) | não (exibição) | data e hora no fuso de São Paulo | 05/12/2026 00:00 |
+| Contraparte (coluna e detalhe) | não (exibição) | nome resolvido no tenant; sem nome, "Não informado" | Fornecedor Exemplo |
+| Método (coluna e detalhe) | não (exibição) | Dinheiro, Pix, Transferência bancária, Cartão ou Boleto | Pix |
+| Direção (coluna e detalhe) | não (exibição) | Saída (a pagar) ou Entrada (a receber) | Saída |
+| Valor (coluna e detalhe) | não (exibição) | reais | R$ 250,00 |
+| Situação (coluna e detalhe) | não (exibição) | Registrado; Estornado está preparado para a fatia de estorno, ainda não existente | Registrado |
+| Ação (coluna) | não | link Ver pagamento com os oito primeiros caracteres do identificador | Ver pagamento 00000000 |
+| Pagamento, Título, Parcela e Empresa (detalhe) | não (exibição) | identificadores | Pagamento 00000000 |
+| Composição da baixa (detalhe) | não (exibição) | Baixa, Valor da baixa, Principal anterior, Principal restante, Multa calculada, Juros calculados, Desconto calculado, Multa paga, Juros pagos, Principal pago, Principal abatido sem pagamento, Encargos pagos, Total devido, Dias em atraso, Dias de carência, Regra de encargo, Versão da regra, Início dos juros e Calculado em | Valor da baixa R$ 250,00 |
+
+O período usa datas civis inclusivas no fuso de São Paulo e aceita só uma das
+pontas. O seletor **Empresa** mostra hoje o identificador (UUID) das empresas
+do escopo financeiro, não o nome fantasia; o valor enviado à API é esse mesmo
+identificador. Quando a lista de empresas da sessão está vazia, o filtro não
+aparece.
+
+O detalhe exibe apenas os campos listados acima e a composição. A referência, a
+conta bancária, a sessão de caixa, o principal em `principal_amount_cents` e o
+identificador da contraparte (`party_id`) vêm na resposta da API, mas não são
+exibidos nesta versão da tela.
+
+## Ações
+
+- **Aplicar filtros** — envia os filtros preenchidos e recomeça a lista do
+  início. Se a data inicial for posterior à final, a tela mostra "A data final
+  deve ser igual ou posterior à inicial." e não aplica a consulta.
+- **Carregar mais** — busca a página seguinte com o cursor opaco devolvido pelo
+  servidor, mantendo os filtros, e acrescenta as linhas sem duplicar as já
+  exibidas. O botão só aparece quando há próxima página e ignora cliques
+  enquanto a busca está em andamento.
+- **Ver pagamento** — abre o detalhe com o identificador do pagamento no
+  endereço (`?id=`) e leva o foco para o título "Detalhe do pagamento".
+- **Voltar para pagamentos** — devolve à lista e restaura o foco no link que
+  abriu o detalhe. Os filtros aplicados são mantidos enquanto a tela
+  permanece montada.
+- **Trocar de empresa** — a lista é remontada: filtros, cursor e dados da
+  empresa anterior são descartados; a consulta recomeça na empresa ativa.
+- **Ajuda** — o "?" do Financeiro e F1 abrem este guia na aba Pagamentos,
+  inclusive no detalhe com `?id=`; abrir a ajuda troca o endereço para
+  `#/ajuda/erp-financeiro-pagamentos` e fechar restaura a tela e o endereço de
+  origem.
+
+Não há ação de criar, editar, estornar ou exportar pagamento nesta tela. Toda
+consulta é feita por leitura (GET) e não grava pagamento, settlement,
+auditoria ou evento.
+
+## Estados
+
+- `carregando`: a lista mostra "Carregando pagamentos…" com `role=status` e
+  `aria-busy=true`; o detalhe mostra o mesmo estado enquanto busca o pagamento.
+- `sucesso`: lista preenchida ou detalhe com os campos e a composição da baixa.
+- `vazio`: "Nenhum pagamento encontrado." com `role=status`.
+- `carregando mais`: o botão "Carregar mais" fica com `aria-busy` e não dispara
+  segunda busca enquanto a primeira está em andamento.
+- `offline`: "Sem conexão."; a consulta fica pausada e não há erro de rede
+  exibido por cima do aviso.
+- `filtro inválido`: alerta "A data final deve ser igual ou posterior à
+  inicial." e a consulta anterior não é substituída pela inválida.
+- `baixa legada sem settlement`: o detalhe mostra "Baixa legada sem composição
+  registrada.".
+- `detalhe focado`: ao abrir, o foco vai para o título da seção; ao voltar,
+  volta para o link de origem.
+- `sem permissão de leitura`: "Sem permissão para consultar pagamentos." sem
+  consultar a API.
+- `idioma es-419`: os textos de Pagamentos usam fallback em pt-BR nesta
+  versão; o débito de tradução está congelado.
+
+## Erros
+
+| Código | Quando aparece | O que a tela diz |
+|---|---|---|
+| `UNAUTHENTICATED` (401) | sessão expirada | "Sessão expirada."; sem botão de nova tentativa |
+| `PERMISSION_DENIED` (403) | falta `finance:read` | "Sem permissão para consultar pagamentos."; sem botão de nova tentativa |
+| `FINANCE_REFERENCE_NOT_FOUND` (404) | pagamento inexistente, de outro tenant ou fora do escopo restrito | "Pagamento não encontrado."; sem botão de nova tentativa |
+| `FINANCE_SCOPE_UNAVAILABLE` (503) | escopo financeiro não resolvido | "Consulta temporariamente indisponível." com "Tentar novamente" |
+| `VALIDATION_ERROR` (400) | filtro, cursor ou identificador inválido | "Não foi possível consultar pagamentos." com "Tentar novamente" |
+| `UNAVAILABLE` / falha do servidor | serviço indisponível | "Consulta temporariamente indisponível." com "Tentar novamente" |
+| `—` | falha de rede sem resposta | "Não foi possível consultar pagamentos." com "Tentar novamente" |
+| `—` | sem conexão | "Sem conexão." |
+| `—` | período invertido no formulário | "A data final deve ser igual ou posterior à inicial."; nenhuma consulta é feita |
+
+## Permissões
+
+Exige `finance:read`; não exige permissão de escrita, pois a tela só consulta.
+O servidor aplica o escopo financeiro em toda consulta: no escopo global,
+aparecem todos os pagamentos do tenant, inclusive legados sem CNPJ, e o filtro
+**Empresa** restringe à empresa escolhida; no escopo restrito, a lista e o
+detalhe ficam limitados aos CNPJs atribuídos e um pagamento fora do escopo
+responde como inexistente (`404`), sem revelar que existe. A tela não amplia o
+escopo por conta própria.
+
+## Telas relacionadas
+
+- [erp-financeiro](erp-financeiro.md)
+- [erp-financeiro-contas-a-pagar](erp-financeiro-contas-a-pagar.md)
+- [erp-financeiro-contas-a-receber](erp-financeiro-contas-a-receber.md)
+- [erp-financeiro-parcelas](erp-financeiro-parcelas.md)

@@ -125,7 +125,7 @@
       "kind": "screen",
       "status": "published",
       "specRef": "CW-03",
-      "note": "Página do módulo Financeiro e abas; Pagamentos, Contas a pagar e Contas a receber são placeholders 'em breve'."
+      "note": "Página do módulo Financeiro e abas; Caixa/sessões, Pagamentos, Aprovações, Parcelas, Contas a pagar e Contas a receber são abas funcionais."
     },
     {
       "app": "erp-web",
@@ -177,10 +177,9 @@
       "screenId": "erp.finance.payments",
       "helpId": "erp-financeiro-pagamentos",
       "kind": "screen",
-      "status": "planned",
-      "deadline": "2027-01-31",
-      "specRef": "CW-03",
-      "note": "Aba 'em breve'; nenhuma chamada de rede é feita."
+      "status": "published",
+      "specRef": "PAY-05",
+      "note": "Aba Pagamentos somente leitura: lista paginada por cursor com filtros de período, método, direção e empresa, detalhe com composição da baixa (inclui legado sem settlement), estados 401/403/404/503/offline e ajuda por rota/tab; sem estorno nem CSV nesta fatia."
     },
     {
       "app": "erp-web",

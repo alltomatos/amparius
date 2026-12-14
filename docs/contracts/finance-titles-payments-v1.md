@@ -4,9 +4,13 @@ Status: implementado, 26/11/2026 (issue #76 / E2E-01B5, fatia de financeiro
 online autenticado). Atualizado em 11/12/2026 (#263): `Idempotency-Key`
 obrigatória na criação de título, com replay do título e das parcelas.
 Atualizado em 11/12/2026 (#264): validação da contraparte na criação e
-consulta consultiva de duplicata para a tela de contas a pagar. Revisão
-pós-parecer (11/12/2026): replay com contraparte removida, causa do
+consulta consultiva de duplicata para as telas de contas a pagar e a receber.
+Revisão pós-parecer (11/12/2026): replay com contraparte removida, causa do
 `503 FINANCE_UNAVAILABLE` e escopo do aviso (pagos entram; só `cancelled` sai).
+Atualizado em 14/12/2026 (#269, F2-2): seção de Pagamentos somente leitura
+(`GET /v1/finance/payments` e `GET /v1/finance/payments/{id}`), com cursor
+`paid_at,id`, filtros civis em `America/Sao_Paulo`, escopo por CNPJ e
+composição do settlement.
 
 Base `/v1`. Todas as rotas exigem `Authorization: Bearer <token>`; tenant e
 empresa vêm do principal autenticado e nunca do corpo ou de cabeçalhos. Os
@@ -146,9 +150,9 @@ ordem de `paid_at` ou de gravação. A lista não carrega esses campos.
 ## `GET /v1/finance/titles/duplicates`
 
 Status: implementado em 11/12/2026 (#264, FIN-UI-05). Aviso **consultivo e não
-bloqueante** de possível duplicata para a criação manual de contas a pagar.
-A rota apenas lê; `POST /v1/finance/titles` nunca é bloqueado por ela. Exige
-`finance:read`.
+bloqueante** de possível duplicata para a criação manual de contas a pagar e a
+receber. A rota apenas lê; `POST /v1/finance/titles` nunca é bloqueado por ela.
+Exige `finance:read`.
 
 Parâmetros obrigatórios, uma vez cada:
 
@@ -418,6 +422,117 @@ Resposta `201 Created` com o pagamento (`id`, `installment_id`,
 `bank_account_id`, `amount_cents`, `paid_at`, `method`, `reference`,
 `idempotency_key`, `cash_session_id`). O vínculo é `null` quando ausente.
 
+## `GET /v1/finance/payments` e `GET /v1/finance/payments/{id}`
+
+Status: implementado em 14/12/2026 (#269, F2-2 — Pagamentos somente leitura).
+Exige `finance:read`. As duas rotas apenas leem: não gravam pagamento,
+settlement, auditoria ou evento de outbox e não registram PII em log.
+
+### Lista
+
+`GET /v1/finance/payments` devolve `{"items":[...]}` paginado por cursor
+estável em `paid_at, id`, em ordem **crescente** (`paid_at ASC, id ASC`). Quando
+há outra página, inclui `next_cursor` (valor opaco) e a próxima página começa
+estritamente depois do último par `(paid_at, id)` devolvido; repita os mesmos
+filtros e o mesmo escopo. Uma página vazia responde `200 {"items":[]}` sem
+`next_cursor`. `items` nunca é `null`.
+
+Parâmetros opcionais, combináveis e informados no máximo uma vez cada:
+
+| Parâmetro | Regra |
+| --- | --- |
+| `limit` | Inteiro positivo. Ausente ou acima de 1.000 usa 100. Não inteiro ou `<= 0` responde `400 VALIDATION_ERROR`. |
+| `paid_from`, `paid_to` | Datas civis `AAAA-MM-DD` inclusivas em `America/Sao_Paulo`, comparadas ao instante `paid_at`. As duas pontas são inclusivas e independentes; `paid_from > paid_to` responde `400 VALIDATION_ERROR`. Exemplo: `paid_from=2026-12-05` pega de `2026-12-05T03:00:00Z` (00:00 BRT) até o fim do dia civil, não o instante UTC de mesmo dia anterior. |
+| `method` | `cash`, `pix`, `bank_transfer`, `card` ou `boleto`. |
+| `direction` | `receivable` ou `payable` (direção do título da parcela). |
+| `company_id` | UUID da empresa. Para escopo global, filtra a empresa indicada (inclusive quando não há pagamentos, resultando em lista vazia). Para escopo restrito, continua limitado aos CNPJs permitidos: `company_id` fora do escopo devolve `200 {"items":[]}` sem revelar existência. Título legado sem CNPJ (`company_id: null`) nunca aparece para escopo restrito, mesmo sem filtro. |
+| `cursor` | Valor opaco de `next_cursor` da página anterior. Inválido ou manipulado responde `400 VALIDATION_ERROR`. |
+
+Parâmetro desconhecido ou repetido responde `400 VALIDATION_ERROR`. Sem escopo
+financeiro resolvido no contexto, a rota falha fechada com
+`503 FINANCE_SCOPE_UNAVAILABLE`.
+
+### Detalhe
+
+`GET /v1/finance/payments/{id}` devolve um item no mesmo formato da lista.
+`id` inválido responde `400 VALIDATION_ERROR`. Pagamento inexistente, de outro
+tenant ou fora do escopo restrito do usuário responde
+`404 FINANCE_REFERENCE_NOT_FOUND`, igual ao inexistente; sem escopo resolvido,
+`503 FINANCE_SCOPE_UNAVAILABLE`. Pagamento legado sem CNPJ é visível somente ao
+escopo global.
+
+### Payload do item
+
+Valores monetários são inteiros em centavos; `paid_at` e `computed_at` são UTC
+(RFC 3339); `interest_from` é data `AAAA-MM-DD` quando houver regra de encargo.
+`party_name` é resolvido pelo serviço público do módulo Party no tenant do
+contexto (`party.Repository.Names`, sem `JOIN` entre schemas) e é `null` quando
+`party_id` é nulo ou não resolve. `company_id`, `party_id`, `reference`,
+`bank_account_id`, `cash_session_id`, `rule_id`, `rule_version`, `interest_from`
+e `computed_at` são `null` quando ausentes.
+
+```json
+{
+  "id": "<payment uuid>",
+  "installment_id": "<installment uuid>",
+  "title_id": "<title uuid>",
+  "company_id": "<company uuid>",
+  "direction": "payable",
+  "party_id": "<party uuid>",
+  "party_name": "Fornecedor Fictício",
+  "amount_cents": 25600,
+  "principal_amount_cents": 25000,
+  "paid_at": "2026-12-05T03:00:00Z",
+  "method": "cash",
+  "reference": null,
+  "bank_account_id": null,
+  "cash_session_id": null,
+  "settlement_id": "<settlement uuid>",
+  "payment_amount_cents": 25600,
+  "principal_before_cents": 25000,
+  "principal_after_cents": 0,
+  "penalty_total_cents": 500,
+  "interest_total_cents": 100,
+  "discount_total_cents": 0,
+  "penalty_paid_cents": 500,
+  "interest_paid_cents": 100,
+  "principal_paid_cents": 25000,
+  "principal_written_off_cents": 0,
+  "charges_paid_cents": 600,
+  "total_due_cents": 25600,
+  "days_late": 4,
+  "grace_days": 0,
+  "rule_id": "<charge_rule uuid>",
+  "rule_version": 1,
+  "interest_from": "2026-12-01",
+  "computed_at": "2026-12-05T03:00:00Z",
+  "reversed": false,
+  "reversal": null
+}
+```
+
+Campos do pagamento: `id`, `installment_id`, `title_id`, `company_id`,
+`direction`, `party_id`, `party_name`, `amount_cents` (dinheiro da baixa),
+`principal_amount_cents` (parte que abate principal), `paid_at`, `method`,
+`reference`, `bank_account_id`, `cash_session_id`. Composição do settlement:
+`settlement_id`, `payment_amount_cents`, `principal_before_cents`,
+`principal_after_cents`, `penalty_total_cents`, `interest_total_cents`,
+`discount_total_cents`, `penalty_paid_cents`, `interest_paid_cents`,
+`principal_paid_cents`, `principal_written_off_cents`, `charges_paid_cents`,
+`total_due_cents`, `days_late`, `grace_days`, `rule_id`, `rule_version`,
+`interest_from`, `computed_at`. Campos aditivos da F2-3: `reversed` (nesta
+fatia sempre `false`) e `reversal` (nesta fatia sempre `null`).
+
+**Baixa legada sem settlement:** quando não existe linha em
+`finance.settlement`, `settlement_id`, `rule_id`, `rule_version`,
+`interest_from` e `computed_at` são `null`; `payment_amount_cents` e
+`total_due_cents` repetem `amount_cents`; `principal_paid_cents` usa o
+principal legado (`payment.principal_amount`, que no legado é igual a
+`amount`); `principal_before_cents`, `principal_after_cents` e os campos de
+multa, juros, desconto, encargos pagos e principal baixado por desconto ficam
+zerados. A semântica das composições existentes em
+`GET /v1/finance/titles/{id}/settlements` não muda.
+
 ## `PATCH /v1/finance/titles/{id}/cost-center`
 
 Status: implementado, 02/12/2026 (issue #147 / FIN-01D, commit `b1941e5`;
@@ -480,8 +595,8 @@ Envelope `{code, message, details, traceId}`.
 | `PERMISSION_DENIED` | 403 | papel sem `finance:read`/`finance:write` |
 | `FINANCE_SCOPE_DENIED` | 403 | empresa ativa da sessão fora do escopo financeiro do usuário, empresa do principal fora do escopo na criação de título, ou sessão de caixa/conta visível com empresa divergente da do título (coerência) |
 | `FINANCE_SCOPE_UNAVAILABLE` | 503 | escopo financeiro não resolvido (fail-closed) |
-| `VALIDATION_ERROR` | 400 | corpo, campo ou filtro inválido, `Idempotency-Key` ausente/inválida, consulta de duplicata sem os campos mínimos |
-| `FINANCE_REFERENCE_NOT_FOUND` | 404 | título, parcela, **contraparte** ou referência inexistente, de outro tenant, **ou alvo (título, sessão, conta) fora do escopo restrito do usuário** — mesma equivalência de inexistente |
+| `VALIDATION_ERROR` | 400 | corpo, campo, pagamento ou filtro inválido (`limit`, `cursor`, `paid_from`/`paid_to`, `method`, `direction`, `company_id`), `Idempotency-Key` ausente/inválida, consulta de duplicata sem os campos mínimos |
+| `FINANCE_REFERENCE_NOT_FOUND` | 404 | título, parcela, pagamento, **contraparte** ou referência inexistente, de outro tenant, **ou alvo (título, parcela, pagamento, sessão, conta) fora do escopo restrito do usuário** — mesma equivalência de inexistente |
 | `FINANCE_CONFLICT` | 409 | domínio rejeitado, sobrepagamento ou duplicidade |
 | `CASH_SESSION_ALREADY_CLOSED` | 409 | nova baixa vinculada a caixa fechado |
 | `IDEMPOTENCY_CONFLICT` | 409 | chave de baixa reutilizada com outro vínculo ou corpo incompatível com uma baixa vinculada; chave de reclassificação reutilizada com outro título ou destino; chave de criação de título reutilizada com título ou parcelas divergentes |

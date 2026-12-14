@@ -491,6 +491,25 @@
       return { items: payload.items, nextCursor: payload.next_cursor || null };
     }
 
+    async function listPayments(filters, signal) {
+      const { paid_from, paid_to, method, direction, company_id, cursor } = filters;
+      const payload = await privateRead("/v1/finance/payments", {
+        paid_from, paid_to, method, direction, company_id, cursor,
+      }, readCentsJSON, signal);
+      if (!Array.isArray(payload?.items) ||
+          payload.items.some((item) => typeof item?.amount_cents !== "bigint" || !item.id) ||
+          (payload.next_cursor !== undefined && typeof payload.next_cursor !== "string")) {
+        throw invalidReadResponse();
+      }
+      return { items: payload.items, nextCursor: payload.next_cursor || null };
+    }
+
+    async function getPayment(id, signal) {
+      const payload = await privateRead("/v1/finance/payments/" + requireId(id, "Pagamento"), undefined, readCentsJSON, signal);
+      if (payload?.id !== id || typeof payload.amount_cents !== "bigint") throw invalidReadResponse();
+      return payload;
+    }
+
     // --- FIN-02A: caixa (sessões, movimentos, fechamento) ---
     //
     // Contrato: internal/modules/finance/cash_session_http.go. Dinheiro trafega
@@ -775,6 +794,8 @@
       searchPriceLists,
       listAgenda,
       listTitles,
+      listPayments,
+      getPayment,
       getTitle,
       listTitleInstallments: (id) => listTitleItems(id, "installments"),
       listTitleSettlements: (id, query) => listTitleItems(id, "settlements", query),

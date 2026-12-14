@@ -8,6 +8,7 @@ export function helpScreen(route, allowed) {
   if (!allowed) return null;
   switch (route.moduleId) {
     case "financeiro": return /^contas-a-pagar(?:\?|$)/.test(route.tab || "") ? "erp.finance.payables"
+      : /^pagamentos(?:\?|$)/.test(route.tab || "") ? "erp.finance.payments"
       : /^contas-a-receber(?:\?|$)/.test(route.tab || "") ? "erp.finance.receivables"
       : /^aprovacoes(?:\?|$)/.test(route.tab || "") ? "erp.finance.approvals"
       : /^parcelas(?:\?|$)/.test(route.tab || "") ? "erp.finance.titles"

@@ -77,6 +77,7 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
   const online = useOnline();
   const [previewDenied, setPreviewDenied] = useState(false);
   const [selected, setSelected] = useState(null);
+  const [resumeApproval, setResumeApproval] = useState(null);
   const [SettlementDialog, setSettlementDialog] = useState(null);
   const [dialogLoadFailed, setDialogLoadFailed] = useState(false);
   const [approvals, setApprovals] = useState(() => loadApprovals(storageKey));
@@ -99,10 +100,22 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
     retry: false,
   });
   const rows = installments.data || [];
+  const payable = expectedDirection === "payable";
+  const installmentIds = rows.map(({ id }) => id);
+  const linkedApprovals = useQuery({
+    enabled: payable && directionAccepted && installments.isSuccess && installmentIds.length > 0,
+    queryKey: [...scope, "approvals", installmentIds],
+    queryFn: async () => (await Promise.all(installmentIds.map(async (subjectId) => {
+      const items = await api.listApprovals({ kind: "payment_release", subjectId });
+      return items.filter((item) => item.kind === "payment_release" && item.subject_id === subjectId)
+        .map((item) => ({ ...item, id: item.approval_id }));
+    }))).flat(),
+    retry: false,
+  });
   const settlements = history.data?.pages.flat() || [];
   const canWrite = user.effectivePermissions.includes("finance:write");
   const status = previewDenied ? 403 : title.error?.status;
-  const unauthorized = [title, installments, history].some((query) => query.error?.status === 401);
+  const unauthorized = [title, installments, history, linkedApprovals].some((query) => query.error?.status === 401);
 
   function sameSession() {
     const current = session?.currentUser();
@@ -129,7 +142,7 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
     }
   }, [installments.data]);
 
-  async function openSettlement(row, button) {
+  async function openSettlement(row, button, approval = null) {
     trigger.current = button;
     setDialogLoadFailed(false);
     try {
@@ -137,6 +150,7 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
       if (!button.isConnected || button.closest("[hidden]") || trigger.current !== button || !sameSession()) return;
       setSettlementDialog(() => Dialog);
       setSuccess(false);
+      setResumeApproval(approval);
       setSelected(row);
     } catch {
       if (button.isConnected && trigger.current === button && sameSession()) setDialogLoadFailed(true);
@@ -151,6 +165,7 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
   }
 
   async function refreshConflict(id) {
+    void title.refetch();
     const result = await installments.refetch();
     const fresh = result.data?.find((row) => row.id === id);
     const balance = !result.isError && fresh
@@ -224,7 +239,7 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
                     aria-describedby={reason ? tooltipId : undefined}
                     onClick={(event) => {
                       if (!reason) void openSettlement(row, event.currentTarget);
-                    }}>{t(approvals[row.id] ? "resume" : "settle")}</Button>
+                    }}>{t(!payable && approvals[row.id] ? "resume" : "settle")}</Button>
                   {reason && <span id={tooltipId} role="tooltip"
                     class="pointer-events-none absolute bottom-full right-0 z-10 mb-1 w-max max-w-56 rounded bg-foreground px-2 py-1 text-xs whitespace-normal text-background opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
                     {t(reason)}
@@ -234,7 +249,26 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
             })}</TableBody>
           </Table>}
         </ReadState>
-        {Object.values(approvals).map(({ id }) => <div key={id} role="status" class="rounded-lg border p-3">
+        {payable && installmentIds.length > 0 && (linkedApprovals.isError
+          ? <ReadError query={linkedApprovals} />
+          : <ReadState query={linkedApprovals}>
+            {linkedApprovals.data?.map((approval) => {
+              const row = rows.find(({ id }) => id === approval.subject_id);
+              if (!row) return null;
+              return <div key={approval.id} class="grid gap-1 rounded-lg border p-3">
+                <p>{t("approvalId")}: <code>{approval.id}</code></p>
+                <p>{t("installment")} {row.number} · {t("approvedAmount")}: {formatCents(approval.amount_cents)}</p>
+                <p>{t("status")}: {t(approval.status) || approval.status} · {t(approval.consumed ? "approvalUsed" : "approvalUnused")}</p>
+                <a class="underline" href={`#/m/financeiro/aprovacoes?id=${encodeURIComponent(approval.id)}&titulo=${encodeURIComponent(titleId)}&origem=contas-a-pagar`}>{t("queue")}</a>
+                {canWrite && online && title.isSuccess && installments.isSuccess && title.data.status !== "cancelled" &&
+                  row.balance_cents > 0n && approval.status === "approved" && approval.consumed === false &&
+                  approval.requested_by === user.id &&
+                  <Button type="button" size="sm" className="justify-self-start"
+                    onClick={(event) => void openSettlement(row, event.currentTarget, approval)}>{t("resumePayable")}</Button>}
+              </div>;
+            })}
+          </ReadState>)}
+        {!payable && Object.values(approvals).map(({ id }) => <div key={id} role="status" class="rounded-lg border p-3">
           <p>{t("approval")}</p><p>{t("approvalId")}: <code>{id}</code></p>
           <p><a class="underline" href={"#/m/financeiro/aprovacoes?id=" + encodeURIComponent(id) + "&titulo=" + encodeURIComponent(titleId)}>{t("queue")}</a></p>
         </div>)}
@@ -264,10 +298,19 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
       </section>
       {dialogLoadFailed && <p role="alert">{t("dialogLoadFailed")}</p>}
       {selected && SettlementDialog && <SettlementDialog key={selected.id} api={api}
-        previewTitleId={title.data?.direction === "receivable" ? titleId : undefined}
-        onPreviewDenied={() => { close(); setPreviewDenied(true); }} user={user} installment={selected} approval={approvals[selected.id]}
-        online={online} sameSession={sameSession} t={t} onClose={close} onSuccess={() => settled(selected.id)}
+        previewTitleId={payable || title.data?.direction === "receivable" ? titleId : undefined}
+        onPreviewDenied={() => { close(); setPreviewDenied(true); }} user={user} installment={selected}
+        approval={payable ? resumeApproval : approvals[selected.id]}
+        online={online} sameSession={sameSession} t={t} onClose={() => {
+          close();
+          if (resumeApproval) void linkedApprovals.refetch();
+        }} onSuccess={() => settled(selected.id)}
         onApproval={(approval) => {
+          if (payable) {
+            close();
+            void linkedApprovals.refetch();
+            return;
+          }
           const next = { ...approvals, [selected.id]: approval };
           setApprovals(next);
           saveApprovals(storageKey, next);

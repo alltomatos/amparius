@@ -15,7 +15,7 @@ const deferred = () => {
   return { promise, resolve };
 };
 
-function mount({ permissions = [read, write], tenantId = "tenant", title = {}, installments = [installment], overrides } = {}) {
+function mount({ permissions = [read, write], tenantId = "tenant", title = {}, installments = [installment], overrides, expectedDirection } = {}) {
   const api = {
     getTitle: vi.fn().mockResolvedValue({ ...installment, id: "title", direction: "payable", party_name: "Cliente fictício", ...title }),
     listTitleInstallments: vi.fn().mockResolvedValue(installments),
@@ -29,7 +29,7 @@ function mount({ permissions = [read, write], tenantId = "tenant", title = {}, i
   const claims = btoa(JSON.stringify({ tenant_id: tenantId, sub: user.id, company_id: user.companyId }));
   const session = { currentUser: () => user, getAccessToken: () => `header.${claims}.signature` };
   const view = render(<QueryClientProvider client={client}>
-    <TitleDetail titleId="title" user={user} ctx={{ clientAPI: api, session }} />
+    <TitleDetail titleId="title" user={user} ctx={{ clientAPI: api, session }} expectedDirection={expectedDirection} />
   </QueryClientProvider>);
   return { ...api, unmount: view.unmount };
 }
@@ -46,6 +46,66 @@ async function open(method = "pix") {
 function submit(dialog) {
   fireEvent.submit(dialog.getByRole("button", { name: /Confirmar baixa|Registrando baixa/ }).closest("form"));
 }
+
+const payableApproval = {
+  approval_id: "payable-approval", kind: "payment_release", subject_id: "i1",
+  requested_by: "operator", status: "approved", consumed: false, amount_cents: 45000n,
+};
+
+it("retoma a aprovação da parcela consultada no servidor e repete o mesmo corpo e chave", async () => {
+  const listApprovals = vi.fn().mockResolvedValueOnce([payableApproval])
+    .mockResolvedValue([{ ...payableApproval, consumed: true }]);
+  const settleInstallment = vi.fn().mockRejectedValueOnce({ status: 503 }).mockResolvedValue({ id: "payment" });
+  const api = mount({ expectedDirection: "payable", overrides: { listApprovals, settleInstallment } });
+  fireEvent.click(await screen.findByRole("button", { name: "Retomar baixa" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText(/Valor fixado na aprovação/)).toHaveTextContent(/R\$\s450,00/);
+  expect(dialog.queryByLabelText(/Valor a baixar/)).toBeNull();
+  expect(dialog.getByLabelText(/Data do pagamento/)).toHaveValue("");
+  fireEvent.change(dialog.getByLabelText("Forma de pagamento"), { target: { value: "pix" } });
+  submit(dialog);
+  await dialog.findByRole("alert");
+  submit(dialog);
+  expect(await screen.findByText("Baixa registrada")).toBeVisible();
+  expect(await screen.findByText(/Aprovação consumida/)).toBeVisible();
+  expect(listApprovals).toHaveBeenCalledWith({ kind: "payment_release", subjectId: "i1" });
+  expect(settleInstallment.mock.calls[0]).toEqual([{
+    installment_id: "i1", approval_id: "payable-approval", amount_cents: 45000n, method: "pix",
+  }, expect.any(String)]);
+  expect(settleInstallment.mock.calls[1]).toEqual(settleInstallment.mock.calls[0]);
+  expect(api.listTitleSettlements).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  [{ requested_by: "other" }, [read, write]],
+  [{ consumed: true }, [read, write]],
+  [{ status: "pending" }, [read, write]],
+  [{}, [read]],
+])("exibe a aprovação sem oferecer retomada sem os requisitos (%j, %j)", async (changes, permissions) => {
+  mount({ permissions, expectedDirection: "payable", overrides: {
+    listApprovals: vi.fn().mockResolvedValue([{ ...payableApproval, ...changes }]),
+  } });
+  expect(await screen.findByText("payable-approval")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Retomar baixa" })).toBeNull();
+});
+
+it.each([
+  [403, "APPROVAL_REQUESTER_MISMATCH", /Somente quem solicitou/],
+  [409, "APPROVAL_ALREADY_USED", /já foi usada/],
+  [409, "IDEMPOTENCY_CONFLICT", /dados diferentes/],
+  [409, "FINANCE_CONFLICT", /Saldo atual/],
+])("mostra o erro %s %s no diálogo de retomada", async (status, code, message) => {
+  mount({ expectedDirection: "payable", overrides: {
+    listApprovals: vi.fn().mockResolvedValue([payableApproval]),
+    settleInstallment: vi.fn().mockRejectedValue({ status, code }),
+  } });
+  fireEvent.click(await screen.findByRole("button", { name: "Retomar baixa" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText("Forma de pagamento"), { target: { value: "pix" } });
+  submit(dialog);
+  expect(await dialog.findByRole("alert")).toHaveTextContent(message);
+  expect(dialog.getByRole("button", { name: "Confirmar baixa" })).toBeDisabled();
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -226,6 +286,56 @@ const previewBase = {
   interest_total_cents: 0n, discount_total_cents: 1000n, total_due_cents: 19000n,
   payment_amount_cents: 19000n, days_late: 0, grace_days: 2, rule_id: "rule", rule_version: 1,
 };
+
+it.each([false, true])("exige nova prévia ao editar a data da retomada (conflito: %s)", async (conflict) => {
+  const firstDate = "2026-12-14T10:00";
+  const nextDate = "2026-12-15T10:00";
+  const nextPreview = deferred();
+  const data = { ...previewBase, payment_amount_cents: payableApproval.amount_cents, total_due_cents: 50000n };
+  const previewSettlement = vi.fn().mockResolvedValueOnce(data)
+    .mockImplementationOnce(async () => {
+      await nextPreview.promise;
+      if (conflict) throw { status: 409, code: "FINANCE_CONFLICT" };
+      return { ...data, interest_total_cents: 525n };
+    });
+  const api = mount({ expectedDirection: "payable", overrides: {
+    listApprovals: vi.fn().mockResolvedValue([payableApproval]), previewSettlement,
+  } });
+  fireEvent.click(await screen.findByRole("button", { name: "Retomar baixa" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText("Forma de pagamento"), { target: { value: "pix" } });
+  const date = dialog.getByLabelText(/Data do pagamento/);
+  fireEvent.input(date, { target: { value: firstDate } });
+  const confirm = dialog.getByRole("button", { name: "Confirmar baixa" });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  expect(dialog.getByRole("region", { name: /Composição/ })).toBeVisible();
+
+  fireEvent.input(date, { target: { value: nextDate } });
+  expect(confirm).toBeDisabled();
+  expect(dialog.queryByRole("region", { name: /Composição/ })).toBeNull();
+  submit(dialog);
+  expect(api.settleInstallment).not.toHaveBeenCalled();
+  await waitFor(() => expect(previewSettlement).toHaveBeenLastCalledWith("title", "i1", {
+    paid_at: paymentDateUTC(nextDate), payment_amount_cents: payableApproval.amount_cents,
+  }, expect.any(AbortSignal)));
+  expect(previewSettlement).toHaveBeenCalledTimes(2);
+  nextPreview.resolve();
+
+  if (conflict) {
+    expect(await dialog.findByRole("alert")).toHaveTextContent(/parcela está sem saldo/);
+    expect(confirm).toBeDisabled();
+    submit(dialog);
+    expect(api.settleInstallment).not.toHaveBeenCalled();
+  } else {
+    expect(await dialog.findByText(/R\$\s5,25/)).toBeVisible();
+    expect(confirm).toBeEnabled();
+    submit(dialog);
+    await waitFor(() => expect(api.settleInstallment).toHaveBeenCalledWith(expect.objectContaining({
+      approval_id: payableApproval.approval_id, amount_cents: payableApproval.amount_cents,
+      paid_at: paymentDateUTC(nextDate),
+    }), expect.any(String)));
+  }
+});
 
 function mountReceivable(previewSettlement) {
   return mount({ title: { direction: "receivable" }, overrides: { previewSettlement } });

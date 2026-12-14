@@ -125,7 +125,7 @@ func TestApprovalCashActionabilityPostgres(t *testing.T) {
 		VALUES ($1,$2,'approved',$3)`, tenantID, aDecided, uuid.New())
 
 	// 1) Listagem pelo repositório: um item por caso, com o motivo esperado.
-	items, err := f.repo.ListApprovals(ctxA, "")
+	items, err := f.repo.ListApprovals(ctxA, "", "", uuid.Nil)
 	if err != nil {
 		t.Fatalf("listar aprovações: %v", err)
 	}
@@ -176,7 +176,7 @@ func TestApprovalCashActionabilityPostgres(t *testing.T) {
 	// Mesmo pedido visto com a empresa ativa B: o lote é visível e está
 	// pending_approval, então actionable=true.
 	ctxB := cashCtx(tenantID, f.companyB, platformauth.FinanceCompanyScope{Global: true})
-	itemsB, err := f.repo.ListApprovals(ctxB, "")
+	itemsB, err := f.repo.ListApprovals(ctxB, "", "", uuid.Nil)
 	if err != nil {
 		t.Fatalf("listar aprovações com empresa ativa B: %v", err)
 	}
@@ -216,7 +216,7 @@ func TestApprovalCashActionabilityPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := repo.ListApprovals(ctxA, ""); err != nil {
+		if _, err := repo.ListApprovals(ctxA, "", "", uuid.Nil); err != nil {
 			t.Fatalf("listar aprovações (pool contado): %v", err)
 		}
 		listQueries := 0

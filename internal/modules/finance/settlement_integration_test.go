@@ -227,6 +227,137 @@ func TestSettleInstallment_FIN03B(t *testing.T) {
 	if settlementAC29.DiscountTotalCents != 5000 || settlementAC29.PrincipalAfterCents != 0 {
 		t.Fatalf("AC-29 desconto na quitação: %+v", settlementAC29)
 	}
+	// P2.3 (parecer f2-ap-265-retomada-revisao-independente-2026-12-14.md):
+	// quitação via desconto zera o saldo do título e da parcela em AR, não
+	// só o dinheiro pago (R$95.000 pagos de um título de R$100.000).
+	titleBalanceAC29, err := repository.GetTitleBalance(ctxC, titleAC29.ID)
+	if err != nil {
+		t.Fatalf("AC-29 saldo do título: %v", err)
+	}
+	if titleBalanceAC29.BalanceCents != 0 {
+		t.Fatalf("AC-29 saldo do título deveria ser 0 após quitação com desconto: %+v", titleBalanceAC29)
+	}
+	installmentBalancesAC29, err := repository.ListInstallmentBalances(ctxC, titleAC29.ID, 0)
+	if err != nil || len(installmentBalancesAC29) != 1 {
+		t.Fatalf("AC-29 saldo da parcela: items=%v err=%v", installmentBalancesAC29, err)
+	}
+	if installmentBalancesAC29[0].BalanceCents != 0 || installmentBalancesAC29[0].Status != "paid" {
+		t.Fatalf("AC-29 parcela quitada com desconto deveria ser status=paid balance_cents=0: %+v", installmentBalancesAC29[0])
+	}
+
+	// P2.1 (rework #5, f2-ap-265-retomada-terceiro-reteste-2026-12-14.md):
+	// installmentAC29 já está quitada via desconto (balance_cents=0 acima).
+	// Antes do rework #5, PreviewInstallmentSettlement e SettleInstallment
+	// ainda usavam SUM(principal_amount) puro (sem settlement), então
+	// ofereciam R$1.000,00 de saldo (o valor cheio da parcela, sem descontar
+	// o pagamento de R$950,00) e permitiam gravar uma NOVA baixa por cima da
+	// já quitada. Agora ambos usam installmentPrincipalBefore (a mesma
+	// fórmula de ListInstallmentBalances/GetTitleBalance) e devem recusar
+	// sem gravar nada, em preview e em settle.
+	paymentsBeforeAC29, err := repository.ListSettlementsByInstallment(ctxC, installmentAC29.ID)
+	if err != nil || len(paymentsBeforeAC29) != 1 {
+		t.Fatalf("P2.1 histórico antes da tentativa: len=%d err=%v", len(paymentsBeforeAC29), err)
+	}
+	if _, _, err := repository.PreviewInstallmentSettlement(ctxC, titleAC29.ID, installmentAC29.ID, nil, time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)); !errors.Is(err, finance.ErrNoPrincipalBalance) {
+		t.Fatalf("P2.1 preview em parcela quitada por desconto deveria ser ErrNoPrincipalBalance, recebido %v", err)
+	}
+	if _, _, err := repository.SettleInstallment(ctxC, "settle-ac29-overpay-"+uuid.NewString(), installmentAC29.ID, 1000,
+		time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC), "pix", "", uuid.Nil, uuid.Nil); !errors.Is(err, finance.ErrNoPrincipalBalance) {
+		t.Fatalf("P2.1 settle em parcela quitada por desconto deveria ser ErrNoPrincipalBalance, recebido %v", err)
+	}
+	paymentsAfterAC29, err := repository.ListSettlementsByInstallment(ctxC, installmentAC29.ID)
+	if err != nil || len(paymentsAfterAC29) != 1 {
+		t.Fatalf("P2.1 preview/settle rejeitados não podem gravar nada: len=%d err=%v", len(paymentsAfterAC29), err)
+	}
+
+	// P2 (rework #4, f2-ap-265-retomada-reteste-2026-12-14.md): saldo
+	// combinando baixa legada (payment sem settlement) e baixa retroativa
+	// (paid_at anterior à já gravada, inserida depois) não pode depender da
+	// ordem de paid_at/gravação; baixa legada cai para payment.principal_amount,
+	// baixa com settlement usa o principal líquido de desconto.
+	titleLegacy, err := repository.CreateTitle(ctxA, finance.Title{Direction: "receivable", AmountCents: 100000,
+		DueDate: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC), Status: "open", Origin: "manual"})
+	if err != nil {
+		t.Fatalf("P2 título legado: %v", err)
+	}
+	installmentLegacy, err := repository.CreateInstallment(ctxA, finance.Installment{TitleID: titleLegacy.ID, Number: 1,
+		AmountCents: 100000, DueDate: titleLegacy.DueDate, Status: "open"})
+	if err != nil {
+		t.Fatalf("P2 parcela legada: %v", err)
+	}
+	// Baixa legada: payment direto sem linha em finance.settlement (dado
+	// anterior ao charge_rule/settlement, como no reteste do Analista).
+	legacyPaymentID := uuid.New()
+	if _, err := adminPool.Exec(ctx, `INSERT INTO finance.payment
+		(id,tenant_id,installment_id,amount,principal_amount,paid_at,method,idempotency_key)
+		VALUES ($1,$2,$3,300.00,300.00,$4,'pix',$5)`,
+		legacyPaymentID, tenantA, installmentLegacy.ID, time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC), "p2-legacy-"+legacyPaymentID.String()); err != nil {
+		t.Fatalf("P2 inserir baixa legada: %v", err)
+	}
+	titleBalanceLegacy, err := repository.GetTitleBalance(ctxA, titleLegacy.ID)
+	if err != nil {
+		t.Fatalf("P2 saldo do título após baixa legada: %v", err)
+	}
+	if titleBalanceLegacy.BalanceCents != 70000 {
+		t.Fatalf("P2 saldo do título com baixa legada deveria ser 700,00: %+v", titleBalanceLegacy)
+	}
+	installmentBalancesLegacy, err := repository.ListInstallmentBalances(ctxA, titleLegacy.ID, 0)
+	if err != nil || len(installmentBalancesLegacy) != 1 {
+		t.Fatalf("P2 saldo da parcela após baixa legada: items=%v err=%v", installmentBalancesLegacy, err)
+	}
+	if installmentBalancesLegacy[0].BalanceCents != 70000 {
+		t.Fatalf("P2 saldo da parcela com baixa legada deveria ser 700,00: %+v", installmentBalancesLegacy[0])
+	}
+
+	// Segunda baixa com paid_at ANTERIOR à legada, gravada depois (retroativa):
+	// via SettleInstallment, sem regra de encargo vigente para tenantA/receivable
+	// nessa faixa, então principal_paid = amount do pagamento.
+	_, settlementRetro, err := repository.SettleInstallment(ctxA, "p2-retro-001", installmentLegacy.ID, 20000,
+		time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC), "pix", "", uuid.Nil, uuid.Nil)
+	if err != nil {
+		t.Fatalf("P2 baixa retroativa: %v", err)
+	}
+	if settlementRetro.PrincipalPaidCents != 20000 {
+		t.Fatalf("P2 baixa retroativa deveria abater 200,00 de principal: %+v", settlementRetro)
+	}
+	titleBalanceRetro, err := repository.GetTitleBalance(ctxA, titleLegacy.ID)
+	if err != nil {
+		t.Fatalf("P2 saldo do título após baixa retroativa: %v", err)
+	}
+	if titleBalanceRetro.BalanceCents != 50000 {
+		t.Fatalf("P2 saldo do título após legada+retroativa deveria ser 500,00: %+v", titleBalanceRetro)
+	}
+	installmentBalancesRetro, err := repository.ListInstallmentBalances(ctxA, titleLegacy.ID, 0)
+	if err != nil || len(installmentBalancesRetro) != 1 {
+		t.Fatalf("P2 saldo da parcela após baixa retroativa: items=%v err=%v", installmentBalancesRetro, err)
+	}
+	if installmentBalancesRetro[0].BalanceCents != 50000 {
+		t.Fatalf("P2 saldo da parcela após legada+retroativa deveria ser 500,00: %+v", installmentBalancesRetro[0])
+	}
+
+	// Controle: título sem desconto e sem baixa legada liquidado de uma vez
+	// continua com saldo zero (não regrediu com a mudança de fonte do saldo).
+	titleNoDiscount, err := repository.CreateTitle(ctxA, finance.Title{Direction: "receivable", AmountCents: 50000,
+		DueDate: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC), Status: "open", Origin: "manual"})
+	if err != nil {
+		t.Fatalf("P2 título sem desconto: %v", err)
+	}
+	installmentNoDiscount, err := repository.CreateInstallment(ctxA, finance.Installment{TitleID: titleNoDiscount.ID, Number: 1,
+		AmountCents: 50000, DueDate: titleNoDiscount.DueDate, Status: "open"})
+	if err != nil {
+		t.Fatalf("P2 parcela sem desconto: %v", err)
+	}
+	if _, _, err := repository.SettleInstallment(ctxA, "p2-no-discount-001", installmentNoDiscount.ID, 50000,
+		time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC), "pix", "", uuid.Nil, uuid.Nil); err != nil {
+		t.Fatalf("P2 quitação sem desconto: %v", err)
+	}
+	titleBalanceNoDiscount, err := repository.GetTitleBalance(ctxA, titleNoDiscount.ID)
+	if err != nil {
+		t.Fatalf("P2 saldo do título sem desconto: %v", err)
+	}
+	if titleBalanceNoDiscount.BalanceCents != 0 {
+		t.Fatalf("P2 saldo do título sem desconto deveria ser 0 após quitação: %+v", titleBalanceNoDiscount)
+	}
 
 	// AC-35: 5 dias de carência; 3 dias de atraso não gera encargo.
 	ruleAC35, err := repository.CreateChargeRule(ctxD, finance.ChargeRule{

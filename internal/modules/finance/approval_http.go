@@ -18,7 +18,7 @@ type ApprovalOperationalService interface {
 	RequestPaymentApproval(ctx context.Context, idempotencyKey string, installmentID, companyID, requestedBy uuid.UUID, amountCents int64) (ApprovalWithDecision, error)
 	RequestCashCloseApproval(ctx context.Context, idempotencyKey string, sessionID, requestedBy uuid.UUID) (ApprovalWithDecision, error)
 	DecideApproval(ctx context.Context, approvalID, decidedBy, decidedByCompanyID uuid.UUID, decision, note string) (Approval, ApprovalDecision, error)
-	ListApprovals(ctx context.Context, status string) ([]ApprovalWithDecision, error)
+	ListApprovals(ctx context.Context, status, kind string, subjectID uuid.UUID) ([]ApprovalWithDecision, error)
 	GetApproval(ctx context.Context, id uuid.UUID) (ApprovalWithDecision, error)
 	ApprovalKind(ctx context.Context, id uuid.UUID, scope auth.FinanceCompanyScope) (string, error)
 }
@@ -218,9 +218,23 @@ func (h approvalHandler) getApproval(w http.ResponseWriter, r *http.Request) {
 	writeFinanceProductionJSON(w, http.StatusOK, approvalResponse(item.Approval, item.Decision))
 }
 
+// listApprovals aceita status, e os filtros aditivos kind/subject_id (AP-1/
+// AP-2, F2 QHQ6ucNT/#265): kind/subject_id ausentes mantêm a resposta atual
+// sem filtro; subject_id inválido é 400, nunca silenciosamente ignorado.
 func (h approvalHandler) listApprovals(w http.ResponseWriter, r *http.Request) {
-	status := strings.TrimSpace(r.URL.Query().Get("status"))
-	items, err := h.service.ListApprovals(r.Context(), status)
+	query := r.URL.Query()
+	status := strings.TrimSpace(query.Get("status"))
+	kind := strings.TrimSpace(query.Get("kind"))
+	var subjectID uuid.UUID
+	if raw := strings.TrimSpace(query.Get("subject_id")); raw != "" {
+		var err error
+		subjectID, err = uuid.Parse(raw)
+		if err != nil {
+			writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "subject_id inválido")
+			return
+		}
+	}
+	items, err := h.service.ListApprovals(r.Context(), status, kind, subjectID)
 	if err != nil {
 		writeApprovalServiceError(w, r, err)
 		return
@@ -280,6 +294,10 @@ func approvalResponse(item Approval, decision *ApprovalDecision) map[string]any 
 			response["blocked_reason"] = *item.BlockedReason
 		}
 	}
+	// consumed é aditivo (AP-2): true quando algum payment já gravou este
+	// approval_id (EXISTS, nunca o status da decisão). A tela de Contas a
+	// pagar usa isto para mostrar "já utilizada" sem tentar a baixa.
+	response["consumed"] = item.Consumed
 	response["status"] = status
 	return response
 }

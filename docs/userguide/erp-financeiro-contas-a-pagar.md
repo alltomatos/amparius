@@ -1,16 +1,16 @@
 ---
 help_id: erp-financeiro-contas-a-pagar
-title: Contas a pagar: lista, detalhe e nova conta
+title: Contas a pagar: lista, detalhe, nova conta e retomada
 locale: pt-BR
-version: 5
+version: 6
 app: erp-web
 module: finance
 screen_id: erp.finance.payables
 kind: screen
 status: published
-updated_at: 2026-12-12
-keywords: [contas a pagar, nova conta, contraparte, vencimento, parcelamento, duplicata, idempotência, escopo, CNPJ]
-related: [erp-financeiro, erp-financeiro-parcelas]
+updated_at: 2026-12-14
+keywords: [contas a pagar, nova conta, contraparte, vencimento, parcelamento, duplicata, idempotência, escopo, CNPJ, aprovação, retomada, prévia]
+related: [erp-financeiro, erp-financeiro-parcelas, erp-financeiro-aprovacoes]
 ---
 
 ## Propósito
@@ -19,19 +19,22 @@ Mostra os títulos **a pagar** do escopo financeiro de CNPJs do usuário: as
 obrigações da empresa com fornecedores e demais credores. A aba lista somente
 títulos com direção "A pagar" já autorizados pelo escopo do usuário, permite
 filtrar por situação e por intervalo de vencimento, abre o detalhe do título
-com valor total, valor pago, saldo e parcelas e cria uma conta a pagar pelo
-diálogo **Nova conta**.
+com valor total, valor pago, saldo e parcelas, mostra os pedidos de aprovação de baixa vinculados às
+parcelas e cria uma conta a pagar pelo diálogo **Nova conta**.
 
 ## Quando usar
 
 Para conferir o que a empresa tem a pagar em aberto, parcial ou já baixado,
-para abrir o detalhe antes de decidir a baixa de uma parcela e para lançar uma
-obrigação nova sem sair da aba. A lista e o detalhe apenas consultam; a
-gravação acontece no diálogo **Nova conta**, que exige `finance:write`.
+para abrir o detalhe antes de decidir a baixa de uma parcela, para retomar uma
+baixa aprovada acima do teto e para lançar uma obrigação nova sem sair da aba.
+A lista e o detalhe apenas consultam; a gravação acontece nos diálogos **Nova
+conta** e de **baixa de parcela** (ou **Retomar baixa**), que exigem
+`finance:write`.
 
 O detalhe não edita nem cancela título. A única alteração de valor é a baixa de
-parcela, descrita em [erp-financeiro-parcelas](erp-financeiro-parcelas.md).
-Não existe, nesta tela, ação de cancelar ou substituir um título.
+parcela — inclusive a retomada de uma baixa aprovada —, descrita nesta página
+e em [erp-financeiro-parcelas](erp-financeiro-parcelas.md). Não existe, nesta
+tela, ação de cancelar ou substituir um título.
 
 Pré-requisitos: licença `finance` ativa, permissão `finance:read` e empresa
 ativa resolvida; criar conta exige `finance:write`. O resultado respeita o
@@ -54,6 +57,12 @@ dele não abre.
 | Total da página | não (exibição) | soma dos valores da página, em reais | R$ 3.750,00 |
 | Valor total, pago e saldo (detalhe) | não (exibição) | reais | R$ 1.200,00 / R$ 300,00 / R$ 900,00 |
 | Parcelas (detalhe) | não (exibição) | número, vencimento, valor, pago, saldo, situação e ações | Parcela 2 · 10/12/2026 |
+| Aprovações da parcela (detalhe) | não (exibição) | um bloco por pedido de baixa a pagar encontrado no servidor: identificador, parcela, valor fixado, status e se já foi consumida | Pedido de aprovação · Parcela 2 · Aprovada · Aprovação ainda não consumida |
+| Valor fixado na aprovação (retomada) | não (exibição) | reais; definido no pedido aprovado e não editável | R$ 450,00 |
+| Forma de pagamento (retomada) | sim | Dinheiro, Pix, Transferência bancária, Cartão ou Boleto | Pix |
+| Referência (retomada) | não | texto livre de até 200 caracteres | COMP-1234 |
+| Data do pagamento (retomada) | não | data e hora no seletor do navegador, exibida como horário de Brasília; em branco, o servidor usa o momento do registro | 14/12/2026 10:00 |
+| Composição oficial (retomada) | não (exibição) | calculada pelo servidor quando há data: principal em aberto, multa, juros, desconto e total devido | Principal R$ 450,00 · Total devido R$ 450,00 |
 
 O nome da contraparte é um campo opcional: quando a parte é resolvida no
 tenant, a API devolve o nome e a lista e o detalhe mostram esse nome; quando o
@@ -101,8 +110,53 @@ aparece no detalhe do título quando foi preenchido.
   Contas a pagar com a situação, as duas datas, a página e o cursor
   preservados.
 - **Baixar parcela** — no detalhe de um título a pagar, cada parcela com saldo
-  oferece a baixa para quem tem `finance:write`; o formulário e as mensagens
-  são os mesmos descritos em [erp-financeiro-parcelas](erp-financeiro-parcelas.md).
+  oferece a baixa para quem tem `finance:write`. O diálogo abre com **Tipo de
+  baixa**: **Quitação total** (padrão), que usa o total devido calculado pelo
+  servidor para a data, ou **Baixa parcial**, que pede o valor. Também pede
+  forma de pagamento, referência opcional e data do pagamento (horário de
+  Brasília); em Dinheiro, se houver sessão de caixa aberta do usuário, oferece
+  vinculá-la. Antes de confirmar, confira a **Composição oficial calculada pelo
+  servidor** — principal em aberto, multa, juros, desconto, total devido, dias
+  de atraso, carência e regra aplicada. Mudar o tipo, o valor ou a data
+  descarta a prévia anterior e bloqueia a confirmação até chegar a nova
+  composição válida. Se o total devido for zero, a confirmação fica
+  indisponível com a mensagem sobre o valor positivo.
+- **Acima do teto de aprovação** — a tentativa de baixa não grava pagamento e
+  cria (ou reaproveita, pela mesma chave) um pedido de aprovação. Na aba
+  Contas a pagar o pedido aparece no bloco de aprovações da parcela, com
+  status **Pendente** e o link **Ver pedido de aprovação**. Outro usuário com
+  a permissão de decisão precisa aprovar em Aprovações; quem solicitou não pode
+  decidir o próprio pedido.
+- **Retomar baixa** — depois de o pedido ser aprovado por outro usuário, o
+  solicitante vê o bloco da aprovação com status **Aprovada** e o botão
+  **Retomar baixa**. O botão só aparece quando o usuário tem `finance:write`,
+  está online, o título não está cancelado, a parcela tem saldo, a aprovação
+  está aprovada, ainda não foi consumida e foi solicitada pelo próprio usuário
+  logado. O diálogo **Retomar baixa** mostra o identificador do pedido e o
+  **Valor fixado na aprovação**, que não pode ser alterado, e não tem campo de
+  valor nem seletor de tipo de baixa. Você informa a forma de pagamento
+  (obrigatória), a referência (opcional) e a data do pagamento (opcional,
+  horário de Brasília). Com a data em branco, o envio não leva data e o
+  servidor usa o momento do registro. Ao informar ou mudar a data, a tela
+  consulta a prévia com o valor fixado e a data escolhida, descarta a
+  composição anterior e desabilita a confirmação até receber uma composição
+  válida; se a prévia falhar com conflito ou o valor calculado divergir do
+  aprovado, mostra que a parcela está sem saldo ou que o saldo disponível não
+  comporta o valor aprovado naquela data e não envia.
+- **Envio incerto na retomada** — se o envio falhar sem resposta, a tela pede
+  para tentar de novo no mesmo formulário para repetir a mesma solicitação;
+  repetir mantém o mesmo corpo e a mesma chave, inclusive o `approval_id`, sem
+  nova prévia. Depois de um sucesso, a tela mostra **Baixa registrada**, fecha
+  o diálogo e atualiza saldo, parcelas, histórico e o bloco de aprovações; o
+  pedido passa a mostrar **Aprovação consumida** e o botão de retomada deixa de
+  aparecer.
+- **Pedido já não disponível** — se outro envio consumir a aprovação antes ou
+  se a parcela ficar sem saldo, o servidor recusa a retomada e a tela mostra a
+  mensagem correspondente, sem gravar um segundo pagamento.
+- **Voltar de Aprovações** — o link **Ver pedido de aprovação** abre o pedido
+  na aba Aprovações com o título de origem; o link de volta do detalhe leva ao
+  título na aba Contas a pagar. A decisão em Aprovações não executa o
+  pagamento: quem retoma é o solicitante, nesta aba.
 
 **Nova conta**
 
@@ -199,6 +253,29 @@ aparece no detalhe do título quando foi preenchido.
   para consultar o resultado do mesmo envio."; os campos de dados ficam
   bloqueados até o próximo envio e o botão Salvar continua disponível para
   repetir a mesma chave.
+- `aprovações da parcela`: o bloco é consultado no servidor por parcela do
+  título. Enquanto carrega, mostra o estado de carregamento; se a consulta
+  falhar, mostra "Não foi possível carregar os dados." com nova tentativa.
+  Pedido pendente, rejeitado, já consumido, de outro solicitante, de usuário
+  sem `finance:write`, offline ou de parcela sem saldo aparece no bloco sem o
+  botão **Retomar baixa**.
+- `retomada aberta`: o diálogo **Retomar baixa** mostra pedido e valor
+  fixado, sem campo de valor; a data começa em branco e a forma de pagamento
+  em "Selecione". Nada foi gravado.
+- `prévia da retomada`: com data preenchida, mostra "Calculando a composição
+  da baixa…" e depois a composição oficial. Enquanto a prévia da data atual
+  não chega ou é inválida, **Confirmar baixa** fica desabilitado; mudar a data
+  apaga a composição anterior. Conflito na prévia mostra "A parcela está sem
+  saldo ou o saldo disponível não comporta o valor aprovado nesta data." e
+  mantém a confirmação bloqueada.
+- `retomada em conflito de saldo`: a tela atualiza o saldo do título e da
+  parcela, mostra "Esse valor é maior do que o saldo da parcela. Saldo atual:
+  R$ ..." (ou que não foi possível consultar o saldo atual) e bloqueia a
+  confirmação naquele diálogo; feche e reabra para conferir o estado
+  atualizado.
+- `retomada concluída`: "Baixa registrada", o diálogo fecha, saldo, histórico
+  e parcelas são atualizados e o bloco da aprovação passa a mostrar "Aprovação
+  consumida".
 
 ## Erros
 
@@ -211,6 +288,12 @@ aparece no detalhe do título quando foi preenchido.
 | `FINANCE_REFERENCE_NOT_FOUND` | criação com contraparte inexistente ou de outro tenant (404) | "Contraparte indisponível. Busque outra contraparte ou deixe o campo vazio." |
 | `VALIDATION_ERROR` | criação com chave de idempotência ausente, vazia ou acima de 200 caracteres, ou corpo recusado (400) | "Confira os dados informados e tente novamente." |
 | `IDEMPOTENCY_CONFLICT` | mesma chave de criação reutilizada com conteúdo divergente (409) | "O envio entrou em conflito com um lançamento anterior. Confira a lista antes de tentar novamente." |
+| `IDEMPOTENCY_CONFLICT` | mesma chave de retomada reutilizada com dados diferentes (409) | "Esta tentativa já foi registrada com dados diferentes. Confira o histórico antes de continuar."; a confirmação fica bloqueada |
+| `FINANCE_CONFLICT` | baixa ou retomada com valor acima do saldo, ou parcela sem saldo de principal (409) | na baixa, mensagem de saldo atual e formulário aberto; na retomada, "Esse valor é maior do que o saldo da parcela. Saldo atual: R$ ..." e confirmação bloqueada |
+| `FINANCE_CONFLICT` | prévia da retomada com a data escolhida sem saldo que comporte o valor aprovado (409) | "A parcela está sem saldo ou o saldo disponível não comporta o valor aprovado nesta data."; sem envio |
+| `APPROVAL_REQUESTER_MISMATCH` | outra pessoa, mesmo com `finance:write` e na mesma empresa, tenta retomar aprovação de outro solicitante (403) | "Somente quem solicitou a aprovação pode retomar esta baixa."; nenhum pagamento é gravado |
+| `APPROVAL_ALREADY_USED` | aprovação já consumida por outro pagamento ou reutilizada com chave nova (409) | "Esta aprovação já foi usada em outra baixa."; nenhum pagamento é gravado |
+| `APPROVAL_NOT_GRANTED` | pedido ainda pendente, rejeitado, de outro tenant ou com parcela/valor divergente da aprovação (409) | "A aprovação ainda não foi concedida para esta baixa." |
 | `FINANCE_SCOPE_DENIED` | empresa ativa fora do escopo financeiro do usuário (403) | no detalhe, "Você não tem permissão para ver este título"; na lista, a mensagem de erro com nova tentativa |
 | `FINANCE_UNAVAILABLE` | criação com serviço ou validação de contraparte indisponível (503) | "O serviço está indisponível. Tente salvar novamente."; nada é gravado |
 | `UNAVAILABLE` | financeiro indisponível | "Não foi possível carregar os títulos." com nova tentativa |
@@ -219,8 +302,13 @@ aparece no detalhe do título quando foi preenchido.
 ## Permissões
 
 Exige `finance:read` para listar e abrir o detalhe; `finance:write` para baixar
-parcela e para ver e usar "Nova conta". Sem `finance:write` o botão não aparece
-e a criação responde 403. O título nasce na empresa ativa do contexto, que
+parcela, retomar uma baixa aprovada e para ver e usar "Nova conta". Sem
+`finance:write` o botão não aparece e a criação responde 403. A retomada exige
+também que o usuário seja quem solicitou o pedido de aprovação: outro usuário
+com `finance:write` vê o bloco da aprovação, mas não o botão, e o servidor
+responde `403 APPROVAL_REQUESTER_MISMATCH` se a baixa for tentada com aquele
+`approval_id`. Decidir o pedido em Aprovações exige a permissão de decisão do
+tipo e não pode ser feito pelo próprio solicitante. O título nasce na empresa ativa do contexto, que
 precisa estar no escopo financeiro do usuário; fora do escopo a resposta é 403
 `FINANCE_SCOPE_DENIED` e nada é gravado. A lista e o detalhe respeitam o mesmo
 escopo: no `restrito`, só aparecem títulos dos CNPJs atribuídos; no `global`,
@@ -232,3 +320,4 @@ conta própria.
 
 - [erp-financeiro](erp-financeiro.md)
 - [erp-financeiro-parcelas](erp-financeiro-parcelas.md)
+- [erp-financeiro-aprovacoes](erp-financeiro-aprovacoes.md)

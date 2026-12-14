@@ -48,7 +48,7 @@ export function ApprovalQueue({ ctx, detailId: detailRoute }) {
   if (!scope) return <p role="status">{t("waiting")}</p>;
   const params = new URLSearchParams(detailRoute ? "id=" + detailRoute : "");
   return <Queue key={JSON.stringify([scope, detailRoute])} ctx={ctx} user={user} scope={scope} t={t}
-    detailId={params.get("id")} titleId={params.get("titulo")} />;
+    detailId={params.get("id")} titleId={params.get("titulo")} fromPayable={params.get("origem") === "contas-a-pagar"} />;
 }
 
 function DecisionButtons({ row, user, blocked, onDecision, t }) {
@@ -72,7 +72,7 @@ function DecisionButtons({ row, user, blocked, onDecision, t }) {
   </div>;
 }
 
-function Queue({ ctx, user, scope, detailId, titleId, t }) {
+function Queue({ ctx, user, scope, detailId, titleId, fromPayable, t }) {
   const api = ctx.clientAPI;
   const cache = useQueryClient();
   const [status, setStatus] = useState("pending");
@@ -207,7 +207,7 @@ function Queue({ ctx, user, scope, detailId, titleId, t }) {
       </dl>
       {row.subject_type === "installment" && <div>
         {decisions.includes(row.status) && <p>{t(row.status + "_hint")}</p>}
-        <a class="underline" href={titleId ? TITLE_LIST + "?id=" + encodeURIComponent(titleId) : TITLE_LIST}>{titleId ? t("back_to_title") : t("go_to_installments")}</a>
+        <a class="underline" href={titleId ? (fromPayable ? "#/m/financeiro/contas-a-pagar" : TITLE_LIST) + "?id=" + encodeURIComponent(titleId) : TITLE_LIST}>{titleId ? t("back_to_title") : t("go_to_installments")}</a>
       </div>}
       {renderActions(row)}
     </div> : <p>{t("not_found")}</p> : <>

@@ -913,6 +913,22 @@ func settlementBalance(amount, paid int64) int64 {
 	return amount - paid
 }
 
+// installmentPrincipalReductionSQL é a ÚNICA definição da fórmula de redução
+// de principal de uma parcela (ADR 0058 §1.1; reworks #4/#5): por pagamento,
+// baixas com settlement usam o principal líquido de desconto
+// (principal_paid + principal_written_off); baixas legadas sem settlement caem
+// para payment.principal_amount. É soma simples, independente da ordem de
+// paid_at/gravação. Espera a linha externa aliased `i` com (tenant_id, id) e
+// devolve uma linha por pagamento da parcela. Consumida por
+// ListInstallmentBalances, GetTitleBalance, ProjectCashFlow e
+// installmentPrincipalBefore (prévia/baixa AR, AP e retomada).
+const installmentPrincipalReductionSQL = `SELECT pay.installment_id,
+       SUM(COALESCE(s.principal_paid + s.principal_written_off, pay.principal_amount)) AS total
+FROM finance.payment pay
+LEFT JOIN finance.settlement s ON s.tenant_id=pay.tenant_id AND s.payment_id=pay.id
+WHERE pay.tenant_id=i.tenant_id AND pay.installment_id=i.id
+GROUP BY pay.installment_id`
+
 func (r *Repository) ListInstallmentBalances(ctx context.Context, titleID uuid.UUID, limit int) ([]InstallmentBalance, error) {
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {
@@ -925,7 +941,7 @@ func (r *Repository) ListInstallmentBalances(ctx context.Context, titleID uuid.U
 		}
 		rows, err := tx.Query(ctx, `
 			SELECT i.id,i.tenant_id,i.title_id,i.number,i.amount::text,i.due_date,i.status,
-			       COALESCE(p.paid,'0')::text
+			       COALESCE(p.paid,'0')::text, (i.amount - COALESCE(reduction.total,0))::text
 			FROM finance.installment i
 			LEFT JOIN (
 				SELECT pay.installment_id, SUM(pay.amount) AS paid
@@ -934,6 +950,7 @@ func (r *Repository) ListInstallmentBalances(ctx context.Context, titleID uuid.U
 				WHERE pay.tenant_id=$1 AND ($2='00000000-0000-0000-0000-000000000000'::uuid OR pi.title_id=$2)
 				GROUP BY pay.installment_id
 			) p ON p.installment_id=i.id
+			LEFT JOIN LATERAL (`+installmentPrincipalReductionSQL+`) reduction ON reduction.installment_id=i.id
 			WHERE i.tenant_id=$1 AND ($2='00000000-0000-0000-0000-000000000000'::uuid OR i.title_id=$2)
 			ORDER BY i.number,i.id
 			LIMIT $3`, tenantID, titleID, listLimit(limit))
@@ -943,19 +960,29 @@ func (r *Repository) ListInstallmentBalances(ctx context.Context, titleID uuid.U
 		defer rows.Close()
 		for rows.Next() {
 			var item InstallmentBalance
-			var amount, paid string
-			if err := rows.Scan(&item.ID, &item.TenantID, &item.TitleID, &item.Number, &amount, &item.DueDate, &item.Status, &paid); err != nil {
+			var amount, paid, balance string
+			if err := rows.Scan(&item.ID, &item.TenantID, &item.TitleID, &item.Number, &amount, &item.DueDate, &item.Status, &paid, &balance); err != nil {
 				return err
 			}
 			item.AmountCents, err = numericToCents(amount)
 			if err != nil {
 				return err
 			}
+			// PaidCents preserva a semântica legada (dinheiro recebido/pago em
+			// caixa); o saldo, porém, segue o principal residual (ADR 0058
+			// §1.1), que já desconta o principal quitado via desconto, não só
+			// o dinheiro pago.
 			item.PaidCents, err = numericToCents(paid)
 			if err != nil {
 				return err
 			}
-			item.BalanceCents = settlementBalance(item.AmountCents, item.PaidCents)
+			item.BalanceCents, err = numericToCents(balance)
+			if err != nil {
+				return err
+			}
+			if item.BalanceCents < 0 {
+				item.BalanceCents = 0
+			}
 			result = append(result, item)
 		}
 		return rows.Err()
@@ -971,18 +998,22 @@ func (r *Repository) GetTitleBalance(ctx context.Context, titleID uuid.UUID) (Ti
 	if err != nil {
 		return TitleBalance{}, err
 	}
-	var amount, paid string
+	var amount, paid, balance string
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := requireTitleScope(ctx, tx, tenantID, titleID); err != nil {
 			return err
 		}
 		return tx.QueryRow(ctx, `
-			SELECT t.amount::text, COALESCE(SUM(p.amount),0)::text
+			SELECT t.amount::text,
+			       COALESCE((SELECT SUM(p.amount) FROM finance.payment p
+			                 JOIN finance.installment pi ON pi.tenant_id=p.tenant_id AND pi.id=p.installment_id
+			                 WHERE p.tenant_id=t.tenant_id AND pi.title_id=t.id),0)::text,
+			       COALESCE((SELECT SUM(i.amount - COALESCE(reduction.total,0))
+			                 FROM finance.installment i
+			                 LEFT JOIN LATERAL (`+installmentPrincipalReductionSQL+`) reduction ON reduction.installment_id=i.id
+			                 WHERE i.tenant_id=t.tenant_id AND i.title_id=t.id),0)::text
 			FROM finance.title t
-			LEFT JOIN finance.installment i ON i.tenant_id=t.tenant_id AND i.title_id=t.id
-			LEFT JOIN finance.payment p ON p.tenant_id=t.tenant_id AND p.installment_id=i.id
-			WHERE t.id=$1 AND t.tenant_id=$2
-			GROUP BY t.id,t.amount`, titleID, tenantID).Scan(&amount, &paid)
+			WHERE t.id=$1 AND t.tenant_id=$2`, titleID, tenantID).Scan(&amount, &paid, &balance)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return TitleBalance{}, ErrNotFound
@@ -999,7 +1030,16 @@ func (r *Repository) GetTitleBalance(ctx context.Context, titleID uuid.UUID) (Ti
 	if err != nil {
 		return TitleBalance{}, fmt.Errorf("converter pagamentos do título: %w", err)
 	}
-	result.BalanceCents = settlementBalance(result.AmountCents, result.PaidCents)
+	// BalanceCents segue o principal residual (ADR 0058 §1.1): quitação com
+	// desconto zera o saldo mesmo com dinheiro pago menor que o valor do
+	// título. PaidCents preserva a semântica legada de dinheiro pago.
+	result.BalanceCents, err = numericToCents(balance)
+	if err != nil {
+		return TitleBalance{}, fmt.Errorf("converter saldo do título: %w", err)
+	}
+	if result.BalanceCents < 0 {
+		result.BalanceCents = 0
+	}
 	return result, nil
 }
 

@@ -135,14 +135,13 @@ func (r *Repository) ProjectCashFlow(ctx context.Context, companyID uuid.UUID, h
 
 		titleRows, err := tx.Query(ctx, `
 			SELECT i.due_date, t.direction, i.id,
-			       (i.amount - COALESCE(sum(p.principal_amount),0))::text AS balance
+			       (i.amount - COALESCE(reduction.total,0))::text AS balance
 			FROM finance.installment i
 			JOIN finance.title t ON t.tenant_id = i.tenant_id AND t.id = i.title_id
-			LEFT JOIN finance.payment p ON p.tenant_id = i.tenant_id AND p.installment_id = i.id
+			LEFT JOIN LATERAL (`+installmentPrincipalReductionSQL+`) reduction ON reduction.installment_id=i.id
 			WHERE i.tenant_id=$1 AND t.company_id=$2 AND i.status IN ('open','partially_paid')
 			  AND i.due_date <= $3
-			GROUP BY i.id, i.due_date, t.direction, i.amount
-			HAVING (i.amount - COALESCE(sum(p.principal_amount),0)) > 0`,
+			  AND (i.amount - COALESCE(reduction.total,0)) > 0`,
 			tenantID, companyID, endDate)
 		if err != nil {
 			return fmt.Errorf("listar títulos em aberto: %w", err)

@@ -208,7 +208,7 @@ func TestFinanceScopeRepositoryPostgres(t *testing.T) {
 		t.Fatalf("título de outro tenant deveria ser ErrNotFound, obteve %v", err)
 	}
 
-	approvals, err := repo.ListApprovals(restrictedB, "")
+	approvals, err := repo.ListApprovals(restrictedB, "", "", uuid.Nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestFinanceScopeRepositoryPostgres(t *testing.T) {
 		if len(items) != 0 {
 			t.Fatalf("%s: lista de títulos deveria ser vazia, obteve %d", tc.name, len(items))
 		}
-		approvals, err := repo.ListApprovals(tc.ctx, "")
+		approvals, err := repo.ListApprovals(tc.ctx, "", "", uuid.Nil)
 		if err != nil {
 			t.Fatalf("%s: listar aprovações: %v", tc.name, err)
 		}
@@ -265,7 +265,7 @@ func TestFinanceScopeRepositoryPostgres(t *testing.T) {
 	if _, _, err := repo.ListTitlePage(absentScope, finance.TitleListFilter{}); !errors.Is(err, finance.ErrFinanceScopeUnavailable) {
 		t.Fatalf("sem escopo: listar títulos deveria falhar fechado, obteve %v", err)
 	}
-	if _, err := repo.ListApprovals(absentScope, ""); !errors.Is(err, finance.ErrFinanceScopeUnavailable) {
+	if _, err := repo.ListApprovals(absentScope, "", "", uuid.Nil); !errors.Is(err, finance.ErrFinanceScopeUnavailable) {
 		t.Fatalf("sem escopo: listar aprovações deveria falhar fechado, obteve %v", err)
 	}
 	if _, err := repo.GetTitleByID(absentScope, titles["A"].id); !errors.Is(err, finance.ErrFinanceScopeUnavailable) {

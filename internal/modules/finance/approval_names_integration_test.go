@@ -161,7 +161,7 @@ func TestApprovalNames(t *testing.T) {
 
 	// Uma única consulta de nomes para a lista inteira (sem N+1), com
 	// solicitantes e decisor juntos e ids deduplicados.
-	items, err := repo.ListApprovals(globalCtx, "")
+	items, err := repo.ListApprovals(globalCtx, "", "", uuid.Nil)
 	if err != nil {
 		t.Fatalf("listar aprovações: %v", err)
 	}
@@ -226,7 +226,7 @@ func TestApprovalNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	itemsNoResolver, err := withoutResolver.ListApprovals(globalCtx, "")
+	itemsNoResolver, err := withoutResolver.ListApprovals(globalCtx, "", "", uuid.Nil)
 	if err != nil {
 		t.Fatalf("lista sem resolvedor não pode falhar: %v", err)
 	}
@@ -245,7 +245,7 @@ func TestApprovalNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	itemsFailing, err := failing.ListApprovals(globalCtx, "")
+	itemsFailing, err := failing.ListApprovals(globalCtx, "", "", uuid.Nil)
 	if err != nil {
 		t.Fatalf("falha do resolvedor não pode derrubar a fila: %v", err)
 	}

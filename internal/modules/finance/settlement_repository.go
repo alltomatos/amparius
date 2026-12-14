@@ -193,6 +193,41 @@ func resolveChargeRule(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, direc
 	return &item, rows.Err()
 }
 
+// installmentPrincipalBefore calcula o saldo de principal residual de uma
+// parcela dentro da MESMA transação que vai usar o valor para decidir uma
+// baixa (precisa do FOR UPDATE do chamador para travar contra baixas
+// concorrentes). Usa a definição única installmentPrincipalReductionSQL
+// (repository.go), a mesma de ListInstallmentBalances, GetTitleBalance e
+// ProjectCashFlow: por pagamento, baixas com settlement usam o principal
+// líquido de desconto (principal_paid+principal_written_off), baixas legadas
+// sem settlement caem para payment.principal_amount; soma independente de
+// ordem de paid_at/gravação (rework #5, achado P2.1: PreviewInstallmentSettlement
+// e SettleInstallment ainda usavam SUM(principal_amount) puro, permitindo nova
+// baixa sobre parcela já quitada via desconto).
+func installmentPrincipalBefore(ctx context.Context, tx pgx.Tx, tenantID, installmentID uuid.UUID, installmentAmount int64) (int64, error) {
+	var reductionText *string
+	if err := tx.QueryRow(ctx, `
+		SELECT reduction.total::text
+		FROM (SELECT $1::uuid AS tenant_id, $2::uuid AS id) i
+		LEFT JOIN LATERAL (`+installmentPrincipalReductionSQL+`) reduction ON reduction.installment_id=i.id`,
+		tenantID, installmentID).Scan(&reductionText); err != nil {
+		return 0, err
+	}
+	var reduction int64
+	if reductionText != nil {
+		var convErr error
+		reduction, convErr = numericToCents(*reductionText)
+		if convErr != nil {
+			return 0, convErr
+		}
+	}
+	principalBefore := installmentAmount - reduction
+	if principalBefore < 0 {
+		principalBefore = 0
+	}
+	return principalBefore, nil
+}
+
 // PreviewInstallmentSettlement calcula a composição oficial (principal, multa,
 // juros, desconto, total devido) que uma baixa com paymentAmountCents em
 // paidAt produziria, SEM gravar nada (F1b, parecer do Analista sobre o P2 da
@@ -252,16 +287,10 @@ func (r *Repository) PreviewInstallmentSettlement(ctx context.Context, titleID, 
 			return convErr
 		}
 
-		var paidPrincipalText string
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(principal_amount),0)::text FROM finance.payment WHERE tenant_id=$1 AND installment_id=$2`,
-			tenantID, installmentID).Scan(&paidPrincipalText); err != nil {
-			return err
-		}
-		paidPrincipal, convErr := numericToCents(paidPrincipalText)
+		principalBefore, convErr = installmentPrincipalBefore(ctx, tx, tenantID, installmentID, installmentAmount)
 		if convErr != nil {
 			return convErr
 		}
-		principalBefore = installmentAmount - paidPrincipal
 		if principalBefore <= 0 {
 			return ErrNoPrincipalBalance
 		}
@@ -386,6 +415,11 @@ func (r *Repository) SettleInstallment(ctx context.Context, idempotencyKeyValue 
 	if err != nil {
 		return Payment{}, Settlement{}, err
 	}
+	// paidAtExplicit: só compara paid_at no replay quando o cliente enviou um
+	// valor; quando omitido (zero), o servidor usa "agora" a cada chamada e
+	// não deve ser comparado (mesma regra de SettlePayableInstallment,
+	// rework #4).
+	paidAtExplicit := !paidAt.IsZero()
 	if paidAt.IsZero() {
 		paidAt = time.Now()
 	}
@@ -415,7 +449,16 @@ func (r *Repository) SettleInstallment(ctx context.Context, idempotencyKeyValue 
 				return settlementErr
 			}
 			resultSettlement = settlementRow
-			if existing.InstallmentID != installmentID || existing.AmountCents != paymentAmountCents {
+			// Comparação completa do corpo (rework #5, achado P2.2: duas
+			// retomadas concorrentes com a mesma chave mas method diferente
+			// retornavam 201 duas vezes porque só installment_id/amount eram
+			// comparados). O lockFinanceKey acima serializa as transações
+			// concorrentes por tenant+chave, então a segunda sempre enxerga o
+			// payment já commitado da primeira antes de decidir.
+			if existing.InstallmentID != installmentID || existing.AmountCents != paymentAmountCents ||
+				existing.BankAccountID != bankAccountID || existing.CashSessionID != cashSessionID ||
+				existing.Method != method || existing.Reference != reference || existing.ApprovalID != approval ||
+				(paidAtExplicit && !paidAt.Truncate(time.Microsecond).Equal(existing.PaidAt)) {
 				return ErrIdempotencyConflict
 			}
 			return nil
@@ -460,16 +503,26 @@ func (r *Repository) SettleInstallment(ctx context.Context, idempotencyKeyValue 
 			return convErr
 		}
 
-		var paidPrincipalText string
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(principal_amount),0)::text FROM finance.payment WHERE tenant_id=$1 AND installment_id=$2`,
-			tenantID, installmentID).Scan(&paidPrincipalText); err != nil {
-			return err
+		// Checagem de consumo da aprovação dentro da mesma seção crítica que
+		// trava a parcela (FOR UPDATE acima): duas retomadas com chaves de
+		// idempotência diferentes para a mesma aprovação serializam aqui, e a
+		// perdedora recebe APPROVAL_ALREADY_USED em vez de um conflito de
+		// saldo que mascararia a causa real.
+		if approval != uuid.Nil {
+			var alreadyUsed bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM finance.payment WHERE tenant_id=$1 AND approval_id=$2)`,
+				tenantID, approval).Scan(&alreadyUsed); err != nil {
+				return err
+			}
+			if alreadyUsed {
+				return ErrApprovalAlreadyUsed
+			}
 		}
-		paidPrincipal, convErr := numericToCents(paidPrincipalText)
+
+		principalBefore, convErr := installmentPrincipalBefore(ctx, tx, tenantID, installmentID, installmentAmount)
 		if convErr != nil {
 			return convErr
 		}
-		principalBefore := installmentAmount - paidPrincipal
 		if principalBefore <= 0 {
 			return ErrNoPrincipalBalance
 		}

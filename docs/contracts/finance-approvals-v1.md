@@ -86,6 +86,16 @@ mais recentes primeiro, com `status` opcional (`pending`/`approved`/`rejected`;
 omitido lista todos). Não usa a empresa ativa como filtro de segurança; a
 coluna `company_id` continua em cada item para a UI.
 
+**Filtros aditivos `kind`/`subject_id` (F2 fatia QHQ6ucNT/#265, decisão do
+Líder/Ronaldo 14/12/2026, AP-2):** ambos opcionais e combináveis com `status`;
+ausentes preservam a resposta de hoje sem filtro. `kind` restringe a
+`payment_release`/`cash_close`/`cash_batch`; `subject_id` restringe ao
+`installment_id`/`cash_session_id`/`cash_batch_id` do pedido. Servem à tela de
+Contas a pagar para achar o pedido de uma parcela específica diretamente no
+servidor, sem depender de `sessionStorage` do navegador que criou o pedido
+(quebra entre abas/dispositivos). `subject_id` inválido (não-UUID) responde
+`400 VALIDATION_ERROR`.
+
 ## `GET /v1/finance/approvals/{id}`
 
 Exige `finance:read`. Devolve **um** pedido pelo id, com a mesma visibilidade
@@ -169,6 +179,35 @@ Regras:
   CASH_BATCH_INVALID_STATE` quando ele já não permite aplicar. O servidor não
   passa a recusar com base em `actionable`, e `actionable=false` é indicação de
   exibição, não garantia de que a decisão retornará `409`.
+
+### Campo aditivo `consumed`
+
+Toda resposta que devolve um pedido de `kind` `payment_release` — a lista
+(`GET /v1/finance/approvals`), a leitura por id
+(`GET /v1/finance/approvals/{id}`) e a decisão — acrescenta o campo booleano
+`consumed` (F2 fatia QHQ6ucNT/#265, decisão do Líder/Ronaldo 14/12/2026, AP-2):
+
+| Campo | Semântica |
+| --- | --- |
+| `consumed` | `true` quando já existe `finance.payment` com este `approval_id` (`EXISTS(SELECT 1 FROM finance.payment WHERE approval_id = a.id)`); `false` caso contrário. |
+
+Regras:
+
+- **Derivado, nunca autoritativo.** `consumed` nunca altera
+  `approval_decision.decision`/`status`: um pedido `approved` com `consumed=true`
+  continua `status="approved"`. A única fonte de verdade para recusar reuso é a
+  mesma checagem de uso único já aplicada em
+  `POST /v1/finance/payments` (`409 APPROVAL_ALREADY_USED`, ver
+  `finance-titles-payments-v1.md`); o campo é só de exibição, para a tela de
+  Contas a pagar mostrar "já utilizada" sem tentar a baixa e sem provocar `409`.
+- **Mesma predicado, duas consultas.** A listagem/leitura calculam `consumed`
+  com o mesmo predicado SQL usado na checagem de uso único da baixa, então os
+  dois nunca divergem — mas são consultas independentes (sem transação
+  compartilhada), então um `consumed=false` lido um instante antes de outra
+  requisição consumir o pedido é apenas uma foto do passado, não uma garantia
+  de que a baixa seguinte terá sucesso (retomada concorrente).
+- **Fora de `payment_release`.** Pedidos `cash_close`/`cash_batch` não emitem
+  `consumed` (não se aplica ao modelo de caixa).
 
 ## `POST /v1/finance/approvals/{id}/decision`
 

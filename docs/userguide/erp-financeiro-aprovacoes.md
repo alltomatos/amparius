@@ -2,14 +2,14 @@
 help_id: erp-financeiro-aprovacoes
 title: Aprovações: fila, detalhe e decisão
 locale: pt-BR
-version: 6
+version: 7
 app: erp-web
 module: finance
 screen_id: erp.finance.approvals
 kind: screen
 status: published
-updated_at: 2026-12-12
-keywords: [aprovações, fila, aprovar, rejeitar, quatro olhos, segregação de funções, empresa ativa, baixa a pagar, fechamento de caixa, lote de caixa]
+updated_at: 2026-12-14
+keywords: [aprovações, fila, aprovar, rejeitar, quatro olhos, segregação de funções, empresa ativa, baixa a pagar, fechamento de caixa, lote de caixa, retomada, consumida]
 related: [erp-financeiro, erp-financeiro-parcelas, erp-financeiro-contas-a-pagar, caixa-sessoes-e-conciliacao]
 ---
 
@@ -22,12 +22,13 @@ caixa com diferença fora da tolerância ou fechamento de lote de caixa. A tela
 exibe quem solicitou (nome), quando, o tipo, o valor, a empresa e a situação, e
 oferece o detalhe do pedido com as ações Aprovar e Rejeitar.
 
-A decisão não executa a operação: aprovar uma baixa apenas libera a repetição
-manual da baixa por quem tem `finance:write` no título. Aprovar um fechamento de
-caixa mantém a sessão aberta até quem a abriu concluir o fechamento no Caixa com
-o valor aprovado; aprovar um lote de caixa aplica a transição do lote no
-servidor. A tela também é o histórico: com o filtro de situação é possível ver
-pedidos aprovados e rejeitados.
+A decisão não executa a operação: aprovar uma baixa apenas libera a retomada
+da baixa pelo solicitante no detalhe do título em Contas a pagar, com o valor
+fixado e forma de pagamento, referência e data informadas na retomada. Aprovar
+um fechamento de caixa mantém a sessão aberta até quem a abriu concluir o
+fechamento no Caixa com o valor aprovado; aprovar um lote de caixa aplica a
+transição do lote no servidor. A tela também é o histórico: com o filtro de
+situação é possível ver pedidos aprovados e rejeitados.
 
 ## Quando usar
 
@@ -91,8 +92,9 @@ Empresa, quando o nome não resolve, também aparece o identificador abreviado.
 - **Voltar para a fila** — o link do topo do detalhe devolve à fila.
 - **Aprovar** — abre o diálogo Aprovar pedido, com a orientação para o tipo de pedido.
   Para fechamento de caixa, a sessão permanece aberta e quem abriu conclui o
-  fechamento no Caixa após a aprovação. Para baixa, repita a baixa manualmente.
-  Informe um motivo se quiser e confirme em
+  fechamento no Caixa após a aprovação. Para baixa, o solicitante retoma a
+  baixa no detalhe do título em Contas a pagar, com o valor fixado na
+  aprovação. Informe um motivo se quiser e confirme em
   Confirmar aprovação.
 - **Rejeitar** — abre o diálogo Rejeitar pedido, com o aviso de que a rejeição
   encerra o pedido. O motivo é opcional; confirme em Confirmar rejeição.
@@ -125,11 +127,22 @@ pula os dois botões. Em pedidos já decididos os botões não aparecem.
 
 **O que a decisão faz**
 
-Aprovar uma Baixa a pagar não repete o pagamento: o pedido fica Aprovado, o
-detalhe orienta a repetir a baixa manualmente na parcela com o mesmo valor, por
-quem tem `finance:write` no título, e oferece o link Ir para Parcelas ou Voltar
-ao título. Uma baixa nova exige novo pedido. Rejeitar encerra o pedido e também
-exige pedido novo para tentar de novo.
+Aprovar uma Baixa a pagar não repete o pagamento: o pedido fica Aprovado e
+aparece no bloco de aprovações da parcela, no detalhe do título em Contas a
+pagar, com o status e a indicação de consumida. Só quem solicitou o pedido,
+com `finance:write`, online, título não cancelado e parcela com saldo, vê e
+usa o botão **Retomar baixa**. Outro usuário com `finance:write` vê o bloco
+sem o botão; tentar retomar com aquele identificador responde
+`403 APPROVAL_REQUESTER_MISMATCH` e não grava pagamento. Na retomada, a
+parcela e o valor são os fixados no pedido e não podem ser alterados; a forma
+de pagamento é obrigatória e a referência e a data são opcionais, com prévia
+oficial ao informar a data. Depois de concluída a baixa, o pedido passa a
+mostrar **Aprovação consumida** e não pode ser reutilizado
+(`409 APPROVAL_ALREADY_USED`); pedido pendente ou rejeitado não é retomado
+(`409 APPROVAL_NOT_GRANTED`). Uma baixa nova exige novo pedido. Rejeitar
+encerra o pedido e também exige pedido novo para tentar de novo. O link de
+volta do detalhe do pedido leva ao título na aba Contas a pagar quando o
+pedido foi aberto por lá; nos demais casos, leva à aba Parcelas.
 
 Aprovar um Fechamento de caixa **não** fecha a sessão no fluxo online: a sessão
 continua Aberta até quem a abriu voltar ao Caixa e clicar em Concluir
@@ -165,6 +178,10 @@ Aprovações ainda não o exibem.
   o foco vai para o título da seção de aprovações.
 - `já decidido`: "Este pedido já foi decidido por outra pessoa.", o diálogo
   fecha e o pedido é recarregado com a decisão real.
+- `aprovação consumida` (em Contas a pagar): o bloco da parcela mostra
+  "Aprovação consumida" e não oferece **Retomar baixa**.
+- `pedido aguardando decisão`: o bloco da parcela mostra status "Pendente" e
+  apenas o link **Ver pedido de aprovação**; não oferece **Retomar baixa**.
 - `pedido não encontrado`: "Pedido de aprovação não encontrado." quando o
   identificador do detalhe não está entre os pedidos carregados.
 - `fila longa`: a paginação aparece só acima de 20 pedidos, com Anterior,
@@ -186,6 +203,9 @@ Aprovações ainda não o exibem.
 | `COMPANY_NOT_ALLOWED` | pedido de empresa diferente da empresa ativa do decisor | "Você só pode decidir pedidos da empresa ativa."; nenhuma decisão é gravada |
 | `APPROVAL_ALREADY_DECIDED` | outro aprovador decidiu antes do envio | "Este pedido já foi decidido por outra pessoa."; a tela recarrega |
 | `APPROVAL_NOT_GRANTED` | o Fechamento de caixa não está mais no estado que originou o pedido | "Não foi possível registrar a decisão. Tente de novo."; nada é alterado |
+| `APPROVAL_NOT_GRANTED` | retomada em Contas a pagar de pedido de baixa ainda pendente, rejeitado ou divergente da parcela/valor | "A aprovação ainda não foi concedida para esta baixa." |
+| `APPROVAL_REQUESTER_MISMATCH` | retomada da baixa em Contas a pagar por usuário diferente do solicitante (403) | "Somente quem solicitou a aprovação pode retomar esta baixa."; nenhum pagamento é gravado |
+| `APPROVAL_ALREADY_USED` | retomada em Contas a pagar de aprovação já consumida (409) | "Esta aprovação já foi usada em outra baixa." |
 | `CASH_BATCH_INVALID_STATE` | o Lote de caixa não está mais aguardando aprovação | "Não foi possível registrar a decisão. Tente de novo."; nada é alterado |
 | `FINANCE_REFERENCE_NOT_FOUND` | pedido inexistente, de outro tenant ou fora do escopo financeiro | "Pedido de aprovação não encontrado." |
 | `—` | limite de requisições | "Muitas tentativas. Aguarde um momento e tente de novo." |

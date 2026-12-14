@@ -443,6 +443,8 @@ func writeFinanceProductionServiceError(w http.ResponseWriter, r *http.Request, 
 		writeFinanceProductionError(w, r, http.StatusConflict, "APPROVAL_ALREADY_DECIDED", "aprovação já decidida")
 	case errors.Is(err, ErrSelfApprovalNotAllowed):
 		writeFinanceProductionError(w, r, http.StatusForbidden, "SELF_APPROVAL_NOT_ALLOWED", "quem solicitou a aprovação não pode decidi-la")
+	case errors.Is(err, ErrApprovalRequesterMismatch):
+		writeFinanceProductionError(w, r, http.StatusForbidden, "APPROVAL_REQUESTER_MISMATCH", "somente quem solicitou a aprovação pode retomar a baixa com ela")
 	case errors.Is(err, ErrInvalidAmount), errors.Is(err, ErrInvalidIdempotencyKey), errors.Is(err, ErrTenantMismatch), errors.Is(err, ErrInvalidHTTPFinanceRequest), errors.Is(err, ErrInvalidReasonCode), errors.Is(err, ErrInvalidDuplicateQuery):
 		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "dados financeiros inválidos")
 	case errors.Is(err, ErrPartyValidationUnavailable):

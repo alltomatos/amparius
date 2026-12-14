@@ -607,14 +607,18 @@ func TestCashScopeApprovedSettlementReplayPostgres(t *testing.T) {
 	// enxerga a empresa — replay devolve o mesmo pagamento.
 	approvalValid := insertApproval(installmentValid, f.companyB)
 	keyValid := "a2-settle-valid-" + uuid.NewString()
+	// paidAtValid é reenviado igual no replay: com paid_at explícito, o
+	// contrato de replay (rework #4) compara o instante informado, então o
+	// mesmo valor precisa ir nas duas chamadas para o replay ser aceito.
+	paidAtValid := time.Now()
 	payment, _, _, err := f.repo.SettlePayableInstallment(global, keyValid, installmentValid, f.companyB,
-		f.tenant.OwnerUserID, 10000, time.Now(), "pix", "", f.accountB, f.sessionBOpen, approvalValid)
+		f.tenant.OwnerUserID, 10000, paidAtValid, "pix", "", f.accountB, f.sessionBOpen, approvalValid)
 	if err != nil {
 		t.Fatalf("baixa aprovada: %v", err)
 	}
 	before := count(`SELECT count(*) FROM finance.payment WHERE tenant_id=$1`)
 	replay, _, _, err := f.repo.SettlePayableInstallment(restrictedB, keyValid, installmentValid, f.companyB,
-		f.tenant.OwnerUserID, 10000, time.Now(), "pix", "", f.accountB, f.sessionBOpen, approvalValid)
+		f.tenant.OwnerUserID, 10000, paidAtValid, "pix", "", f.accountB, f.sessionBOpen, approvalValid)
 	if err != nil {
 		t.Fatalf("replay de vínculo válido deveria ser aceito: %v", err)
 	}

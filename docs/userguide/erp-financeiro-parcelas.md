@@ -2,15 +2,15 @@
 help_id: erp-financeiro-parcelas
 title: Parcelas e títulos
 locale: pt-BR
-version: 5
+version: 6
 app: erp-web
 module: finance
 screen_id: erp.finance.titles
 kind: screen
 status: published
-updated_at: 2026-12-11
-keywords: [parcelas, títulos, vencimento, contraparte, situação, paginação, detalhe, histórico de baixas, baixa, aprovação]
-related: [erp-financeiro, caixa-sessoes-e-conciliacao]
+updated_at: 2026-12-14
+keywords: [parcelas, títulos, vencimento, contraparte, situação, paginação, detalhe, histórico de baixas, baixa, aprovação, retomada]
+related: [erp-financeiro, caixa-sessoes-e-conciliacao, erp-financeiro-contas-a-pagar]
 ---
 
 ## Propósito
@@ -56,14 +56,26 @@ sem parte vinculada, não erro de tela.
   parcelas e histórico; se um bloco falhar, os outros continuam visíveis.
 - **Voltar** — retorna à lista de títulos.
 - **Carregar mais** — o histórico pagina de 20 em 20 sem duplicar linhas.
-- **Baixar parcela** — informe valor, forma de pagamento e, opcionalmente,
-  referência e data. Em dinheiro, se houver sessão de caixa aberta do usuário,
-  a tela oferece vinculá-la. Quando a parcela não tem saldo, o botão fica
-  desabilitado e mostra o tooltip "Parcela sem saldo" ao passar o mouse ou
-  focar pelo teclado.
+- **Baixar parcela** — informe valor (ou escolha **Quitação total** ou
+  **Baixa parcial** quando a tela oferece o tipo de baixa), forma de pagamento
+  e, opcionalmente, referência e data. Em dinheiro, se houver sessão de caixa
+  aberta do usuário, a tela oferece vinculá-la. Quando a tela oferece a
+  composição oficial calculada pelo servidor (contas a receber e títulos a
+  pagar abertos pela aba Contas a pagar), confira principal em aberto, multa,
+  juros, desconto e total devido antes de confirmar; mudar valor ou data
+  descarta a prévia anterior e bloqueia a confirmação até chegar a nova
+  composição válida. Quando a parcela não tem saldo, o botão fica desabilitado
+  e mostra o tooltip "Parcela sem saldo" ao passar o mouse ou focar pelo
+  teclado.
 - **Acima do teto de aprovação** — a tela avisa que outro usuário precisa
-  aprovar, mostra o identificador do pedido e permite repetir a baixa depois
-  da decisão. O identificador persiste ao recarregar na mesma aba; recarregar
+  aprovar e não grava o pagamento. No detalhe aberto pela aba Contas a pagar,
+  o pedido aparece no bloco de aprovações da parcela, com status e indicação
+  de consumida; depois da aprovação, o solicitante vê **Retomar baixa** e
+  conclui a baixa com o valor fixado, forma de pagamento, referência opcional
+  e data opcional (com prévia ao informar a data), inclusive após recarregar
+  ou em outra aba. Veja [erp-financeiro-contas-a-pagar](erp-financeiro-contas-a-pagar.md).
+  No detalhe aberto por esta aba, a tela guarda o identificador do pedido na
+  sessão do navegador e permite repetir a baixa depois da decisão; recarregar
   ainda desloga, e o aviso volta após entrar de novo.
 - **Conflito de saldo** — a mensagem informa o saldo atual e mantém o
   formulário aberto para correção.
@@ -96,6 +108,10 @@ sem parte vinculada, não erro de tela.
 | `FINANCE_REFERENCE_NOT_FOUND` | título inexistente | "Título não encontrado" com voltar para a lista |
 | `FINANCE_CONFLICT` | sobrepagamento ou parcela sem saldo | mensagem com o saldo atual, sem fechar o formulário |
 | `APPROVAL_REQUIRED` | baixa acima do teto | aviso de aprovação com o identificador do pedido |
+| `APPROVAL_REQUESTER_MISMATCH` | retomada de aprovação por usuário diferente do solicitante (403) | "Somente quem solicitou a aprovação pode retomar esta baixa."; nenhum pagamento é gravado |
+| `APPROVAL_ALREADY_USED` | aprovação já consumida por outro pagamento (409) | "Esta aprovação já foi usada em outra baixa." |
+| `APPROVAL_NOT_GRANTED` | pedido ainda não aprovado ou divergente da parcela/valor (409) | "A aprovação ainda não foi concedida para esta baixa." |
+| `IDEMPOTENCY_CONFLICT` | mesma chave reutilizada com dados diferentes (409) | "Esta tentativa já foi registrada com dados diferentes. Confira o histórico antes de continuar." |
 | `RATE_LIMITED` (429) | muitas solicitações em pouco tempo | "Muitas solicitações. Tente novamente em N s." com o prazo do `Retry-After` |
 | `UNAVAILABLE` / `FINANCE_UNAVAILABLE` | financeiro indisponível | tentar novamente |
 
@@ -108,4 +124,5 @@ e não mudam o acesso à tela.
 ## Telas relacionadas
 
 - [erp-financeiro](erp-financeiro.md)
+- [erp-financeiro-contas-a-pagar](erp-financeiro-contas-a-pagar.md)
 - [caixa-sessoes-e-conciliacao](caixa-sessoes-e-conciliacao.md)

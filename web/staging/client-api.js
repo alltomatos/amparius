@@ -442,8 +442,8 @@
       return payload.items;
     }
 
-    async function listApprovals({ status } = {}) {
-      const payload = await privateRead("/v1/finance/approvals", { status }, readCentsJSON);
+    async function listApprovals({ status, kind, subjectId } = {}) {
+      const payload = await privateRead("/v1/finance/approvals", { status, kind, subject_id: subjectId }, readCentsJSON);
       if (!Array.isArray(payload?.items)) throw invalidReadResponse();
       return payload.items;
     }

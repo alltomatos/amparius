@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedBy": "HELP-01A/02 (ADR 0057)",
-  "updatedAt": "2026-12-11",
+  "updatedAt": "2026-12-14",
   "deadlineDefault": "2027-01-31",
   "apps": ["control-plane", "erp-web", "desktop"],
   "legacyDebt": [
@@ -170,7 +170,7 @@
       "kind": "screen",
       "status": "published",
       "specRef": "CW-03",
-      "note": "Aba Parcelas: tabela somente leitura de títulos, com paginação por cursor."
+      "note": "Aba Parcelas: tabela de títulos com paginação por cursor, detalhe com saldo, parcelas, histórico e baixa; em contas a receber e no detalhe aberto por Contas a pagar, prévia oficial e retomada de aprovação descritas no guia de Contas a pagar."
     },
     {
       "app": "erp-web",
@@ -189,7 +189,7 @@
       "kind": "screen",
       "status": "published",
       "specRef": "CW-03",
-      "note": "Aba Contas a pagar: lista somente títulos a pagar do escopo de CNPJs, com filtros de situação e vencimento, paginação por cursor, total da página, detalhe com saldo e parcelas e o diálogo Nova conta (à vista ou parcelado, contraparte opcional, aviso consultivo de duplicata e idempotência no envio)."
+      "note": "Aba Contas a pagar: lista somente títulos a pagar do escopo de CNPJs, com filtros de situação e vencimento, paginação por cursor, total da página, detalhe com saldo, parcelas, aprovações vinculadas no servidor e baixa com prévia oficial, retomada pelo solicitante (valor fixado, forma/referência/data opcional, prévia ao mudar a data, erros de conflito e aprovação já usada) e o diálogo Nova conta (à vista ou parcelado, contraparte opcional, aviso consultivo de duplicata e idempotência no envio)."
     },
     {
       "app": "erp-web",
@@ -198,7 +198,7 @@
       "kind": "screen",
       "status": "published",
       "specRef": "CW-03",
-      "note": "Aba Aprovações: fila de pendentes com filtros de situação, tipo e empresa ativa, nomes de solicitante e decisor como rótulo, botões Aprovar/Rejeitar desabilitados com motivo, detalhe e decisão com motivo opcional (nota não exibida), foco devolvido ao botão ou ao título."
+      "note": "Aba Aprovações: fila de pendentes com filtros de situação, tipo e empresa ativa, nomes de solicitante e decisor como rótulo, botões Aprovar/Rejeitar desabilitados com motivo, detalhe e decisão com motivo opcional (nota não exibida), foco devolvido ao botão ou ao título; aprovação de baixa liberada para retomada pelo solicitante em Contas a pagar, com valor fixado e indicação de consumida."
     },
     {
       "app": "erp-web",

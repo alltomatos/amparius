@@ -133,10 +133,15 @@ Cada requisição consulta o estado atual, inclusive quando há alterações ent
 páginas. Vencimento é a data do título. Saldo e situação das parcelas exigem
 consulta própria.
 
-O detalhe `GET /v1/finance/titles/{id}` acrescenta `paid_cents` (soma das
-baixas das parcelas do título) e `balance_cents`
-(`max(0, amount_cents - paid_cents)`; nunca negativo, mesmo com sobrepagamento).
-A lista não carrega esses campos.
+O detalhe `GET /v1/finance/titles/{id}` acrescenta `paid_cents` (soma do
+dinheiro pago/recebido em `finance.payment`, semântica legada que não desconta
+multa/juros nem reconhece desconto) e `balance_cents` (saldo de principal
+residual, ADR 0058 §1.1: nunca negativo, mesmo com sobrepagamento; quitação
+com desconto zera o saldo mesmo com dinheiro pago menor que o valor do
+título). Por baixa: com linha em `finance.settlement`, usa o principal líquido
+de desconto (`principal_paid + principal_written_off`); baixa legada sem
+settlement cai para `finance.payment.principal_amount`. A soma não depende da
+ordem de `paid_at` ou de gravação. A lista não carrega esses campos.
 
 ## `GET /v1/finance/titles/duplicates`
 
@@ -189,12 +194,15 @@ Resposta `200` mínima, sem PII:
 
 Exige `finance:read`. Retorna `{"items":[...]}` com as parcelas do título
 ordenadas por `number`, cada uma com os campos da parcela (`id`, `title_id`,
-`number`, `amount_cents`, `due_date`, `status`) mais `paid_cents` (soma das
-baixas em `finance.payment`, `0` sem baixa) e `balance_cents` (nunca
+`number`, `amount_cents`, `due_date`, `status`) mais `paid_cents` (soma do
+dinheiro pago/recebido em `finance.payment`, `0` sem baixa; semântica legada)
+e `balance_cents` (saldo de principal residual por parcela, mesma regra do
+detalhe do título: settlement usa principal líquido de desconto, baixa legada
+sem settlement cai para `principal_amount`, soma sem depender de ordem; nunca
 negativo). Título inexistente ou de outro tenant responde
 `404 FINANCE_REFERENCE_NOT_FOUND`; `id` inválido responde
-`400 VALIDATION_ERROR`. Sem migration: usa `finance.installment` e
-`finance.payment` existentes (`LEFT JOIN` agregado por tenant e título, RLS).
+`400 VALIDATION_ERROR`. Usa `finance.installment`, `finance.payment` e
+`finance.settlement` (RLS).
 O saldo é derivado das baixas; o `status` persistido da parcela não é
 recalculado por esta leitura.
 
@@ -240,6 +248,26 @@ da parcela, sem registrar pagamento ou settlement e sem alterar o saldo.
   O cálculo usa a data civil em `America/Sao_Paulo` conforme o ADR 0058.
   `days_late` compara essa data com a data de vencimento e vale zero no vencimento.
 
+**Serve títulos a pagar e a receber (F2 fatia QHQ6ucNT/#265, 14/12/2026):** a
+prévia reusa `resolveChargeRule`/`ComputeSettlement` por `installment_id`, sem
+olhar a direção do título — cobre a baixa a pagar (inclusive com encargos e
+desconto) da mesma forma que a a receber, e sem nenhuma mudança de código ou
+contrato para isso.
+
+**Saldo de principal usado pela prévia e pela baixa (rework #5, 14/12/2026):**
+`settlement-preview` e as baixas (AR, AP e retomada por `approval_id`) usam a
+mesma definição do saldo de principal residual de `GET /titles/{id}` e
+`GET /titles/{id}/installments`: por pagamento, linha em `finance.settlement`
+reduz `principal_paid + principal_written_off` (principal líquido de desconto);
+pagamento legado sem settlement reduz `payment.principal_amount`; soma
+independente da ordem de `paid_at`/gravação. Parcela com saldo de principal
+zero (por exemplo, já quitada com desconto) responde `409 FINANCE_CONFLICT`
+(`ErrNoPrincipalBalance`, "parcela sem saldo de principal para baixar") na
+prévia e em qualquer nova baixa, **mesmo com aprovação concedida**, sem gravar
+payment/settlement. O pedido de aprovação por si só nunca grava payment nem
+settlement; quando a retomada aprovada chega à baixa numa parcela sem saldo, a
+resposta é `409 FINANCE_CONFLICT` e nenhum pagamento é gravado.
+
 A resposta `200` inclui `installment_id`, `payment_amount_cents`,
 `principal_before_cents`, `principal_after_cents`, `penalty_total_cents`,
 `interest_total_cents`, `discount_total_cents`, `penalty_paid_cents`,
@@ -264,12 +292,86 @@ Exige `finance:write` e o cabeçalho `Idempotency-Key` (1 a 200 caracteres).
 Registra uma baixa (pagamento) sobre uma parcela existente.
 
 ```json
-{"installment_id":"<uuid>","amount_cents":5000,"method":"pix","reference":"replay","cash_session_id":"<uuid>"}
+{"installment_id":"<uuid>","amount_cents":5000,"method":"pix","reference":"replay","cash_session_id":"<uuid>","approval_id":"<uuid>"}
 ```
 
 `installment_id`, `amount_cents` (positivo) e `method` são obrigatórios;
-`paid_at`, `reference` e `cash_session_id` são opcionais. `method` aceita `cash`, `pix`,
-`bank_transfer`, `card` ou `boleto`.
+`paid_at`, `reference`, `cash_session_id` e `approval_id` são opcionais.
+`method` aceita `cash`, `pix`, `bank_transfer`, `card` ou `boleto`.
+
+**Retomada de aprovação em parcela a pagar acima do teto (F2 fatia
+QHQ6ucNT/#265, decisão do Líder/Ronaldo 14/12/2026, AP-1/AP-2):** quando a
+parcela está acima do teto de aprovação vigente (ou sem teto vigente — fail
+closed) e `approval_id` é omitido, a baixa não é gravada e responde
+`409 APPROVAL_REQUIRED` com o `approval_id` do pedido criado/replay (ver
+`finance-approvals-v1.md`). Depois que o pedido é decidido `approved`, o mesmo
+solicitante **retoma** a baixa enviando o mesmo `installment_id` e
+`amount_cents` já fixados pelo pedido, mais `method`/`reference`/`paid_at`
+informados nesta chamada — o corpo da baixa nunca é persistido no pedido, só
+parcela e valor. O servidor então:
+
+1. revalida que `approval_id` referencia um pedido `payment_release` deste
+   tenant com `subject_id`/`amount_cents` iguais aos desta baixa — divergência
+   responde `409 APPROVAL_NOT_GRANTED`;
+2. **AP-1:** verifica que quem está retomando é o mesmo usuário que solicitou o
+   pedido (`approval.requested_by`); um usuário diferente, mesmo com
+   `finance:write` e mesma empresa, que conheça o `approval_id`, responde
+   `403 APPROVAL_REQUESTER_MISMATCH` sem gravar pagamento — o `approval_id`
+   fixa parcela e valor, mas não autoriza qualquer portador a concluir a baixa;
+3. verifica que o pedido foi decidido `approved` (`409 APPROVAL_NOT_GRANTED`
+   para `pending`/`rejected`) e que ainda não foi usado por outro pagamento
+   (`409 APPROVAL_ALREADY_USED`) — checagem de uso único, independente de
+   quem tenta reusar;
+4. a partir daqui segue o fluxo normal de baixa: refaz a prévia (mesma
+   composição do `settlement-preview`), valida escopo por CNPJ, saldo da
+   parcela e vínculo ao caixa, descritos abaixo.
+
+Erros da retomada (`approval_id` informado):
+
+| Status | Código | Quando ocorre |
+| --- | --- | --- |
+| `409` | `APPROVAL_NOT_GRANTED` | `approval_id` não referencia um pedido `payment_release` deste tenant, ou `subject_id`/`amount_cents` do pedido divergem de `installment_id`/`amount_cents` desta chamada, ou o pedido ainda está `pending`/foi `rejected`. |
+| `403` | `APPROVAL_REQUESTER_MISMATCH` | O pedido existe, está `approved` e os dados batem, mas quem está chamando não é `approval.requested_by` — outro usuário autorizado (mesmo `finance:write`/empresa) tentando concluir a baixa com o `approval_id` de outra pessoa. Nenhum pagamento é gravado. |
+| `409` | `APPROVAL_ALREADY_USED` | O pedido já foi consumido por outro pagamento (`finance.payment.approval_id` já existe), inclusive quando é o próprio solicitante tentando reusar o mesmo `approval_id` com uma `Idempotency-Key` nova. |
+
+O replay da mesma `Idempotency-Key` com o mesmo corpo (incluindo o mesmo
+`approval_id`) devolve o mesmo pagamento sem gravar outro nem exigir nova
+decisão. A validação de corpo idêntico cobre `installment_id`, `amount_cents`,
+`approval_id`, `cash_session_id`, `bank_account_id`, `method`, `reference` e,
+quando `paid_at` é enviado explicitamente, também `paid_at` (comparado ao
+instante gravado, truncado a microssegundos); omitir `paid_at` no replay não
+compara (o servidor usa o instante atual em cada chamada sem `approval_id`, e
+o instante gravado quando há). A retomada preserva a informação de que o
+cliente omitiu `paid_at`: no replay concorrente que roda dentro da transação
+de gravação, dois instantes resolvidos internamente por chamadas diferentes
+não são tratados como data explícita divergente — duas chamadas concorrentes
+com a mesma chave e o mesmo corpo sem `paid_at` devolvem `201` + `201` com o
+mesmo `id`. Qualquer divergência responde
+`409 IDEMPOTENCY_CONFLICT`, sem gravar nem alterar o pagamento original.
+**Replay concorrente (rework #5, 14/12/2026):** a baixa e a retomada
+serializam por `tenant_id + Idempotency-Key` (`pg_advisory_xact_lock` via
+`lockFinanceKey`, operação `settlement`) antes de procurar o pagamento já
+gravado; a segunda requisição sempre vê o pagamento commitado pela primeira e
+aplica exatamente a mesma comparação de corpo completo (parcela, valor,
+`approval_id`, caixa, conta, método, referência e `paid_at` explícito) tanto na
+pré-validação da retomada quanto dentro da transação que grava. Assim, duas
+requisições simultâneas com a mesma chave e corpos divergentes resultam em
+`201` + `409 IDEMPOTENCY_CONFLICT` (um único pagamento); com corpos idênticos,
+`201` + `201` devolvendo o mesmo `id` (um único pagamento). O caso de duas
+chaves distintas disputando o mesmo `approval_id` continua serializando pelo
+`SELECT ... FOR UPDATE` da parcela e resulta em `201` + `409
+APPROVAL_ALREADY_USED`.
+Reusar a mesma `Idempotency-Key` com o corpo idêntico, mas de outro usuário que
+não seja `approval.requested_by`, responde `403 APPROVAL_REQUESTER_MISMATCH`
+(a chave não dá acesso ao resultado de outra pessoa) — vale tanto na baixa
+nova quanto no replay. `GET /v1/finance/approvals` e
+`GET /v1/finance/approvals/{id}` expõem o campo aditivo `consumed` (AP-2, ver
+`finance-approvals-v1.md`) para a tela de Contas a pagar saber, sem tentar a
+baixa, se um pedido já concedido já foi usado — inclusive sob retomada
+concorrente, quando apenas uma das duas tentativas simultâneas de baixa com o
+mesmo `approval_id` consegue gravar o pagamento e a outra responde
+`409 APPROVAL_ALREADY_USED` (a checagem de consumo roda na mesma seção
+travada por `SELECT ... FOR UPDATE` na parcela que serializa os escritores).
 
 **Escopo da parcela (#261-A2, parecer `8a570be` P2):** antes de resolver a
 direção do título (a pagar/a receber) e processar a baixa, a rota verifica o

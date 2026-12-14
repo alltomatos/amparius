@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../com
 import { formatCents } from "./format.js";
 import { formatPaymentDate, METHODS, findOpenSession, parseSettlementAmount, paymentDateInput, paymentDateUTC, settlementAmountInput } from "./title-settlement.js";
 
-export function SettlementDialog({ api, user, installment, approval, online, sameSession, t, onClose, onSuccess, onApproval, onConflict, onExpired }) {
+export function SettlementDialog({ api, user, installment, approval, previewTitleId, onPreviewDenied, online, sameSession, t, onClose, onSuccess, onApproval, onConflict, onExpired }) {
   const [key] = useState(() => crypto.randomUUID());
   const [amount, setAmount] = useState(() => settlementAmountInput(installment.balance_cents));
   const [method, setMethod] = useState("");
@@ -18,6 +18,54 @@ export function SettlementDialog({ api, user, installment, approval, online, sam
   const [error, setError] = useState("");
   const sending = useRef(false);
   const attempt = useRef(null);
+  const [full, setFull] = useState(true);
+  const [preview, setPreview] = useState(null);
+  const [revision, setRevision] = useState(0);
+  const previewDate = (retryBody || approval?.body)?.paid_at ?? paymentDateUTC(paidAt);
+  const previewAmount = (retryBody || approval?.body)?.amount_cents ?? (full ? undefined : parseSettlementAmount(amount));
+  // Repetir um POST de resultado incerto deve conservar a chave e o corpo.
+  // Uma nova consulta pode encontrar a parcela j? quitada pelo primeiro POST.
+  const needsPreview = Boolean(previewTitleId && !retryBody);
+  const canPreview = needsPreview && online && previewDate && previewAmount !== null;
+  const currentPreview = preview?.revision === revision ? preview : null;
+  const composition = currentPreview?.data;
+  const previewReady = Boolean(composition?.payment_amount_cents > 0n);
+  const previewCallbacks = useRef(null);
+  previewCallbacks.current = { sameSession, onExpired, onPreviewDenied };
+
+  function invalidatePreview() {
+    setPreview(null);
+    setRevision((value) => value + 1);
+  }
+
+  useEffect(() => {
+    if (!canPreview) {
+      if (!retryBody) setPreview(null);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const data = await api.previewSettlement(previewTitleId, installment.id, {
+          payment_amount_cents: previewAmount,
+          paid_at: previewDate,
+        }, controller.signal);
+        if (!controller.signal.aborted && previewCallbacks.current.sameSession()) {
+          setPreview({ revision, data });
+        }
+      } catch (failure) {
+        if (controller.signal.aborted || !previewCallbacks.current.sameSession()) return;
+        if (failure.status === 401) return void previewCallbacks.current.onExpired();
+        if (failure.status === 403) return previewCallbacks.current.onPreviewDenied();
+        setPreview({ revision, error: failure.status || 0 });
+      }
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [api, canPreview, previewTitleId, installment.id, previewAmount, previewDate, revision, retryBody]);
+
   const cash = useQuery({
     queryKey: ["settlement-open-cash", user.tenantId, user.companyId, user.id],
     queryFn: ({ signal }) => findOpenSession(api, user.id, signal),
@@ -33,8 +81,11 @@ export function SettlementDialog({ api, user, installment, approval, online, sam
   async function submit(event) {
     event.preventDefault();
     if (sending.current || !online || !sameSession() || navigator.onLine === false) return;
-    const cents = parseSettlementAmount(amount);
-    const date = paymentDateUTC(paidAt);
+    if (needsPreview && (!canPreview || !previewReady)) return;
+    const cents = needsPreview
+      ? (full ? composition.total_due_cents : composition.payment_amount_cents)
+      : parseSettlementAmount(amount);
+    const date = needsPreview ? previewDate : paymentDateUTC(paidAt);
     const body = retryBody || approval?.body || {
       installment_id: installment.id,
       amount_cents: cents,
@@ -70,6 +121,7 @@ export function SettlementDialog({ api, user, installment, approval, online, sam
         setError(t("approvalPending"));
       } else if (failure.code === "FINANCE_CONFLICT") {
         setRetryBody(null);
+        invalidatePreview();
         setError(await onConflict(installment.id));
       } else if (failure.status === 0 || !failure.status || failure.status >= 500) {
         setRetryBody(body);
@@ -97,9 +149,16 @@ export function SettlementDialog({ api, user, installment, approval, online, sam
             {approval.body.paid_at && <p>{t("paidAt")}: {formatPaymentDate(approval.body.paid_at)}</p>}
           </div>}
           {!approval && <fieldset disabled={busy || Boolean(retryBody)} class="grid gap-3">
-            <label class="grid gap-1">{t("inputAmount")}
-              <Input required inputMode="decimal" value={amount} onInput={(event) => setAmount(event.currentTarget.value)} />
-            </label>
+            {previewTitleId && <label class="grid gap-1">{t("previewMode")}
+              <select class="rounded-md border bg-background p-2" value={full ? "full" : "partial"}
+                onChange={(event) => { invalidatePreview(); setFull(event.currentTarget.value === "full"); }}>
+                <option value="full">{t("previewFull")}</option>
+                <option value="partial">{t("previewPartial")}</option>
+              </select>
+            </label>}
+            {(!previewTitleId || !full) && <label class="grid gap-1">{t("inputAmount")}
+              <Input required inputMode="decimal" value={amount} onInput={(event) => { invalidatePreview(); setAmount(event.currentTarget.value); }} />
+            </label>}
             <label class="grid gap-1">{t("method")}
               <select required class="rounded-md border bg-background p-2" value={method} onChange={(event) => setMethod(event.currentTarget.value)}>
                 <option value="">{t("choose")}</option>
@@ -110,18 +169,40 @@ export function SettlementDialog({ api, user, installment, approval, online, sam
               <Input maxLength={200} value={reference} onInput={(event) => setReference(event.currentTarget.value)} />
             </label>
             <label class="grid gap-1">{t("paidAt")}
-              <Input type="datetime-local" step="1" value={paidAt} onInput={(event) => setPaidAt(event.currentTarget.value)} />
+              <Input type="datetime-local" step="1" value={paidAt} onInput={(event) => { invalidatePreview(); setPaidAt(event.currentTarget.value); }} />
             </label>
             {method === "cash" && openSession && <label class="flex items-center gap-2">
               <input type="checkbox" checked={linkCash} onChange={(event) => setLinkCash(event.currentTarget.checked)} />
               {t("linkCash")}
             </label>}
           </fieldset>}
+          {previewTitleId && composition && <section aria-label={t("previewOfficial")}>
+            <p class="font-semibold">{t("previewOfficial")}</p>
+            <dl class="grid grid-cols-2 gap-x-3">
+              {Object.entries({
+                previewPrincipal: composition.principal_before_cents,
+                previewPenalty: composition.penalty_total_cents,
+                previewInterest: composition.interest_total_cents,
+                previewDiscount: composition.discount_total_cents,
+                previewTotal: composition.total_due_cents,
+              }).map(([label, value]) => <><dt key={label}>{t(label)}</dt><dd>{formatCents(value)}</dd></>)}
+              <dt>{t("previewLate")}</dt><dd>{composition.days_late}</dd>
+              {composition.grace_days > 0 && <><dt>{t("previewGrace")}</dt><dd>{composition.grace_days}</dd></>}
+              {composition.rule_id && <><dt>{t("previewRule")}</dt><dd class="break-all">{composition.rule_id} (v{composition.rule_version})</dd></>}
+            </dl>
+            {!previewReady && <p role="alert">{t("previewZero")}</p>}
+          </section>}
+          {canPreview && !currentPreview && <p role="status">{t("previewLoading")}</p>}
+          {needsPreview && online && !canPreview && <p role="status">{t("preview400")}</p>}
+          {canPreview && currentPreview?.error !== undefined && <p role="alert">
+            {t([400, 404, 409, 422, 503].includes(currentPreview.error) ? "preview" + currentPreview.error : "previewError")}
+            {" "}<Button type="button" variant="outline" onClick={invalidatePreview}>{t("retry")}</Button>
+          </p>}
           {!online && <p role="status">{t("offline")}</p>}
           {error && <p role="alert">{error}</p>}
           <div class="flex flex-wrap justify-end gap-2">
             <Button type="button" variant="outline" disabled={busy} onClick={onClose}>{t("cancel")}</Button>
-            <Button type="submit" disabled={busy || !online || (method === "cash" && cash.isFetching && !retryBody)}>
+            <Button type="submit" disabled={busy || !online || (needsPreview && (!canPreview || !previewReady)) || (method === "cash" && cash.isFetching && !retryBody)}>
               {t(busy ? "sending" : "confirm")}
             </Button>
           </div>

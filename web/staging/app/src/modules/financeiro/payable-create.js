@@ -6,7 +6,7 @@ function civilDate(value) {
   return Number.isFinite(+date) && date.toISOString().slice(0, 10) === value;
 }
 
-export function payableBody({ party, amount, due, origin, description, rows }) {
+export function payableBody({ party, amount, due, origin, description, rows }, direction = "payable") {
   const cents = parseSettlementAmount(amount);
   const installments = (rows ?? [{ amount, due }]).map((row, index) => ({
     number: index + 1,
@@ -20,7 +20,7 @@ export function payableBody({ party, amount, due, origin, description, rows }) {
     return { error: "sum" };
   }
   return { body: {
-    direction: "payable",
+    direction,
     status: "open",
     origin,
     party_id: party || undefined,

@@ -1071,3 +1071,27 @@ test("fila usa somente status no GET e envia decisão autenticada sem cabeçalho
   assert.equal(init.headers["Idempotency-Key"], undefined);
   assert.deepEqual(JSON.parse(init.body), { decision: "rejected", note: "Motivo" });
 });
+
+test("settlement preview uses authenticated GET, exact cents and cancellation", async () => {
+  const fetch = captureFetch([
+    mockResponse(200, { installment_id: "i1", total_due_cents: 19000, payment_amount_cents: 19000 }),
+    mockResponse(200, { installment_id: "i1", total_due_cents: 19000, payment_amount_cents: 5000 }),
+  ]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  const { signal } = new AbortController();
+  const paid_at = "2026-12-14T15:00:00.000Z";
+  const full = await api.previewSettlement("t1", "i1", { paid_at }, signal);
+  const partial = await api.previewSettlement("t1", "i1", { paid_at, payment_amount_cents: 5000n }, signal);
+  assert.equal(full.total_due_cents, 19000n);
+  assert.equal(partial.payment_amount_cents, 5000n);
+  for (const [index, { url, init }] of fetch.calls.entries()) {
+    const target = new URL(url);
+    assert.equal(target.pathname, "/v1/finance/titles/t1/installments/i1/settlement-preview");
+    assert.equal(target.searchParams.get("paid_at"), paid_at);
+    assert.equal(target.searchParams.get("payment_amount_cents"), index === 0 ? null : "5000");
+    assert.equal(init.method, "GET");
+    assert.equal(init.headers.Authorization, "Bearer tok");
+    assert.equal(init.cache, "no-store");
+    assert.equal(init.signal, signal);
+  }
+});

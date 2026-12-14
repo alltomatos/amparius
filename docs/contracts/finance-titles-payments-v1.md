@@ -223,6 +223,41 @@ Valores monetários são inteiros em centavos; `paid_at` e `computed_at` são UT
 são `null` quando ausentes. `rule_id`, `rule_version` e `interest_from` são
 `null` quando a baixa não usou regra de encargo.
 
+## `GET /v1/finance/titles/{id}/installments/{installmentId}/settlement-preview`
+
+Requer `finance:read`. Calcula a mesma composição da baixa para o saldo atual
+da parcela, sem registrar pagamento ou settlement e sem alterar o saldo.
+
+- `payment_amount_cents` é opcional. Quando informado, deve ser um inteiro
+  positivo em centavos e a prévia simula esse valor.
+- Quando omitido, a prévia calcula a quitação total na data de `paid_at`,
+  incluindo os encargos vigentes e o desconto quando aplicável. A resposta
+  traz `payment_amount_cents` igual a `total_due_cents`. Use esse total
+  como `amount_cents` no POST de pagamento com a mesma parcela e o mesmo
+  `paid_at`. Se o desconto integral resultar em total zero, a prévia mostra
+  esse total. O POST de pagamento exige valor positivo.
+- `paid_at` é opcional em RFC 3339 e assume o instante atual quando omitido.
+  O cálculo usa a data civil em `America/Sao_Paulo` conforme o ADR 0058.
+  `days_late` compara essa data com a data de vencimento e vale zero no vencimento.
+
+A resposta `200` inclui `installment_id`, `payment_amount_cents`,
+`principal_before_cents`, `principal_after_cents`, `penalty_total_cents`,
+`interest_total_cents`, `discount_total_cents`, `penalty_paid_cents`,
+`interest_paid_cents`, `principal_paid_cents`, `principal_written_off_cents`,
+`charges_paid_cents`, `total_due_cents`, `days_late`, `grace_days`,
+`rule_id`, `rule_version`, `interest_from`, `paid_at` e `computed_at`.
+Os campos `id`, `payment_id`, `method`, `reference`, `bank_account_id`
+e `cash_session_id` são omitidos. Sem regra vigente, a resposta continua
+`200` com encargos zerados e `rule_id` e `rule_version` nulos.
+
+- `400 VALIDATION_ERROR` para UUID ou parâmetro inválido.
+- `403 PERMISSION_DENIED` quando falta `finance:read`.
+- `404 FINANCE_REFERENCE_NOT_FOUND` para parcela inexistente, vinculada a outro
+  título, de outro tenant ou fora do escopo por CNPJ.
+- `409 FINANCE_CONFLICT` quando a parcela não tem saldo de principal ou o
+  valor informado excede o total devido.
+- `503 FINANCE_SCOPE_UNAVAILABLE` quando o escopo financeiro está indisponível.
+
 ## `POST /v1/finance/payments`
 
 Exige `finance:write` e o cabeçalho `Idempotency-Key` (1 a 200 caracteres).

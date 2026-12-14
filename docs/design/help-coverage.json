@@ -205,10 +205,9 @@
       "screenId": "erp.finance.receivables",
       "helpId": "erp-financeiro-contas-a-receber",
       "kind": "screen",
-      "status": "planned",
-      "deadline": "2027-01-31",
+      "status": "published",
       "specRef": "CW-03",
-      "note": "Aba 'em breve'; nenhuma chamada de rede é feita."
+      "note": "Lista por vencimento e situacao, detalhe, criacao manual e baixas de contas a receber."
     },
     {
       "app": "erp-web",

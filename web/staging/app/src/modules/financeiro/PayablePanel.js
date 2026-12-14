@@ -10,9 +10,9 @@ import { TitlesTable } from "./TitlesTable.jsx";
 import { useMessages } from "../../i18n.js";
 import { useEffect, useRef, useState } from "preact/hooks";
 
-const PAYABLE_LIST = "#/m/financeiro/contas-a-pagar";
+const LIST_ROOT = "#/m/financeiro/";
 
-function PayableActions({ ctx, scope, active, titleId, canWrite, onCreated, created }) {
+function PayableActions({ ctx, scope, active, titleId, canWrite, onCreated, created, direction, listHref }) {
   const t = useMessages(payableMessages);
   const [open, setOpen] = useState(false);
   const [Create, setCreate] = useState(null);
@@ -26,7 +26,7 @@ function PayableActions({ ctx, scope, active, titleId, canWrite, onCreated, crea
   useEffect(() => {
     if (!active || titleId || !canWrite) setOpen(false);
   }, [active, titleId, canWrite]);
-  const href = (id) => PAYABLE_LIST + "?id=" + encodeURIComponent(id);
+  const href = (id) => listHref + "?id=" + encodeURIComponent(id);
   async function show() {
     setFailed(false);
     try {
@@ -41,10 +41,10 @@ function PayableActions({ ctx, scope, active, titleId, canWrite, onCreated, crea
   }
   return h("div", { class: "mb-3 flex flex-wrap items-center justify-end gap-2" },
     !titleId && created && h("a", { href: href(created), class: "underline" }, t("finance.payable.created")),
-    !titleId && canWrite && h(Button, { ref: trigger, type: "button", onClick: show }, t("finance.payable.create")),
+    !titleId && canWrite && h(Button, { ref: trigger, type: "button", onClick: show }, t(direction === "receivable" ? "finance.receivable.create" : "finance.payable.create")),
     failed && h("p", { role: "alert" }, t("finance.payable.create_error")),
     active && !titleId && canWrite && open && Create && h(Create, {
-      ctx, href, sameScope, trigger: trigger.current, onClose: () => setOpen(false),
+      ctx, href, sameScope, direction, trigger: trigger.current, onClose: () => setOpen(false),
       onSuccess: (id) => {
         setOpen(false);
         onCreated(id);
@@ -54,8 +54,9 @@ function PayableActions({ ctx, scope, active, titleId, canWrite, onCreated, crea
   );
 }
 
-export default function PayablePanel({ ctx, titleId, active }) {
+export default function PayablePanel({ ctx, titleId, active, direction = "payable" }) {
   const t = useMessages(payableMessages);
+  const listHref = LIST_ROOT + (direction === "receivable" ? "contas-a-receber" : "contas-a-pagar");
   const user = ctx.session.currentUser?.();
   const scope = accessScope(ctx);
   const [created, setCreated] = useState(null);
@@ -63,12 +64,12 @@ export default function PayablePanel({ ctx, titleId, active }) {
     return h("div", { class: "cw-skeleton", "aria-busy": "true" }, t("finance.payable.loading"));
   }
   if (!user.effectivePermissions?.includes("finance:read")) {
-    return h("p", { role: "alert" }, t("finance.payable.denied"));
+    return h("p", { role: "alert" }, t(direction === "receivable" ? "finance.receivable.denied" : "finance.payable.denied"));
   }
   const key = JSON.stringify([scope.tenantId, scope.companyId, scope.userId]);
   return h(QueryClientProvider, { client: getQueryClient() },
     h(PayableActions, {
-      key, ctx, scope, active, titleId, canWrite: user.effectivePermissions.includes("finance:write"),
+      key, ctx, scope, active, titleId, direction, listHref, canWrite: user.effectivePermissions.includes("finance:write"),
       created: created?.key === key ? created.id : null,
       onCreated: (id) => {
         setCreated({ key, id });
@@ -79,13 +80,13 @@ export default function PayablePanel({ ctx, titleId, active }) {
       key,
       ...scope,
       api: ctx.clientAPI,
-      direction: "payable",
+      direction,
       linkDetails: true,
-      listHref: PAYABLE_LIST,
+      listHref,
       paused: Boolean(titleId),
     })),
     titleId && h(TitleDetail, {
-      key: JSON.stringify([key, titleId]), user, titleId, ctx, listHref: PAYABLE_LIST, expectedDirection: "payable",
+      key: JSON.stringify([key, titleId]), user, titleId, ctx, listHref, expectedDirection: direction,
     }),
   );
 }

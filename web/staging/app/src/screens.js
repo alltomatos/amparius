@@ -7,6 +7,7 @@ export const screens = [
   {"screenId":"erp.finance.cash.movement","helpId":"erp-financeiro-caixa-movimento","kind":"modal"},
   {"screenId":"erp.finance.cash.close","helpId":"erp-financeiro-caixa-fechar","kind":"modal"},
   {"screenId":"erp.finance.titles","helpId":"erp-financeiro-parcelas","kind":"screen"},
+  {"screenId":"erp.finance.receivables","helpId":"erp-financeiro-contas-a-receber","kind":"screen"},
   {"screenId":"erp.finance.payables","helpId":"erp-financeiro-contas-a-pagar","kind":"screen"},
   {"screenId":"erp.finance.approvals","helpId":"erp-financeiro-aprovacoes","kind":"screen"},
   {"screenId":"erp.funeral","helpId":"erp-funerario","kind":"screen"},

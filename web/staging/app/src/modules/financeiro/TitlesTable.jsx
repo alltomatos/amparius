@@ -11,7 +11,7 @@ import { useMessages } from "../../i18n.js";
 import messages from "../../locales/finance.pt-BR.json";
 import payableMessages from "../../locales/finance-payable.pt-BR.json";
 import { useState } from "preact/hooks";
-import { useQuery } from "@tanstack/preact-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/preact-query";
 import { createColumnHelper, rowPaginationFeature, tableFeatures, useTable } from "@tanstack/preact-table";
 
 import { Badge } from "../../components/ui/badge.jsx";
@@ -89,9 +89,11 @@ export function TitlesTable({ tenantId, userId, api, direction, linkDetails, sta
   listHref = "#/m/financeiro/parcelas", paused = false }) {
   const t = useMessages(titleMessages);
   const payable = direction === "payable";
+  const receivable = direction === "receivable";
+  const hasFilters = payable || receivable;
   const [filters, setFilters] = useState({ situation: status, dueFrom: "", dueTo: "" });
   const { situation, dueFrom, dueTo } = filters;
-  const selectedStatus = payable ? situation : status;
+  const selectedStatus = hasFilters ? situation : status;
   const invalidDates = Boolean(dueFrom && dueTo && dueFrom > dueTo);
   const columns = createColumns(t, linkDetails, listHref);
   const pageSizeDefault = 10;
@@ -114,8 +116,8 @@ export function TitlesTable({ tenantId, userId, api, direction, linkDetails, sta
     setPager(freshPager(null));
   }
 
-  const query = useQuery({
-    enabled: !paused && !invalidDates,
+  const page = useQuery({
+    enabled: !receivable && !paused && !invalidDates,
     queryKey: [...financeTitlesKey({
       tenantId,
       userId,
@@ -134,8 +136,27 @@ export function TitlesTable({ tenantId, userId, api, direction, linkDetails, sta
       }),
   });
 
-  const rows = query.data?.items ?? EMPTY;
-  const nextCursor = query.data?.nextCursor ?? null;
+  const allPages = useInfiniteQuery({
+    enabled: receivable && !paused && !invalidDates,
+    queryKey: ["finance", "titles", tenantId, userId, direction, companyId, selectedStatus, dueFrom, dueTo, "pages"],
+    initialPageParam: null,
+    queryFn: ({ pageParam }) => api.listTitles({
+      direction,
+      status: selectedStatus === "all" ? undefined : selectedStatus,
+      dueFrom: dueFrom || undefined,
+      dueTo: dueTo || undefined,
+      cursor: pageParam,
+      limit: pageSizeDefault,
+    }),
+    getNextPageParam: (lastPage) => lastPage.nextCursor || undefined,
+  });
+  const query = receivable ? allPages : page;
+  const rows = receivable
+    ? allPages.data?.pages.flatMap((item) => item.items) ?? EMPTY
+    : page.data?.items ?? EMPTY;
+  const nextCursor = page.data?.nextCursor ?? null;
+  const accessDenied = query.error?.status === 403;
+  const showRows = !accessDenied && !query.isPending && (!query.isError || (receivable && rows.length > 0));
 
   const table = useTable({
     features,
@@ -160,7 +181,7 @@ export function TitlesTable({ tenantId, userId, api, direction, linkDetails, sta
 
   return (
     <div class="grid min-w-0 gap-3">
-      {payable && <div class="flex flex-wrap items-end gap-3">
+      {hasFilters && <div class="flex flex-wrap items-end gap-3">
         <label class="grid gap-1 text-sm">
           {t("finance.titles.status")}
           <select class="rounded-md border bg-background px-2 py-1" value={situation}
@@ -180,7 +201,7 @@ export function TitlesTable({ tenantId, userId, api, direction, linkDetails, sta
       </div>}
       {invalidDates ? <p role="alert">{t("finance.payable.invalid_dates")}</p> : <>
         <div class="overflow-hidden rounded-lg border">
-          <Table aria-label={t(payable ? "finance.tabs.contas_a_pagar" : "finance.titles.list")} aria-busy={query.isPending}>
+          <Table aria-label={t(receivable ? "finance.tabs.contas_a_receber" : payable ? "finance.tabs.contas_a_pagar" : "finance.titles.list")} aria-busy={query.isPending}>
             <TableHeader>
               {headers.map((group) => (
                 <TableRow key={group.id}>
@@ -208,8 +229,9 @@ export function TitlesTable({ tenantId, userId, api, direction, linkDetails, sta
                 <TableRow>
                   <TableCell colSpan={columns.length}>
                     <div role="alert" class="flex items-center justify-between gap-3 py-6 text-sm">
-                      <span class="text-muted-foreground">{t("finance.titles.error")}</span>
-                      <Button type="button" variant="outline" size="sm" onClick={() => query.refetch()}>
+                      <span class="text-muted-foreground">{t(accessDenied ? "finance.receivable.scope_denied"
+                        : receivable && query.error?.status === 404 ? "finance.receivable.missing" : "finance.titles.error")}</span>
+                      <Button type="button" variant="outline" size="sm" onClick={() => allPages.isFetchNextPageError ? allPages.fetchNextPage() : query.refetch()}>
                         {t("finance.titles.retry")}
                       </Button>
                     </div>
@@ -223,8 +245,7 @@ export function TitlesTable({ tenantId, userId, api, direction, linkDetails, sta
                   </TableCell>
                 </TableRow>
               )}
-              {!query.isPending &&
-                !query.isError &&
+              {showRows &&
                 table.getRowModel().rows.map((row) => (
                   <TableRow key={row.id} tabIndex={0} aria-label={row.original.description || t("finance.titles.row", { id: row.original.id })}>
                     {row.getAllCells().map((cell) => (
@@ -241,7 +262,12 @@ export function TitlesTable({ tenantId, userId, api, direction, linkDetails, sta
           </Table>
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
+        {!accessDenied && (receivable ? allPages.hasNextPage && (
+          <Button type="button" variant="outline" disabled={allPages.isFetching}
+            onClick={() => allPages.fetchNextPage()}>
+            {t(allPages.isFetchingNextPage ? "finance.titles.refreshing" : "finance.receivable.more")}
+          </Button>
+        ) : <div class="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
           <span>
             {t("finance.titles.page")} {pageIndex + 1}
             {payable && query.isSuccess && <> · {t("finance.payable.page_total", {
@@ -265,7 +291,7 @@ export function TitlesTable({ tenantId, userId, api, direction, linkDetails, sta
               <Icon name="chevron-right" />
             </Button>
           </div>
-        </div>
+        </div>)}
       </>}
     </div>
   );

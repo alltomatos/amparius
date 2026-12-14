@@ -37,7 +37,7 @@ func TestComputeSettlement_AC04_AtrasoComBaixaParcial(t *testing.T) {
 	first, err := ComputeSettlement(SettlementInput{
 		PrincipalBefore:    100000,
 		DueDate:            due,
-		PaymentDate:        dateBR("2026-12-11"),
+		PaymentDate:        dateBR("2026-12-11").Add(12 * time.Hour),
 		PaymentAmountCents: 50000,
 		Rule:               r,
 	})
@@ -60,11 +60,11 @@ func TestComputeSettlement_AC04_AtrasoComBaixaParcial(t *testing.T) {
 		t.Errorf("principal_after = %d, want 53000", first.PrincipalAfter)
 	}
 
-	interestFrom := dateBR("2026-12-11")
+	interestFrom := dateBR("2026-12-11").Add(12 * time.Hour)
 	second, err := ComputeSettlement(SettlementInput{
 		PrincipalBefore:        first.PrincipalAfter,
 		DueDate:                due,
-		PaymentDate:            dateBR("2026-12-15"),
+		PaymentDate:            dateBR("2026-12-15").Add(12 * time.Hour),
 		PaymentAmountCents:     53212,
 		Rule:                   r,
 		PriorPenaltyTotalCents: first.PenaltyTotal,
@@ -91,7 +91,7 @@ func TestComputeSettlement_AC04_AtrasoComBaixaParcial(t *testing.T) {
 func TestComputeSettlement_AC29_DescontoNaQuitacao(t *testing.T) {
 	r := rule(0, 0, 5, 0)
 	due := dateBR("2026-12-10")
-	pay := dateBR("2026-12-05")
+	pay := dateBR("2026-12-05").Add(12 * time.Hour)
 
 	full, err := ComputeSettlement(SettlementInput{
 		PrincipalBefore:    100000,
@@ -139,7 +139,7 @@ func TestComputeSettlement_Carencia_SemMultaNemJuros(t *testing.T) {
 	res, err := ComputeSettlement(SettlementInput{
 		PrincipalBefore:    100000,
 		DueDate:            dateBR("2026-12-01"),
-		PaymentDate:        dateBR("2026-12-04"), // 3 dias de atraso, carência 5
+		PaymentDate:        dateBR("2026-12-04").Add(12 * time.Hour), // 3 dias de atraso, carência 5
 		PaymentAmountCents: 100000,
 		Rule:               r,
 	})
@@ -158,7 +158,7 @@ func TestComputeSettlement_SemRegraVigente_ZeraEncargos(t *testing.T) {
 	res, err := ComputeSettlement(SettlementInput{
 		PrincipalBefore:    100000,
 		DueDate:            dateBR("2026-12-01"),
-		PaymentDate:        dateBR("2026-12-20"),
+		PaymentDate:        dateBR("2026-12-20").Add(12 * time.Hour),
 		PaymentAmountCents: 100000,
 		Rule:               nil,
 	})
@@ -174,7 +174,7 @@ func TestComputeSettlement_Overpayment(t *testing.T) {
 	_, err := ComputeSettlement(SettlementInput{
 		PrincipalBefore:    100000,
 		DueDate:            dateBR("2026-12-01"),
-		PaymentDate:        dateBR("2026-12-01"),
+		PaymentDate:        dateBR("2026-12-01").Add(12 * time.Hour),
 		PaymentAmountCents: 100001,
 	})
 	if !errors.Is(err, ErrOverpayment) {
@@ -186,10 +186,68 @@ func TestComputeSettlement_SemSaldo(t *testing.T) {
 	_, err := ComputeSettlement(SettlementInput{
 		PrincipalBefore:    0,
 		DueDate:            dateBR("2026-12-01"),
-		PaymentDate:        dateBR("2026-12-01"),
+		PaymentDate:        dateBR("2026-12-01").Add(12 * time.Hour),
 		PaymentAmountCents: 100,
 	})
 	if !errors.Is(err, ErrNoPrincipalBalance) {
 		t.Fatalf("erro = %v, want ErrNoPrincipalBalance", err)
+	}
+}
+
+func TestComputeSettlement_DiaCivilDoVencimento(t *testing.T) {
+	r := rule(2, 0.1, 5, 0)
+	due := dateBR("2026-12-20")
+	for _, tc := range []struct {
+		name                               string
+		paidAt                             time.Time
+		days                               int
+		penalty, interest, discount, total int64
+	}{
+		{"antes", due.Add(-time.Hour), 0, 0, 0, 5000, 95000},
+		{"no vencimento, dia seguinte em UTC", due.Add(26 * time.Hour), 0, 0, 0, 5000, 95000},
+		{"um dia depois", due.Add(27 * time.Hour), 1, 2000, 100, 0, 102100},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := ComputeSettlement(SettlementInput{
+				PrincipalBefore: 100000, DueDate: due, PaymentDate: tc.paidAt,
+				PaymentAmountCents: tc.total, Rule: r,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.DaysLate != tc.days || result.PenaltyTotal != tc.penalty ||
+				result.InterestTotal != tc.interest || result.DiscountTotal != tc.discount ||
+				result.TotalDue != tc.total || result.PrincipalAfter != 0 {
+				t.Fatalf("composicao inesperada: %+v", result)
+			}
+		})
+	}
+}
+
+func TestComputeFullSettlement(t *testing.T) {
+	due := dateBR("2026-12-20")
+	for _, tc := range []struct {
+		name   string
+		rule   *ChargeRule
+		paidAt time.Time
+		total  int64
+	}{
+		{"desconto", rule(2, 0.1, 5, 0), due.Add(12 * time.Hour), 95000},
+		{"multa e juros", rule(2, 0.1, 5, 0), due.Add(36 * time.Hour), 102100},
+		{"sem regra", nil, due.Add(36 * time.Hour), 100000},
+		{"desconto integral", rule(0, 0, 100, 0), due.Add(12 * time.Hour), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := computeSettlement(SettlementInput{
+				PrincipalBefore: 100000, DueDate: due, PaymentDate: tc.paidAt, Rule: tc.rule,
+			}, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.TotalDue != tc.total || result.PrincipalAfter != 0 ||
+				result.PrincipalPaid+result.ChargesPaid != tc.total {
+				t.Fatalf("quitacao total inesperada: %+v", result)
+			}
+		})
 	}
 }

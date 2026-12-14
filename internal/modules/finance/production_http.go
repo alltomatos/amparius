@@ -54,6 +54,7 @@ type FinanceOperationalService interface {
 	EndPaymentThreshold(ctx context.Context, id uuid.UUID, validTo time.Time, expectedVersion int) (PaymentThreshold, error)
 	ListPaymentThresholds(ctx context.Context, companyID uuid.UUID, onDate time.Time) ([]PaymentThreshold, error)
 	ListTitleSettlements(ctx context.Context, titleID uuid.UUID, limit, offset int) ([]Settlement, error)
+	PreviewInstallmentSettlement(ctx context.Context, titleID, installmentID uuid.UUID, paymentAmountCents *int64, paidAt time.Time) (SettlementResult, int64, error)
 }
 
 type productionHandler struct {
@@ -77,6 +78,7 @@ func AuthenticatedRoutes(service FinanceOperationalService, grants ...auth.Effec
 		{Pattern: "GET /v1/finance/titles/{id}", Permission: auth.PermissionFinanceRead, Handler: h.available(h.getTitle)},
 		{Pattern: "GET /v1/finance/titles/{id}/installments", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listInstallments)},
 		{Pattern: "GET /v1/finance/titles/{id}/settlements", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listTitleSettlements)},
+		{Pattern: "GET /v1/finance/titles/{id}/installments/{installmentId}/settlement-preview", Permission: auth.PermissionFinanceRead, Handler: h.available(h.previewInstallmentSettlement)},
 		{Pattern: "PATCH /v1/finance/titles/{id}/cost-center", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.reclassifyTitleCostCenter)},
 		{Pattern: "POST /v1/finance/payments", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.createPayment)},
 		{Pattern: "POST /v1/finance/cash-sessions", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.openCashSession)},

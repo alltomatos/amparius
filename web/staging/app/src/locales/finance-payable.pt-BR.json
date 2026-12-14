@@ -9,5 +9,10 @@
   "finance.payable.invalid_dates": "A data inicial deve ser anterior ou igual à final.",
   "finance.payable.page_total": "Total da página: {total}",
   "finance.payable.denied": "Você não tem permissão para consultar contas a pagar.",
-  "finance.titles.refreshing": "atualizando…"
+  "finance.titles.refreshing": "atualizando…",
+  "finance.receivable.create": "Nova conta a receber",
+  "finance.receivable.more": "Carregar mais",
+  "finance.receivable.scope_denied": "Você não tem acesso aos títulos deste CNPJ.",
+  "finance.receivable.missing": "Lista de títulos indisponível.",
+  "finance.receivable.denied": "Você não tem permissão para consultar contas a receber."
 }

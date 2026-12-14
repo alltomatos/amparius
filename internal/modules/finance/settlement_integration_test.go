@@ -138,7 +138,7 @@ func TestSettleInstallment_FIN03B(t *testing.T) {
 		t.Fatal(err)
 	}
 	payment, settlement, err := repository.SettleInstallment(ctxA, "settle-ac30-001", installmentAC30.ID, 103000,
-		time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC), "pix", "", uuid.Nil, uuid.Nil)
+		time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC), "pix", "", uuid.Nil, uuid.Nil)
 	if err != nil {
 		t.Fatalf("AC-30 baixa de 1.030 na parcela de 1.000: %v", err)
 	}
@@ -158,12 +158,12 @@ func TestSettleInstallment_FIN03B(t *testing.T) {
 	// AC-06: repetir a mesma Idempotency-Key com o mesmo corpo não duplica
 	// nem recalcula a baixa; corpo diferente é conflito.
 	replay, replaySettlement, err := repository.SettleInstallment(ctxA, "settle-ac30-001", installmentAC30.ID, 103000,
-		time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC), "pix", "", uuid.Nil, uuid.Nil)
+		time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC), "pix", "", uuid.Nil, uuid.Nil)
 	if err != nil || replay.ID != payment.ID || replaySettlement.ID != settlement.ID {
 		t.Fatalf("AC-06 replay idempotente: payment=%+v settlement=%+v err=%v", replay, replaySettlement, err)
 	}
 	if _, _, err := repository.SettleInstallment(ctxA, "settle-ac30-001", installmentAC30.ID, 50000,
-		time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC), "pix", "", uuid.Nil, uuid.Nil); !errors.Is(err, finance.ErrIdempotencyConflict) {
+		time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC), "pix", "", uuid.Nil, uuid.Nil); !errors.Is(err, finance.ErrIdempotencyConflict) {
 		t.Fatalf("AC-06 corpo diferente deveria ser ErrIdempotencyConflict, recebido %v", err)
 	}
 
@@ -178,7 +178,7 @@ func TestSettleInstallment_FIN03B(t *testing.T) {
 		t.Fatal(err)
 	}
 	first, firstSettlement, err := repository.SettleInstallment(ctxA, "settle-ac01-001", installmentAC01.ID, 50000,
-		time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC), "pix", "", uuid.Nil, uuid.Nil)
+		time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC), "pix", "", uuid.Nil, uuid.Nil)
 	if err != nil {
 		t.Fatalf("AC-01 primeira baixa parcial: %v", err)
 	}
@@ -186,11 +186,11 @@ func TestSettleInstallment_FIN03B(t *testing.T) {
 		t.Fatalf("AC-01 saldo após primeira baixa: %+v / pagamento=%+v", firstSettlement, first)
 	}
 	if _, _, err := repository.SettleInstallment(ctxA, "settle-ac01-overpay", installmentAC01.ID, 999999,
-		time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC), "pix", "", uuid.Nil, uuid.Nil); !errors.Is(err, finance.ErrOverpayment) {
+		time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC), "pix", "", uuid.Nil, uuid.Nil); !errors.Is(err, finance.ErrOverpayment) {
 		t.Fatalf("AC-02 sobrepagamento deveria ser ErrOverpayment, recebido %v", err)
 	}
 	_, secondSettlement, err := repository.SettleInstallment(ctxA, "settle-ac01-002", installmentAC01.ID, 53212,
-		time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC), "pix", "", uuid.Nil, uuid.Nil)
+		time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC), "pix", "", uuid.Nil, uuid.Nil)
 	if err != nil {
 		t.Fatalf("AC-02 segunda baixa: %v", err)
 	}

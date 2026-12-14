@@ -193,6 +193,119 @@ func resolveChargeRule(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, direc
 	return &item, rows.Err()
 }
 
+// PreviewInstallmentSettlement calcula a composição oficial (principal, multa,
+// juros, desconto, total devido) que uma baixa com paymentAmountCents em
+// paidAt produziria, SEM gravar nada (F1b, parecer do Analista sobre o P2 da
+// quitação de AR: ADR 0058 exige a prévia antes da confirmação). Reaproveita
+// exatamente resolveChargeRule e ComputeSettlement — a mesma fórmula de
+// SettleInstallment — então "preview == baixa real" é a invariante provada em
+// teste; esta função nunca chama lockFinanceKey nem grava payment/settlement.
+// Mesmos erros de SettleInstallment: ErrNotFound (parcela fora do tenant/
+// escopo, via requireInstallmentScope), ErrNoPrincipalBalance,
+// ErrOverpayment, ErrInvalidAmount.
+// Um valor nil solicita a quitação total.
+func (r *Repository) PreviewInstallmentSettlement(ctx context.Context, titleID, installmentID uuid.UUID, paymentAmountCents *int64, paidAt time.Time) (SettlementResult, int64, error) {
+	tenantID, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return SettlementResult{}, 0, err
+	}
+	if installmentID == uuid.Nil {
+		return SettlementResult{}, 0, ErrNotFound
+	}
+	var amountCents int64
+	if paymentAmountCents != nil {
+		amountCents = *paymentAmountCents
+		if err := validateAmount(amountCents, true); err != nil {
+			return SettlementResult{}, 0, err
+		}
+	}
+	if paidAt.IsZero() {
+		paidAt = time.Now()
+	}
+
+	var result SettlementResult
+	var principalBefore int64
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := requireInstallmentScope(ctx, tx, tenantID, installmentID); err != nil {
+			return err
+		}
+
+		var installmentAmountText, direction, companyIDText string
+		var dueDate time.Time
+		row := tx.QueryRow(ctx, `
+			SELECT i.amount::text, i.due_date, t.direction,
+			       COALESCE(t.company_id,'00000000-0000-0000-0000-000000000000'::uuid)::text
+			FROM finance.installment i JOIN finance.title t ON t.tenant_id=i.tenant_id AND t.id=i.title_id
+			WHERE i.tenant_id=$1 AND i.id=$2 AND i.title_id=$3`, tenantID, installmentID, titleID)
+		if scanErr := row.Scan(&installmentAmountText, &dueDate, &direction, &companyIDText); scanErr != nil {
+			if errors.Is(scanErr, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return scanErr
+		}
+		installmentAmount, convErr := numericToCents(installmentAmountText)
+		if convErr != nil {
+			return convErr
+		}
+		companyID, convErr := uuid.Parse(companyIDText)
+		if convErr != nil {
+			return convErr
+		}
+
+		var paidPrincipalText string
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(principal_amount),0)::text FROM finance.payment WHERE tenant_id=$1 AND installment_id=$2`,
+			tenantID, installmentID).Scan(&paidPrincipalText); err != nil {
+			return err
+		}
+		paidPrincipal, convErr := numericToCents(paidPrincipalText)
+		if convErr != nil {
+			return convErr
+		}
+		principalBefore = installmentAmount - paidPrincipal
+		if principalBefore <= 0 {
+			return ErrNoPrincipalBalance
+		}
+
+		var priorPenaltyTotal, priorPenaltyPaid int64
+		var priorInterestFrom *time.Time
+		priorRow := tx.QueryRow(ctx, `SELECT `+settlementColumns+` FROM finance.settlement
+			WHERE tenant_id=$1 AND installment_id=$2 ORDER BY paid_at DESC, id DESC LIMIT 1`, tenantID, installmentID)
+		priorSettlement, priorErr := scanSettlement(priorRow)
+		if priorErr == nil {
+			priorPenaltyTotal = priorSettlement.PenaltyTotalCents
+			priorPenaltyPaid = priorSettlement.PenaltyPaidCents
+			priorInterestFrom = &priorSettlement.PaidAt
+		} else if !errors.Is(priorErr, pgx.ErrNoRows) {
+			return priorErr
+		}
+
+		rule, ruleErr := resolveChargeRule(ctx, tx, tenantID, direction, companyID, paidAt)
+		if ruleErr != nil {
+			return ruleErr
+		}
+
+		computed, computeErr := computeSettlement(SettlementInput{
+			PrincipalBefore:        principalBefore,
+			DueDate:                dueDate,
+			PaymentDate:            paidAt,
+			PaymentAmountCents:     amountCents,
+			Rule:                   rule,
+			PriorPenaltyTotalCents: priorPenaltyTotal,
+			PriorPenaltyPaidCents:  priorPenaltyPaid,
+			PriorInterestFrom:      priorInterestFrom,
+		}, paymentAmountCents == nil)
+		if computeErr != nil {
+			return computeErr
+		}
+		result = computed
+		return nil
+	})
+	if err != nil {
+		return SettlementResult{}, 0, err
+	}
+	return result, principalBefore, nil
+}
+
 // Settlement é a composição append-only de uma baixa (ADR 0058 §1.2/§2.4).
 type Settlement struct {
 	ID, TenantID, PaymentID, InstallmentID                        uuid.UUID

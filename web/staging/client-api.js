@@ -138,6 +138,7 @@
       const method = options.method || "GET";
       const headers = buildHeaders(options.headers);
       const init = { method, headers };
+      if (options.signal) init.signal = options.signal;
       if (options.privateRead) {
         init.cache = "no-store";
         init.redirect = "error";
@@ -383,9 +384,9 @@
       }));
     }
 
-    function privateRead(path, query, readJSON) {
+    function privateRead(path, query, readJSON, signal) {
       if (mode !== "bearer") throw normalizeError(null, 401);
-      return request(path, { query, readJSON, privateRead: true });
+      return request(path, { query, readJSON, signal, privateRead: true });
     }
 
     function invalidReadResponse() {
@@ -456,6 +457,18 @@
         "/v1/finance/approvals/" + requireId(id, "Pedido de aprovação"), undefined, readCentsJSON);
       if (!payload?.approval_id) throw invalidReadResponse();
       return payload;
+    }
+
+    async function previewSettlement(titleId, installmentId, query, signal) {
+      const path = "/v1/finance/titles/" + requireId(titleId, "Título") +
+        "/installments/" + requireId(installmentId, "Parcela") + "/settlement-preview";
+      const preview = await privateRead(path, query, readCentsJSON, signal);
+      if (preview?.installment_id !== installmentId ||
+          typeof preview.total_due_cents !== "bigint" ||
+          preview.payment_amount_cents !== (query.payment_amount_cents ?? preview.total_due_cents)) {
+        throw invalidReadResponse();
+      }
+      return preview;
     }
 
     function settleInstallment(fields, key) {
@@ -768,6 +781,7 @@
       listApprovals,
       decideApproval,
       getApproval,
+      previewSettlement,
       settleInstallment,
       listCompanies,
       listCashSessions,

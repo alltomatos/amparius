@@ -9,9 +9,10 @@ import { parseSettlementAmount } from "./title-settlement.js";
 import { payableBody } from "./payable-create.js";
 import messages from "./payable-create.pt-BR.json";
 
-export default function PayableCreate({ ctx, href, sameScope, onClose, onSuccess, trigger }) {
+export default function PayableCreate({ ctx, href, sameScope, onClose, onSuccess, trigger, direction = "payable" }) {
+  const receivable = direction === "receivable";
   const t = useMessages(messages);
-  const [draft, setDraft] = useState({ party: "", amount: "", due: "", origin: "purchase", description: "", rows: null });
+  const [draft, setDraft] = useState({ party: "", amount: "", due: "", origin: receivable ? "manual" : "purchase", description: "", rows: null });
   const [term, setTerm] = useState("");
   const [selected, setSelected] = useState(null);
   const [search, setSearch] = useState({});
@@ -49,7 +50,7 @@ export default function PayableCreate({ ctx, href, sameScope, onClose, onSuccess
 
   const cents = parseSettlementAmount(draft.amount);
   const query = draft.party && cents && draft.due
-    ? new URLSearchParams({ party_id: draft.party, amount_cents: cents, due_date: draft.due }).toString()
+    ? new URLSearchParams({ party_id: draft.party, amount_cents: cents, due_date: draft.due, ...(receivable ? { direction } : {}) }).toString()
     : "";
   activeQuery.current = query;
 
@@ -75,7 +76,7 @@ export default function PayableCreate({ ctx, href, sameScope, onClose, onSuccess
   async function submit(event) {
     event.preventDefault();
     if (sending.current || !sameScope()) return;
-    const { body, error: validation } = payableBody(draft);
+    const { body, error: validation } = payableBody(draft, direction);
     if (validation) return setError(validation);
     const serialized = JSON.stringify(body);
     if (attempt.current?.body !== serialized) attempt.current = { body: serialized, key: crypto.randomUUID() };
@@ -122,8 +123,8 @@ export default function PayableCreate({ ctx, href, sameScope, onClose, onSuccess
     <DialogContent showCloseButton={false} className="flex max-h-[90dvh] flex-col"
       onOpenAutoFocus={(event) => { event.preventDefault(); if (partySearch.current?.isConnected) partySearch.current.focus(); }}
       onCloseAutoFocus={(event) => { event.preventDefault(); if (trigger.isConnected) trigger.focus(); }}>
-      <div class="flex items-center gap-3"><DialogTitle>{t("title")}</DialogTitle><HelpButton screen="erp.finance.payables" /></div>
-      <DialogDescription>{t("intro")}</DialogDescription>
+      <div class="flex items-center gap-3"><DialogTitle>{t(receivable ? "receivableTitle" : "title")}</DialogTitle><HelpButton screen={receivable ? "erp.finance.receivables" : "erp.finance.payables"} /></div>
+      <DialogDescription>{t(receivable ? "receivableIntro" : "intro")}</DialogDescription>
       <form class="flex min-h-0 flex-col gap-3" onSubmit={submit}>
         {duplicate?.unavailable && <p role="status">{t("duplicateUnavailable")}</p>}
         {duplicate?.count > 0 && <div role="status" class="max-h-24 shrink-0 overflow-auto">
@@ -155,7 +156,7 @@ export default function PayableCreate({ ctx, href, sameScope, onClose, onSuccess
             <label class="grid gap-1">{t("status")}<Input readOnly value={t("open")} /></label>
             <label class="grid gap-1">{t("origin")}
               <select class={selectClass} value={draft.origin} onChange={(event) => update({ origin: event.currentTarget.value })}>
-                <option value="purchase">{t("purchase")}</option><option value="manual">{t("manual")}</option>
+                {!receivable && <option value="purchase">{t("purchase")}</option>}<option value="manual">{t("manual")}</option>
               </select>
             </label>
             {field("description", draft.description, (description) => update({ description }), { maxLength: 500 })}

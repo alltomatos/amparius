@@ -45,7 +45,7 @@ type ChargeRule struct {
 // última baixa (nil na primeira baixa em atraso).
 type SettlementInput struct {
 	PrincipalBefore        int64
-	DueDate                time.Time
+	DueDate                time.Time // Data civil de uma coluna DATE.
 	PaymentDate            time.Time
 	PaymentAmountCents     int64
 	Rule                   *ChargeRule
@@ -75,7 +75,7 @@ type SettlementResult struct {
 }
 
 func daysBetween(from, to time.Time) int {
-	d := civilDate(to).Sub(civilDate(from))
+	d := to.Sub(from)
 	days := int(d.Hours() / 24)
 	if days < 0 {
 		return 0
@@ -116,14 +116,21 @@ func minInt64(a, b int64) int64 {
 // reiniciado a cada baixa) -> principal; desconto só em quitação total até
 // o vencimento. Nunca usa float; todos os valores são centavos inteiros.
 func ComputeSettlement(in SettlementInput) (SettlementResult, error) {
+	return computeSettlement(in, false)
+}
+
+func computeSettlement(in SettlementInput, full bool) (SettlementResult, error) {
 	if in.PrincipalBefore <= 0 {
 		return SettlementResult{}, ErrNoPrincipalBalance
 	}
-	if in.PaymentAmountCents <= 0 {
+	if !full && in.PaymentAmountCents <= 0 {
 		return SettlementResult{}, ErrInvalidAmount
 	}
 	p := in.PrincipalBefore
-	lateDays := daysBetween(in.DueDate, in.PaymentDate)
+	year, month, day := in.DueDate.Date()
+	dueDate := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+	paymentDate := civilDate(in.PaymentDate)
+	lateDays := daysBetween(dueDate, paymentDate)
 	onTime := lateDays == 0
 
 	graceDays := 0
@@ -152,11 +159,11 @@ func ComputeSettlement(in SettlementInput) (SettlementResult, error) {
 			penaltyTotal = roundHalfUpMicro(p, penaltyRate, 1)
 		}
 		if in.PriorInterestFrom != nil {
-			from := *in.PriorInterestFrom
+			from := civilDate(*in.PriorInterestFrom)
 			interestFrom = &from
-			daysWithInterest = daysBetween(from, in.PaymentDate)
+			daysWithInterest = daysBetween(from, paymentDate)
 		} else {
-			from := in.DueDate
+			from := dueDate
 			interestFrom = &from
 			daysWithInterest = lateDays - graceDays
 			if daysWithInterest < 0 {
@@ -184,7 +191,7 @@ func ComputeSettlement(in SettlementInput) (SettlementResult, error) {
 		if withDiscount < 0 {
 			withDiscount = 0
 		}
-		if in.PaymentAmountCents >= withDiscount {
+		if full || in.PaymentAmountCents >= withDiscount {
 			totalDue = withDiscount
 		} else {
 			discount = 0
@@ -192,6 +199,9 @@ func ComputeSettlement(in SettlementInput) (SettlementResult, error) {
 		}
 	}
 
+	if full {
+		in.PaymentAmountCents = totalDue
+	}
 	if in.PaymentAmountCents > totalDue {
 		return SettlementResult{}, ErrOverpayment
 	}

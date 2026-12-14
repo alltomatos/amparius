@@ -1,7 +1,9 @@
 package finance
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -56,6 +58,94 @@ func (h productionHandler) listTitleSettlements(w http.ResponseWriter, r *http.R
 		response = append(response, settlementResponse(item))
 	}
 	writeFinanceProductionJSON(w, http.StatusOK, map[string]any{"items": response})
+}
+
+// previewInstallmentSettlement atende
+// GET /v1/finance/titles/{id}/installments/{installmentId}/settlement-preview
+// Preview is read-only.
+func (h productionHandler) previewInstallmentSettlement(w http.ResponseWriter, r *http.Request) {
+	titleID, err := uuid.Parse(strings.TrimSpace(r.PathValue("id")))
+	if err != nil || titleID == uuid.Nil {
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "id de titulo invalido")
+		return
+	}
+	installmentID, err := uuid.Parse(strings.TrimSpace(r.PathValue("installmentId")))
+	if err != nil || installmentID == uuid.Nil {
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "installmentId inválido")
+		return
+	}
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "query invalida")
+		return
+	}
+	var paymentAmount *int64
+	if query.Has("payment_amount_cents") {
+		amount, err := financeAmount(json.RawMessage(query.Get("payment_amount_cents")), true)
+		if err != nil {
+			writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "payment_amount_cents invalido")
+			return
+		}
+		paymentAmount = &amount
+	}
+	var paidAtParam *string
+	if raw := strings.TrimSpace(query.Get("paid_at")); raw != "" {
+		paidAtParam = &raw
+	}
+	paidAt, timeErr := financeTime("paid_at", paidAtParam, false)
+	if timeErr != nil {
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "paid_at inválido")
+		return
+	}
+	if paidAt.IsZero() {
+		paidAt = time.Now()
+	}
+
+	computed, principalBefore, err := h.service.PreviewInstallmentSettlement(r.Context(), titleID, installmentID, paymentAmount, paidAt)
+	if err != nil {
+		writeFinanceProductionServiceError(w, r, err)
+		return
+	}
+
+	amountCents := computed.TotalDue
+	if paymentAmount != nil {
+		amountCents = *paymentAmount
+	}
+	preview := Settlement{
+		InstallmentID:            installmentID,
+		RuleVersion:              0,
+		PaymentAmountCents:       amountCents,
+		PrincipalBeforeCents:     principalBefore,
+		PrincipalAfterCents:      computed.PrincipalAfter,
+		PenaltyTotalCents:        computed.PenaltyTotal,
+		InterestTotalCents:       computed.InterestTotal,
+		DiscountTotalCents:       computed.DiscountTotal,
+		PenaltyPaidCents:         computed.PenaltyPaid,
+		InterestPaidCents:        computed.InterestPaid,
+		PrincipalPaidCents:       computed.PrincipalPaid,
+		PrincipalWrittenOffCents: computed.PrincipalWrittenOff,
+		ChargesPaidCents:         computed.ChargesPaid,
+		TotalDueCents:            computed.TotalDue,
+		DaysLate:                 computed.DaysLate,
+		GraceDays:                computed.GraceDays,
+		InterestFrom:             computed.InterestFrom,
+		PaidAt:                   paidAt,
+		ComputedAt:               time.Now(),
+	}
+	if computed.RuleID != nil {
+		preview.RuleID = *computed.RuleID
+	}
+	if computed.RuleVersion != nil {
+		preview.RuleVersion = *computed.RuleVersion
+	}
+	response := settlementResponse(preview)
+	delete(response, "id")
+	delete(response, "payment_id")
+	delete(response, "method")
+	delete(response, "reference")
+	delete(response, "bank_account_id")
+	delete(response, "cash_session_id")
+	writeFinanceProductionJSON(w, http.StatusOK, response)
 }
 
 // settlementResponse expõe a composição append-only do settlement (ADR 0058

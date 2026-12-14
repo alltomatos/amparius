@@ -1,4 +1,6 @@
 {
+  "receivableTitle": "Nova conta a receber",
+  "receivableIntro": "Cadastre um valor a receber na empresa ativa.",
   "total": "Valor total (R$)",
   "firstDue": "1º vencimento",
   "rowAmount": "Valor da parcela ",

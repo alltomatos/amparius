@@ -17,7 +17,7 @@ const deferred = () => {
 
 function mount({ permissions = [read, write], tenantId = "tenant", title = {}, installments = [installment], overrides } = {}) {
   const api = {
-    getTitle: vi.fn().mockResolvedValue({ ...installment, id: "title", direction: "receivable", party_name: "Cliente fictício", ...title }),
+    getTitle: vi.fn().mockResolvedValue({ ...installment, id: "title", direction: "payable", party_name: "Cliente fictício", ...title }),
     listTitleInstallments: vi.fn().mockResolvedValue(installments),
     listTitleSettlements: vi.fn().mockResolvedValue([]),
     listCashSessions: vi.fn().mockResolvedValue({ items: [] }),
@@ -55,7 +55,7 @@ afterEach(() => {
 
 it("1 e 15: mostra totais e saldo em reais, e habilita a baixa", async () => {
   mount();
-  expect(await screen.findByText("Cliente: Cliente fictício")).toBeVisible();
+  expect(await screen.findByText("Fornecedor: Cliente fictício")).toBeVisible();
   expect(screen.getAllByText("Em aberto")).toHaveLength(2);
   expect(screen.getAllByText(/R\$\s1\.500,00/)).toHaveLength(4);
   expect(screen.getByRole("button", { name: "Baixar parcela" })).toBeEnabled();
@@ -65,7 +65,7 @@ it.each(["Compra de material", null])("exibe a descrição somente quando preenc
   mount({ title: { description } });
   const header = (await screen.findByRole("heading", { name: /Título #/ })).closest("header");
   const paragraphs = Array.from(header.querySelectorAll("p"), (paragraph) => paragraph.textContent);
-  expect(paragraphs[0]).toBe(description ?? "Cliente: Cliente fictício");
+  expect(paragraphs[0]).toBe(description ?? "Fornecedor: Cliente fictício");
   expect(paragraphs).not.toContain("");
 });
 
@@ -183,7 +183,7 @@ it.each([[404, "Título não encontrado"], [403, "Você não tem permissão para
 
 it("13: recupera o histórico após 503 sem esconder o restante", async () => {
   mount({ overrides: { listTitleSettlements: vi.fn().mockRejectedValueOnce({ status: 503 }).mockResolvedValue([]) } });
-  expect(await screen.findByText("Cliente: Cliente fictício")).toBeVisible();
+  expect(await screen.findByText("Fornecedor: Cliente fictício")).toBeVisible();
   expect(await screen.findByRole("table", { name: "Parcelas" })).toBeVisible();
   fireEvent.click(await screen.findByRole("button", { name: "Tentar novamente" }));
   expect(await screen.findByText("Nenhuma baixa registrada ainda")).toBeVisible();
@@ -219,4 +219,112 @@ it("restaura a aprovação ao remontar somente no mesmo tenant", async () => {
   other.unmount();
   mount();
   expect(await screen.findByText("approval-reload")).toBeVisible();
+});
+
+const previewBase = {
+  installment_id: "i1", principal_before_cents: 20000n, penalty_total_cents: 0n,
+  interest_total_cents: 0n, discount_total_cents: 1000n, total_due_cents: 19000n,
+  payment_amount_cents: 19000n, days_late: 0, grace_days: 2, rule_id: "rule", rule_version: 1,
+};
+
+function mountReceivable(previewSettlement) {
+  return mount({ title: { direction: "receivable" }, overrides: { previewSettlement } });
+}
+
+it.each([
+  [previewBase, "190,00", "10,00", 0],
+  [{ ...previewBase, penalty_total_cents: 300n, interest_total_cents: 230n,
+    discount_total_cents: 0n, total_due_cents: 20530n, payment_amount_cents: 20530n, days_late: 4 },
+    "205,30", "0,00", 4],
+])("confirma a quitação total pela composição oficial", async (data, total, discount, late) => {
+  const pending = deferred();
+  const api = mountReceivable(vi.fn(() => pending.promise));
+  const dialog = await open();
+  const confirm = dialog.getByRole("button", { name: "Confirmar baixa" });
+  expect(confirm).toBeDisabled();
+  submit(dialog);
+  expect(api.settleInstallment).not.toHaveBeenCalled();
+  await waitFor(() => expect(api.previewSettlement).toHaveBeenCalledTimes(1));
+  const [titleId, installmentId, query] = api.previewSettlement.mock.calls[0];
+  expect(titleId).toBe("title");
+  expect(query.payment_amount_cents).toBeUndefined();
+  pending.resolve(data);
+  const section = await dialog.findByRole("region", { name: /Composição oficial/ });
+  const value = (label) => within(section).getByText(label).nextElementSibling;
+  expect(value("Total devido")).toHaveTextContent(total);
+  expect(value("Desconto")).toHaveTextContent(discount);
+  expect(value("Multa").textContent).toBe(formatCents(data.penalty_total_cents));
+  expect(value("Juros").textContent).toBe(formatCents(data.interest_total_cents));
+  expect(value("Dias de atraso")).toHaveTextContent(String(late));
+  expect(value("Dias de carência")).toHaveTextContent("2");
+  expect(value("Regra aplicada")).toHaveTextContent("rule (v1)");
+  expect(confirm).toBeEnabled();
+  submit(dialog);
+  expect(api.settleInstallment).toHaveBeenCalledWith(expect.objectContaining({
+    installment_id: installmentId, paid_at: query.paid_at, amount_cents: data.total_due_cents,
+  }), expect.any(String));
+  await screen.findByText("Baixa registrada");
+});
+
+it.each([[400, /Confira/], [404, /Parcela indisponível/], [409, /valor menor/],
+  [503, /escopo financeiro/], [500, /Não foi possível/], [0, /Não foi possível/]])(
+  "bloqueia a baixa quando a prévia falha com %s", async (status, message) => {
+    const api = mountReceivable(vi.fn().mockRejectedValue({ status }));
+    const dialog = await open();
+    expect(await dialog.findByRole("alert")).toHaveTextContent(message);
+    expect(dialog.getByRole("button", { name: "Confirmar baixa" })).toBeDisabled();
+    submit(dialog);
+    expect(api.settleInstallment).not.toHaveBeenCalled();
+  },
+);
+
+it("mostra desconto de 100% e bloqueia pagamento zerado", async () => {
+  const api = mountReceivable(vi.fn().mockResolvedValue({
+    ...previewBase, payment_amount_cents: 0n, total_due_cents: 0n, discount_total_cents: 20000n,
+  }));
+  const dialog = await open();
+  expect(await dialog.findByRole("alert")).toHaveTextContent("O total devido é zero");
+  expect(dialog.getByText("Total devido").nextElementSibling).toHaveTextContent("0,00");
+  expect(dialog.getByRole("button", { name: "Confirmar baixa" })).toBeDisabled();
+  submit(dialog);
+  expect(api.settleInstallment).not.toHaveBeenCalled();
+});
+
+it("invalida valor e data anteriores e envia a baixa parcial com a prévia atual", async () => {
+  const stale = deferred();
+  const api = mountReceivable(vi.fn()
+    .mockResolvedValueOnce(previewBase)
+    .mockImplementationOnce(() => stale.promise)
+    .mockResolvedValue({ ...previewBase, discount_total_cents: 0n, payment_amount_cents: 5000n }));
+  const dialog = await open();
+  await dialog.findByText(/Composição oficial/);
+  fireEvent.change(dialog.getByLabelText("Tipo de baixa"), { target: { value: "partial" } });
+  fireEvent.input(dialog.getByLabelText("Valor a baixar (R$)"), { target: { value: "40,00" } });
+  expect(dialog.queryByText(/Composição oficial/)).toBeNull();
+  await waitFor(() => expect(api.previewSettlement).toHaveBeenCalledTimes(2));
+  fireEvent.input(dialog.getByLabelText(/Data do pagamento/), { target: { value: "2026-12-14T12:00" } });
+  fireEvent.input(dialog.getByLabelText("Valor a baixar (R$)"), { target: { value: "50,00" } });
+  expect(dialog.getByRole("button", { name: "Confirmar baixa" })).toBeDisabled();
+  submit(dialog);
+  expect(api.settleInstallment).not.toHaveBeenCalled();
+  await dialog.findByText(/Composição oficial/);
+  expect(api.previewSettlement.mock.calls[1][3].aborted).toBe(true);
+  stale.resolve(previewBase);
+  submit(dialog);
+  expect(api.previewSettlement.mock.calls[2][2]).toEqual({
+    payment_amount_cents: 5000n, paid_at: "2026-12-14T15:00:00.000Z",
+  });
+  expect(api.settleInstallment).toHaveBeenCalledWith(expect.objectContaining({
+    amount_cents: 5000n, paid_at: "2026-12-14T15:00:00.000Z", installment_id: "i1",
+  }), expect.any(String));
+  await screen.findByText("Baixa registrada");
+});
+
+it("oculta os dados do detalhe ao receber 403 na prévia", async () => {
+  const api = mountReceivable(vi.fn().mockRejectedValue({ status: 403 }));
+  await open();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Você não tem permissão");
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(api.settleInstallment).not.toHaveBeenCalled();
 });

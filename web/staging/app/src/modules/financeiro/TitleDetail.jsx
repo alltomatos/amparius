@@ -25,7 +25,7 @@ function ReadState({ query, children }) {
 
 function ReadError({ query, retry = () => query.refetch() }) {
   return <div role="alert" class="flex flex-wrap items-center gap-2">
-    <span>{t("readError")}</span><Button variant="outline" onClick={retry}>{t("retry")}</Button>
+    <span>{t(query.error?.status === 403 ? "denied" : query.error?.status === 404 ? "missing" : "readError")}</span><Button variant="outline" onClick={retry}>{t("retry")}</Button>
   </div>;
 }
 
@@ -75,6 +75,7 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
   const { clientAPI: api, session } = ctx;
   const client = useQueryClient();
   const online = useOnline();
+  const [previewDenied, setPreviewDenied] = useState(false);
   const [selected, setSelected] = useState(null);
   const [SettlementDialog, setSettlementDialog] = useState(null);
   const [dialogLoadFailed, setDialogLoadFailed] = useState(false);
@@ -100,7 +101,7 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
   const rows = installments.data || [];
   const settlements = history.data?.pages.flat() || [];
   const canWrite = user.effectivePermissions.includes("finance:write");
-  const status = title.error?.status;
+  const status = previewDenied ? 403 : title.error?.status;
   const unauthorized = [title, installments, history].some((query) => query.error?.status === 401);
 
   function sameSession() {
@@ -167,7 +168,7 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
     setSuccess(true);
     void client.invalidateQueries({ queryKey: scope });
     void client.invalidateQueries({ queryKey: ["finance", "titles", user.companyId, user.id] });
-    void client.invalidateQueries({ queryKey: ["finance", "titles", tenantId, user.id, "payable"] });
+    void client.invalidateQueries({ queryKey: ["finance", "titles", tenantId, user.id, title.data.direction] });
   }
 
   const back = <a class="underline" href={listHref}>{t("back")}</a>;
@@ -242,12 +243,15 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
         <h3 class="font-semibold">{t("history")}</h3>
         <ReadState query={history}>
           {!settlements.length ? <p>{t("noHistory")}</p> : <Table aria-label={t("history")}>
-            <TableHeader><TableRow>{["paidAt", "installment", "amount", "method", "reference", "account", "cashSession"].map((key) =>
+            <TableHeader><TableRow>{["paidAt", "installment", "amount", "interestPaid", "penaltyPaid", "discountApplied", "method", "reference", "account", "cashSession"].map((key) =>
               <TableHead key={key}>{t(key)}</TableHead>)}</TableRow></TableHeader>
             <TableBody>{settlements.map((entry) => <TableRow key={entry.id}>
               <TableCell>{formatPaymentDate(entry.paid_at)}</TableCell>
               <TableCell>{rows.find((row) => row.id === entry.installment_id)?.number ?? "—"}</TableCell>
               <TableCell>{formatCents(entry.payment_amount_cents)}</TableCell>
+              <TableCell>{formatCents(entry.interest_paid_cents)}</TableCell>
+              <TableCell>{formatCents(entry.penalty_paid_cents)}</TableCell>
+              <TableCell>{formatCents(entry.discount_total_cents)}</TableCell>
               <TableCell>{METHODS.includes(entry.method) ? t(entry.method) : "—"}</TableCell>
               <TableCell>{entry.reference || "—"}</TableCell>
               <TableCell>{entry.bank_account_id?.slice(0, 8) || "—"}</TableCell>
@@ -259,7 +263,9 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
         </ReadState>
       </section>
       {dialogLoadFailed && <p role="alert">{t("dialogLoadFailed")}</p>}
-      {selected && SettlementDialog && <SettlementDialog api={api} user={user} installment={selected} approval={approvals[selected.id]}
+      {selected && SettlementDialog && <SettlementDialog key={selected.id} api={api}
+        previewTitleId={title.data?.direction === "receivable" ? titleId : undefined}
+        onPreviewDenied={() => { close(); setPreviewDenied(true); }} user={user} installment={selected} approval={approvals[selected.id]}
         online={online} sameSession={sameSession} t={t} onClose={close} onSuccess={() => settled(selected.id)}
         onApproval={(approval) => {
           const next = { ...approvals, [selected.id]: approval };

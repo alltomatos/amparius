@@ -133,7 +133,8 @@ test("Pagamentos é 'em breve' e nenhuma aba 'em breve' tem função de busca (n
   const pagamentos = FINANCEIRO_TABS.find((t) => t.id === "pagamentos");
   assert.equal(pagamentos.status, "coming_soon");
   const comingSoon = FINANCEIRO_TABS.filter((t) => t.status === "coming_soon");
-  assert.equal(comingSoon.length, 2);
+  assert.equal(comingSoon.length, 1);
+  assert.equal(FINANCEIRO_TABS.find((t) => t.id === "contas-a-receber").status, "ready");
   for (const tab of comingSoon) {
     assert.equal(Object.keys(tab).sort().join(","), "id,label,status");
   }

@@ -149,8 +149,7 @@ func (r *Repository) OpenCashSession(ctx context.Context, key string, item CashS
 				result.PointID != item.PointID {
 				return ErrIdempotencyConflict
 			}
-			result.OpenedByName, err = r.appUserName(ctx, tenantID, result.UserID)
-			return err
+			return nil
 		}
 		if !errors.Is(err, ErrNotFound) {
 			return err
@@ -213,9 +212,15 @@ func (r *Repository) OpenCashSession(ctx context.Context, key string, item CashS
 		if err != nil {
 			return err
 		}
-		result.OpenedByName, err = r.appUserName(ctx, tenantID, result.UserID)
-		return err
+		return nil
 	})
+	if err != nil {
+		return CashSession{}, err
+	}
+	// O nome do operador é resolvido pelo serviço do Identity depois do
+	// commit: dentro da transação, a chamada abriria uma segunda conexão com a
+	// primeira retida e poderia esgotar o pool sob concorrência (E4).
+	result.OpenedByName, err = r.appUserName(ctx, tenantID, result.UserID)
 	return result, err
 }
 
@@ -257,17 +262,23 @@ func (r *Repository) ListCashSessionPage(ctx context.Context, filter CashSession
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		for i := range result {
-			name, err := r.appUserName(ctx, tenantID, result[i].UserID)
-			if err != nil {
-				return err
-			}
-			result[i].OpenedByName = name
-		}
 		return nil
 	})
-	if err != nil || len(result) <= limit {
-		return result, nil, err
+	if err != nil {
+		return nil, nil, err
+	}
+	// Uma única chamada ao Identity para a página inteira, depois do commit:
+	// antes, cada linha abria sua própria transação enquanto a transação da
+	// lista ainda segurava conexão (N+1 e contenção de pool — cartão H3NKEMrq).
+	names, err := r.appUserNames(ctx, tenantID, cashSessionUserIDs(result))
+	if err != nil {
+		return nil, nil, err
+	}
+	for i := range result {
+		result[i].OpenedByName = names[result[i].UserID]
+	}
+	if len(result) <= limit {
+		return result, nil, nil
 	}
 	last := result[limit-1]
 	return result[:limit], &CashSessionPosition{OpenedAt: *last.OpenedAt, ID: last.ID}, nil
@@ -318,16 +329,50 @@ func requireOpenCashSessionOwnedBy(ctx context.Context, tx pgx.Tx, tenantID, id,
 // appUserName resolve o nome de um único usuário pelo serviço público do
 // módulo Identity (r.userNames), nunca por SELECT direto em
 // identity.app_user (AGENTS.md §4). Sem resolver configurado, ou sem userID,
-// o nome fica vazio.
+// o nome fica vazio. Deve ser chamado fora de uma transação do Financeiro:
+// o serviço do Identity abre transação própria e, dentro da nossa, prenderia
+// duas conexões do pool por requisição.
 func (r *Repository) appUserName(ctx context.Context, tenantID, userID uuid.UUID) (string, error) {
-	if userID == uuid.Nil || r.userNames == nil {
-		return "", nil
-	}
-	names, err := r.userNames.AppUserNames(ctx, tenantID, []uuid.UUID{userID})
+	names, err := r.appUserNames(ctx, tenantID, []uuid.UUID{userID})
 	if err != nil {
 		return "", err
 	}
 	return names[userID], nil
+}
+
+// appUserNames resolve os nomes de uma lista de usuários em uma única chamada
+// (OpenedByName das listagens). Ignora uuid nulo e duplicados.
+func (r *Repository) appUserNames(ctx context.Context, tenantID uuid.UUID, userIDs []uuid.UUID) (map[uuid.UUID]string, error) {
+	result := map[uuid.UUID]string{}
+	if r.userNames == nil || len(userIDs) == 0 {
+		return result, nil
+	}
+	seen := make(map[uuid.UUID]struct{}, len(userIDs))
+	unique := make([]uuid.UUID, 0, len(userIDs))
+	for _, id := range userIDs {
+		if id == uuid.Nil {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return result, nil
+	}
+	return r.userNames.AppUserNames(ctx, tenantID, unique)
+}
+
+// cashSessionUserIDs devolve os usuários de abertura das sessões, para a
+// resolução em lote do nome.
+func cashSessionUserIDs(items []CashSession) []uuid.UUID {
+	userIDs := make([]uuid.UUID, 0, len(items))
+	for _, item := range items {
+		userIDs = append(userIDs, item.UserID)
+	}
+	return userIDs
 }
 
 const cashDifferenceCounter = "amparius_finance_cash_session_close_difference_total"
@@ -409,8 +454,7 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 				return ErrIdempotencyConflict
 			}
 			result = existing
-			result.OpenedByName, lookupErr = r.appUserName(ctx, tenantID, result.UserID)
-			return lookupErr
+			return nil
 		}
 		if !errors.Is(lookupErr, ErrNotFound) {
 			return lookupErr
@@ -504,10 +548,6 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 				if err != nil {
 					return err
 				}
-				result.OpenedByName, err = r.appUserName(ctx, tenantID, result.UserID)
-				if err != nil {
-					return err
-				}
 				// O pedido e o estado requires_approval precisam ser
 				// commitados; o 409 é devolvido depois do commit, senão o
 				// rollback desfaria a aprovação.
@@ -568,9 +608,14 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 			return err
 		}
 		closedNow = true
-		result.OpenedByName, err = r.appUserName(ctx, tenantID, result.UserID)
-		return err
+		return nil
 	})
+	if err != nil {
+		return CashSession{}, Approval{}, err
+	}
+	// Nome do operador fora da transação (E4): o serviço do Identity abre a
+	// própria transação e manteria duas conexões do pool presas.
+	result.OpenedByName, err = r.appUserName(ctx, tenantID, result.UserID)
 	if err != nil {
 		return CashSession{}, Approval{}, err
 	}
@@ -801,12 +846,16 @@ func (r *Repository) GetCashReconciliation(ctx context.Context, id uuid.UUID) (C
 		if err != nil {
 			return err
 		}
-		var nameErr error
-		item.OpenedByName, nameErr = r.appUserName(ctx, tenantID, item.UserID)
-		return nameErr
+		return nil
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = ErrNotFound
 	}
+	if err != nil {
+		return result, err
+	}
+	// Nome do operador fora da transação: o serviço do Identity abre a própria
+	// transação e manteria duas conexões do pool presas por requisição (E4).
+	result.Session.OpenedByName, err = r.appUserName(ctx, tenantID, result.Session.UserID)
 	return result, err
 }

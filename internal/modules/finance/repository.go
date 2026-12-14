@@ -1194,15 +1194,18 @@ func (r *Repository) GetCashSessionByID(ctx context.Context, id uuid.UUID) (Cash
 		var err error
 		item, err = scanCashSession(tx.QueryRow(ctx, `SELECT `+cashSessionColumns+
 			` FROM finance.cash_session WHERE id=$1 AND tenant_id=$2`, id, tenantID))
-		if err != nil {
-			return err
-		}
-		item.OpenedByName, err = r.appUserName(ctx, tenantID, item.UserID)
 		return err
 	})
 	if err != nil {
 		return CashSession{}, fmt.Errorf("buscar sessão de caixa: %w", err)
 	}
+	// Nome fora da transação: o resolver do Identity abre a própria e
+	// prenderia duas conexões por requisição (E4, cartão H3NKEMrq).
+	name, err := r.appUserName(ctx, tenantID, item.UserID)
+	if err != nil {
+		return CashSession{}, err
+	}
+	item.OpenedByName = name
 	return item, nil
 }
 func (r *Repository) CreateCashMovement(ctx context.Context, item CashMovement) (CashMovement, error) {

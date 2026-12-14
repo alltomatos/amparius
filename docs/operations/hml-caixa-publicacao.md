@@ -1876,3 +1876,137 @@ do parecer `docs/qa/hml-h3nkemrq-7977c42-2026-12-14.md`. `duration_ms` é inteir
 - PII: as linhas do log têm só as chaves `bytes, duration_ms, level, method, msg, request_id,
   route, status, tenant_id, time, trace_id`; **0 ocorrências de `@`** (sem e-mail), `route` é o
   padrão (`{id}`), **0 `?`** (sem query string) e não há campo de nome. `tenant_id` é opaco.
+
+## §7.20 API `29fdbc9` e web `V2QGQE3N` - F2 fatia 1 (#265, QHQ6ucNT): retomada de baixa a pagar e prévia oficial (14/12/2026)
+
+Publicação em hml de `main` = `origin/main` = **`29fdbc95f4d08537289cbd795974f225f9f8a093`** (sem merge
+novo: a Documentação já tinha feito o push). Sem migração e sem mudança de Caddyfile; a borda já
+liberava as rotas usadas (aprovações com filtros `kind`/`subject_id`, leitura por id, decisão,
+`settlement-preview`, `installments`, `payments`, `titles`); só o upstream mudou de porta.
+
+### Gates locais (14/12/2026, sem CI do GitHub)
+
+- Go: `go build ./...` e `go vet ./...` exit 0.
+- PostgreSQL 16 descartável (`amparius-cicd-265-pg`, porta local 55436, `postgres:16-alpine`):
+  `amparius_app` criado `NOSUPERUSER NOBYPASSRLS` (`rolsuper=f rolbypassrls=f`); `goose up` até
+  **75**; RLS ativa em `finance.payment` e `finance.settlement` (`t`/`t`).
+- `go test -count=1 -p 1 ./internal/modules/finance/... ./cmd/api/...`: PASS (finance 46,676s;
+  cmd/api 4,446s).
+- `go test ./... -count=1 -p 1` no mesmo banco: os pacotes da entrega passam; `fiscal`, `fiscal/nfse`,
+  `outbox` e `party` falham com `permission denied for table tenant` (falta de grant de INSERT em
+  `identity.tenant` no banco descartável; testes fora do diff, falha de ambiente pré-existente).
+  Suíte completa não ficou verde; o escopo `finance`/`cmd/api` ficou.
+- Web: `npm test` → check-ui-imports OK, **70/70** Node, **382/382** Vitest (35 arquivos);
+  `npm run build` exit 0 → entry **`app-V2QGQE3N.js`** / CSS `app-0d50386027cf.css`, financeiro
+  84,9/90,0 KB, ajuda 4,2/6,0 KB, CSS 9,0/11,0 KB, `Gate de bundle: OK`; `npm run help:check` →
+  `HELP_OK: 35 páginas, índice 4511 bytes gzip, desktop validado pelo manifesto` (`index-version`
+  40; ajuda com `erp-financeiro-aprovacoes` v7, contas-a-pagar v6, parcelas v6, contas-a-receber v2).
+- `node --test web/control-plane/tests/*.test.mjs`: 73 passam; 18 falham só nos testes do
+  `caddy-cutover.sh` (execução de shell no Windows); os testes de allowlist do Caddy (inclusive
+  `settlement-preview` e `approvals`) passaram.
+
+### Imagem e API (porta nova)
+
+- Construída na VPS em worktree novo `/opt/amparius-staging-releases/build-29fdbc9` (commit
+  `29fdbc95f4d08537289cbd795974f225f9f8a093`), pelo Dockerfile do commit:
+  `docker build --platform linux/amd64 --build-arg SERVICE=api --build-arg BUILD_COMMIT=29fdbc9`.
+- `docker build --check`: `Check complete, no warnings found.`
+- Imagem `amparius-api:staging-29fdbc9`, id
+  `sha256:3e206654c7aa39da29d5071ec98971ac73746d29d1e6f51a7ca3879a8dfd3d6f`, **9.811.099 B**,
+  `amd64/linux`, usuário `amparius`; binário contém `29fdbc9`; catálogo de ajuda dentro da imagem
+  com `indexVersion` **40**.
+- Contêiner `amparius-staging-api-live-29fdbc9` em `127.0.0.1:18103`, `--network staging_default`,
+  `--restart unless-stopped`, env em `/root/.amparius-api-29fdbc9.env` (0600, cópia de `110ef8d`,
+  com `API_METRICS_PORT=9100` apenas interno). `/version` = `{"commit":"29fdbc9"}`; `/readyz`
+  `ready` com postgres, redis, rabbitmq e object_storage `ok`.
+- `110ef8d`/18102 **preservada e no ar** para rollback; `7977c42`/18101 e `61d3e96`/18100 também
+  não foram tocados.
+
+### Caddy (só porta; rotas já liberadas desde a F1)
+
+- Ativo antes: `511e5275c18dac19d2a536fccfb080e142b6f8cd1a4e5a3320bd9961a7962e94` (16 upstreams
+  para 18102). Cópia em `/opt/amparius-staging-releases/pub-29fdbc9/Caddyfile.previous`.
+- Ativo depois: `b108aa8d7ff2356fbef28f53520b6d36a9ddbe0089e7cfaa18ea5f216538f558` (16 upstreams
+  para 18103, 0 para 18102); `caddy validate` → `Valid configuration`; `caddy-cutover.sh check` →
+  `guardas OK`; `apply` com `EXPECTED_BUILD_COMMIT=29fdbc9`. Nenhuma rota `/_dev` exposta.
+
+### Web (assets antes do HTML, com conferência pública)
+
+- Clássicos: `web-classicos.sh pack` de `29fdbc9` em
+  `pub-29fdbc9/classicos-src-29fdbc9`; `publish` com base `https://hml.amparius.com` → 11
+  conferências de disco OK e 7 de hash servido OK. Único clássico alterado: `client-api.js`
+  **33.424 B sha256 `456e09f35d2e…`** (antes 33.378 B `3710815d4201…`); demais inalterados.
+  Backup `classicos.pre-29fdbc9` e cópia `classicos.29fdbc9` em `detalhe-usuario-3525462`.
+- `web.tar` novo **205.801 B**, sha256 `87522ae7cd7d643a16614d4f6b8e4620c59a7e73a50dcdec5ca442ea519306af`
+  em `pub-29fdbc9/web.tar` e `detalhe-usuario-3525462/web.tar`; anterior guardado em
+  `detalhe-usuario-3525462/web.tar.prev-FCHZX6XG` (827.904 B `3a2b4b16afe8…`).
+- Incidente corrigido no próprio corte: a primeira execução do `web-cutover.sh` leu o `web.tar`
+  antigo que ainda estava em `detalhe-usuario-3525462` e republicou o entry F1 `FCHZX6XG`; o tar
+  novo foi copiado para o caminho lido pelo script e o `publish` repetido. Corte final:
+  `CLASSICOS OK 29fdbc95f4d08537289cbd795974f225f9f8a093`, `/healthz 200`, `/readyz 200`,
+  **1068 arquivos conferidos** (hash + bytes).
+- Entry **`app-V2QGQE3N.js`** (16.033 B, sha256 `4aa88f0eb36d482ebe61e4c83351c9284c63d02e0b97085f53bbd1cf5139aabe`),
+  CSS `app-0d50386027cf.css` (45.090 B, sha256 `0d50386027cf86a9444bdec6ffdee794826ccafe88a1b06120452b5c75bb639d`),
+  chunk do Financeiro `financeiro-YOKDIIJJ.js` (49.824 B, sha256 `23c613c1494f50dc9d559936fa8b6fce12bb103100c1bfaf6a0dd277eff4cb67`),
+  `index.html` 1.531 B sha256 `35138e5e1f10e1e97f819756e5731f7b31057a355ac0ee0e7284f17188abc289`.
+  `app.previous` guarda **`FCHZX6XG`**.
+
+### Verificação (pela borda)
+
+```text
+/healthz 200 ; /readyz 200 ; / 200 ; /login.html 200 ; manager.amparius.com 200
+/_dev/ 404 ; /painel/ 404 ; /v1/context 404 ; /metrics 404 ; /version 404
+entry app-V2QGQE3N.js ; 9 preloads + CSS + entry = 200 text/javascript|text/css
+/dist/financeiro-YOKDIIJJ.js 200 (sha confere com o build local)
+client-api.js 200 33424 456e09f35d2e ; login.js 200 12216 15a745324de9
+auth-catalog.js 200 4686 aae45f29535f ; auth-session.js 200 22589 d103ed1101e8
+route-guard.js 200 2131 7d15f6c535e9 ; company-switch.js 200 5492 315531ea56ee
+company-switch-ui.js 200 6496 06bd0b7bec02
+approvals?kind=payment_release&subject_id=... 401 ; approvals/{id} 401
+POST approvals/{id}/decision 401 ; settlement-preview 401 ; installments 401
+POST payments 401 ; POST titles 401 ; /v1/help/index 401
+18103 /version = 29fdbc9 ; 18102 /version = 110ef8d
+goose 75 ; amparius_app rolsuper=f rolbypassrls=f ; RLS payment=t settlement=t
+5xx na API nova: 0 (43 linhas http_request no momento da checagem)
+```
+
+### Rollback (nada executado)
+
+```sh
+# 1) web volta ao FCHZX6XG
+cd /opt/amparius-staging-releases/detalhe-usuario-3525462 && bash web-cutover.sh rollback
+# 2) clássicos voltam ao conjunto de 110ef8d (client-api.js 33378 B 3710815d4201)
+bash /opt/amparius-staging-releases/detalhe-usuario-3525462/web-classicos.sh rollback \
+  29fdbc9 /opt/amparius-staging-releases/prep-6e0cad3.ONAIoB/preview \
+  /opt/amparius-staging-releases/detalhe-usuario-3525462
+# 3) Caddy volta ao anterior (18102)
+PREVIOUS=/opt/amparius-staging-releases/pub-29fdbc9/Caddyfile.previous
+ACTIVE=/opt/amparius-staging-releases/prep-9ecde70.tJ2o2I/src/deploy/staging/Caddyfile
+sha256sum "$PREVIOUS"   # 511e5275c18dac19d2a536fccfb080e142b6f8cd1a4e5a3320bd9961a7962e94
+cat "$PREVIOUS" > "$ACTIVE" && docker restart amparius-staging-https
+curl -fsS https://hml.amparius.com/healthz
+# 4) API: a 110ef8d/18102 nunca saiu do ar; parar a nova é opcional
+docker stop amparius-staging-api-live-29fdbc9
+```
+
+Sem banco a reverter (sem migração). Cópia do rollback também em
+`/opt/amparius-staging-releases/pub-29fdbc9/ROLLBACK.txt`. Não apagar contêineres, imagens, backups,
+dados de teste ou volumes.
+
+### Observabilidade (coleta)
+
+- Log `http_request` (JSON): `docker logs amparius-staging-api-live-29fdbc9 | grep '"msg":"http_request"'`.
+- Métricas: `API_METRICS_PORT=9100` escuta só `127.0.0.1` dentro do contêiner, não publicado no
+  host nem exposto pelo Caddy:
+  `docker exec amparius-staging-api-live-29fdbc9 wget -qO- http://127.0.0.1:9100/metrics | grep amparius_http_request_duration_seconds`.
+
+### Não provado
+
+- Navegador autenticado: retomada pelo solicitante em nova aba/após recarga, recusa 403 para outro
+  operador, 409 de aprovação já usada/conflito, selo de consumida, prévia com encargos/desconto e
+  prévia 409, retry após 503, atualização de saldo/histórico, ida e volta à fila de Aprovações e
+  ajuda índice 40 pela borda com token. → **NEEDS EVIDENCE (Testador de Homologação)**.
+- `go test ./...` completo não ficou verde por falha de grant de `identity.tenant` no banco
+  descartável em módulos fora do diff (`fiscal`, `fiscal/nfse`, `outbox`, `party`); CI do GitHub
+  não é gate.
+- Runbook registrado em commit local (sem push).

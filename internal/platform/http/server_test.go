@@ -15,6 +15,7 @@ import (
 
 	"github.com/alltomatos/amparius/internal/platform/auth"
 	"github.com/alltomatos/amparius/internal/platform/db"
+	"github.com/alltomatos/amparius/internal/platform/observability"
 	"github.com/alltomatos/amparius/internal/platform/readiness"
 	"github.com/google/uuid"
 )
@@ -174,7 +175,7 @@ func TestRecovererDevolve500(t *testing.T) {
 	panicking := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic("falha simulada")
 	})
-	handler := chain(panicking, requestID, accessLog(logger), recoverer(logger))
+	handler := chain(panicking, requestID, accessLog(logger, observability.NewMetrics()), recoverer(logger))
 
 	req := httptest.NewRequest(http.MethodGet, "/boom", nil)
 	rec := httptest.NewRecorder()

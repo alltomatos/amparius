@@ -68,7 +68,11 @@ type Options struct {
 	DevelopmentFinance http.Handler
 	// DevelopmentFuneral é o handler da superfície mínima do módulo opcional.
 	DevelopmentFuneral http.Handler
-	Readiness          *readiness.Checker
+	// Readiness agrega as sondas de dependências obrigatórias.
+	Readiness *readiness.Checker
+	// Metrics, quando presente, recebe o histograma de duração por rota
+	// (amparius_http_request_duration_seconds) e as métricas dos módulos.
+	Metrics *observability.Metrics
 }
 
 // AuthenticatedRoute associa uma rota a uma permissão RBAC. PermissionFunc,
@@ -117,7 +121,7 @@ func New(logger *slog.Logger, options ...Options) *Server {
 	s.handler = chain(
 		s.mux,
 		requestID,
-		accessLog(logger),
+		accessLog(logger, opts.Metrics),
 		recoverer(logger),
 	)
 	return s
@@ -140,9 +144,9 @@ func (s *Server) Close() {
 }
 
 func (s *Server) routes(options Options) {
-	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
-	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
-	s.mux.HandleFunc("GET /version", s.handleVersion)
+	s.mux.Handle("GET /healthz", observeRoute(http.HandlerFunc(s.handleHealthz)))
+	s.mux.Handle("GET /readyz", observeRoute(http.HandlerFunc(s.handleReadyz)))
+	s.mux.Handle("GET /version", observeRoute(http.HandlerFunc(s.handleVersion)))
 	// Fallback de /v1/auth/*: sem o emissor próprio de tenant configurado (ou
 	// com ele parcialmente indisponível, ver buildTenantAuthentication em
 	// cmd/api), nenhuma PublicRoute/SelfServiceRoute específica é registrada
@@ -151,7 +155,7 @@ func (s *Server) routes(options Options) {
 	// ar (correção #3 do parecer do Analista sobre AUTH-01B). Uma rota exata
 	// com método (ex.: "POST /v1/auth/login") sempre tem precedência sobre
 	// esta quando registrada.
-	s.mux.HandleFunc("/v1/auth/", s.handleAuthUnavailable)
+	s.mux.Handle("/v1/auth/", observeRoute(http.HandlerFunc(s.handleAuthUnavailable)))
 	rateLimiter := newAPIRateLimiter(options.RateLimit)
 	s.rateLimiter = rateLimiter
 	for _, route := range options.AuthenticatedRoutes {
@@ -159,16 +163,16 @@ func (s *Server) routes(options Options) {
 			continue
 		}
 		if route.AllowWithoutCompany {
-			handler := auth.RequireConfiguration(options.Authenticator, route.Permission, s.logger)(rateLimiter.wrapPostAuth(route.Handler))
+			handler := auth.RequireConfiguration(options.Authenticator, route.Permission, s.logger)(rateLimiter.wrapPostAuth(observeRoute(route.Handler)))
 			s.mux.Handle(route.Pattern, rateLimiter.wrapPreAuth(handler))
 			continue
 		}
 		if route.PermissionFunc != nil {
-			handler := auth.RequireResolved(options.Authenticator, route.PermissionFunc, s.logger)(rateLimiter.wrapPostAuth(route.Handler))
+			handler := auth.RequireResolved(options.Authenticator, route.PermissionFunc, s.logger)(rateLimiter.wrapPostAuth(observeRoute(route.Handler)))
 			s.mux.Handle(route.Pattern, rateLimiter.wrapPreAuth(handler))
 			continue
 		}
-		handler := auth.Require(options.Authenticator, route.Permission, s.logger)(rateLimiter.wrapPostAuth(route.Handler))
+		handler := auth.Require(options.Authenticator, route.Permission, s.logger)(rateLimiter.wrapPostAuth(observeRoute(route.Handler)))
 		s.mux.Handle(route.Pattern, rateLimiter.wrapPreAuth(handler))
 	}
 	for _, route := range options.SelfServiceRoutes {
@@ -179,14 +183,14 @@ func (s *Server) routes(options Options) {
 		if route.AllowWithoutCompany {
 			require = auth.RequireAuthenticatedWithoutCompany
 		}
-		handler := require(options.Authenticator, s.logger)(rateLimiter.wrapPostAuth(route.Handler))
+		handler := require(options.Authenticator, s.logger)(rateLimiter.wrapPostAuth(observeRoute(route.Handler)))
 		s.mux.Handle(route.Pattern, rateLimiter.wrapPreAuth(handler))
 	}
 	for _, route := range options.PublicRoutes {
 		if route.Pattern == "" || route.Handler == nil {
 			continue
 		}
-		s.mux.Handle(route.Pattern, route.Handler)
+		s.mux.Handle(route.Pattern, observeRoute(route.Handler))
 	}
 	for _, route := range options.PlatformRoutes {
 		if route.Pattern == "" || route.Handler == nil {
@@ -197,7 +201,7 @@ func (s *Server) routes(options Options) {
 		// pré-autenticação por IP, igual às demais rotas, e pós-autenticação
 		// com cota própria por usuário de plataforma (wrapPlatform), nunca
 		// misturada com a cota de tenant+usuário.
-		handler := auth.RequirePlatform(options.PlatformAuthenticator, route.Permission, s.logger)(rateLimiter.wrapPlatform(route.Handler))
+		handler := auth.RequirePlatform(options.PlatformAuthenticator, route.Permission, s.logger)(rateLimiter.wrapPlatform(observeRoute(route.Handler)))
 		s.mux.Handle(route.Pattern, rateLimiter.wrapPreAuth(handler))
 	}
 	if options.DevelopmentMode && options.DevelopmentOnboarding != nil {

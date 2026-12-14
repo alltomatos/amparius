@@ -149,8 +149,7 @@ func (r *Repository) OpenCashSession(ctx context.Context, key string, item CashS
 				result.PointID != item.PointID {
 				return ErrIdempotencyConflict
 			}
-			result.OpenedByName, err = r.appUserName(ctx, tenantID, result.UserID)
-			return err
+			return nil
 		}
 		if !errors.Is(err, ErrNotFound) {
 			return err
@@ -213,10 +212,17 @@ func (r *Repository) OpenCashSession(ctx context.Context, key string, item CashS
 		if err != nil {
 			return err
 		}
-		result.OpenedByName, err = r.appUserName(ctx, tenantID, result.UserID)
-		return err
+		return nil
 	})
-	return result, err
+	if err != nil {
+		return CashSession{}, err
+	}
+	// O nome do operador é resolvido pelo serviço do Identity depois do
+	// commit: dentro da transação, a chamada abriria uma segunda conexão com a
+	// primeira retida e poderia esgotar o pool sob concorrência (E4). É
+	// enriquecimento de exibição: falha do Identity não invalida a sessão.
+	result.OpenedByName = r.appUserNameOrEmpty(ctx, tenantID, result.UserID, "cash_session_open")
+	return result, nil
 }
 
 func (r *Repository) ListCashSessionPage(ctx context.Context, filter CashSessionFilter) ([]CashSession, *CashSessionPosition, error) {
@@ -257,17 +263,20 @@ func (r *Repository) ListCashSessionPage(ctx context.Context, filter CashSession
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		for i := range result {
-			name, err := r.appUserName(ctx, tenantID, result[i].UserID)
-			if err != nil {
-				return err
-			}
-			result[i].OpenedByName = name
-		}
 		return nil
 	})
-	if err != nil || len(result) <= limit {
-		return result, nil, err
+	if err != nil {
+		return nil, nil, err
+	}
+	// Uma única chamada ao Identity para a página inteira, depois do commit:
+	// antes, cada linha abria sua própria transação enquanto a transação da
+	// lista ainda segurava conexão (N+1 e contenção de pool — cartão H3NKEMrq).
+	names := r.appUserNamesOrEmpty(ctx, tenantID, cashSessionUserIDs(result), "cash_session_list")
+	for i := range result {
+		result[i].OpenedByName = names[result[i].UserID]
+	}
+	if len(result) <= limit {
+		return result, nil, nil
 	}
 	last := result[limit-1]
 	return result[:limit], &CashSessionPosition{OpenedAt: *last.OpenedAt, ID: last.ID}, nil
@@ -318,16 +327,95 @@ func requireOpenCashSessionOwnedBy(ctx context.Context, tx pgx.Tx, tenantID, id,
 // appUserName resolve o nome de um único usuário pelo serviço público do
 // módulo Identity (r.userNames), nunca por SELECT direto em
 // identity.app_user (AGENTS.md §4). Sem resolver configurado, ou sem userID,
-// o nome fica vazio.
+// o nome fica vazio. Deve ser chamado fora de uma transação do Financeiro:
+// o serviço do Identity abre transação própria e, dentro da nossa, prenderia
+// duas conexões do pool por requisição.
 func (r *Repository) appUserName(ctx context.Context, tenantID, userID uuid.UUID) (string, error) {
-	if userID == uuid.Nil || r.userNames == nil {
-		return "", nil
-	}
-	names, err := r.userNames.AppUserNames(ctx, tenantID, []uuid.UUID{userID})
+	names, err := r.appUserNames(ctx, tenantID, []uuid.UUID{userID})
 	if err != nil {
 		return "", err
 	}
 	return names[userID], nil
+}
+
+// appUserNames resolve os nomes de uma lista de usuários em uma única chamada
+// (OpenedByName das listagens). Ignora uuid nulo e duplicados.
+func (r *Repository) appUserNames(ctx context.Context, tenantID uuid.UUID, userIDs []uuid.UUID) (map[uuid.UUID]string, error) {
+	result := map[uuid.UUID]string{}
+	if r.userNames == nil || len(userIDs) == 0 {
+		return result, nil
+	}
+	seen := make(map[uuid.UUID]struct{}, len(userIDs))
+	unique := make([]uuid.UUID, 0, len(userIDs))
+	for _, id := range userIDs {
+		if id == uuid.Nil {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return result, nil
+	}
+	return r.userNames.AppUserNames(ctx, tenantID, unique)
+}
+
+// cashSessionUserIDs devolve os usuários de abertura das sessões, para a
+// resolução em lote do nome.
+func cashSessionUserIDs(items []CashSession) []uuid.UUID {
+	userIDs := make([]uuid.UUID, 0, len(items))
+	for _, item := range items {
+		userIDs = append(userIDs, item.UserID)
+	}
+	return userIDs
+}
+
+const identityNameLookupFailureCounter = "amparius_identity_name_lookup_failed_total"
+
+// appUserNameOrEmpty resolve opened_by_name como enriquecimento de exibição:
+// se o Identity falhar depois do commit, a operação financeira já gravada não
+// vira erro. Devolve nome vazio e registra a falha (métrica + log estruturado
+// sem PII) para não ficar invisível. Nunca resolve uuid nulo (sessão legada).
+func (r *Repository) appUserNameOrEmpty(ctx context.Context, tenantID, userID uuid.UUID, operation string) string {
+	if userID == uuid.Nil {
+		return ""
+	}
+	name, err := r.appUserName(ctx, tenantID, userID)
+	if err != nil {
+		r.recordNameLookupFailure(ctx, tenantID, operation)
+		return ""
+	}
+	return name
+}
+
+// appUserNamesOrEmpty é a versão em lote do enriquecimento: falha do Identity
+// devolve a página sem nomes, nunca erro da listagem.
+func (r *Repository) appUserNamesOrEmpty(ctx context.Context, tenantID uuid.UUID, userIDs []uuid.UUID, operation string) map[uuid.UUID]string {
+	names, err := r.appUserNames(ctx, tenantID, userIDs)
+	if err != nil {
+		r.recordNameLookupFailure(ctx, tenantID, operation)
+		return map[uuid.UUID]string{}
+	}
+	return names
+}
+
+// recordNameLookupFailure conta e registra a falha do enriquecimento de nome.
+// Só tenant opaco, request_id e operação: nada de nome, e-mail, URL ou query.
+func (r *Repository) recordNameLookupFailure(ctx context.Context, tenantID uuid.UUID, operation string) {
+	if r.metrics != nil {
+		r.metrics.AddCounter(identityNameLookupFailureCounter, nil, 1)
+	}
+	if r.logger != nil {
+		r.logger.LogAttrs(ctx, slog.LevelWarn, "finance_identity_name_lookup_failed",
+			slog.String("tenant_id", tenantID.String()),
+			slog.String("request_id", observability.CorrelationIDFromContext(ctx)),
+			slog.String("module", "finance"),
+			slog.String("operation", operation),
+		)
+	}
 }
 
 const cashDifferenceCounter = "amparius_finance_cash_session_close_difference_total"
@@ -409,8 +497,7 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 				return ErrIdempotencyConflict
 			}
 			result = existing
-			result.OpenedByName, lookupErr = r.appUserName(ctx, tenantID, result.UserID)
-			return lookupErr
+			return nil
 		}
 		if !errors.Is(lookupErr, ErrNotFound) {
 			return lookupErr
@@ -504,10 +591,6 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 				if err != nil {
 					return err
 				}
-				result.OpenedByName, err = r.appUserName(ctx, tenantID, result.UserID)
-				if err != nil {
-					return err
-				}
 				// O pedido e o estado requires_approval precisam ser
 				// commitados; o 409 é devolvido depois do commit, senão o
 				// rollback desfaria a aprovação.
@@ -568,12 +651,15 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 			return err
 		}
 		closedNow = true
-		result.OpenedByName, err = r.appUserName(ctx, tenantID, result.UserID)
-		return err
+		return nil
 	})
 	if err != nil {
 		return CashSession{}, Approval{}, err
 	}
+	// Nome do operador fora da transação (E4) e como enriquecimento opcional:
+	// o fechamento já está commitado, então falha do Identity não muda o
+	// resultado nem mascara o 409 de tolerância.
+	result.OpenedByName = r.appUserNameOrEmpty(ctx, tenantID, result.UserID, "cash_session_close")
 	if needsApproval {
 		return result, approval, ErrCashToleranceExceeded
 	}
@@ -801,12 +887,16 @@ func (r *Repository) GetCashReconciliation(ctx context.Context, id uuid.UUID) (C
 		if err != nil {
 			return err
 		}
-		var nameErr error
-		item.OpenedByName, nameErr = r.appUserName(ctx, tenantID, item.UserID)
-		return nameErr
+		return nil
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = ErrNotFound
 	}
-	return result, err
+	if err != nil {
+		return result, err
+	}
+	// Nome do operador fora da transação e como enriquecimento opcional:
+	// falha do Identity devolve a conciliação sem nome, nunca erro.
+	result.Session.OpenedByName = r.appUserNameOrEmpty(ctx, tenantID, result.Session.UserID, "cash_session_reconciliation")
+	return result, nil
 }

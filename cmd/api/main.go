@@ -449,6 +449,9 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 
 	options := httpserver.Options{
 		Readiness: readinessChecker,
+		// Metrics recebe o histograma de duração por rota (H3NKEMrq), além das
+		// métricas dos módulos. Nil-safe quando desligado.
+		Metrics: metrics,
 		// Authenticator cobre só o emissor próprio de tenant (/v1/auth/*,
 		// RequireAuthenticated e demais rotas de negócio autenticadas). O
 		// provedor OIDC/MFA de plataforma ainda não foi escolhido nem

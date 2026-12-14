@@ -58,8 +58,12 @@ sessão nova.
 A sessão expõe `id`, `user_id`, `opened_by_name`, `status`, `opened_at`,
 `closed_at`, `opening_amount_cents`, `expected_amount_cents`,
 `counted_amount_cents`, `difference_amount_cents`, `closed_by`, `note`,
-`point_id`, `requires_approval` e `approval_id`. `opened_by_name` vem do
-serviço público do módulo Identity. Os campos do fechamento são nulos enquanto
+`point_id`, `requires_approval` e `approval_id`. `opened_by_name` é
+**complemento de exibição**: vem do serviço público do módulo Identity e pode
+vir vazio quando esse serviço estiver indisponível, sem alterar status, IDs,
+`approval_id`, decisão ou replay — a operação financeira já gravada nunca falha
+por causa do nome, e a falha é registrada em log estruturado (sem PII) e no
+contador `amparius_identity_name_lookup_failed_total`. Os campos do fechamento são nulos enquanto
 a sessão está aberta. No detalhe e na conciliação o esperado de sessão aberta é
 calculado na leitura (o operador que abriu vê o próprio caixa); essas respostas
 incluem `movement_in_cents`, `movement_out_cents` e

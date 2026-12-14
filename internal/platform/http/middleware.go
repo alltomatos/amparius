@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/alltomatos/amparius/internal/platform/db"
 	"github.com/alltomatos/amparius/internal/platform/observability"
 )
 
@@ -49,12 +51,17 @@ func requestID(next http.Handler) http.Handler {
 }
 
 // accessLog registra uma linha estruturada por requisição.
-// Não registra IP, query string ou caminho bruto para não vazar dado pessoal.
-func accessLog(logger *slog.Logger) middleware {
+// Não registra IP, query string ou caminho bruto para não vazar dado pessoal:
+// a rota sai como template do ServeMux (Request.Pattern), e o tenant é o
+// identificador opaco, nunca PII. Também alimenta o histograma de duração por
+// rota/método/status (cartão H3NKEMrq).
+func accessLog(logger *slog.Logger, metrics *observability.Metrics) middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
 			recorder := &statusRecorder{ResponseWriter: w}
+			meta := &requestMeta{}
+			r = r.WithContext(withRequestMeta(r.Context(), meta))
 
 			next.ServeHTTP(recorder, r)
 
@@ -62,16 +69,73 @@ func accessLog(logger *slog.Logger) middleware {
 			if status == 0 {
 				status = http.StatusOK
 			}
+			// r.Pattern é preenchido pelo ServeMux na própria requisição antes
+			// de chamar o handler, inclusive quando a recusa (401/403/429) veio
+			// das barreiras de autenticação, permissão ou limite. "unmatched"
+			// fica só para requisição sem rota casada.
+			route := r.Pattern
+			if route == "" {
+				route = "unmatched"
+			}
+			elapsed := time.Since(start)
 			logger.LogAttrs(r.Context(), slog.LevelInfo, "http_request",
 				slog.String("method", r.Method),
+				slog.String("route", route),
 				slog.Int("status", status),
 				slog.Int("bytes", recorder.bytes),
-				slog.Int64("duration_ms", time.Since(start).Milliseconds()),
+				slog.Int64("duration_ms", elapsed.Milliseconds()),
+				slog.String("tenant_id", meta.tenantID),
 				slog.String("request_id", RequestIDFromContext(r.Context())),
 				slog.String("trace_id", observability.TraceIDFromContext(r.Context())),
 			)
+			metrics.Observe("amparius_http_request_duration_seconds", observability.Labels{
+				"route": route, "method": metricMethod(r.Method), "status": strconv.Itoa(status),
+			}, elapsed.Seconds())
 		})
 	}
+}
+
+// metricMethod limita o label method a um conjunto finito: métodos HTTP
+// conhecidos ou OTHER. Sem isso, um método arbitrário em rota inexistente cria
+// uma série nova por requisição (cardinalidade sem limite).
+func metricMethod(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodOptions, http.MethodConnect, http.MethodTrace:
+		return method
+	default:
+		return "OTHER"
+	}
+}
+
+// requestMeta carrega o tenant resolvido pela autenticação para o log externo.
+type requestMeta struct {
+	tenantID string
+}
+
+type requestMetaKey struct{}
+
+func withRequestMeta(ctx context.Context, meta *requestMeta) context.Context {
+	return context.WithValue(ctx, requestMetaKey{}, meta)
+}
+
+func requestMetaFrom(ctx context.Context) *requestMeta {
+	meta, _ := ctx.Value(requestMetaKey{}).(*requestMeta)
+	return meta
+}
+
+// observeRoute roda dentro da rota autenticada e anota o tenant já resolvido.
+// A rota em si é lida do Request.Pattern pelo log externo, porque ele já está
+// preenchido mesmo quando a recusa acontece antes do handler.
+func observeRoute(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if meta := requestMetaFrom(r.Context()); meta != nil {
+			if tenantID, err := db.TenantFromContext(r.Context()); err == nil {
+				meta.tenantID = tenantID.String()
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func traceIDFromHeader(value string) string {

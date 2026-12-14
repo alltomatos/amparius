@@ -179,6 +179,7 @@ func WithCashSessionObservability(logger *slog.Logger, metrics *observability.Me
 		repo.logger = logger
 		repo.metrics = metrics
 		metrics.AddCounter(cashDifferenceCounter, nil, 0)
+		metrics.AddCounter(identityNameLookupFailureCounter, nil, 0)
 	}
 }
 
@@ -1199,13 +1200,9 @@ func (r *Repository) GetCashSessionByID(ctx context.Context, id uuid.UUID) (Cash
 	if err != nil {
 		return CashSession{}, fmt.Errorf("buscar sessão de caixa: %w", err)
 	}
-	// Nome fora da transação: o resolver do Identity abre a própria e
-	// prenderia duas conexões por requisição (E4, cartão H3NKEMrq).
-	name, err := r.appUserName(ctx, tenantID, item.UserID)
-	if err != nil {
-		return CashSession{}, err
-	}
-	item.OpenedByName = name
+	// Nome fora da transação (E4) e como enriquecimento opcional: falha do
+	// Identity devolve a sessão sem nome, nunca erro de leitura.
+	item.OpenedByName = r.appUserNameOrEmpty(ctx, tenantID, item.UserID, "cash_session_get")
 	return item, nil
 }
 func (r *Repository) CreateCashMovement(ctx context.Context, item CashMovement) (CashMovement, error) {

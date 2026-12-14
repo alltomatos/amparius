@@ -278,8 +278,8 @@ func TestCashSessionHTTPPostgres(t *testing.T) {
 		const name = "amparius_finance_cash_session_close_difference_total"
 		res := httptest.NewRecorder()
 		metrics.Handler().ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-		want := fmt.Sprintf("# TYPE %s counter\n%s %d\n", name, name, count)
-		if res.Code != http.StatusOK || res.Body.String() != want {
+		want := fmt.Sprintf("%s %d\n", name, count)
+		if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), want) {
 			t.Fatalf("métrica de divergência incorreta: %d %s", res.Code, res.Body)
 		}
 	}

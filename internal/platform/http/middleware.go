@@ -69,7 +69,11 @@ func accessLog(logger *slog.Logger, metrics *observability.Metrics) middleware {
 			if status == 0 {
 				status = http.StatusOK
 			}
-			route := meta.route
+			// r.Pattern é preenchido pelo ServeMux na própria requisição antes
+			// de chamar o handler, inclusive quando a recusa (401/403/429) veio
+			// das barreiras de autenticação, permissão ou limite. "unmatched"
+			// fica só para requisição sem rota casada.
+			route := r.Pattern
 			if route == "" {
 				route = "unmatched"
 			}
@@ -85,16 +89,27 @@ func accessLog(logger *slog.Logger, metrics *observability.Metrics) middleware {
 				slog.String("trace_id", observability.TraceIDFromContext(r.Context())),
 			)
 			metrics.Observe("amparius_http_request_duration_seconds", observability.Labels{
-				"route": route, "method": r.Method, "status": strconv.Itoa(status),
+				"route": route, "method": metricMethod(r.Method), "status": strconv.Itoa(status),
 			}, elapsed.Seconds())
 		})
 	}
 }
 
-// requestMeta é preenchido dentro da rota (depois da autenticação, quando
-// houver) para o log externo da requisição informar template de rota e tenant.
+// metricMethod limita o label method a um conjunto finito: métodos HTTP
+// conhecidos ou OTHER. Sem isso, um método arbitrário em rota inexistente cria
+// uma série nova por requisição (cardinalidade sem limite).
+func metricMethod(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodOptions, http.MethodConnect, http.MethodTrace:
+		return method
+	default:
+		return "OTHER"
+	}
+}
+
+// requestMeta carrega o tenant resolvido pela autenticação para o log externo.
 type requestMeta struct {
-	route    string
 	tenantID string
 }
 
@@ -109,13 +124,12 @@ func requestMetaFrom(ctx context.Context) *requestMeta {
 	return meta
 }
 
-// observeRoute roda dentro da rota registrada: lê o template do ServeMux e o
-// tenant já resolvido pela autenticação. Sem tenant (rota pública) o campo
-// fica vazio; a rota continua sendo o template, nunca a URL crua.
+// observeRoute roda dentro da rota autenticada e anota o tenant já resolvido.
+// A rota em si é lida do Request.Pattern pelo log externo, porque ele já está
+// preenchido mesmo quando a recusa acontece antes do handler.
 func observeRoute(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if meta := requestMetaFrom(r.Context()); meta != nil {
-			meta.route = r.Pattern
 			if tenantID, err := db.TenantFromContext(r.Context()); err == nil {
 				meta.tenantID = tenantID.String()
 			}

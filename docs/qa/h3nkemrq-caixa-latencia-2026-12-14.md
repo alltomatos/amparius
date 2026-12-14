@@ -94,8 +94,56 @@ docs/qa/h3nkemrq-caixa-latencia-2026-12-14.md                  (este documento)
 - **Não medido:** os endpoints autenticados de caixa. A tela de hml pede login e não há credencial/serviço de teste disponível nesta thread; sem token não há como exercitar o caminho de banco. A API de hml também não expõe `/metrics` publicamente.
 - Depois de publicar, a evidência em hml passa a existir sozinha: cada requisição grava `route` + `duration_ms` + `tenant_id` no log da API, e o histograma por rota fica no `/metrics` interno.
 
-## Fora do escopo / a decidir
+## Rework do parecer sobre a008b0c
 
+Três achados do Analista corrigidos, sem ampliar escopo.
+
+### 1) Nome do operador é enriquecimento opcional (bloqueava)
+
+Antes: a falha do Identity **depois do commit** virava erro da operação; na abertura e no fechamento o documento já estava gravado, e no fechamento acima da tolerância o erro mascarava o `409 CASH_TOLERANCE_EXCEEDED` com `approval_id`.
+
+Agora: `opened_by_name` é resolvido por `appUserNameOrEmpty`/`appUserNamesOrEmpty` depois da transação. Falha do Identity devolve nome vazio, registra `finance_identity_name_lookup_failed` (tenant_id, request_id, `module=finance`, `operation`, sem PII) e incrementa `amparius_identity_name_lookup_failed_total`. Abertura (201), fechamento normal (200) e 409 de tolerância continuam com os mesmos IDs; replay por `Idempotency-Key` devolve os mesmos IDs e não duplica sessão nem pedido.
+
+Provas (`TestCashSessionEnriquecimentoOpcionalPostgres`, resolver que sempre falha): abertura sem erro e persistida; replay com o mesmo ID e uma única linha; fechamento normal fechado; 409 acima da tolerância com `approval_id`, sessão `status=open`, `requires_approval=true` e `approval_id` vinculado; replay do 409 reusa o pedido (1 pedido no banco); 6 falhas contadas; log com tenant/request_id/operação e sem nome ou e-mail.
+
+### 2) Cardinalidade do label method (bloqueava)
+
+Métodos arbitrários em rota inexistente criavam uma série por método. Agora `metricMethod` limita a GET/HEAD/POST/PUT/PATCH/DELETE/OPTIONS/CONNECT/TRACE ou `OTHER`. `TestMetricMethodCardinalidade` prova que `BREW` e `PROPFIND` caem na mesma série `method="OTHER"` e que nenhuma série com o método bruto é criada. `route` continua em template e `unmatched` fica só para requisição sem rota.
+
+### 3) Rota casada aparecia como `unmatched` (P3)
+
+O template era lido dentro do handler, então recusas anteriores (401 de autenticação, 403 de permissão, 429 de limite) e rotas dev-only ficavam sem rota. Agora o log lê `Request.Pattern` depois do despacho do ServeMux, que já está preenchido quando a recusa vem das barreiras; o tenant continua sendo preenchido só quando há contexto autenticado. `TestAccessLogRotaEmRecusasAntecipadas` prova 401, 403, 429 e 204 dev-only com o template certo, status preservado e tenant vazio quando não autenticado.
+
+### Também nesta rodada
+
+- `TestCashSessionSessaoLegadaSemUsuarioPostgres`: sessão sem usuário de abertura devolve nome vazio e o Identity não é chamado com `uuid` nulo.
+- `AGENTS.md` §4: chamada a outro módulo não pode ocorrer dentro da transação quando o serviço chamado abre transação própria (decisão do Líder, 14/12/2026).
+- `docs/contracts/finance-cash-sessions-v2.md`: `opened_by_name` declarado como complemento de exibição que pode vir vazio sem afetar operação, IDs, decisão ou replay.
+
+### Mutações do rework
+
+| Mutação | Teste que morre |
+|---|---|
+| Fechamento volta a devolver erro quando o nome falha | `fechamento normal não pode falhar por causa do nome` |
+| Contador de falha não é incrementado | `contador de falha do nome = 0, quer 6` |
+| Label `method` volta a usar o valor bruto | `método arbitrário criou série própria (method="BREW")` |
+| Rota volta a ser lida dentro do handler (só pós-auth) | `log sem o template "GET /v1/finance/cash-sessions/{id}"` no 401 |
+
+### Números do rework
+
+Mesmo volume e mesmo medidor, depois das três correções:
+
+| Cenário | a008b0c | rework |
+|---|---|---|
+| Consultas por listagem | 10 (1 em `identity.app_user`) | **10 (1)** |
+| Lista, pool 4 | p50 7,1 ms · p95 9,7 ms | p50 8,1 ms · p95 9,8 ms |
+| Lista, pool 16 | p50 7,0 ms · p95 7,9 ms | p50 7,7 ms · p95 9,3 ms |
+| Concorrência = pool 4 / 16 | 0 erros | **0 erros** (p95 80 ms / 209 ms) |
+| Detalhe, pool 16 | p50 14,3 ms · p95 16,3 ms | p50 15,2 ms · p95 17,9 ms |
+
+O custo de uma falha do Identity passou a ser **uma chamada perdida por operação**, sem alterar p50/p95 dos caminhos medidos. O tail de ~3 s do detalhe com pool 4 continua sendo a estatística recém-carregada descrita acima (some com `ANALYZE`), não o código. Nada de migração.
+
+## Fora do escopo / a decidir
 - **Dimensionamento do pool em hml** (não é código): com a correção, cada requisição usa uma conexão por vez, mas `max_conns` continua valendo `max(4, vCPU)`. Se a VPS tiver 2 vCPUs, 4 conexões para API + worker é apertado; sugiro avaliar `max_conns` explícito no DSN — decisão de deploy/CI.
 - **Timeout do cliente web** na lista: a tela entrou em erro sem mensagem técnica; se o fetch tem timeout curto, vale um cartão para o frontend (não alterei).
 - **Estatística após carga em massa**: se houver importação grande em produção, `ANALYZE` nas tabelas de caixa evita o plano ruim medido aqui (5 s). Não virou código.

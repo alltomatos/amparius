@@ -59,6 +59,7 @@ docs/               PRD, arquitetura, DER, UML, ADRs, pesquisa
   - chamada de serviço público do módulo, ou
   - evento publicado no RabbitMQ (`<module>.<entity>.<action>`).
 - IDs são referências opacas; `JOIN` entre schemas é proibido em código de módulo (views de leitura podem existir em `reporting`).
+- Chamada a outro módulo não pode acontecer dentro de uma transação quando o serviço chamado abre transação própria: libere a transação antes (decisão do Líder, 14/12/2026 — caso dos nomes do Identity no Caixa).
 - Contratos de evento são versionados (`v1`, `v2`); campo novo é opcional, remoção exige nova versão.
 
 ## 5. Testes e evidência

@@ -1,4 +1,4 @@
-﻿package finance_test
+package finance_test
 
 import (
 	"context"

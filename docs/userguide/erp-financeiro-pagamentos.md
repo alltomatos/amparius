@@ -2,7 +2,7 @@
 help_id: erp-financeiro-pagamentos
 title: Consultar pagamentos
 locale: pt-BR
-version: 2
+version: 3
 app: erp-web
 module: finance
 screen_id: erp.finance.payments
@@ -64,6 +64,12 @@ conta bancária, a sessão de caixa, o principal em `principal_amount_cents` e o
 identificador da contraparte (`party_id`) vêm na resposta da API, mas não são
 exibidos nesta versão da tela.
 
+A lista busca até 100 itens na primeira página (padrão do servidor; a tela não
+tem seletor de quantidade) e o link **Ver pagamento** mostra os oito primeiros
+caracteres do identificador. Em lotes com pagamentos no mesmo instante, dois
+links podem exibir o mesmo prefixo; use data, valor e contraparte para
+distinguir.
+
 ## Ações
 
 - **Aplicar filtros** — envia os filtros preenchidos e recomeça a lista do
@@ -107,6 +113,9 @@ auditoria ou evento.
   volta para o link de origem.
 - `sem permissão de leitura`: "Sem permissão para consultar pagamentos." sem
   consultar a API.
+- `identificador inválido no endereço`: um `?id=` que não é UUID (por exemplo
+  `?id=nao-e-uuid`) recebe 404 vazio da borda e a tela mostra "Pagamento não
+  encontrado.".
 - `idioma es-419`: os textos de Pagamentos usam fallback em pt-BR nesta
   versão; o débito de tradução está congelado.
 
@@ -116,7 +125,7 @@ auditoria ou evento.
 |---|---|---|
 | `UNAUTHENTICATED` (401) | sessão expirada | "Sessão expirada."; sem botão de nova tentativa |
 | `PERMISSION_DENIED` (403) | falta `finance:read` | "Sem permissão para consultar pagamentos."; sem botão de nova tentativa |
-| `FINANCE_REFERENCE_NOT_FOUND` (404) | pagamento inexistente, de outro tenant ou fora do escopo restrito | "Pagamento não encontrado."; sem botão de nova tentativa |
+| `FINANCE_REFERENCE_NOT_FOUND` (404) | pagamento inexistente, de outro tenant, fora do escopo restrito ou identificador malformado no endereço (a borda devolve 404 vazio em vez de 400 `VALIDATION_ERROR`) | "Pagamento não encontrado."; sem botão de nova tentativa |
 | `FINANCE_SCOPE_UNAVAILABLE` (503) | escopo financeiro não resolvido | "Consulta temporariamente indisponível." com "Tentar novamente" |
 | `VALIDATION_ERROR` (400) | filtro, cursor ou identificador inválido | "Não foi possível consultar pagamentos." com "Tentar novamente" |
 | `UNAVAILABLE` / falha do servidor | serviço indisponível | "Consulta temporariamente indisponível." com "Tentar novamente" |

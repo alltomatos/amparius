@@ -2182,12 +2182,48 @@ Backup em `/opt/amparius-staging-backups/pre-a53d62a-f2-2-20261214T221901Z`.
 - Métricas: `API_METRICS_PORT=9100` só em `127.0.0.1` dentro do contêiner:
   `docker exec amparius-staging-api-live-a53d62a wget -qO- http://127.0.0.1:9100/metrics | grep amparius_http_request_duration_seconds`.
 
-### Não provado
+### Homologação em hml (14/12/2026)
 
-- Navegador autenticado em Pagamentos: lista com filtros civis/método/direção/empresa, paginação
-  por cursor/"Carregar mais", detalhe com composição do settlement e legado sem settlement,
-  estados 401/403/404/503, escopo restrito por CNPJ, troca de empresa, foco/teclado, ajuda índice
-  43 com token e ausência de erro de console/CSP. → **NEEDS EVIDENCE (Testador de Homologação)**.
+**APROVADO COM RESSALVAS** pelo Testador de Homologação no parecer
+`docs/qa/hml-pagamentos-269-a53d62a-2026-12-14.md`, com 11 prints e
+`evidencias-tecnicas.md` em `docs/qa/evidencias/f2-269-a53d62a/`: 8 itens
+provados, item 7 provado parcial (limpeza de filtros/cursor/remontagem ok;
+ocultação de dados da empresa anterior não distinguível com os perfis
+disponíveis) e item 6 provado com limitação de fixture (restrito vê só a
+Filial e recebe 404 na Matriz; não há em hml pagamento legado com
+`company_id:null`). No navegador autenticado foram observados: aba sem “em
+breve”, filtros civis inclusivos/método/direção/empresa coerentes com a API,
+cursor de 102 itens sem duplicar/pular, detalhe com composição do settlement
+e legado sem settlement, somente leitura, escopo restrito, troca de empresa
+remontando a lista, teclado/foco lista↔detalhe, ajuda índice 43/guia
+pagamentos v2 e 0 erro JS/CSP/5xx/429 na janela final.
+
+Ressalvas/limitações aceitas pelo Líder: (a) `GET /v1/finance/payments/nao-e-uuid`
+responde 404 vazio na borda em vez de 400 `VALIDATION_ERROR` do contrato
+(cartão de follow-up); (b) lista de 100 itens com ~98 KB e 284–816 ms em carga
+fria (cartão de performance/observação); (c) filtro Empresa com UUID cru e
+detalhe omitindo referência/sessão/conta (P3-2/P3-3 já em cartões); (d) ausência
+de usuário restrito multiempresa em hml (backend já provou o escopo; anotado
+como limitação); (e) ausência de fixture em hml para legado sem CNPJ e para
+composição com encargos/desconto não-zero (backend cobre localmente; anotado
+como limitação de ambiente).
+
+### Não provado em hml
+
+- Pagamento legado com `company_id:null`: não existe fixture em hml; coberto
+  apenas no teste local do backend.
+- Composição com multa/juros/desconto/principal abatido não-zero: todos os
+  pagamentos de hml têm encargos zero e `rule_id:null`; a tela exibiu os campos
+  com zeros.
+- Ocultação de dados da empresa anterior na troca de empresa: provado que
+  filtros/cursor são descartados e há novo GET; falta perfil restrito
+  multiempresa em hml.
+- Estados 401/403/503/offline na UI foram simulados interceptando a leitura no
+  cliente; 404 foi real na API/UI restrita; 400 só foi validado por API.
+- Clique duplo concorrente em “Carregar mais”, responsividade em largura
+  estreita, leitor de tela, navegação completa por Tab nos filtros, regressão
+  completa das demais abas, es-419 e logs/`duration_ms`/`/metrics` no servidor
+  (sem VPS).
 - `go test ./...` completo não foi repetido (ver §7.20 para as falhas de ambiente fora do diff);
   CI do GitHub não é gate.
-- Runbook registrado em commit local (sem push).
+- Runbook registrado no commit `558ac1d`, publicado na `main` junto com o parecer de hml.

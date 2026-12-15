@@ -2414,3 +2414,27 @@ título (documentado, não bloqueante).
 - `go test ./...` completo não foi repetido (ver §7.20 para falhas de ambiente fora do diff); CI
   do GitHub não é gate.
 - Runbook registrado no commit `ad6094d`, publicado na `main` junto com o parecer de hml.
+
+## §7.23 API `7dfc46d` e web `IWSRT2II` - F2 fatia 4 (#270): exportação CSV de Pagamentos (15/12/2026)
+
+Publicado em hml. Sem migration nova (goose 77). Commit ordenado: `7dfc46d` (main = origin/main).
+
+**Gates locais (sem CI do GitHub):** go build/vet OK; go test finance/platform-http/cmd-api PASS em Postgres 16 descartável (schema 77, amparius_app rolsuper=f rolbypassrls=f); allowlist Caddy 50/50; web Node 70/70, Vitest 421/421 (1ª execução teve 2 arquivos falhos intermitentes, não reproduzidos); build OK, entry `app-IWSRT2II.js`, CSS `app-bc81a9f0bb36.css`, HELP_OK 37 páginas.
+
+**Backup:** `/opt/amparius-staging-backups/pre-7dfc46d-f2-270-20261215T052155Z` — amparius.dump 942.577 B sha256 `ad51372fdf5023527846da41059d1c06da164092a4871d790498e7c7ab0e1811`; amparius_control.dump 38.839 B sha256 `7d964a67b5a21e31f0643c7f448b504f8ff1252a2604e5572f4801072d0e51bb`.
+
+**Imagem:** `amparius-api:staging-7dfc46d` (`sha256:584bb363…2569914`, 9.867.529 B, linux/amd64, user amparius), `docker build --check` sem avisos. Contêiner `amparius-staging-api-live-7dfc46d` em 127.0.0.1:18106; 629dcc7/18105 mantido para rollback.
+
+**Caddy:** ativo `689f043a…545d6` -> `d2fcc922f0783902134f18ab2db31b7f6d81bc2fca360ffb601573215ca25170`; única mudança: `/v1/finance/payments/export.csv` no matcher `@finance_list` (GET). **Web:** web.tar sha256 `7f9d154643695ce790bae25e79271b1ddc37fff23bd58748ae0d9a845782bfcf`; clássicos 7dfc46d 7/7 servidos; anterior HKBHQM5O.
+
+**Smoke pela borda (hml):** sem token 401; token inválido 401; POST 404; `limit`/`cursor`/parâmetro desconhecido/`paid_from>paid_to` 400; completo 200 com BOM, `;`, CRLF, 39 colunas, `X-Export-Generated-At`, `Content-Disposition: attachment; filename="pagamentos-2026-12-15.csv"`, `no-store`; fórmulas neutralizadas (apóstrofo); `?method=pix` 1 linha; usuário sem `finance:read` (grupo FICTICIO) 403 `PERMISSION_DENIED`. healthz/readyz/`/`/login.html/manager 200; `/_dev/`, `/painel/`, `/v1/context`, `/metrics`, `/version` 404; entry/CSS/chunk 200; `/app/help/index.json` 200.
+
+**Logs/auditoria:** 0 ocorrências de MARCADOR/REF270/FICT270/FORMULA nos logs e em `audit.log`; `finance.payments.exported` com `row_count`, filtros e escopo, sem nome/referência.
+
+**WriteTimeout 15 s (item P3):** com 100.003 pagamentos FICTICIO no tenant (carga por SQL com `session_replication_role=replica`, pois o gatilho de saldo bloqueia duplicatas), o export é cortado em ~15 s mesmo para leitor rápido (33.295.794 B, 93.801 linhas, curl 92 INTERNAL_ERROR pela borda); leitor lento direto: curl 18 após 20.448.593 B. O corte é visível ao cliente (erro de transferência, sem fechamento limpo), gera `http_export_aborted stage=flush` (3 logs) e a métrica `amparius_http_export_aborted_total{route,stage="flush"} 3`, sem auditoria de sucesso. **Conclusão: exportações grandes (~>30 MB / dezenas de milhares de linhas) não completam em hml; manter P3 aberto (aumentar prazo por rota via ResponseController ou paginar o export).**
+
+**Dados FICTICIO criados (mantidos):** tenant `01a2782f-17cf-7bb5-99db-783849f8d76c`, empresa `01a2782f-17d1-7a2e-b32d-beba371ad176` (CNPJ 11.444.777/0001-61), 2 partes, 3 títulos, 3 baixas + 100.000 baixas `FICT270 BULK n`; tenant órfão `01a2782d-c311-7f02-8c85-f4c75d411264`; grupo `fict270_semfin_*` e usuário `smoke270c.*.ficticio@example.com`.
+
+**Rollback:** `/opt/amparius-staging-releases/pub-7dfc46d/ROLLBACK.txt` (web-cutover rollback; web-classicos rollback 7dfc46d; restaurar `Caddyfile.previous` sha `689f043a…545d6` e `docker restart amparius-staging-https`; parar 7dfc46d opcional). Sem down de banco.
+
+**Não provado:** UI no navegador (botão Exportar CSV, download real, ajuda/guia, console/CSP) e nome de arquivo no navegador.

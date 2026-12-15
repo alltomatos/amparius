@@ -2,7 +2,7 @@
 help_id: erp-financeiro-contas-a-pagar
 title: Contas a pagar: lista, detalhe, nova conta e retomada
 locale: pt-BR
-version: 7
+version: 8
 app: erp-web
 module: finance
 screen_id: erp.finance.payables
@@ -10,7 +10,7 @@ kind: screen
 status: published
 updated_at: 2026-12-14
 keywords: [contas a pagar, nova conta, contraparte, vencimento, parcelamento, duplicata, idempotência, escopo, CNPJ, aprovação, retomada, prévia]
-related: [erp-financeiro, erp-financeiro-parcelas, erp-financeiro-aprovacoes]
+related: [erp-financeiro, erp-financeiro-parcelas, erp-financeiro-aprovacoes, erp-financeiro-pagamentos, erp-financeiro-estorno-baixa]
 ---
 
 ## Propósito
@@ -20,7 +20,9 @@ obrigações da empresa com fornecedores e demais credores. A aba lista somente
 títulos com direção "A pagar" já autorizados pelo escopo do usuário, permite
 filtrar por situação e por intervalo de vencimento, abre o detalhe do título
 com valor total, valor pago, saldo e parcelas, mostra os pedidos de aprovação de baixa vinculados às
-parcelas e cria uma conta a pagar pelo diálogo **Nova conta**.
+parcelas e cria uma conta a pagar pelo diálogo **Nova conta**. O histórico de
+baixas do detalhe mostra o selo de estorno; saldos e situações são líquidos de
+estornos.
 
 ## Quando usar
 
@@ -58,6 +60,7 @@ dele não abre.
 | Valor total, pago e saldo (detalhe) | não (exibição) | reais | R$ 1.200,00 / R$ 300,00 / R$ 900,00 |
 | Parcelas (detalhe) | não (exibição) | número, vencimento, valor, pago, saldo, situação e ações | Parcela 2 · 10/12/2026 |
 | Aprovações da parcela (detalhe) | não (exibição) | um bloco por pedido de baixa a pagar encontrado no servidor: identificador, parcela, valor fixado, status e se já foi consumida | Pedido de aprovação · Parcela 2 · Aprovada · Aprovação ainda não consumida |
+| Selo de estorno no histórico (detalhe) | não (exibição) | "Estornado" com motivo e data na baixa desfeita | Estornado · Duplicidade |
 | Valor fixado na aprovação (retomada) | não (exibição) | reais; definido no pedido aprovado e não editável | R$ 450,00 |
 | Forma de pagamento (retomada) | sim | Dinheiro, Pix, Transferência bancária, Cartão ou Boleto | Pix |
 | Referência (retomada) | não | texto livre de até 200 caracteres | COMP-1234 |
@@ -157,6 +160,13 @@ aparece no detalhe do título quando foi preenchido.
   na aba Aprovações com o título de origem; o link de volta do detalhe leva ao
   título na aba Contas a pagar. A decisão em Aprovações não executa o
   pagamento: quem retoma é o solicitante, nesta aba.
+- **Estorno da baixa** — esta aba exibe o selo **Estornado** no histórico do
+  título, mas não oferece a ação. Para estornar, abra
+  [erp-financeiro-pagamentos](erp-financeiro-pagamentos.md) e siga o
+  [guia de estorno](erp-financeiro-estorno-baixa.md); a ação exige
+  `finance:reverse_payment` e só vale para a baixa não estornada mais recente.
+  Baixas legadas sem settlement aparecem em Pagamentos, mas não neste
+  histórico.
 
 **Nova conta**
 
@@ -276,6 +286,11 @@ aparece no detalhe do título quando foi preenchido.
 - `retomada concluída`: "Baixa registrada", o diálogo fecha, saldo, histórico
   e parcelas são atualizados e o bloco da aprovação passa a mostrar "Aprovação
   consumida".
+- `baixa estornada`: o histórico do detalhe mostra o selo **Estornado** e o
+  saldo/situação exibidos já são líquidos do estorno; esta aba não oferece a
+  ação de estornar.
+- `baixa legada sem settlement`: aparece em Pagamentos, mas pode não aparecer
+  no histórico do título.
 
 ## Erros
 
@@ -310,7 +325,9 @@ também que o usuário seja quem solicitou o pedido de aprovação: outro usuár
 com `finance:write` vê o bloco da aprovação, mas não o botão, e o servidor
 responde `403 APPROVAL_REQUESTER_MISMATCH` se a baixa for tentada com aquele
 `approval_id`. Decidir o pedido em Aprovações exige a permissão de decisão do
-tipo e não pode ser feito pelo próprio solicitante. O título nasce na empresa ativa do contexto, que
+tipo e não pode ser feito pelo próprio solicitante. O estorno exige a permissão
+própria `finance:reverse_payment`, não implicada por `finance:write`, e é feito
+no detalhe de Pagamentos. O título nasce na empresa ativa do contexto, que
 precisa estar no escopo financeiro do usuário; fora do escopo a resposta é 403
 `FINANCE_SCOPE_DENIED` e nada é gravado. A lista e o detalhe respeitam o mesmo
 escopo: no `restrito`, só aparecem títulos dos CNPJs atribuídos; no `global`,
@@ -323,3 +340,5 @@ conta própria.
 - [erp-financeiro](erp-financeiro.md)
 - [erp-financeiro-parcelas](erp-financeiro-parcelas.md)
 - [erp-financeiro-aprovacoes](erp-financeiro-aprovacoes.md)
+- [erp-financeiro-pagamentos](erp-financeiro-pagamentos.md)
+- [erp-financeiro-estorno-baixa](erp-financeiro-estorno-baixa.md)

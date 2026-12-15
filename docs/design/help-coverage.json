@@ -170,7 +170,16 @@
       "kind": "screen",
       "status": "published",
       "specRef": "CW-03",
-      "note": "Aba Parcelas: tabela de títulos com paginação por cursor, detalhe com saldo, parcelas, histórico e baixa; em contas a receber e no detalhe aberto por Contas a pagar, prévia oficial e retomada de aprovação descritas no guia de Contas a pagar."
+      "note": "Aba Parcelas: tabela de títulos com paginação por cursor, detalhe com saldo, parcelas, histórico e baixa; histórico mostra o selo de estorno e saldos/situações líquidos; baixas legadas sem settlement aparecem só em Pagamentos. Em contas a receber e no detalhe aberto por Contas a pagar, prévia oficial e retomada de aprovação descritas no guia de Contas a pagar."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.finance.payments.reversal",
+      "helpId": "erp-financeiro-estorno-baixa",
+      "kind": "modal",
+      "status": "published",
+      "specRef": "EST-UI-02",
+      "note": "Diálogo de estorno integral com motivo controlado, nota opcional e estimativa de saldo/situação; a ação não cria movimento de caixa automático."
     },
     {
       "app": "erp-web",
@@ -179,7 +188,7 @@
       "kind": "screen",
       "status": "published",
       "specRef": "PAY-05",
-      "note": "Aba Pagamentos somente leitura: lista paginada por cursor com filtros de período, método, direção e empresa, detalhe com composição da baixa (inclui legado sem settlement), estados 401/403/404/503/offline e ajuda por rota/tab; sem estorno nem CSV nesta fatia."
+      "note": "Aba Pagamentos: lista paginada por cursor com filtros de período, método, direção e empresa, detalhe com composição da baixa (inclui legado sem settlement), estados 401/403/404/503/offline e ajuda por rota/tab; estorno integral no detalhe com permissão finance:reverse_payment e ajuda própria no diálogo."
     },
     {
       "app": "erp-web",

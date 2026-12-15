@@ -2,13 +2,13 @@
 help_id: administracao-acessos-rbac
 title: Administração de acessos: grupos
 locale: pt-BR
-version: 9
+version: 10
 app: erp-web
 module: identity
 screen_id: erp.access.groups
 kind: screen
 status: published
-updated_at: 2026-12-10
+updated_at: 2026-12-14
 keywords: [grupos, permissões, departamentos, acesso, rbac, vínculo]
 related: [erp-acessos-grupo-criar, erp-acessos-grupo-editar, erp-acessos-usuarios, erp-acessos-usuario-vinculos, erp-acessos-ativacao-conta]
 ---
@@ -46,6 +46,10 @@ Termos usados nas telas:
   pela API; o código é reservado.
 - **Permissão:** par `módulo:ação` (por exemplo, `party:read`), com empresa
   opcional. Sem empresa, vale para todas as empresas do tenant.
+- **Permissão financeira dedicada:** `finance:reverse_payment` autoriza o
+  estorno auditado de uma baixa no detalhe de Pagamentos. Ela não é implicada
+  por `finance:write` e não é concedida a `access_manager`; os grupos-semente
+  `owner` e `admin` já a recebem.
 - **Vínculo:** ligação entre usuário e grupo, opcionalmente restrita a uma
   empresa.
 
@@ -87,10 +91,13 @@ Termos usados nas telas:
 | Criar e renomear grupo | `identity.group:write` |
 | Ver a matriz | `identity.group_permission:read` |
 | Substituir a matriz | `identity.group_permission:write` |
+| Estornar baixa em Pagamentos | `finance:reverse_payment` (dedicada; não vem de `finance:write`) |
 
 `owner` e `admin` têm todas; `access_manager` tem as de administração de acesso,
-sem nenhuma permissão de `finance.*`; `auditor` só lê. Ninguém concede acima do
-que possui (`403 PERMISSION_ESCALATION`).
+sem nenhuma permissão de `finance.*`; `auditor` só lê. A permissão
+`finance:reverse_payment` é semeada em `owner`/`admin` e pode ser concedida a
+outros grupos pela matriz, respeitando o subconjunto de quem concede. Ninguém
+concede acima do que possui (`403 PERMISSION_ESCALATION`).
 
 ## Telas relacionadas
 

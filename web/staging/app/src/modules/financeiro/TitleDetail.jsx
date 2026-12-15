@@ -1,3 +1,4 @@
+import { ReversalMark } from "./ReversalMark.jsx";
 import { accessScope } from "../configuracoes/access-api.js";
 import { clearTenantCache } from "../../tenant/query.js";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -280,7 +281,9 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
             <TableHeader><TableRow>{["paidAt", "installment", "amount", "interestPaid", "penaltyPaid", "discountApplied", "method", "reference", "account", "cashSession"].map((key) =>
               <TableHead key={key}>{t(key)}</TableHead>)}</TableRow></TableHeader>
             <TableBody>{settlements.map((entry) => <TableRow key={entry.id}>
-              <TableCell>{formatPaymentDate(entry.paid_at)}</TableCell>
+              <TableCell>{formatPaymentDate(entry.paid_at)}
+                {entry.reversal && <ReversalMark reversal={entry.reversal} />}
+              </TableCell>
               <TableCell>{rows.find((row) => row.id === entry.installment_id)?.number ?? "—"}</TableCell>
               <TableCell>{formatCents(entry.payment_amount_cents)}</TableCell>
               <TableCell>{formatCents(entry.interest_paid_cents)}</TableCell>

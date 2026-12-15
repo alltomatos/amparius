@@ -1,6 +1,6 @@
 # DER — Amparius
 
-Versão 0.9 · modelo lógico inicial + entidade legal, estabelecimento, onboarding, autenticação OIDC/MFA (ADR 0024), RBAC por grupos e permissão efetiva (ADR 0056), vínculo usuário/CNPJ, nome social (ADR 0013), entitlement (ADR 0007), provedores/modelos/cota de IA (ADR 0008), contrato funerário, ordem de serviço e jornada atômica (ADR 0021). Diagramas em Mermaid; nomes em `snake_case`; toda tabela de negócio carrega `tenant_id`.
+Versão 0.10 · modelo lógico inicial + entidade legal, estabelecimento, onboarding, autenticação OIDC/MFA (ADR 0024), RBAC por grupos e permissão efetiva (ADR 0056), vínculo usuário/CNPJ, nome social (ADR 0013), entitlement (ADR 0007), provedores/modelos/cota de IA (ADR 0008), contrato funerário, ordem de serviço e jornada atômica (ADR 0021), estorno auditado de baixa (ADR 0066). Diagramas em Mermaid; nomes em `snake_case`; toda tabela de negócio carrega `tenant_id`.
 
 > **Decisão de nomes (ADR 0007 §7):** `COMPANY` é a **entidade legal operadora** (CNPJ raiz — a funerária, o cemitério, a floricultura). O subtipo de cadastro de PJ cliente/fornecedor, antes chamado `COMPANY`, passa a se chamar **`PARTY_COMPANY`**. Não existem duas entidades com o mesmo nome. `ESTABLISHMENT` substitui `BRANCH`.
 
@@ -457,6 +457,7 @@ erDiagram
   TENANT ||--o{ CASH_SESSION : opens
   CASH_SESSION ||--o{ CASH_MOVEMENT : records
   PAYMENT ||--o{ LEDGER_ENTRY : posts
+  PAYMENT ||--o| PAYMENT_REVERSAL : reversed_by
   TITLE ||--o{ LEDGER_ENTRY : posts
   BANK_ACCOUNT ||--o{ RECONCILIATION : reconciles
   COMPANY ||--o{ FISCAL_CONFIG : configures
@@ -497,6 +498,26 @@ erDiagram
             numeric amount
             timestamptz paid_at
             text method }
+  PAYMENT_REVERSAL { uuid id PK
+                     uuid tenant_id FK
+                     uuid company_id FK nullable
+                     uuid payment_id FK
+                     uuid installment_id FK
+                     uuid settlement_id FK nullable
+                     text reason_code
+                     text note nullable
+                     text idempotency_key
+                     numeric payment_amount_reversed
+                     numeric penalty_reversed
+                     numeric interest_reversed
+                     numeric principal_reversed
+                     numeric written_off_reversed
+                     numeric principal_restored
+                     numeric principal_before
+                     numeric principal_after
+                     uuid reversed_by FK
+                     timestamptz reversed_at
+                     timestamptz created_at }
   CASH_SESSION { uuid id PK
                  uuid tenant_id FK
                  uuid user_id FK
@@ -639,6 +660,38 @@ por `amparius_app`. Cada reclassificação grava uma entrada append-only em
 `cost_center_id` antes/depois e um motivo de vocabulário controlado;
 concorrência otimista por `version` e `Idempotency-Key` com índice único
 parcial impedem reaplicação silenciosa ou corrida entre duas requisições.
+
+### Estorno auditado de baixa (ADR 0066, migration 0077)
+
+`finance.payment_reversal` registra o estorno integral de uma baixa sem
+alterar `finance.payment`/`finance.settlement` originais. A tabela é
+**append-only** (gatilho rejeita `UPDATE`/`DELETE`) e tem RLS por tenant
+(`tenant_id = current_setting('app.tenant_id')::uuid`), FKs compostas para
+`finance.payment`, `finance.installment`, `finance.settlement` e
+`identity.company`, `UNIQUE (tenant_id, payment_id)` (no máximo um estorno por
+pagamento) e `UNIQUE (tenant_id, idempotency_key)`.
+
+Campos: `id`, `tenant_id`, `company_id` (nulo no legado sem CNPJ),
+`payment_id`, `installment_id`, `settlement_id` (nulo na baixa legada sem
+settlement), `reason_code`, `note` (opcional, até 500 caracteres e nunca
+gravada em log/auditoria/outbox), `idempotency_key`,
+`payment_amount_reversed`, `penalty_reversed`, `interest_reversed`,
+`principal_reversed`, `written_off_reversed`, `principal_restored`,
+`principal_before`, `principal_after`, `reversed_by` (usuário do principal),
+`reversed_at` e `created_at`. Restrições garantem que o estorno é integral
+(`payment_amount_reversed = penalty + interest + principal`), que
+`principal_restored = principal_reversed + written_off_reversed` e que
+`principal_after = principal_before + principal_restored`.
+
+O motivo controlado vive no domínio `finance_reversal_reason` (tabela
+`identity.domain_value`), com os códigos `duplicidade`, `valor_incorreto`,
+`forma_incorreta`, `conta_incorreta`, `erro_operacional`,
+`solicitacao_cliente` e `outro`. A permissão dedicada
+`finance:reverse_payment` (módulo `finance`, ação `reverse_payment`) é semeada
+nos grupos `owner`/`admin` e **não** é implicada por `finance:write`; a matriz
+de grupos pode concedê-la. O contrato de leitura/estorno está em
+`docs/contracts/finance-titles-payments-v1.md`; o efeito no caixa está em
+`docs/contracts/finance-cash-sessions-v2.md`.
 
 ## 3. Setores: funerário, cemitério e floricultura
 

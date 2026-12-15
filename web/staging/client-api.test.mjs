@@ -1095,3 +1095,17 @@ test("settlement preview uses authenticated GET, exact cents and cancellation", 
     assert.equal(init.signal, signal);
   }
 });
+
+test("estorno envia o contrato com Bearer e chave idempotente", async () => {
+  const id = "01900000-0000-7000-8000-000000000001";
+  const record = { payment_id: id, reversal_id: "reversal-1", reversed_at: "2026-12-14T18:00:00Z" };
+  const fetch = captureFetch([mockResponse(201, record)]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  assert.deepEqual(await api.reversePayment(id, { reason_code: "duplicidade", note: "Nota" }, "key-1"), record);
+  const [{ url, init }] = fetch.calls;
+  assert.equal(url, "http://api/v1/finance/payments/" + id + "/reversal");
+  assert.equal(init.method, "POST");
+  assert.equal(init.headers.Authorization, "Bearer tok");
+  assert.equal(init.headers["Idempotency-Key"], "key-1");
+  assert.deepEqual(JSON.parse(init.body), { reason_code: "duplicidade", note: "Nota" });
+});

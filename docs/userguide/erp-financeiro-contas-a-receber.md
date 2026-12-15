@@ -2,20 +2,22 @@
 help_id: erp-financeiro-contas-a-receber
 title: Contas a receber
 locale: pt-BR
-version: 2
+version: 3
 app: erp-web
 module: finance
 screen_id: erp.finance.receivables
 kind: screen
 status: published
 updated_at: 2026-12-14
-keywords: [contas a receber, cliente, vencimento, baixa, saldo]
-related: [erp-financeiro, erp-financeiro-parcelas]
+keywords: [contas a receber, cliente, vencimento, baixa, saldo, estorno]
+related: [erp-financeiro, erp-financeiro-parcelas, erp-financeiro-pagamentos, erp-financeiro-estorno-baixa]
 ---
 
 ## Propósito
 
-Acompanhar os valores a receber e registrar baixas.
+Acompanhar os valores a receber e registrar baixas. Saldos e situações de
+título e parcela são líquidos de estornos: uma baixa estornada permanece no
+histórico, mas deixa de contar como recebida.
 
 ## Quando usar
 
@@ -47,19 +49,36 @@ Após confirmar, confira o saldo e o
 histórico atualizados. Se o saldo tiver mudado, confira o valor atualizado
 antes de tentar novamente.
 
+**Estornar uma baixa**
+
+No detalhe do título, o histórico mostra o selo **Estornado** na baixa que foi
+desfeita. Para estornar uma baixa a receber, abra
+[erp-financeiro-pagamentos](erp-financeiro-pagamentos.md), localize o
+pagamento e siga o [guia de estorno](erp-financeiro-estorno-baixa.md). A ação
+exige `finance:reverse_payment` e só vale para a baixa não estornada mais
+recente da parcela. Baixas legadas sem settlement aparecem em Pagamentos, mas
+não no histórico do título.
+
 ## Estados
 
 A lista informa quando não há títulos para os filtros escolhidos.
 
 ## Erros
 
-Se o título estiver indisponível, volte à lista e confira a empresa ativa.
+Se o título estiver indisponível, volte à lista e confira a empresa ativa. O
+estorno integral segue os erros do guia próprio; em especial, o pagamento já
+estornado não oferece nova ação e o caixa em lote ativo bloqueia o estorno.
 
 ## Permissões
 
 A consulta exige acesso de leitura ao Financeiro e respeita o escopo de CNPJs.
-Criar conta e baixar parcela exigem acesso de escrita no Financeiro.
+Criar conta e baixar parcela exigem acesso de escrita no Financeiro. O estorno
+exige a permissão própria `finance:reverse_payment`, não implicada por
+`finance:write`.
 
 ## Telas relacionadas
 
-Financeiro e Parcelas.
+- [erp-financeiro](erp-financeiro.md)
+- [erp-financeiro-parcelas](erp-financeiro-parcelas.md)
+- [erp-financeiro-pagamentos](erp-financeiro-pagamentos.md)
+- [erp-financeiro-estorno-baixa](erp-financeiro-estorno-baixa.md)

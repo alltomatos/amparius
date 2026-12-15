@@ -438,3 +438,18 @@ it("oculta os dados do detalhe ao receber 403 na prévia", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(api.settleInstallment).not.toHaveBeenCalled();
 });
+
+it("preserva a baixa original no histórico com o motivo e a data do estorno", async () => {
+  mount({ overrides: {
+    listTitleSettlements: vi.fn().mockResolvedValue([{
+      id: "settlement-1", installment_id: installment.id, paid_at: "2026-12-13T12:00:00Z",
+      payment_amount_cents: 7250n, method: "pix",
+      reversal: { reversed_at: "2026-12-15T02:00:00Z", reason_code: "conta_incorreta" },
+    }]),
+  } });
+  const mark = await screen.findByText("Estornado");
+  const original = within(mark.closest("tr"));
+  expect(original.getByText(/R\$\s72,50/)).toBeVisible();
+  expect(original.getByText(/Conta incorreta/)).toBeVisible();
+  expect(original.getByText("14/12/2026, 23:00")).toBeVisible();
+});

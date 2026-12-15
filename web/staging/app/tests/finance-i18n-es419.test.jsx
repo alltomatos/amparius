@@ -145,7 +145,7 @@ it("Abrir caja: rótulos de ponto e caixa ocupada em es-419", async () => {
   const dialog = await screen.findByRole("dialog");
   expect(await within(dialog).findByLabelText("Punto de caja")).toBeVisible();
   expect(within(dialog).getByRole("option", { name: "Seleccione un punto" })).toBeVisible();
-  expect(within(dialog).getByRole("option", { name: /Loja 1.*caja ya abierta/ })).toBeDisabled();
+  expect(await within(dialog).findByRole("option", { name: /Loja 1.*caja ya abierta/ })).toBeDisabled();
   expect(within(dialog).getByRole("option", { name: "Loja 2 (02)" })).toBeEnabled();
 
   for (const pt of ["Ponto de caixa", "Selecione um ponto", "caixa já aberto"]) {

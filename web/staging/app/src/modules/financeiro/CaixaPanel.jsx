@@ -18,7 +18,7 @@ import { getQueryClient } from "../../tenant/query.js";
 import { canWriteFinance } from "./cash.js";
 import { CashSessionsTable } from "./CashSessionsTable.jsx";
 import { CashSessionDetail } from "./CashSessionDetail.jsx";
-import { OpenCashDialog } from "./CashDialogs.jsx";
+import { CashDialogLoader } from "./CashDialogLoader.jsx";
 
 export function CaixaPanel({ ctx, detailId }) {
   const t = useMessages(messages);
@@ -131,7 +131,7 @@ function CaixaView({ user, api, detailId }) {
         />
       ) : null}
 
-      <OpenCashDialog
+      {openDialog && <CashDialogLoader name="OpenCashDialog" onClose={() => setOpenDialog(false)}>{(LoadedDialog) => <LoadedDialog
         open={openDialog}
         onOpenChange={setOpenDialog}
         api={api}
@@ -143,7 +143,7 @@ function CaixaView({ user, api, detailId }) {
           setSelectedId(null);
           setNotice("finance.cash.open_only");
         }}
-      />
+      />}</CashDialogLoader>}
     </div>
   );
 }

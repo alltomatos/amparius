@@ -6,7 +6,7 @@ import { useMessages } from "../../i18n.js";
 import messages from "../../locales/finance.pt-BR.json";
 import { Button } from "../../components/ui/button.jsx";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table.jsx";
-import { PaymentDetail, PaymentFeedback } from "./PaymentDetail.jsx";
+import PaymentDetail, { PaymentFeedback } from "./PaymentDetail.jsx";
 import { formatCents, formatDateTime } from "./format.js";
 
 const listHref = "#/m/financeiro/pagamentos";
@@ -84,7 +84,8 @@ function PaymentList({ ctx, scopeKey, companyIds, detailId, active, t }) {
         onClick={() => { if (!query.isFetching) void query.fetchNextPage(); }}>{t("more")}</Button>}
     </div>
     {detailId && active && <PaymentDetail key={detailId} api={ctx.clientAPI}
-      scopeKey={scopeKey} id={detailId} listHref={listHref} t={t} />}
+      scopeKey={scopeKey} id={detailId} listHref={listHref} t={t}
+      canReverse={ctx.session.currentUser()?.effectivePermissions?.includes("finance:reverse_payment")} />}
   </>;
 }
 

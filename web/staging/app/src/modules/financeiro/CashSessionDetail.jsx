@@ -18,7 +18,7 @@ import { Badge } from "../../components/ui/badge.jsx";
 import { Button, buttonVariants } from "../../components/ui/button.jsx";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table.jsx";
 import { DifferenceCell } from "./CashDifference.jsx";
-import { CloseSessionDialog, MovementDialog } from "./CashDialogs.jsx";
+import { CashDialogLoader } from "./CashDialogLoader.jsx";
 import {
   SESSION_STATUS_VARIANT,
   cashOperatorName,
@@ -350,15 +350,15 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
         </div>
       ) : null}
 
-      <MovementDialog
+      {movementOpen && <CashDialogLoader name="MovementDialog" onClose={() => setMovementOpen(false)}>{(LoadedDialog) => <LoadedDialog
         open={movementOpen}
         onOpenChange={setMovementOpen}
         api={api}
         sessionId={sessionId}
         returnFocusRef={movementTriggerRef}
         onCreated={() => afterChange(sessionId)}
-      />
-      <CloseSessionDialog
+      />}</CashDialogLoader>}
+      {closeOpen && <CashDialogLoader name="CloseSessionDialog" onClose={() => setCloseOpen(false)}>{(LoadedDialog) => <LoadedDialog
         open={closeOpen}
         onOpenChange={setCloseOpen}
         api={api}
@@ -378,7 +378,7 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
           else detail.refetch();
         }}
         onClosed={(closed) => afterChange(closed && closed.id ? closed.id : sessionId)}
-      />
+      />}</CashDialogLoader>}
     </section>
   );
 }

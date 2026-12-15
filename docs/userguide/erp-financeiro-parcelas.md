@@ -2,15 +2,15 @@
 help_id: erp-financeiro-parcelas
 title: Parcelas e títulos
 locale: pt-BR
-version: 6
+version: 7
 app: erp-web
 module: finance
 screen_id: erp.finance.titles
 kind: screen
 status: published
 updated_at: 2026-12-14
-keywords: [parcelas, títulos, vencimento, contraparte, situação, paginação, detalhe, histórico de baixas, baixa, aprovação, retomada]
-related: [erp-financeiro, caixa-sessoes-e-conciliacao, erp-financeiro-contas-a-pagar]
+keywords: [parcelas, títulos, vencimento, contraparte, situação, paginação, detalhe, histórico de baixas, baixa, aprovação, retomada, estorno]
+related: [erp-financeiro, caixa-sessoes-e-conciliacao, erp-financeiro-contas-a-pagar, erp-financeiro-contas-a-receber, erp-financeiro-pagamentos, erp-financeiro-estorno-baixa]
 ---
 
 ## Propósito
@@ -18,8 +18,11 @@ related: [erp-financeiro, caixa-sessoes-e-conciliacao, erp-financeiro-contas-a-p
 Lista os títulos do financeiro dentro do **escopo financeiro de CNPJs do
 usuário** (global = todo o tenant; restrito = só os CNPJs atribuídos; legado
 sem CNPJ só no global), não apenas da empresa ativa da sessão. Abre o detalhe
-de cada título. No detalhe aparecem as parcelas, o histórico de baixas e a ação
-para baixar uma parcela, com valores em reais e centavos.
+de cada título. No detalhe aparecem as parcelas, o histórico de baixas — com o
+selo de estorno quando houver — e a ação para baixar uma parcela, com valores em
+reais e centavos. Saldos e situações de título e parcela são líquidos de
+estornos: uma baixa estornada continua no histórico, mas deixa de contar como
+paga para o saldo.
 
 ## Quando usar
 
@@ -44,7 +47,8 @@ A lista e o detalhe respeitam o escopo financeiro de CNPJs do usuário
 | Valor | não (exibição) | reais, alinhado à direita | R$ 1.250,00 |
 | Tipo do título | não (exibição, detalhe) | "A receber" ou "A pagar" | A receber |
 | Total, pago e saldo | não (exibição, detalhe) | reais | R$ 1.200,00 / R$ 300,00 / R$ 900,00 |
-| Histórico de baixas | não (exibição, detalhe) | data, parcela, valor, forma, referência, conta e sessão de caixa | 06/12/2026 · Pix · COMP-1234 |
+| Histórico de baixas | não (exibição, detalhe) | data, parcela, valor, forma, referência, conta e sessão de caixa; selo de estorno com motivo e data quando houver | 06/12/2026 · Pix · COMP-1234 · Estornado |
+| Baixa legada sem settlement | não (exibição) | não aparece no histórico do título; consulte-a em Pagamentos | Pagamento 00000000 |
 
 A coluna mostra o nome da contraparte resolvida no tenant. Quando o título não
 tem contraparte vinculada, a lista mostra "Sem contraparte": é título lançado
@@ -79,6 +83,13 @@ sem parte vinculada, não erro de tela.
   ainda desloga, e o aviso volta após entrar de novo.
 - **Conflito de saldo** — a mensagem informa o saldo atual e mantém o
   formulário aberto para correção.
+- **Estorno de baixa** — o histórico do título mostra o selo **Estornado** com
+  motivo e data na linha da baixa original; esta tela não oferece a ação de
+  estornar. Para abrir o pagamento e estorná-lo, use
+  [erp-financeiro-pagamentos](erp-financeiro-pagamentos.md) e siga o
+  [guia de estorno](erp-financeiro-estorno-baixa.md). Baixas legadas sem
+  settlement aparecem em Pagamentos, mas não neste histórico; use aquela aba
+  para consultá-las.
 - **Muitas solicitações (429)** — a tela mostra "Muitas solicitações. Tente
   novamente em N s." com o prazo do `Retry-After`, mantém a sessão e libera a
   nova tentativa depois do prazo.
@@ -98,6 +109,10 @@ sem parte vinculada, não erro de tela.
   empresa.
 - `fora do escopo financeiro`: `403 FINANCE_SCOPE_DENIED` quando o CNPJ do
   título/consulta não está no escopo do usuário; a lista já vem filtrada.
+- `baixa estornada`: a linha permanece no histórico com o selo, e o saldo e a
+  situação exibidos já são os recalculados pelo servidor.
+- `baixa legada ausente do histórico`: o pagamento antigo sem settlement é
+  consultável em Pagamentos; o histórico do título pode não listá-lo.
 
 ## Erros
 
@@ -119,10 +134,15 @@ sem parte vinculada, não erro de tela.
 
 Exige `finance:read` para listar e abrir o detalhe; `finance:write` para
 baixar parcela. As permissões de aprovação por teto são decididas no backend
-e não mudam o acesso à tela.
+e não mudam o acesso à tela. O estorno não é feito nesta tela: exige
+`finance:reverse_payment` (não implicada por `finance:write`) no detalhe de
+Pagamentos.
 
 ## Telas relacionadas
 
 - [erp-financeiro](erp-financeiro.md)
 - [erp-financeiro-contas-a-pagar](erp-financeiro-contas-a-pagar.md)
+- [erp-financeiro-contas-a-receber](erp-financeiro-contas-a-receber.md)
+- [erp-financeiro-pagamentos](erp-financeiro-pagamentos.md)
+- [erp-financeiro-estorno-baixa](erp-financeiro-estorno-baixa.md)
 - [caixa-sessoes-e-conciliacao](caixa-sessoes-e-conciliacao.md)

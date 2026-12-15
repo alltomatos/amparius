@@ -2,7 +2,7 @@
 help_id: erp-financeiro-pagamentos
 title: Consultar pagamentos
 locale: pt-BR
-version: 3
+version: 4
 app: erp-web
 module: finance
 screen_id: erp.finance.payments
@@ -10,23 +10,21 @@ kind: screen
 status: published
 updated_at: 2026-12-14
 keywords: [pagamentos, baixas, recebimentos, filtros, cursor, detalhe, composição, juros, multa, desconto, contraparte]
-related: [erp-financeiro, erp-financeiro-contas-a-pagar, erp-financeiro-contas-a-receber, erp-financeiro-parcelas]
+related: [erp-financeiro-estorno-baixa, erp-financeiro, erp-financeiro-contas-a-pagar, erp-financeiro-contas-a-receber, erp-financeiro-parcelas]
 ---
 
 ## Propósito
 
 Mostra as baixas (pagamentos) já registradas em Contas a pagar e Contas a
 receber, com filtros por período, método, direção e empresa, lista paginada e
-detalhe somente leitura com a composição registrada da baixa. A tela não cria,
-altera, estorna nem exporta pagamentos: o estorno auditado e a exportação CSV
-ainda não existem e não há botão para essas ações aqui.
+detalhe com a composição registrada da baixa. Usuários autorizados podem registrar o estorno integral no detalhe.
 
 ## Quando usar
 
 Abra **Financeiro → Pagamentos** para conferir o valor registrado, a forma de
 pagamento, a direção, a contraparte e a data de uma baixa, ou para abrir o
 detalhe e conferir a composição de principal, multa, juros e desconto quando
-ela foi registrada. A consulta é somente leitura e exige conexão com o
+ela foi registrada. A consulta exige conexão com o
 servidor.
 
 Pré-requisitos: licença `finance` ativa, permissão `finance:read` e empresa
@@ -48,7 +46,7 @@ os CNPJs atribuídos, sem as baixas antigas sem CNPJ).
 | Método (coluna e detalhe) | não (exibição) | Dinheiro, Pix, Transferência bancária, Cartão ou Boleto | Pix |
 | Direção (coluna e detalhe) | não (exibição) | Saída (a pagar) ou Entrada (a receber) | Saída |
 | Valor (coluna e detalhe) | não (exibição) | reais | R$ 250,00 |
-| Situação (coluna e detalhe) | não (exibição) | Registrado; Estornado está preparado para a fatia de estorno, ainda não existente | Registrado |
+| Situação (coluna e detalhe) | não (exibição) | Registrado ou Estornado | Registrado |
 | Ação (coluna) | não | link Ver pagamento com os oito primeiros caracteres do identificador | Ver pagamento 00000000 |
 | Pagamento, Título, Parcela e Empresa (detalhe) | não (exibição) | identificadores | Pagamento 00000000 |
 | Composição da baixa (detalhe) | não (exibição) | Baixa, Valor da baixa, Principal anterior, Principal restante, Multa calculada, Juros calculados, Desconto calculado, Multa paga, Juros pagos, Principal pago, Principal abatido sem pagamento, Encargos pagos, Total devido, Dias em atraso, Dias de carência, Regra de encargo, Versão da regra, Início dos juros e Calculado em | Valor da baixa R$ 250,00 |
@@ -86,14 +84,19 @@ distinguir.
   permanece montada.
 - **Trocar de empresa** — a lista é remontada: filtros, cursor e dados da
   empresa anterior são descartados; a consulta recomeça na empresa ativa.
+- **Estornar baixa** — no detalhe, aparece só para quem tem
+  `finance:reverse_payment` e para pagamento ainda não estornado. Abre o
+  diálogo descrito em [erp-financeiro-estorno-baixa](erp-financeiro-estorno-baixa.md),
+  com motivo obrigatório, nota opcional, estimativa de saldo/situação e
+  confirmação. A consulta da lista e do detalhe continua somente leitura.
 - **Ajuda** — o "?" do Financeiro e F1 abrem este guia na aba Pagamentos,
   inclusive no detalhe com `?id=`; abrir a ajuda troca o endereço para
   `#/ajuda/erp-financeiro-pagamentos` e fechar restaura a tela e o endereço de
   origem.
 
-Não há ação de criar, editar, estornar ou exportar pagamento nesta tela. Toda
-consulta é feita por leitura (GET) e não grava pagamento, settlement,
-auditoria ou evento.
+Para estornar uma baixa, consulte o [guia de estorno](erp-financeiro-estorno-baixa.md).
+A leitura de pagamentos (GET) não grava pagamento, settlement, auditoria ou
+evento; o estorno é uma escrita separada e exige a permissão própria.
 
 ## Estados
 
@@ -108,7 +111,10 @@ auditoria ou evento.
 - `filtro inválido`: alerta "A data final deve ser igual ou posterior à
   inicial." e a consulta anterior não é substituída pela inválida.
 - `baixa legada sem settlement`: o detalhe mostra "Baixa legada sem composição
-  registrada.".
+  registrada."; a baixa continua consultável e pode ser estornada, mas não
+  aparece no histórico de baixas do título.
+- `baixa estornada`: a situação mostra "Estornado" e o estorno vinculado; a ação
+  de estorno deixa de aparecer.
 - `detalhe focado`: ao abrir, o foco vai para o título da seção; ao voltar,
   volta para o link de origem.
 - `sem permissão de leitura`: "Sem permissão para consultar pagamentos." sem
@@ -135,8 +141,10 @@ auditoria ou evento.
 
 ## Permissões
 
-Exige `finance:read`; não exige permissão de escrita, pois a tela só consulta.
-O servidor aplica o escopo financeiro em toda consulta: no escopo global,
+Exige `finance:read` para listar e abrir o detalhe. A ação **Estornar baixa**
+exige a permissão própria `finance:reverse_payment`, que não é implicada por
+`finance:write`; sem ela a tela permanece somente leitura. O servidor aplica o
+escopo financeiro em toda consulta: no escopo global,
 aparecem todos os pagamentos do tenant, inclusive legados sem CNPJ, e o filtro
 **Empresa** restringe à empresa escolhida; no escopo restrito, a lista e o
 detalhe ficam limitados aos CNPJs atribuídos e um pagamento fora do escopo

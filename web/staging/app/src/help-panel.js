@@ -35,6 +35,7 @@ export function activateHelp(event, trigger) {
   const deep = event.type !== "click" && event.key !== "F1";
   const value = deep ? /^#\/(?:help|ajuda)\/([a-z0-9-]+)$/.exec(location.hash)?.[1]
     || /^\/ajuda\/([a-z0-9-]+)$/.exec(location.pathname)?.[1] : trigger?.dataset.help;
+  // O diálogo fornece seu próprio screenId por data-help, inclusive no F1.
   if (value) panel = showHelp({ value, trigger: trigger || document.activeElement, deep, ctx, authenticated: ctx.session.isAuthenticated() });
 }
 

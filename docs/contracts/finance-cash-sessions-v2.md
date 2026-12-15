@@ -254,6 +254,31 @@ A diferença nunca vira receita, despesa, título ou ajuste de banco; é
 divergência de custódia, com log estruturado e o contador
 `amparius_finance_cash_session_close_difference_total`.
 
+### Efeito líquido do estorno de baixa (ADR 0066 / #284)
+
+O estorno auditado de uma baixa (`POST /v1/finance/payments/{payment_id}/reversal`)
+afeta o caixa somente pelas leituras líquidas; **nunca cria `cash_movement`
+automático**.
+
+- **Sessão aberta:** `expected_amount_cents` e `payments_by_method_cents`
+  passam a somar as baixas **líquidas** dos estornos daquela sessão (o valor
+  estornado sai do total do método). A fórmula de conciliação acima continua a
+  mesma usando os valores líquidos; a diferença é recalculada. Se o fechamento
+  enviar um `expected_amount_cents` desatualizado, responde
+  `409 CASH_EXPECTED_CHANGED`.
+- **Sessão fechada fora de lote ativo:** `expected_amount_cents`,
+  `counted_amount_cents` e `difference_amount_cents` persistidos, e os totais de
+  lote já capturados, são **snapshot histórico imutável** e não são reescritos.
+  O estorno continua registrado no pagamento/título e aparece nas leituras e
+  relatórios; se houve saída física de dinheiro, o operador registra um
+  movimento `out` manual na sessão aberta aplicável.
+- **Sessão em lote ativo** (`cash_batch_item.released_at IS NULL`): o estorno é
+  bloqueado com `409 REVERSAL_CASH_SESSION_IN_BATCH` até o lote ser cancelado,
+  para não alterar uma contagem já capturada. Os totais do lote não mudam.
+- O `note` do estorno não entra em log, auditoria nem evento; a trilha de
+  domínio fica em `finance.payment_reversal` (ADR 0066 §1.2), fora desta
+  conciliação.
+
 ## Idempotência e erros
 
 - `POST /v1/finance/cash-sessions`, `POST /v1/finance/cash-movements`,
@@ -287,6 +312,7 @@ Erros usam o envelope `{code, message, details, traceId}`.
 | 409 | `CASH_TOLERANCE_EXCEEDED` | Diferença de sessão/lote acima da tolerância; corpo traz `approval_id` |
 | 409 | `CASH_BATCH_INVALID_STATE` | Transição inválida, lote importado, totais/justificativa divergentes, destino inválido |
 | 409 | `CASH_BATCH_SESSION_INELIGIBLE` | Sessão aberta, de outra empresa/tenant, já em lote ativo ou com aprovação de fechamento pendente |
+| 409 | `REVERSAL_CASH_SESSION_IN_BATCH` | Estorno de baixa cuja sessão de caixa está em lote de conferência ativo (`cash_batch_item.released_at IS NULL`); o lote não é alterado |
 | 409 | `CASH_POINT_INACTIVE` / `CASH_POINT_CODE_CONFLICT` | Ponto inativo/inválido ou código já usado na empresa |
 | 409 | `CASH_POINT_COMPANY_REQUIRED` | Ponto de caixa sem empresa vinculada não abre sessão |
 | 409 | `APPROVAL_NOT_GRANTED` / `APPROVAL_ALREADY_USED` / `APPROVAL_ALREADY_DECIDED` / `IDEMPOTENCY_CONFLICT` | Aprovação ou chave reutilizada com conteúdo diferente |

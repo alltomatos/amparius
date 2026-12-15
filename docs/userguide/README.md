@@ -49,6 +49,7 @@ Telas planejadas sem página: `cp.login`, `cp.ai`, `cp.users`.
 | [erp-financeiro-caixa-fechar](erp-financeiro-caixa-fechar.md) | `erp.finance.cash.close` | published |
 | [erp-financeiro-parcelas](erp-financeiro-parcelas.md) | `erp.finance.titles` | published |
 | [erp-financeiro-pagamentos](erp-financeiro-pagamentos.md) | `erp.finance.payments` | published |
+| [erp-financeiro-estorno-baixa](erp-financeiro-estorno-baixa.md) | `erp.finance.payments.reversal` | published |
 | [erp-financeiro-contas-a-receber](erp-financeiro-contas-a-receber.md) | `erp.finance.receivables` | published |
 | [erp-financeiro-contas-a-pagar](erp-financeiro-contas-a-pagar.md) | `erp.finance.payables` | published |
 | [erp-financeiro-aprovacoes](erp-financeiro-aprovacoes.md) | `erp.finance.approvals` | published |

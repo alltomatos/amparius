@@ -107,7 +107,7 @@ function ctxFor(api, roles = ["manager"]) {
   };
 }
 
-const dialog = () => screen.getByRole("dialog");
+const dialog = () => screen.findByRole("dialog");
 
 beforeEach(() => {
   resetQueryClientForTests();
@@ -253,12 +253,12 @@ describe("CaixaPanel — abrir sessão", () => {
     });
     render(<CaixaPanel ctx={ctxFor(api)} />);
     await user.click(screen.getByRole("button", { name: "Abrir caixa" }));
-    expect(await within(dialog()).findByRole("option", { name: /Loja 1.*caixa já aberto/ })).toBeDisabled();
-    expect(within(dialog()).queryByRole("option", { name: /Legado/ })).toBeNull();
-    expect(within(dialog()).getByRole("button", { name: "Abrir sessão" })).toBeDisabled();
+    expect(await within(await dialog()).findByRole("option", { name: /Loja 1.*caixa já aberto/ })).toBeDisabled();
+    expect(within(await dialog()).queryByRole("option", { name: /Legado/ })).toBeNull();
+    expect(within(await dialog()).getByRole("button", { name: "Abrir sessão" })).toBeDisabled();
     await user.selectOptions(screen.getByLabelText("Ponto de caixa"), "p2");
     await user.type(screen.getByLabelText("Valor de abertura (R$)"), "0");
-    const form = within(dialog()).getByRole("button", { name: "Abrir sessão" }).closest("form");
+    const form = within(await dialog()).getByRole("button", { name: "Abrir sessão" }).closest("form");
     fireEvent.submit(form);
     fireEvent.submit(form);
     expect(api.openCashSession).toHaveBeenCalledTimes(1);
@@ -279,10 +279,10 @@ describe("CaixaPanel — abrir sessão", () => {
 
     await screen.findByText("Nenhuma sessão de caixa para os filtros escolhidos.");
     await user.click(screen.getByRole("button", { name: "Abrir caixa" }));
-    await within(dialog()).findByRole("option", { name: "Loja 1 (01)" });
+    await within(await dialog()).findByRole("option", { name: "Loja 1 (01)" });
     await user.selectOptions(screen.getByLabelText("Ponto de caixa"), "p1");
     await user.type(screen.getByLabelText("Valor de abertura (R$)"), "780,50");
-    await user.click(within(dialog()).getByRole("button", { name: "Abrir sessão" }));
+    await user.click(within(await dialog()).getByRole("button", { name: "Abrir sessão" }));
 
     await waitFor(() =>
       expect(api.openCashSession).toHaveBeenCalledWith({
@@ -312,14 +312,14 @@ describe("CaixaPanel — abrir sessão", () => {
 
     await screen.findByText("Nenhuma sessão de caixa para os filtros escolhidos.");
     await user.click(screen.getByRole("button", { name: "Abrir caixa" }));
-    await within(dialog()).findByRole("option", { name: "Loja 1 (01)" });
+    await within(await dialog()).findByRole("option", { name: "Loja 1 (01)" });
     await user.selectOptions(screen.getByLabelText("Ponto de caixa"), "p1");
     await user.type(screen.getByLabelText("Valor de abertura (R$)"), "100,00");
-    await user.click(within(dialog()).getByRole("button", { name: "Abrir sessão" }));
+    await user.click(within(await dialog()).getByRole("button", { name: "Abrir sessão" }));
 
-    expect(await within(dialog()).findByText(/Já existe um caixa aberto para este usuário/)).toBeInTheDocument();
+    expect(await within(await dialog()).findByText(/Já existe um caixa aberto para este usuário/)).toBeInTheDocument();
 
-    await user.click(within(dialog()).getByRole("button", { name: "Ver sessões abertas" }));
+    await user.click(within(await dialog()).getByRole("button", { name: "Ver sessões abertas" }));
     await waitFor(() =>
       expect(api.listCashSessions).toHaveBeenLastCalledWith(expect.objectContaining({ status: "open" })),
     );
@@ -360,8 +360,8 @@ describe("CaixaPanel — abrir sessão", () => {
     await screen.findByRole("button", { name: "Fechar caixa" });
 
     await user.click(screen.getByRole("button", { name: "Fechar caixa" }));
-    await user.type(within(dialog()).getByLabelText("Valor contado (R$)"), "800,00");
-    await user.click(within(dialog()).getByRole("button", { name: "Fechar caixa" }));
+    await user.type(within(await dialog()).getByLabelText("Valor contado (R$)"), "800,00");
+    await user.click(within(await dialog()).getByRole("button", { name: "Fechar caixa" }));
 
     await waitFor(() =>
       expect(api.closeCashSession).toHaveBeenCalledWith("s1", expect.objectContaining({ countedAmountCents: 80000n })),
@@ -430,10 +430,10 @@ describe("CashSessionDetail", () => {
 
     await screen.findByText("Registrar movimento");
     await user.click(screen.getByRole("button", { name: "Registrar movimento" }));
-    await user.click(within(dialog()).getByRole("button", { name: "Saída" }));
-    await user.type(within(dialog()).getByLabelText("Valor (R$)"), "50,00");
-    await user.type(within(dialog()).getByLabelText("Motivo"), "Sangria");
-    await user.click(within(dialog()).getByRole("button", { name: "Registrar movimento" }));
+    await user.click(within(await dialog()).getByRole("button", { name: "Saída" }));
+    await user.type(within(await dialog()).getByLabelText("Valor (R$)"), "50,00");
+    await user.type(within(await dialog()).getByLabelText("Motivo"), "Sangria");
+    await user.click(within(await dialog()).getByRole("button", { name: "Registrar movimento" }));
 
     await waitFor(() =>
       expect(api.recordCashMovement).toHaveBeenCalledWith({
@@ -457,8 +457,8 @@ describe("CashSessionDetail", () => {
     renderDetail(api);
 
     await user.click(await screen.findByRole("button", { name: "Fechar caixa" }));
-    await user.type(within(dialog()).getByLabelText("Valor contado (R$)"), "800,00");
-    await user.click(within(dialog()).getByRole("button", { name: "Fechar caixa" }));
+    await user.type(within(await dialog()).getByLabelText("Valor contado (R$)"), "800,00");
+    await user.click(within(await dialog()).getByRole("button", { name: "Fechar caixa" }));
 
     await waitFor(() =>
       expect(api.closeCashSession).toHaveBeenCalledWith("s1", {
@@ -476,25 +476,25 @@ describe("CashSessionDetail", () => {
     renderDetail(api);
 
     await user.click(await screen.findByRole("button", { name: "Fechar caixa" }));
-    await user.type(within(dialog()).getByLabelText("Valor contado (R$)"), "780,50");
-    await user.click(within(dialog()).getByRole("button", { name: "Fechar caixa" }));
+    await user.type(within(await dialog()).getByLabelText("Valor contado (R$)"), "780,50");
+    await user.click(within(await dialog()).getByRole("button", { name: "Fechar caixa" }));
 
     // Primeiro passo: nada é enviado; a diferença aparece com sinal e palavra.
     expect(api.closeCashSession).not.toHaveBeenCalled();
-    expect(within(dialog()).getByText(/Faltou/)).toBeInTheDocument();
-    expect(within(dialog()).getByText(/19,50/)).toBeInTheDocument();
+    expect(within(await dialog()).getByText(/Faltou/)).toBeInTheDocument();
+    expect(within(await dialog()).getByText(/19,50/)).toBeInTheDocument();
 
     // Teclado: o foco acompanha o passo de confirmação...
-    const confirmButton = within(dialog()).getByRole("button", { name: "Confirmar fechamento" });
+    const confirmButton = within(await dialog()).getByRole("button", { name: "Confirmar fechamento" });
     await waitFor(() => expect(confirmButton).toHaveFocus());
 
     // ...e volta ao campo do valor contado ao desistir da confirmação.
-    await user.click(within(dialog()).getByRole("button", { name: "Voltar" }));
-    await waitFor(() => expect(within(dialog()).getByLabelText("Valor contado (R$)")).toHaveFocus());
+    await user.click(within(await dialog()).getByRole("button", { name: "Voltar" }));
+    await waitFor(async () => expect(within(await dialog()).getByLabelText("Valor contado (R$)")).toHaveFocus());
     expect(api.closeCashSession).not.toHaveBeenCalled();
 
-    await user.click(within(dialog()).getByRole("button", { name: "Fechar caixa" }));
-    await user.click(within(dialog()).getByRole("button", { name: "Confirmar fechamento" }));
+    await user.click(within(await dialog()).getByRole("button", { name: "Fechar caixa" }));
+    await user.click(within(await dialog()).getByRole("button", { name: "Confirmar fechamento" }));
     await waitFor(() =>
       expect(api.closeCashSession).toHaveBeenCalledWith("s1", {
         countedAmountCents: 78050n,
@@ -519,7 +519,7 @@ describe("CashSessionDetail", () => {
     renderDetail(api);
 
     await user.click(await screen.findByRole("button", { name: "Fechar caixa" }));
-    const form = within(dialog());
+    const form = within(await dialog());
     await user.type(form.getByLabelText("Valor contado (R$)"), "780,50");
     await user.click(form.getByRole("button", { name: "Fechar caixa" }));
     await user.click(form.getByRole("button", { name: "Confirmar fechamento" }));
@@ -578,13 +578,13 @@ describe("CashSessionDetail", () => {
     renderDetail(api);
 
     await user.click(await screen.findByRole("button", { name: "Concluir fechamento" }));
-    const form = within(dialog());
+    const form = within(await dialog());
     await user.click(form.getByRole("button", { name: "Concluir fechamento" }));
     expect(await form.findByText(/Informe a contagem novamente/)).toBeInTheDocument();
     expect(screen.getByText("Aprovação desatualizada")).toBeInTheDocument();
     expect(api.getApproval.mock.calls.filter(([id]) => id === "a-1")).toHaveLength(2);
     const input = form.getByLabelText("Valor contado (R$)");
-    expect(input).toHaveValue("780,50");
+    await waitFor(() => expect(input).toHaveValue("780,50"));
     expect(input).toBeEnabled();
     await user.clear(input);
     await user.type(input, "770,00");
@@ -639,8 +639,8 @@ describe("CashSessionDetail", () => {
     expect(screen.getByText(/não feche de novo para não criar outro pedido/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Concluir fechamento" }));
 
-    const form = within(dialog());
-    expect(form.getByLabelText("Valor contado (R$)")).toHaveValue("780,50");
+    const form = within(await dialog());
+    await waitFor(() => expect(form.getByLabelText("Valor contado (R$)")).toHaveValue("780,50"));
     expect(form.getByLabelText("Valor contado (R$)")).toBeDisabled();
     await user.click(form.getByRole("button", { name: "Concluir fechamento" }));
 
@@ -718,7 +718,7 @@ describe("CashSessionDetail", () => {
     renderDetail(api);
 
     await user.click(await screen.findByRole("button", { name: "Fechar caixa" }));
-    const form = within(dialog());
+    const form = within(await dialog());
     await user.type(form.getByLabelText("Valor contado (R$)"), "780,50");
     await user.click(form.getByRole("button", { name: "Fechar caixa" }));
     await user.click(form.getByRole("button", { name: "Confirmar fechamento" }));
@@ -743,7 +743,7 @@ describe("CashSessionDetail", () => {
     renderDetail(api);
 
     await user.click(await screen.findByRole("button", { name: "Fechar caixa" }));
-    const form = within(dialog());
+    const form = within(await dialog());
     await user.type(form.getByLabelText("Valor contado (R$)"), "780,50");
     await user.click(form.getByRole("button", { name: "Fechar caixa" }));
     await user.click(form.getByRole("button", { name: "Confirmar fechamento" }));
@@ -761,14 +761,14 @@ describe("CashSessionDetail", () => {
 
     // Motivo vazio no movimento: o alerta é a descrição dos dois campos.
     await user.click(await screen.findByRole("button", { name: "Registrar movimento" }));
-    await user.type(within(dialog()).getByLabelText("Valor (R$)"), "10,00");
-    await user.click(within(dialog()).getByRole("button", { name: "Registrar movimento" }));
+    await user.type(within(await dialog()).getByLabelText("Valor (R$)"), "10,00");
+    await user.click(within(await dialog()).getByRole("button", { name: "Registrar movimento" }));
 
-    const alert = await within(dialog()).findByRole("alert");
+    const alert = await within(await dialog()).findByRole("alert");
     expect(alert).toHaveAttribute("id", "cash-movement-error");
-    expect(within(dialog()).getByLabelText("Motivo")).toHaveAttribute("aria-invalid", "true");
-    expect(within(dialog()).getByLabelText("Motivo")).toHaveAttribute("aria-describedby", "cash-movement-error");
-    expect(within(dialog()).getByLabelText("Valor (R$)")).toHaveAttribute("aria-describedby", "cash-movement-error");
+    expect(within(await dialog()).getByLabelText("Motivo")).toHaveAttribute("aria-invalid", "true");
+    expect(within(await dialog()).getByLabelText("Motivo")).toHaveAttribute("aria-describedby", "cash-movement-error");
+    expect(within(await dialog()).getByLabelText("Valor (R$)")).toHaveAttribute("aria-describedby", "cash-movement-error");
     expect(api.recordCashMovement).not.toHaveBeenCalled();
   });
 
@@ -792,7 +792,7 @@ describe("CashSessionDetail", () => {
     renderDetail(api);
 
     await user.click(await screen.findByRole("button", { name: "Registrar movimento" }));
-    const form = within(dialog());
+    const form = within(await dialog());
     await user.click(form.getByRole("button", { name: "Saída" }));
     await user.type(form.getByLabelText("Valor (R$)"), "50,00");
     await user.type(form.getByLabelText("Motivo"), "Sangria");
@@ -818,7 +818,7 @@ describe("CashSessionDetail", () => {
     renderDetail(api);
 
     await user.click(await screen.findByRole("button", { name: "Fechar caixa" }));
-    const form = within(dialog());
+    const form = within(await dialog());
     await user.type(form.getByLabelText("Valor contado (R$)"), "780,50");
     await user.type(form.getByLabelText("Observação (opcional)"), "Conferido");
     await user.click(form.getByRole("button", { name: "Fechar caixa" }));
@@ -859,7 +859,7 @@ describe("CashSessionDetail", () => {
     });
     renderDetail(api);
     await user.click(await screen.findByRole("button", { name: "Fechar caixa" }));
-    const form = within(dialog());
+    const form = within(await dialog());
     await user.type(form.getByLabelText("Valor contado (R$)"), "60,00");
     await user.click(form.getByRole("button", { name: "Fechar caixa" }));
     expect(await form.findByRole("group")).toHaveTextContent("40,00");

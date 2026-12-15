@@ -504,6 +504,15 @@
       return { items: payload.items, nextCursor: payload.next_cursor || null };
     }
 
+    async function reversePayment(id, { reason_code, note }, key) {
+      const result = await privateWrite("/v1/finance/payments/" + requireId(id, "Pagamento") + "/reversal",
+        { reason_code, note }, idempotencyHeaders(key));
+      if (result.payment_id !== id || !result.reversal_id || !Number.isFinite(Date.parse(result.reversed_at))) {
+        throw invalidReadResponse();
+      }
+      return result;
+    }
+
     async function getPayment(id, signal) {
       const payload = await privateRead("/v1/finance/payments/" + requireId(id, "Pagamento"), undefined, readCentsJSON, signal);
       if (payload?.id !== id || typeof payload.amount_cents !== "bigint") throw invalidReadResponse();
@@ -796,6 +805,7 @@
       listTitles,
       listPayments,
       getPayment,
+      reversePayment,
       getTitle,
       listTitleInstallments: (id) => listTitleItems(id, "installments"),
       listTitleSettlements: (id, query) => listTitleItems(id, "settlements", query),

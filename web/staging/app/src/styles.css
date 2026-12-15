@@ -153,6 +153,15 @@
 .cw-module-content { display: flex; flex-direction: column; gap: var(--space-4); }
 
 .cw-tabbar { display: flex; gap: var(--space-6); border-bottom: none; margin-bottom: var(--space-4); }
+.cw-finance-navigation { display: flex; align-items: flex-start; gap: var(--space-3); }
+.cw-finance-navigation > .cw-tabbar {
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin-bottom: 0;
+}
+.cw-finance-navigation > button { flex-shrink: 0; }
 .cw-tab { background: none; border: none; padding: 8px 0; font-weight: 400; color: var(--color-text); cursor: pointer; }
 .cw-tab--active { font-weight: 600; color: var(--color-brand-500); border-bottom: 2px solid var(--color-brand-500); }
 

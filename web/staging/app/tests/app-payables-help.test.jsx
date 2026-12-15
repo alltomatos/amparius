@@ -8,9 +8,11 @@ it("abre a ajuda de Contas a pagar na lista, no detalhe e no diálogo de criaç�
   const helpTitle = "Guia de contas a pagar";
   const financeGuides = [
     ["Caixa/sessões", "caixa", "caixa-sessoes-e-conciliacao"],
+    ["Pagamentos", "pagamentos", "erp-financeiro-pagamentos"],
     ["Aprovações", "aprovacoes", "erp-financeiro-aprovacoes"],
     ["Parcelas", "parcelas", "erp-financeiro-parcelas"],
     ["Parcelas", "parcelas?id=payable", "erp-financeiro-parcelas"],
+    ["Contas a receber", "contas-a-receber", "erp-financeiro-contas-a-receber"],
   ];
   const user = { id: "user", companyId: "company", effectivePermissions: ["finance:read", "finance:write"] };
   const token = "x." + btoa(JSON.stringify({ tenant_id: "tenant", sub: user.id, company_id: user.companyId })) + ".x";
@@ -110,6 +112,7 @@ it("abre a ajuda de Contas a pagar na lista, no detalhe e no diálogo de criaç�
       const trigger = screen.getByRole("button", { name: "Abrir ajuda desta tela" });
       expect(trigger).toBeVisible();
       expect(trigger).toHaveTextContent("?");
+      expect(trigger.parentElement).toBe(screen.getByRole("tablist").parentElement);
       // O jsdom nao calcula layout. Apenas o acionador renderizado tem um retangulo.
       vi.spyOn(trigger, "getClientRects").mockReturnValue([{}]);
 

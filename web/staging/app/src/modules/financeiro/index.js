@@ -60,11 +60,13 @@ export default function FinanceiroModule({ ctx, activeTab, onTabChange }) {
   return h(Language.Provider, { value: financeLanguage }, h(
     "section",
     { class: "cw-module", "aria-label": translate("finance.tabs.title") },
-    h(TabBar, { tabs: FINANCEIRO_TABS.filter((item) => item.id !== "aprovacoes" || ctx.session.currentUser?.()?.effectivePermissions?.includes("finance:read")).map((item) => ({ ...item, label: translate("finance.tabs." + item.id.replaceAll("-", "_")) })), activeTab: tab, onSelect: onTabChange }),
+    h("div", { class: "cw-finance-navigation" },
+      h(TabBar, { tabs: FINANCEIRO_TABS.filter((item) => item.id !== "aprovacoes" || ctx.session.currentUser?.()?.effectivePermissions?.includes("finance:read")).map((item) => ({ ...item, label: translate("finance.tabs." + item.id.replaceAll("-", "_")) })), activeTab: tab, onSelect: onTabChange }),
+      h(HelpButton, { screen: "current" }),
+    ),
     h(
       "div",
       { class: "cw-module-content" },
-      h("div", { class: "flex justify-end" }, h(HelpButton, { screen: "current" })),
       FINANCEIRO_TABS.filter((t) => (t.id === "aprovacoes" ? t.id === tab : visited.includes(t.id))).map((t) =>
         h("div", { key: t.id, hidden: t.id !== tab },
           loaders[t.id]

@@ -3,14 +3,34 @@
 --   1. parcelas cujo status persistido diverge do status derivado do saldo de
 --      principal (settlement: principal_paid + principal_written_off; legado
 --      sem settlement: payment.principal_amount; líquido de estornos);
---   2. títulos cujo status persistido diverge do agregado dos status
---      persistidos das parcelas (mesma regra gravada pela baixa);
---   3. títulos sem nenhuma parcela (o saldo do título soma zero parcelas);
---   4. títulos que permanecem com status persistido 'open' cujo saldo de
---      principal somado das parcelas já chegou a zero (todas as parcelas
---      quitadas), caso achado pelo Analista em separado do item 2 porque o
---      agregado de status das parcelas pode ficar mascarado por parcela
---      'cancelled' sem saldo.
+--   2. títulos cujo status persistido diverge do status derivado do saldo de
+--      principal das parcelas NÃO canceladas;
+--   3. títulos sem nenhuma parcela e com status persistido diferente de
+--      'cancelled' (título 'cancelled' sem parcela é estado terminal válido,
+--      não entra no inventário — issue #326);
+--   4. títulos com status persistido 'open' cujo saldo de principal somado
+--      das parcelas não canceladas já chegou a zero. Mantido como categoria
+--      própria por clareza operacional, mas o item 2 nunca duplica uma linha
+--      já coberta aqui (mesmo resource_id não aparece nas duas categorias).
+--
+-- Fórmula autoritativa do título (issue #326, alinhada a
+-- scripts/finance/remediate_installment_legacy.sql):
+--   principal_nao_cancelado = SUM(installment.amount) das parcelas não
+--                              canceladas;
+--   principal_pago_liquido  = SUM(principal derivado de settlement/payment,
+--                              líquido de estornos) das parcelas não
+--                              canceladas;
+--   saldo_principal         = principal_nao_cancelado - principal_pago_liquido
+--                              (equivalente à soma de balance_principal das
+--                              parcelas não canceladas);
+--   saldo <= 0 E principal_pago_liquido <= 0 -> 'cancelled' (obrigação extinta
+--                              só por cancelamento, sem principal pago: NUNCA
+--                              é pagamento/paid);
+--   saldo <= 0                              -> 'paid';
+--   saldo < principal_nao_cancelado         -> 'partially_paid';
+--   caso contrário                          -> 'open'.
+-- title.amount é o valor contratado original e NÃO é denominador: parcela
+-- cancelada reduz a obrigação (não entra em principal_nao_cancelado).
 --
 -- Uso: psql $AMPA_ADMIN_DSN -f scripts/finance/inventory_installment_status_incoherence.sql
 -- Somente leitura. Rodar com a role de administração (bypassa RLS por tenant
@@ -40,6 +60,8 @@ installment_state AS (
            i.due_date,
            i.status AS persisted_status,
            i.amount,
+           i.version,
+           i.updated_at,
            COALESCE(r.reduced_principal, 0) AS reduced_principal,
            i.amount - COALESCE(r.reduced_principal, 0) AS balance_principal,
            CASE
@@ -51,25 +73,34 @@ installment_state AS (
     JOIN finance.title t ON t.tenant_id = i.tenant_id AND t.id = i.title_id
     LEFT JOIN reduction r ON r.tenant_id = i.tenant_id AND r.installment_id = i.id
 ),
-title_state AS (
+title_agg AS (
     SELECT t.tenant_id,
            t.id AS title_id,
            t.company_id,
            t.status AS persisted_status,
            t.amount,
            t.due_date,
+           t.version,
+           t.updated_at,
            COUNT(i.id) AS installment_count,
-           COALESCE(SUM(ins.balance_principal) FILTER (WHERE i.status <> 'cancelled'), 0) AS balance_principal,
-           CASE
-               WHEN COUNT(i.id) = 0 THEN 'sem_parcela'
-               WHEN COUNT(*) FILTER (WHERE i.status = 'paid') = COUNT(i.id) THEN 'paid'
-               WHEN COUNT(*) FILTER (WHERE i.status IN ('paid', 'partially_paid')) > 0 THEN 'partially_paid'
-               ELSE 'open'
-           END AS derived_status
+           COALESCE(SUM(i.amount) FILTER (WHERE i.status <> 'cancelled'), 0) AS principal_nao_cancelado,
+           COALESCE(SUM(ins.reduced_principal) FILTER (WHERE i.status <> 'cancelled'), 0) AS principal_pago_liquido,
+           COALESCE(SUM(ins.balance_principal) FILTER (WHERE i.status <> 'cancelled'), 0) AS balance_principal
     FROM finance.title t
     LEFT JOIN finance.installment i ON i.tenant_id = t.tenant_id AND i.title_id = t.id
     LEFT JOIN installment_state ins ON ins.tenant_id = i.tenant_id AND ins.installment_id = i.id
-    GROUP BY t.tenant_id, t.id, t.company_id, t.status, t.amount, t.due_date
+    GROUP BY t.tenant_id, t.id, t.company_id, t.status, t.amount, t.due_date, t.version, t.updated_at
+),
+title_state AS (
+    SELECT ta.*,
+           CASE
+               WHEN ta.installment_count = 0 THEN 'sem_parcela'
+               WHEN ta.balance_principal <= 0 AND ta.principal_pago_liquido <= 0 THEN 'cancelled'
+               WHEN ta.balance_principal <= 0 THEN 'paid'
+               WHEN ta.balance_principal < ta.principal_nao_cancelado THEN 'partially_paid'
+               ELSE 'open'
+           END AS derived_status
+    FROM title_agg ta
 )
 SELECT tenant_id,
        'parcela_status_incoerente' AS categoria,
@@ -89,7 +120,7 @@ WHERE persisted_status <> 'cancelled'
 UNION ALL
 
 SELECT tenant_id,
-       CASE WHEN installment_count = 0 THEN 'titulo_sem_parcela' ELSE 'titulo_status_incoerente' END AS categoria,
+       'titulo_sem_parcela' AS categoria,
        'title' AS resource_type,
        title_id AS resource_id,
        title_id,
@@ -101,7 +132,27 @@ SELECT tenant_id,
        due_date
 FROM title_state
 WHERE installment_count = 0
-   OR (persisted_status <> 'cancelled' AND persisted_status <> derived_status)
+  AND persisted_status <> 'cancelled'
+
+UNION ALL
+
+SELECT tenant_id,
+       'titulo_status_incoerente' AS categoria,
+       'title' AS resource_type,
+       title_id AS resource_id,
+       title_id,
+       company_id,
+       persisted_status,
+       derived_status,
+       amount,
+       balance_principal,
+       due_date
+FROM title_state
+WHERE installment_count > 0
+  AND persisted_status <> 'cancelled'
+  AND persisted_status <> derived_status
+  -- nao duplica titulo_aberto_saldo_zero (mesma condicao abaixo)
+  AND NOT (persisted_status = 'open' AND balance_principal <= 0)
 
 UNION ALL
 

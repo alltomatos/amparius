@@ -28,6 +28,7 @@ type FinanceOperationalService interface {
 	FindDuplicateTitles(context.Context, TitleDuplicateFilter) (TitleDuplicateResult, error)
 	ReclassifyTitleCostCenter(ctx context.Context, idempotencyKey string, titleID, newCostCenterID uuid.UUID, expectedVersion int, reasonCode string) (Title, error)
 	ListInstallmentBalances(context.Context, uuid.UUID, int) ([]InstallmentBalance, error)
+	ListInstallmentPage(context.Context, InstallmentListFilter) ([]InstallmentListItem, *InstallmentListPosition, error)
 	GetInstallmentDirection(ctx context.Context, installmentID uuid.UUID) (string, error)
 	SettlePayableInstallment(ctx context.Context, idempotencyKey string, installmentID, companyID, requestedBy uuid.UUID, paymentAmountCents int64, paidAt time.Time, method, reference string, bankAccountID, cashSessionID, approvalID uuid.UUID) (Payment, Settlement, Approval, error)
 	SettleInstallment(ctx context.Context, idempotencyKey string, installmentID uuid.UUID, paymentAmountCents int64, paidAt time.Time, method, reference string, bankAccountID, cashSessionID uuid.UUID, approvalID ...uuid.UUID) (Payment, Settlement, error)
@@ -81,6 +82,7 @@ func AuthenticatedRoutes(service FinanceOperationalService, grants ...auth.Effec
 		{Pattern: "GET /v1/finance/titles/duplicates", Permission: auth.PermissionFinanceRead, Handler: h.available(h.findDuplicateTitles)},
 		{Pattern: "GET /v1/finance/titles/{id}", Permission: auth.PermissionFinanceRead, Handler: h.available(h.getTitle)},
 		{Pattern: "GET /v1/finance/titles/{id}/installments", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listInstallments)},
+		{Pattern: "GET /v1/finance/installments", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listInstallmentPage)},
 		{Pattern: "GET /v1/finance/titles/{id}/settlements", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listTitleSettlements)},
 		{Pattern: "GET /v1/finance/titles/{id}/installments/{installmentId}/settlement-preview", Permission: auth.PermissionFinanceRead, Handler: h.available(h.previewInstallmentSettlement)},
 		{Pattern: "PATCH /v1/finance/titles/{id}/cost-center", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.reclassifyTitleCostCenter)},

@@ -131,3 +131,21 @@ const reversalClosed = [
 ];
 for (const [m, p] of reversalClosed)
   test(`mantem fechada ${m} ${p}`, () => assert.ok(!allows(m, p)));
+
+// #271 (FIN-UI-12): listagem transversal de parcelas (path exato GET).
+test("libera GET /v1/finance/installments", () => {
+  assert.ok(financeList.paths.includes("/v1/finance/installments"));
+  assert.ok(allows("GET", "/v1/finance/installments"));
+});
+const installmentsClosed = [
+  ["GET", `/v1/finance/installments/${installmentId}`],
+  ["GET", "/v1/finance/installments/"],
+  ["GET", "/v1/finance/installments/extra"],
+  ["GET", "/v1/finance/installmentsX"],
+  ["POST", "/v1/finance/installments"],
+  ["PUT", "/v1/finance/installments"],
+  ["PATCH", "/v1/finance/installments"],
+  ["DELETE", "/v1/finance/installments"],
+];
+for (const [m, p] of installmentsClosed)
+  test(`mantem fechada ${m} ${p}`, () => assert.ok(!allows(m, p)));

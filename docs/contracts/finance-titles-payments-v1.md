@@ -10,7 +10,10 @@ Revisão pós-parecer (11/12/2026): replay com contraparte removida, causa do
 Atualizado em 14/12/2026 (#269, F2-2): seção de Pagamentos somente leitura
 (`GET /v1/finance/payments` e `GET /v1/finance/payments/{id}`), com cursor
 `paid_at,id`, filtros civis em `America/Sao_Paulo`, escopo por CNPJ e
-composição do settlement.
+composição do settlement. Atualizado em 15/12/2026 (#271, FIN-UI-12): listagem
+transversal de parcelas (`GET /v1/finance/installments`) com filtros de
+vencimento/status da parcela, direção e empresa sob escopo, paginação por
+cursor e leitura explícita do estado legado.
 
 Base `/v1`. Todas as rotas exigem `Authorization: Bearer <token>`; tenant e
 empresa vêm do principal autenticado e nunca do corpo ou de cabeçalhos. Os
@@ -209,6 +212,131 @@ negativo). Título inexistente ou de outro tenant responde
 `finance.settlement` (RLS).
 O saldo é derivado das baixas; o `status` persistido da parcela não é
 recalculado por esta leitura.
+
+## `GET /v1/finance/installments`
+
+Status: implementado em 15/12/2026 (#271, FIN-UI-12). Exige `finance:read`.
+Listagem **transversal de parcelas** de todos os títulos do tenant, para a aba
+Parcelas: filtra pelo vencimento e pelo status da **parcela** (e não do título),
+pela direção do título e por empresa autorizada, com paginação por cursor.
+Complementa, sem substituir, `GET /v1/finance/titles` (filtros de vencimento e
+status do título) e `GET /v1/finance/titles/{id}/installments` (parcelas de um
+título). É somente leitura: não grava pagamento, settlement, estorno, auditoria
+nem evento de outbox, e não recalcula o status persistido de título ou parcela.
+
+Devolve `{"items":[...]}` paginado em ordem estável `due_date ASC, id ASC`
+(vencimento da parcela e id da parcela). Quando há outra página, inclui
+`next_cursor` (valor opaco); a próxima página começa estritamente depois do
+último par `(due_date, id)` devolvido e exige os mesmos filtros e o mesmo
+escopo. Uma página vazia responde `200 {"items":[]}` sem `next_cursor`;
+`items` nunca é `null`. Cada requisição consulta o estado atual, inclusive
+quando há alterações entre páginas.
+
+Parâmetros opcionais, combináveis e informados no máximo uma vez cada:
+
+| Parâmetro | Regra |
+| --- | --- |
+| `limit` | Inteiro positivo. Ausente ou acima de 1.000 usa 100. Não inteiro ou `<= 0` responde `400 VALIDATION_ERROR`. |
+| `due_from`, `due_to` | Datas civis `AAAA-MM-DD` inclusivas, independentes, comparadas com o **vencimento da parcela** (`finance.installment.due_date`). `due_from > due_to` responde `400 VALIDATION_ERROR`. Exemplo: `due_from=2026-12-01&due_to=2026-12-01` inclui as parcelas que vencem nesse dia. |
+| `status` | Estado **persistido da parcela**: `open`, `partially_paid`, `paid` ou `cancelled`. |
+| `direction` | Direção do **título** da parcela: `receivable` ou `payable`. |
+| `company_id` | UUID da empresa do título. Para escopo global, filtra a empresa indicada (títulos legados sem CNPJ ficam fora quando este filtro é informado). Para escopo restrito, continua limitado aos CNPJs permitidos: `company_id` fora do escopo devolve `200 {"items":[]}` sem revelar existência. Sem o filtro, o legado sem CNPJ (`company_id: null`) é visível somente ao escopo global. |
+| `cursor` | Valor opaco de `next_cursor` da página anterior. Inválido ou manipulado responde `400 VALIDATION_ERROR`. |
+
+O `cursor` carrega apenas a posição `(due_date, id)` da última linha
+devolvida: o servidor valida somente o formato do valor opaco e não confia
+nele para autorização. A cada página o servidor reaplica do zero o escopo de
+CNPJ/tenant do contexto da requisição corrente (ADR 0065) às linhas
+seguintes ao cursor; um cursor emitido sob um escopo não concede acesso a
+linhas fora do escopo vigente na requisição que o usa, inclusive se o escopo
+do usuário mudar entre páginas (ex.: CNPJs permitidos alterados).
+
+Parâmetro desconhecido ou repetido responde `400 VALIDATION_ERROR`. Escopo
+por CNPJ (#261/ADR 0065): global consulta o tenant inteiro, inclusive o legado
+sem CNPJ; restrito consulta exatamente os CNPJs permitidos e nunca o legado
+sem CNPJ ou CNPJ de outro tenant; restrito vazio devolve página vazia; sem
+escopo financeiro resolvido no contexto, a rota falha fechado com
+`503 FINANCE_SCOPE_UNAVAILABLE`. Título/parcela de outro tenant nunca aparece.
+
+Cada item traz os campos da parcela, os saldos derivados e o contexto do
+título (valores monetários em centavos inteiros; datas civis `AAAA-MM-DD`):
+
+```json
+{
+  "items": [
+    {
+      "id": "<installment uuid>",
+      "title_id": "<title uuid>",
+      "number": 1,
+      "amount_cents": 6000,
+      "due_date": "2026-12-01",
+      "status": "partially_paid",
+      "paid_cents": 2500,
+      "balance_cents": 3500,
+      "direction": "receivable",
+      "company_id": "<company uuid ou null>",
+      "party_id": "<party uuid ou null>",
+      "party_name": "Cliente Fictício",
+      "title_status": "partially_paid",
+      "title_due_date": "2026-12-10",
+      "title_description": "Título A1 parcelado"
+    }
+  ],
+  "next_cursor": "<opaco, omitido na última página>"
+}
+```
+
+- `id`, `title_id`, `number`, `amount_cents`, `due_date` e `status` são os
+  campos da parcela; `status` é o estado persistido em
+  `finance.installment.status` (não é derivado nem recalculado na leitura).
+- `paid_cents` é o dinheiro pago/recebido líquido de estornos (soma de
+  `finance.payment.amount` menos `finance.payment_reversal.payment_amount_reversed`;
+  mesma semântica legada de `GET /v1/finance/titles/{id}/installments`, `0` sem
+  baixa).
+- `balance_cents` é o saldo de principal residual da parcela, nunca negativo:
+  mesma fórmula única de `GET /v1/finance/titles/{id}` e
+  `GET /v1/finance/titles/{id}/installments` (settlement usa
+  `principal_paid + principal_written_off`; baixa legada sem settlement usa
+  `payment.principal_amount`; líquido de
+  `payment_reversal.principal_restored`; soma independente de ordem).
+  Para títulos com parcelas, a soma de `balance_cents` das parcelas é igual ao
+  `balance_cents` do detalhe do título.
+- `direction`, `company_id`, `party_id`, `party_name`, `title_status`,
+  `title_due_date` e `title_description` vêm do título da parcela no mesmo
+  tenant. `company_id`, `party_id` e `party_name` são `null` quando ausentes;
+  `party_name` é resolvido pelo serviço público do módulo Party
+  (`party.Repository.Names`, sem `JOIN` entre schemas). `title_status` é o
+  estado persistido do título e não é recalculado por esta leitura.
+
+**Baixa parcial (conferência de saldo):** um título de `10000` com parcelas
+`6000` (vencimento `2026-12-01`) e `4000` (vencimento `2027-01-01`), após baixa
+parcial de `2500` na parcela 1, aparece nesta rota com a parcela 1
+`status=partially_paid`, `paid_cents=2500`, `balance_cents=3500` e
+`title_status=partially_paid`, e a parcela 2 `status=open`, `paid_cents=0`,
+`balance_cents=4000`; o detalhe do título devolve `paid_cents=2500` e
+`balance_cents=7500` (`3500 + 4000`).
+
+**Coerência de estados legados:** baixas modernas (`POST /v1/finance/payments`,
+incluindo a retomada de aprovação, e o estorno auditado) recalculam e gravam
+na mesma transação o status da parcela e do título a partir do saldo de
+principal (`open` → `partially_paid` → `paid`). Linhas legadas — anteriores à
+migration `0059` ou gravadas pelo caminho legado de pagamento sem settlement —
+podem ter status persistido divergente do saldo derivado; por exemplo, uma
+parcela com pagamento legado integral pode continuar `status: "open"` com
+`balance_cents: 0`. Esta listagem **não** reescreve nem reclassifica esses
+estados: o filtro `status` usa o estado persistido e `paid_cents`/
+`balance_cents` mostram o saldo derivado na leitura (mesma decisão de
+`GET /v1/finance/titles/{id}/installments`). O script somente leitura
+`scripts/finance/inventory_installment_status_incoherence.sql` enumera parcelas
+e títulos com status divergente e títulos sem parcela, para decisão manual;
+não há correção automática de dados nesta fatia. Títulos sem parcela não
+aparecem nesta listagem (não há linha de parcela) e o saldo do título soma as
+parcelas existentes; o script de inventário destaca esses casos.
+
+Erros: `400 VALIDATION_ERROR` (parâmetro/filtro inválido ou repetido, cursor
+inválido), `401 AUTHENTICATION_REQUIRED`, `403 PERMISSION_DENIED` (sem
+`finance:read`), `503 FINANCE_SCOPE_UNAVAILABLE` (escopo não resolvido) e
+`503 FINANCE_UNAVAILABLE` (financeiro indisponível).
 
 ## `GET /v1/finance/titles/{id}/settlements`
 

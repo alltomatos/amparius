@@ -100,6 +100,23 @@ const paymentsClosed = [
 for (const [m, p] of paymentsClosed)
   test(`mantem fechada ${m} ${p}`, () => assert.ok(!allows(m, p)));
 
+// F2 fatia 4 (eqeroRDX/#270): exportação CSV de Pagamentos (path exato GET).
+test("libera GET /v1/finance/payments/export.csv", () => {
+  assert.ok(financeList.paths.includes("/v1/finance/payments/export.csv"));
+  assert.ok(allows("GET", "/v1/finance/payments/export.csv"));
+});
+const paymentExportClosed = [
+  ["POST", "/v1/finance/payments/export.csv"],
+  ["PUT", "/v1/finance/payments/export.csv"],
+  ["DELETE", "/v1/finance/payments/export.csv"],
+  ["GET", "/v1/finance/payments/export.csv/"],
+  ["GET", "/v1/finance/payments/export.csv/extra"],
+  ["GET", "/v1/finance/payments/export.csvx"],
+  ["GET", "/v1/finance/payments/x/export.csv"],
+];
+for (const [m, p] of paymentExportClosed)
+  test(`mantem fechada ${m} ${p}`, () => assert.ok(!allows(m, p)));
+
 // Estorno auditado de baixa (ADR 0066, issue #284, migration 0077).
 const reversal = ["POST", `/v1/finance/payments/${paymentId}/reversal`];
 test(`libera ${reversal[0]} ${reversal[1]}`, () => assert.ok(allows(...reversal)));

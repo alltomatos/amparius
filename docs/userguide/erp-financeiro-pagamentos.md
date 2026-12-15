@@ -2,13 +2,13 @@
 help_id: erp-financeiro-pagamentos
 title: Consultar pagamentos
 locale: pt-BR
-version: 4
+version: 5
 app: erp-web
 module: finance
 screen_id: erp.finance.payments
 kind: screen
 status: published
-updated_at: 2026-12-14
+updated_at: 2026-12-15
 keywords: [pagamentos, baixas, recebimentos, filtros, cursor, detalhe, composição, juros, multa, desconto, contraparte]
 related: [erp-financeiro-estorno-baixa, erp-financeiro, erp-financeiro-contas-a-pagar, erp-financeiro-contas-a-receber, erp-financeiro-parcelas]
 ---
@@ -73,6 +73,13 @@ distinguir.
 - **Aplicar filtros** — envia os filtros preenchidos e recomeça a lista do
   início. Se a data inicial for posterior à final, a tela mostra "A data final
   deve ser igual ou posterior à inicial." e não aplica a consulta.
+- **Exportar CSV** — com a conexão ativa, aplique os filtros desejados e
+  selecione **Exportar CSV**. O arquivo inclui todas as baixas elegíveis no
+  seu escopo financeiro. A exportação usa os filtros aplicados na lista e
+  abrange todas as páginas. Confira o escopo exibido antes de exportar.
+  Depois de receber o CSV, confira o escopo solicitado e a data-base em
+  São Paulo. Se houver interrupção, o aplicativo não oferece o CSV
+  daquela tentativa. Use **Exportar CSV** novamente.
 - **Carregar mais** — busca a página seguinte com o cursor opaco devolvido pelo
   servidor, mantendo os filtros, e acrescenta as linhas sem duplicar as já
   exibidas. O botão só aparece quando há próxima página e ignora cliques
@@ -95,8 +102,33 @@ distinguir.
   origem.
 
 Para estornar uma baixa, consulte o [guia de estorno](erp-financeiro-estorno-baixa.md).
-A leitura de pagamentos (GET) não grava pagamento, settlement, auditoria ou
-evento; o estorno é uma escrita separada e exige a permissão própria.
+Listar pagamentos e abrir o detalhe são consultas. A exportação concluída
+no servidor registra a ação de auditoria `finance.payments.exported` com
+ator, filtros, escopo, quantidade de linhas e instante de geração.
+Nomes, referências e notas ficam fora do registro de auditoria.
+
+**Arquivo CSV**
+
+O nome `pagamentos-AAAA-MM-DD.csv` usa a data civil da geração em São Paulo.
+O arquivo usa UTF-8 com BOM, separador `;` e finais de linha CRLF.
+Se o nome da contraparte ou a referência começar com `=`, `+`, `-`, `@`,
+tabulação ou retorno de carro, o CSV recebe um apóstrofo antes desse valor
+para neutralizar fórmulas de planilha. Sem resultados, o arquivo contém
+apenas o cabeçalho. Valores opcionais ausentes ficam vazios.
+
+As 39 colunas são agrupadas abaixo na ordem do arquivo.
+
+| Colunas | Conteúdo |
+|---|---|
+| 1–5 | `id`, `installment_id`, `title_id`, `company_id`, `direction`: identificação e direção da baixa. |
+| 6–14 | `party_id`, `party_name`, `amount_cents`, `principal_amount_cents`, `paid_at`, `method`, `reference`, `bank_account_id`, `cash_session_id`: contraparte, valores, data, método, referência e vínculos com banco e caixa. |
+| 15–27 | `settlement_id`, `payment_amount_cents`, `principal_before_cents`, `principal_after_cents`, `penalty_total_cents`, `interest_total_cents`, `discount_total_cents`, `penalty_paid_cents`, `interest_paid_cents`, `principal_paid_cents`, `principal_written_off_cents`, `charges_paid_cents`, `total_due_cents`: composição da baixa, valores calculados e valores efetivamente pagos ou abatidos. |
+| 28–33 | `days_late`, `grace_days`, `rule_id`, `rule_version`, `interest_from`, `computed_at`: atraso, carência, regra e datas do cálculo. |
+| 34–39 | `reversed`, `reversal_id`, `reversal_reason_code`, `reversed_cents`, `principal_restored_cents`, `reversed_at`: situação, identificação, motivo, valores e instante do estorno. |
+
+A tela apresenta valores em reais. As colunas `*_cents` usam centavos inteiros.
+`paid_at`, `computed_at` e `reversed_at` são instantes UTC em RFC 3339.
+`interest_from` é uma data civil `AAAA-MM-DD`.
 
 ## Estados
 

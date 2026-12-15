@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -57,6 +58,7 @@ type FinanceOperationalService interface {
 	PreviewInstallmentSettlement(ctx context.Context, titleID, installmentID uuid.UUID, paymentAmountCents *int64, paidAt time.Time) (SettlementResult, int64, error)
 	ListPaymentPage(context.Context, PaymentListFilter) ([]PaymentListItem, *PaymentListPosition, error)
 	GetPaymentByID(context.Context, uuid.UUID) (PaymentListItem, error)
+	ExportPaymentsCSV(context.Context, PaymentListFilter, io.Writer, time.Time) (int64, error)
 }
 
 type productionHandler struct {
@@ -83,6 +85,7 @@ func AuthenticatedRoutes(service FinanceOperationalService, grants ...auth.Effec
 		{Pattern: "GET /v1/finance/titles/{id}/installments/{installmentId}/settlement-preview", Permission: auth.PermissionFinanceRead, Handler: h.available(h.previewInstallmentSettlement)},
 		{Pattern: "PATCH /v1/finance/titles/{id}/cost-center", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.reclassifyTitleCostCenter)},
 		{Pattern: "GET /v1/finance/payments", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listPayments)},
+		{Pattern: "GET /v1/finance/payments/export.csv", Permission: auth.PermissionFinanceRead, Handler: h.available(h.exportPaymentsCSV)},
 		{Pattern: "GET /v1/finance/payments/{id}", Permission: auth.PermissionFinanceRead, Handler: h.available(h.getPayment)},
 		{Pattern: "POST /v1/finance/payments", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.createPayment)},
 		{Pattern: "POST /v1/finance/cash-sessions", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.openCashSession)},

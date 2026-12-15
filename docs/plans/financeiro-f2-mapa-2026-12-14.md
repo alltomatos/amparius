@@ -81,6 +81,13 @@ respeita dependências de contrato; não misturar refactor com feature.
 
 - **Dono:** Go/Codex (rota CSV, streaming, auditoria da exportação) + Engenheiro Frontend Web (botão, estados, guia).
 - **Depende de:** F2-2 (filtros/escopo) e F2-3 (colunas de estorno no CSV); vem por último para o CSV já nascer completo.
+- **Status backend (15/12/2026):** `GET /v1/finance/payments/export.csv`
+  implementado com os mesmos filtros/escopo da lista, CSV-1/CSV-2 (BOM, `;`,
+  CRLF, centavos, datas/instantes, `reference`/`party_name`, neutralização de
+  fórmulas, colunas de estorno), streaming em chunks, headers, auditoria
+  `finance.payments.exported` sem PII, allowlist do Caddy e contrato
+  atualizado; testes locais em PostgreSQL descartável. Falta: UI (botão,
+  estados, guia) e evidência em HML; sem commit/deploy desta rodada.
 - **Critérios de aceite:**
   - **CSV-01** — `GET /v1/finance/payments/export.csv` usa exatamente os mesmos filtros/escopo da lista (`finance:read`), incluindo global com `company_id`, restrito a CNPJs permitidos e legado sem CNPJ só para global; contagem de linhas e somas dos montantes conferem com a lista/fixture para filtros combinados; escopo não resolvido → `503`; `403` sem permissão; `400` em filtro inválido; nenhum dado de outro tenant.
   - **CSV-02** — Resposta `text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="pagamentos-AAAA-MM-DD.csv"` (data-base em `America/Sao_Paulo`), `X-Export-Generated-At` UTC; formato do arquivo conforme CSV-1 abaixo; streaming sem carregar tudo em memória; sem PII em logs; `audit.log` registra uma entrada `finance.payments.exported` com ator, filtros e contagem (sem nomes/documentos).
@@ -90,8 +97,8 @@ respeita dependências de contrato; não misturar refactor com feature.
 
 | # | Decisão | Dono | Default recomendado |
 | --- | --- | --- | --- |
-| **CSV-1** | Formato do CSV de pagamentos (encoding, separador, moeda, datas, colunas). | Ronaldo / Líder | UTF-8 **com BOM**, separador `;`, datas civis `AAAA-MM-DD` em `America/Sao_Paulo`, instantes `paid_at`/`reversed_at` em RFC 3339 UTC, montantes em **centavos inteiros** (`*_cents`) para conferência exata; data-base no nome do arquivo e em `X-Export-Generated-At`. Se preferir reais com vírgula para Excel, decidir antes de congelar o contrato. |
-| **CSV-2** | Exportar também `party_name` e/ou `reference`? | Ronaldo / Líder | Sim, `reference` e `party_name` (já aparecem na lista/detalhe e são dados do próprio tenant); nunca em log/evento. Se houver restrição LGPD para download, omitir `party_name` e manter `party_id`. |
+| **CSV-1** | **Decidida/aprovada (15/12/2026, Ronaldo "Vai com padrões").** Formato do CSV de pagamentos (encoding, separador, moeda, datas, colunas). | Ronaldo / Líder | **Aprovado:** UTF-8 **com BOM**, separador `;`, datas civis `AAAA-MM-DD` em `America/Sao_Paulo`, instantes `paid_at`/`reversed_at` em RFC 3339 UTC, montantes em **centavos inteiros** (`*_cents`); data-base no nome do arquivo e em `X-Export-Generated-At`. |
+| **CSV-2** | **Decidida/aprovada (15/12/2026, Ronaldo "Vai com padrões").** Exportar também `party_name` e/ou `reference`? | Ronaldo / Líder | **Aprovado:** sim, incluir `reference` e `party_name` (dados do próprio tenant); nunca em log/evento. |
 | **AP-1** | Retomada da aprovação em outro navegador/dispositivo: o `approval` guarda só valor/parcela/solicitante, não a forma/referência/data escolhidas. | Ronaldo / Líder | Retomar com `installment_id` e `amount_cents` aprovados e pedir forma/referência/data de novo (pré-preencher se o corpo original estiver no armazenamento local da sessão). Persistir o corpo no servidor exige mudança estrutural em `finance.approval`/nova tabela — não entra na F2 sem decisão. |
 | **AP-2** | Expor `consumed`/`used` em `approval` de `payment_release`? | Arquiteto/Líder | Sim, campo booleano aditivo derivado de `EXISTS payment approval_id` (sem migration), para a tela de AP mostrar "já utilizada" sem provocar `409`. |
 

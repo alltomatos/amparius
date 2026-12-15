@@ -6,6 +6,7 @@ import { useMessages } from "../../i18n.js";
 import messages from "../../locales/finance.pt-BR.json";
 import { Button } from "../../components/ui/button.jsx";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table.jsx";
+import PaymentExport from "./PaymentExport.jsx";
 import PaymentDetail, { PaymentFeedback } from "./PaymentDetail.jsx";
 import { formatCents, formatDateTime } from "./format.js";
 
@@ -60,6 +61,7 @@ function PaymentList({ ctx, scopeKey, companyIds, detailId, active, t }) {
         {companyIds.length > 0 && select("company_id", companyIds, (id) => id)}
         <Button type="submit">{t("apply")}</Button>
       </form>
+      <PaymentExport api={ctx.clientAPI} filters={filters} t={t} />
       {invalid && <p role="alert">{t("invalid")}</p>}
       <PaymentFeedback query={query} t={t} retry={() => query.isFetchNextPageError ? query.fetchNextPage() : query.refetch()} />
       {query.isSuccess && items.length === 0 && <p role="status">{t("empty")}</p>}

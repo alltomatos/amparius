@@ -108,9 +108,25 @@ func metricMethod(method string) string {
 	}
 }
 
-// requestMeta carrega o tenant resolvido pela autenticação para o log externo.
+// requestMeta carrega o tenant resolvido pela autenticação para o log externo
+// e, quando um handler interrompe a conexão com panic(http.ErrAbortHandler)
+// depois de iniciar a resposta, a etapa dessa interrupção (abortStage), lida
+// pelo recoverer para logar e medir (parecer r2 da #270, P2).
 type requestMeta struct {
-	tenantID string
+	tenantID   string
+	abortStage string
+}
+
+// SetAbortStage anota, no requestMeta já anexado ao contexto da requisição, a
+// etapa (código curto e de cardinalidade finita, nunca conteúdo do usuário)
+// em que um handler decidiu abortar a conexão. Sem isso, o recoverer não teria
+// como distinguir operacionalmente uma interrupção na consulta de uma falha
+// de auditoria, por exemplo. Nula quando não há requestMeta no contexto
+// (por exemplo, fora da cadeia padrão do servidor, como em testes isolados).
+func SetAbortStage(ctx context.Context, stage string) {
+	if meta := requestMetaFrom(ctx); meta != nil {
+		meta.abortStage = stage
+	}
 }
 
 type requestMetaKey struct{}
@@ -161,13 +177,48 @@ func validHex(value string) bool {
 }
 
 // recoverer impede que um panic derrube o processo e devolve 500.
-func recoverer(logger *slog.Logger) middleware {
+func recoverer(logger *slog.Logger, metrics *observability.Metrics) middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer func() {
 				recovered := recover()
 				if recovered == nil {
 					return
+				}
+				if recovered == http.ErrAbortHandler {
+					// Sinalização intencional de um handler (por exemplo, a
+					// exportação CSV de pagamentos) para abortar a conexão
+					// depois que a resposta já começou. Sem isso, a
+					// interrupção some do log e da métrica de acesso (o
+					// accessLog só registra quando o handler retorna
+					// normalmente, o que não acontece aqui) — parecer r2 da
+					// #270, P2: registra uma vez, com etapa de cardinalidade
+					// finita e correlação por request/trace, sem conteúdo do
+					// CSV nem o erro bruto, e então repassa para o recover do
+					// net/http, que fecha a conexão sem registrar stack trace.
+					route := r.Pattern
+					if route == "" {
+						route = "unmatched"
+					}
+					stage := "unknown"
+					tenantID := ""
+					if meta := requestMetaFrom(r.Context()); meta != nil {
+						tenantID = meta.tenantID
+						if meta.abortStage != "" {
+							stage = meta.abortStage
+						}
+					}
+					logger.LogAttrs(r.Context(), slog.LevelWarn, "http_export_aborted",
+						slog.String("route", route),
+						slog.String("stage", stage),
+						slog.String("tenant_id", tenantID),
+						slog.String("request_id", RequestIDFromContext(r.Context())),
+						slog.String("trace_id", observability.TraceIDFromContext(r.Context())),
+					)
+					metrics.AddCounter("amparius_http_export_aborted_total", observability.Labels{
+						"route": route, "stage": stage,
+					}, 1)
+					panic(recovered)
 				}
 				logger.LogAttrs(r.Context(), slog.LevelError, "http_panic",
 					slog.String("panic_type", fmt.Sprintf("%T", recovered)),

@@ -1109,3 +1109,27 @@ test("estorno envia o contrato com Bearer e chave idempotente", async () => {
   assert.equal(init.headers["Idempotency-Key"], "key-1");
   assert.deepEqual(JSON.parse(init.body), { reason_code: "duplicidade", note: "Nota" });
 });
+
+test("exporta CSV autenticado sem paginação e rejeita falha após os headers", async () => {
+  const headers = {
+    "Content-Type": "text/csv; charset=utf-8",
+    "Content-Disposition": 'attachment; filename="pagamentos-2026-12-15.csv"',
+    "X-Export-Generated-At": "2026-12-15T12:00:00Z",
+  };
+  const bytes = Buffer.from("\uFEFFa;b\r\n");
+  const fetch = captureFetch([
+    new Response(bytes, { headers }),
+    { ok: true, status: 200, headers: new Headers(headers), blob: async () => { throw new TypeError("terminated"); } },
+    new Response(JSON.stringify({ code: "FINANCE_SCOPE_UNAVAILABLE" }), { status: 503 }),
+  ]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  const result = await api.exportPayments({ company_id: "b", method: "pix", limit: 5, cursor: "ignored" });
+  assert.equal(fetch.calls[0].url, "http://api/v1/finance/payments/export.csv?method=pix&company_id=b");
+  assert.equal(fetch.calls[0].init.headers.Authorization, "Bearer tok");
+  assert.equal(fetch.calls[0].init.cache, "no-store");
+  assert.equal(result.filename, "pagamentos-2026-12-15.csv");
+  assert.equal(result.generatedAt, headers["X-Export-Generated-At"]);
+  assert.deepEqual(Buffer.from(await result.blob.arrayBuffer()), bytes);
+  await assert.rejects(api.exportPayments({}), { code: "DOWNLOAD_INTERRUPTED" });
+  await assert.rejects(api.exportPayments({}), { status: 503 });
+});

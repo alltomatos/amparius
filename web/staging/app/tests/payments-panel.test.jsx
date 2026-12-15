@@ -84,7 +84,7 @@ it.each([
 
 it("freezes the payment translation debt and renders pt-BR fallback in es-419", async () => {
   const keys = Object.keys(pt).filter((key) => key.startsWith("finance.payments."));
-  expect(keys.filter((key) => !key.startsWith("finance.payments.reverse."))).toHaveLength(60);
+  expect(keys.filter((key) => !key.startsWith("finance.payments.reverse."))).toHaveLength(76);
   expect(keys.filter((key) => key.startsWith("finance.payments.reverse."))).toHaveLength(36);
   expect(Object.keys(es).filter((key) => key.startsWith("finance.payments."))).toEqual([]);
   for (const key of keys) expect(translator(pt, es)(key)).toBe(pt[key]);
@@ -310,4 +310,78 @@ it("allows an explicit confirmation after the estimate read fails", async () => 
   fireEvent.click(confirm);
   expect((await screen.findByRole("alert")).textContent).toContain("situação da baixa mudou");
   expect(reverse).toHaveBeenCalledTimes(1);
+});
+
+it("exports applied filters once and only offers a download after completion", async () => {
+  const { ctx } = fixture();
+  let finish;
+  ctx.clientAPI.exportPayments = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+  const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:csv");
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  try {
+    render(<PaymentsPanel ctx={ctx} />);
+    expect(screen.getByText(/Pagamentos no escopo financeiro autorizado da sess/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Empresa"), { target: { value: "b" } });
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar filtros" }));
+    const button = screen.getByRole("button", { name: "Exportar CSV" });
+    button.focus();
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(ctx.clientAPI.exportPayments).toHaveBeenCalledTimes(1);
+    expect(ctx.clientAPI.exportPayments.mock.calls[0][0]).toEqual({ company_id: "b" });
+    expect(click).not.toHaveBeenCalled();
+    expect(screen.getByText(/Escopo solicitado: Empresa: b/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Empresa"), { target: { value: "a" } });
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar filtros" }));
+    expect(screen.getByText(/Escopo da próxima exportação: Empresa: a/)).toBeTruthy();
+    finish({
+      blob: new Blob(["csv"]),
+      filename: "pagamentos-2026-12-15.csv",
+      generatedAt: "2026-12-16T01:00:00.123Z",
+    });
+    await screen.findByText(/CSV recebido/);
+    expect(screen.getByText(/Escopo solicitado: Empresa: b/)).toBeTruthy();
+    expect(screen.getByText("Data-base (São Paulo): 15/12/2026")).toBeTruthy();
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(button);
+  } finally {
+    create.mockRestore();
+    click.mockRestore();
+    revoke.mockRestore();
+  }
+});
+
+it.each([
+  [{ status: 400 }, "Filtros inválidos para exportar CSV."],
+  [{ status: 401 }, "Sessão expirada."],
+  [{ status: 403 }, "Sem permissão para exportar pagamentos neste escopo."],
+  [{ status: 404 }, "Exportação de pagamentos não encontrada."],
+  [{ status: 503 }, "Exportação temporariamente indisponível."],
+  [{ code: "DOWNLOAD_INTERRUPTED" }, /arquivo, ele pode estar incompleto/],
+])("announces export failure %j without success", async (error, message) => {
+  const { ctx } = fixture();
+  ctx.clientAPI.exportPayments = vi.fn().mockRejectedValue(error);
+  render(<PaymentsPanel ctx={ctx} />);
+  fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+  expect((await screen.findByText(message)).closest("[role]")).toHaveAttribute("role", "alert");
+  expect(screen.queryByText(/CSV recebido/)).toBeNull();
+});
+
+it("blocks offline export and hides the action without finance:read", () => {
+  const { ctx, user } = fixture();
+  ctx.clientAPI.exportPayments = vi.fn();
+  onlineManager.setOnline(false);
+  try {
+    const { rerender } = render(<PaymentsPanel ctx={ctx} />);
+    const button = screen.getByRole("button", { name: "Exportar CSV" });
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(button);
+    expect(ctx.clientAPI.exportPayments).not.toHaveBeenCalled();
+    user.effectivePermissions = [];
+    rerender(<PaymentsPanel ctx={ctx} />);
+    expect(screen.queryByRole("button", { name: "Exportar CSV" })).toBeNull();
+  } finally {
+    onlineManager.setOnline(true);
+  }
 });

@@ -39,3 +39,24 @@ func (r *statusRecorder) Write(data []byte) (int, error) {
 	r.bytes += n
 	return n, err
 }
+
+// Flush repassa para o ResponseWriter original: sem isso, um handler que
+// faz streaming (por exemplo a exportação CSV de pagamentos) não consegue
+// descarregar bytes já corretos para o socket antes de abortar a conexão
+// com panic(http.ErrAbortHandler) — eles ficam presos no buffer interno do
+// http.Server e são descartados quando a conexão fecha (parecer r1, #270).
+//
+// Flush confirma implicitamente o status 200 no cliente quando chamado antes
+// de qualquer WriteHeader explícito — exatamente como o net/http real faz.
+// Sem registrar esse commit aqui, um WriteHeader(202) chamado depois do
+// primeiro Flush() fica supérfluo no fio (o 200 já foi enviado) mas ainda
+// seria gravado como 202 no log de acesso, divergindo do status realmente
+// recebido pelo cliente (parecer r2, #270, P3).
+func (r *statusRecorder) Flush() {
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	if flusher, ok := r.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}

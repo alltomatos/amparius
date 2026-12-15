@@ -557,6 +557,102 @@ multa, juros, desconto, encargos pagos e principal baixado por desconto ficam
 zerados. A semântica das composições existentes em
 `GET /v1/finance/titles/{id}/settlements` não muda.
 
+## `GET /v1/finance/payments/export.csv`
+
+Status: implementado em 15/12/2026 (#270, F2-4 — exportação CSV de Pagamentos
+com escopo; decisões CSV-1/CSV-2 aprovadas). Exige `finance:read` e usa
+exatamente os mesmos filtros e o mesmo escopo da listagem `GET
+/v1/finance/payments`, em streaming e sem paginação.
+
+### Parâmetros
+
+Aceita os mesmos parâmetros de filtro da lista, combináveis e no máximo uma vez
+cada: `paid_from`, `paid_to` (datas civis `AAAA-MM-DD` inclusivas em
+`America/Sao_Paulo`), `method` (`cash`, `pix`, `bank_transfer`, `card`,
+`boleto`), `direction` (`receivable`, `payable`) e `company_id` (UUID da
+empresa; no escopo global filtra a empresa, no restrito só dentro dos CNPJs
+permitidos e fora do escopo devolve CSV vazio). **Não** aceita `limit` nem
+`cursor` (a exportação devolve todas as linhas elegíveis); a mera presença da
+chave `limit` ou `cursor` na query string, mesmo vazia (`?limit=`, `?cursor=`),
+já responde `400 VALIDATION_ERROR`, sem exigir valor. Qualquer parâmetro
+desconhecido, repetido, inválido, `paid_from > paid_to`, `limit` ou `cursor`
+responde `400 VALIDATION_ERROR` antes de qualquer escrita. Título legado sem
+CNPJ (`company_id` vazio) só aparece para escopo global; sem escopo financeiro
+resolvido a rota falha fechada com `503 FINANCE_SCOPE_UNAVAILABLE` (envelope
+JSON, sem iniciar o CSV).
+
+### Resposta e formato (CSV-1/CSV-2)
+
+Sucesso responde `200 OK` com:
+
+- `Content-Type: text/csv; charset=utf-8`
+- `Content-Disposition: attachment; filename="pagamentos-AAAA-MM-DD.csv"`, onde
+  `AAAA-MM-DD` é a data civil de geração em `America/Sao_Paulo`;
+- `X-Export-Generated-At` em UTC no formato RFC 3339 (pode incluir fração de
+  segundo);
+- `Cache-Control: no-store` e `X-Content-Type-Options: nosniff`.
+
+O arquivo é UTF-8 **com BOM** (`EF BB BF`), separador `;`, linhas terminadas
+em CRLF (RFC 4180) e a primeira linha é o cabeçalho abaixo. Valores textuais
+com `;`, aspas, CR ou LF são citados conforme RFC 4180; campos opcionais
+ausentes ficam vazios (nunca a palavra `null`). Os únicos textos livres,
+`party_name` e `reference`, quando iniciados por `=`, `+`, `-`, `@`, TAB ou CR,
+recebem um apóstrofo `'` como prefixo de neutralização de fórmulas; UUIDs,
+enums, datas, booleanos (`true`/`false`) e inteiros em centavos não são
+alterados. Instantes `paid_at`, `computed_at` e `reversed_at` são UTC em
+RFC 3339 (com fração quando existir); `interest_from` é data civil
+`AAAA-MM-DD`. Montantes são inteiros em centavos (`*_cents`). As linhas são
+ordenadas por `paid_at ASC, id ASC`, como a lista.
+
+Colunas, nesta ordem (39):
+
+```text
+id;installment_id;title_id;company_id;direction;party_id;party_name;amount_cents;principal_amount_cents;paid_at;method;reference;bank_account_id;cash_session_id;settlement_id;payment_amount_cents;principal_before_cents;principal_after_cents;penalty_total_cents;interest_total_cents;discount_total_cents;penalty_paid_cents;interest_paid_cents;principal_paid_cents;principal_written_off_cents;charges_paid_cents;total_due_cents;days_late;grace_days;rule_id;rule_version;interest_from;computed_at;reversed;reversal_id;reversal_reason_code;reversed_cents;principal_restored_cents;reversed_at
+```
+
+A semântica de cada coluna é a mesma de `GET /v1/finance/payments` (#269):
+`party_name` vem do serviço Party (vazio quando `party_id` é vazio/ausente),
+legado sem settlement mantém a composição zerada e `payment_amount_cents`/
+`total_due_cents` iguais a `amount_cents`, `principal_paid_cents` igual a
+`principal_amount_cents`. Campos de estorno são achatados do objeto `reversal`:
+`reversed=true` traz `reversal_id`, `reversal_reason_code` (espelha
+`reversal.reason_code`), `reversed_cents` (mesmo valor de
+`reversal.reversed_cents`/`payment_amount_reversed_cents`), `principal_restored_cents`
+e `reversed_at`; sem estorno, `reversed=false`, `reversal_id`/
+`reversal_reason_code`/`reversed_at` vazios e os dois `*_cents` de estorno
+valem `0`. A `note` do estorno nunca é exportada. Exportação vazia responde
+BOM + cabeçalho, sem linhas de dados.
+
+### Streaming, auditoria e efeitos
+
+A exportação lê em chunks limitados por cursor `(paid_at, id)` e descarrega
+cada chunk no cliente sem carregar todas as linhas em memória. Ao final grava
+uma única entrada append-only em `audit.log` com `action =
+finance.payments.exported`, `resource_type = finance.payment`, `resource_id`
+nulo, `outcome = success`, ator do principal autenticado e `detail` contendo
+apenas `paid_from`, `paid_to`, `method`, `direction`, `company_id` (filtros
+aplicados; `null` quando ausentes), `scope` (`global` ou `restricted`),
+`row_count` e `generated_at` (UTC). `party_name`, `reference`, `note` e dados
+pessoais nunca entram no log; a rota não publica evento de outbox e não altera
+pagamentos, settlements ou estornos. Requisições recusadas (400/401/403/503)
+ou interrompidas por falha de escrita não gravam auditoria.
+
+Erros antes do início do CSV usam o envelope JSON `{code, message, details,
+traceId}`: `400 VALIDATION_ERROR`, `401 AUTHENTICATION_REQUIRED`, `403
+PERMISSION_DENIED` (sem `finance:read`), `403 FINANCE_SCOPE_DENIED` (empresa
+ativa fora do escopo), `503 FINANCE_SCOPE_UNAVAILABLE` e `503
+FINANCE_UNAVAILABLE`. Essas falhas acontecem sempre antes da primeira escrita
+(BOM/cabeçalho): a primeira página de pagamentos é consultada e enriquecida
+(nomes de Party) antes de qualquer byte sair, então nenhuma delas chega a
+devolver `200` com um CSV apenas com cabeçalho.
+
+Falha depois de iniciado o streaming (BOM/cabeçalho ou alguma linha já
+escritos) **não** termina a resposta de forma aparentemente íntegra: a conexão
+é interrompida abruptamente (sem *trailer* de encerramento), de forma
+detectável pelo cliente como erro de leitura, nunca como um CSV completo. Não
+há envelope JSON nesse caso (o `200` e os headers já foram enviados) e nenhuma
+auditoria de sucesso é gravada.
+
 ## `POST /v1/finance/payments/{payment_id}/reversal`
 
 Status: implementado em 14/12/2026 (issue #284, Trello 996WOQIJ, [ADR

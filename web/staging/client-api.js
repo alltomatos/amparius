@@ -157,6 +157,7 @@
         err.cause = cause;
         throw err;
       }
+      if (response.ok && options.readResponse) return options.readResponse(response);
       let payload = {};
       try {
         payload = options.readJSON && response.ok ? await options.readJSON(response) : await response.json();
@@ -504,6 +505,33 @@
       return { items: payload.items, nextCursor: payload.next_cursor || null };
     }
 
+    async function exportPayments(filters, signal) {
+      if (mode !== "bearer") throw normalizeError(null, 401);
+      const { paid_from, paid_to, method, direction, company_id } = filters;
+      return request("/v1/finance/payments/export.csv", {
+        query: { paid_from, paid_to, method, direction, company_id },
+        privateRead: true,
+        signal,
+        async readResponse(response) {
+          const filename = response.headers.get("Content-Disposition")
+            ?.match(/^attachment; filename="(pagamentos-\d{4}-\d{2}-\d{2}\.csv)"$/i)?.[1];
+          if (response.status !== 200 || !filename ||
+              !/^text\/csv(?:;|$)/i.test(response.headers.get("Content-Type") || "")) {
+            throw invalidReadResponse();
+          }
+          try {
+            const blob = await response.blob();
+            if (!blob.size) throw invalidReadResponse();
+            return { blob, filename, generatedAt: response.headers.get("X-Export-Generated-At") };
+          } catch (cause) {
+            const error = new Error("Download interrompido.", { cause });
+            error.code = "DOWNLOAD_INTERRUPTED";
+            throw error;
+          }
+        },
+      });
+    }
+
     async function reversePayment(id, { reason_code, note }, key) {
       const result = await privateWrite("/v1/finance/payments/" + requireId(id, "Pagamento") + "/reversal",
         { reason_code, note }, idempotencyHeaders(key));
@@ -804,6 +832,7 @@
       listAgenda,
       listTitles,
       listPayments,
+      exportPayments,
       getPayment,
       reversePayment,
       getTitle,

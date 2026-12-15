@@ -122,7 +122,7 @@ func New(logger *slog.Logger, options ...Options) *Server {
 		s.mux,
 		requestID,
 		accessLog(logger, opts.Metrics),
-		recoverer(logger),
+		recoverer(logger, opts.Metrics),
 	)
 	return s
 }

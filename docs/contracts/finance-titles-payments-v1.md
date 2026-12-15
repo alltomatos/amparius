@@ -653,6 +653,57 @@ detectável pelo cliente como erro de leitura, nunca como um CSV completo. Não
 há envelope JSON nesse caso (o `200` e os headers já foram enviados) e nenhuma
 auditoria de sucesso é gravada.
 
+### Prazo de escrita e teto total (#335, follow-up da #270)
+
+O `WriteTimeout` global do servidor (15 s, contado desde o início da
+requisição) corta exportações grandes mesmo com um leitor lento mas
+progressivo — provado em hml com ~100 mil linhas (~33 MB), cortado em ~15 s
+(~93,8 mil linhas) com `http_export_aborted stage=flush`. Só nesta rota, o
+prazo de escrita da conexão é renovado a cada lote/flush do CSV (a cada
+`Write`, via `http.ResponseController.SetWriteDeadline`), em vez de fixo desde
+o início da requisição.
+
+A renovação por lote tem **dois limites simultâneos**, e o socket é sempre
+armado para o **menor dos dois** (clamp): `agora + 15 s` (a janela por lote,
+igual ao `WriteTimeout` global) **e** o prazo do contexto da exportação
+(teto total, ver abaixo). Perto do fim do teto total, o prazo armado no
+socket fica mais curto que 15 s — sem esse clamp, uma escrita já bloqueada
+poderia ultrapassar o teto total em até 15 s, porque o socket nunca saberia
+do prazo do contexto (achado P2, parecer r1 da #335). Entre lotes, o handler
+também verifica o contexto diretamente (`ctx.Err()`) antes de tentar a
+próxima escrita, para não depender só do socket.
+
+Um leitor parado continua sendo cortado: sem progresso, a escrita (ou o
+*flush* subsequente) do lote corrente estoura o prazo armado e a conexão é
+interrompida como descrito acima. A etapa registrada em log/métrica
+(`http_export_aborted`) é definida pelo ponto exato da falha, não por quando
+ela é observada:
+- falha na escrita/flush de qualquer lote do corpo, incluindo o BOM inicial
+  e o cabeçalho CSV → `stage=flush`;
+- falha ao consultar o próximo lote no banco → `stage=query`;
+- falha ao resolver nomes de partes (fornecedor/cliente) do lote →
+  `stage=party`;
+- falha ao gravar a auditoria de sucesso ao final → `stage=audit`.
+
+Propagar corretamente o erro do `Flush` exige que o `ResponseController`
+chegue à conexão HTTP real por trás do `statusRecorder` do log de acesso: o
+`statusRecorder` implementa `FlushError() error` (não só `http.Flusher`, que
+não devolve erro) especificamente para isso — sem o `FlushError`, o
+`ResponseController.Flush()` resolve para o `http.Flusher` sem erro do
+recorder antes de chegar à conexão real, e uma falha de flush (ex.: timeout
+de escrita) é silenciosamente tratada como sucesso, chegando mais tarde como
+uma falha de auditoria (`stage=audit`) em vez da etapa real (`stage=flush`)
+— achado P2 do parecer r2 da #335. O `WriteTimeout` global das demais rotas
+não muda.
+
+Além da renovação por lote, a exportação tem um teto total documentado de
+**5 minutos** (contados desde o início da requisição, via contexto), que
+encerra o export mesmo com um leitor sempre progressivo — generoso para ~100
+mil linhas, com folga para volumes maiores. Estourar esse teto durante a
+consulta ao banco aparece como `stage=query`; durante a escrita/flush de um
+lote, como `stage=flush` (pelo clamp acima); durante a auditoria final, como
+`stage=audit` — sempre pela mesma via de aborto já existente.
+
 ## `POST /v1/finance/payments/{payment_id}/reversal`
 
 Status: implementado em 14/12/2026 (issue #284, Trello 996WOQIJ, [ADR

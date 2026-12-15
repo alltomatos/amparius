@@ -60,3 +60,29 @@ func (r *statusRecorder) Flush() {
 		flusher.Flush()
 	}
 }
+
+// FlushError implementa a interface interna que http.ResponseController.Flush
+// procura primeiro (antes de http.Flusher). Sem isso, como statusRecorder já
+// satisfaz http.Flusher (método Flush sem retorno de erro), o
+// ResponseController nunca chega ao FlushError real da conexão por trás do
+// http.Server — ele resolve para o Flush acima e qualquer falha de escrita no
+// socket (ex.: timeout) é descartada, chegando como sucesso ao chamador
+// (parecer r2, #335, P2). FlushError repassa para o ResponseWriter original
+// via http.ResponseController, que localiza o FlushError/Flusher/Unwrap
+// reais da resposta HTTP de verdade.
+func (r *statusRecorder) FlushError() error {
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	return http.NewResponseController(r.ResponseWriter).Flush()
+}
+
+// Unwrap devolve o ResponseWriter original para http.ResponseController
+// (usado por #335 para renovar o prazo de escrita por lote na exportação CSV
+// de pagamentos). Sem isso, SetWriteDeadline/EnableFullDuplex etc. sempre
+// falham com http.ErrNotSupported, porque o campo embutido é a interface
+// http.ResponseWriter (só promove Header/Write/WriteHeader) e statusRecorder
+// envolve toda rota via accessLog.
+func (r *statusRecorder) Unwrap() http.ResponseWriter {
+	return r.ResponseWriter
+}

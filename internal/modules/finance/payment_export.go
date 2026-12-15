@@ -366,7 +366,7 @@ func (r *Repository) ExportPaymentsCSV(ctx context.Context, filter PaymentListFi
 
 	// UTF-8 com BOM (CSV-1); separador ';', linhas CRLF (RFC 4180).
 	if _, err := io.WriteString(w, "\uFEFF"); err != nil {
-		return 0, fmt.Errorf("escrever BOM do CSV: %w", err)
+		return 0, newExportAbortedError(ExportAbortStageFlush, fmt.Errorf("escrever BOM do CSV: %w", err))
 	}
 	var headerBuf bytes.Buffer
 	_ = csvWriteRecord(&headerBuf, paymentExportColumns)

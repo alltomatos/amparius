@@ -2,34 +2,54 @@
 help_id: erp-financeiro-parcelas
 title: Parcelas e títulos
 locale: pt-BR
-version: 7
+version: 8
 app: erp-web
 module: finance
 screen_id: erp.finance.titles
 kind: screen
 status: published
-updated_at: 2026-12-14
-keywords: [parcelas, títulos, vencimento, contraparte, situação, paginação, detalhe, histórico de baixas, baixa, aprovação, retomada, estorno]
+updated_at: 2026-12-15
+keywords: [parcelas, títulos, vencimento, filtros, direção, empresa, saldo de principal, situação persistida, carregar mais, baixa, estorno, histórico de baixas]
 related: [erp-financeiro, caixa-sessoes-e-conciliacao, erp-financeiro-contas-a-pagar, erp-financeiro-contas-a-receber, erp-financeiro-pagamentos, erp-financeiro-estorno-baixa]
 ---
 
 ## Propósito
 
-Lista os títulos do financeiro dentro do **escopo financeiro de CNPJs do
+Lista as **parcelas** do financeiro dentro do **escopo financeiro de CNPJs do
 usuário** (global = todo o tenant; restrito = só os CNPJs atribuídos; legado
-sem CNPJ só no global), não apenas da empresa ativa da sessão. Abre o detalhe
-de cada título. No detalhe aparecem as parcelas, o histórico de baixas — com o
-selo de estorno quando houver — e a ação para baixar uma parcela, com valores em
-reais e centavos. Saldos e situações de título e parcela são líquidos de
-estornos: uma baixa estornada continua no histórico, mas deixa de contar como
-paga para o saldo.
+sem CNPJ só no global), não apenas da empresa ativa da sessão, em ordem de
+vencimento da parcela. Cada linha leva ao detalhe do título. No detalhe
+aparecem as parcelas, o histórico de baixas — com o selo de estorno quando
+houver — e a ação para baixar uma parcela, com valores em reais e centavos.
+Saldos de principal são líquidos de estornos: uma baixa estornada continua no
+histórico, mas deixa de contar como paga para o saldo.
 
 ## Quando usar
 
-Para conferir o que está em aberto, baixado, parcial ou cancelado, e para
-registrar a baixa de uma parcela. A lista não tem filtro de situação: todos os
-títulos retornados pela API aparecem. O detalhe é aberto pelo link da
-descrição do título.
+Para achar parcelas por vencimento, situação, direção ou empresa, conferir o
+que está em aberto, parcial, paga ou cancelada e registrar a baixa de uma
+parcela. Os filtros são aplicados ao clicar em **Aplicar filtros**. O detalhe
+é aberto pelo link da coluna Título.
+
+**Filtros**
+
+| Filtro | O que faz |
+|---|---|
+| Vencimento da parcela de / até | datas inclusivas, comparadas com o vencimento da **parcela**; se a data inicial for maior que a final, a tela avisa "O vencimento inicial deve ser anterior ou igual ao final." e não consulta |
+| Situação da parcela | Em aberto, Parcial, Paga ou Cancelada (padrão: Todas) |
+| Direção | A pagar ou A receber, conforme o título da parcela (padrão: Todas) |
+| Empresa | aparece quando há CNPJs no escopo; padrão "Todas do escopo". A lista mostra o identificador da empresa, não o nome |
+
+**Situação persistida x saldo de principal**
+
+A coluna **Situação da parcela** e o filtro de situação usam o estado
+**persistido** da parcela, gravado pelo servidor nas baixas e estornos. A
+coluna **Saldo de principal** é calculada na hora (valor da parcela menos
+baixas não estornadas) e **não inclui** multa, juros ou desconto. Por isso os
+dois podem divergir de forma transitória ou em dados antigos (por exemplo,
+parcela "Em aberto" com saldo zero); a tela mostra os dois valores como o
+servidor os devolve e não corrige o estado. O filtro de situação não olha o
+saldo.
 
 Pré-requisitos: licença `finance`, `finance:read` e empresa ativa resolvida.
 A lista e o detalhe respeitam o escopo financeiro de CNPJs do usuário
@@ -40,26 +60,31 @@ A lista e o detalhe respeitam o escopo financeiro de CNPJs do usuário
 
 | Campo | Obrigatório | Formato | Exemplo fictício |
 |---|---|---|---|
-| Vencimento | não (exibição) | data | 10/12/2026 |
-| Descrição | não (exibição) | texto; é o link para o detalhe | Serviço de velório |
-| Contraparte | não (exibição) | nome; sem nome, "Sem contraparte" | Funerária Exemplo |
-| Situação | não (exibição) | Em aberto, Parcialmente pago, Baixado ou Cancelado | Em aberto |
-| Valor | não (exibição) | reais, alinhado à direita | R$ 1.250,00 |
+| Vencimento da parcela | não (exibição) | data | 10/12/2026 |
+| Situação da parcela | não (exibição) | Em aberto, Parcial, Paga ou Cancelada (persistida) | Em aberto |
+| Direção | não (exibição) | A pagar ou A receber | A receber |
+| Pessoa | não (exibição) | nome; sem nome, "—" | Funerária Exemplo |
+| Valor da parcela | não (exibição) | reais | R$ 1.250,00 |
+| Saldo de principal | não (exibição) | reais, sem multa/juros/desconto | R$ 900,00 |
+| Título | não (exibição) | descrição e número da parcela; é o link para o detalhe | Serviço de velório · Parcela 1 |
 | Tipo do título | não (exibição, detalhe) | "A receber" ou "A pagar" | A receber |
 | Total, pago e saldo | não (exibição, detalhe) | reais | R$ 1.200,00 / R$ 300,00 / R$ 900,00 |
 | Histórico de baixas | não (exibição, detalhe) | data, parcela, valor, forma, referência, conta e sessão de caixa; selo de estorno com motivo e data quando houver | 06/12/2026 · Pix · COMP-1234 · Estornado |
 | Baixa legada sem settlement | não (exibição) | não aparece no histórico do título; consulte-a em Pagamentos | Pagamento 00000000 |
 
-A coluna mostra o nome da contraparte resolvida no tenant. Quando o título não
-tem contraparte vinculada, a lista mostra "Sem contraparte": é título lançado
-sem parte vinculada, não erro de tela.
+Quando o título não tem pessoa vinculada, a coluna Pessoa mostra "—": é título
+lançado sem parte vinculada, não erro de tela.
 
 ## Ações
 
-- **Abrir detalhe** — clique na descrição do título. O detalhe carrega título,
+- **Aplicar filtros** — recarrega a lista do início com os filtros escolhidos;
+  sem filtros, mostra todas as parcelas do escopo.
+- **Carregar mais (lista)** — busca a próxima página de parcelas (100 por vez),
+  sem duplicar linhas; some quando não há mais páginas.
+- **Abrir detalhe** — clique no link da coluna Título. O detalhe carrega título,
   parcelas e histórico; se um bloco falhar, os outros continuam visíveis.
-- **Voltar** — retorna à lista de títulos.
-- **Carregar mais** — o histórico pagina de 20 em 20 sem duplicar linhas.
+- **Voltar** — retorna à lista de parcelas, preservando o foco no link aberto.
+- **Carregar mais (histórico)** — o histórico pagina de 20 em 20 sem duplicar linhas.
 - **Baixar parcela** — informe valor (ou escolha **Quitação total** ou
   **Baixa parcial** quando a tela oferece o tipo de baixa), forma de pagamento
   e, opcionalmente, referência e data. Em dinheiro, se houver sessão de caixa
@@ -98,8 +123,8 @@ sem parte vinculada, não erro de tela.
 
 - `loading`: esqueleto na lista e carregamento por bloco no detalhe.
 - `success`: lista, detalhe, parcelas e histórico preenchidos.
-- `empty`: "Nenhum título para os filtros escolhidos." ou histórico vazio.
-- `error`: "Não foi possível carregar os títulos." com nova tentativa.
+- `empty`: "Nenhuma parcela encontrada." ou histórico vazio.
+- `error`: "Não foi possível carregar as parcelas." com **Tentar novamente**.
 - `atualizando`: rodapé "· atualizando…" sem apagar as linhas atuais.
 - `muitas solicitações`: aviso com o prazo de `Retry-After`; a sessão continua
   ativa e a tela permite tentar de novo depois do prazo.
@@ -128,6 +153,8 @@ sem parte vinculada, não erro de tela.
 | `APPROVAL_NOT_GRANTED` | pedido ainda não aprovado ou divergente da parcela/valor (409) | "A aprovação ainda não foi concedida para esta baixa." |
 | `IDEMPOTENCY_CONFLICT` | mesma chave reutilizada com dados diferentes (409) | "Esta tentativa já foi registrada com dados diferentes. Confira o histórico antes de continuar." |
 | `RATE_LIMITED` (429) | muitas solicitações em pouco tempo | "Muitas solicitações. Tente novamente em N s." com o prazo do `Retry-After` |
+| `FINANCE_SCOPE_UNAVAILABLE` (503) | escopo financeiro não resolvido (falha fechada) | "Escopo financeiro temporariamente indisponível." |
+| `VALIDATION_ERROR` (400) | filtro ou cursor inválido | a tela não envia datas invertidas; cursor inválido exige recarregar a lista |
 | `UNAVAILABLE` / `FINANCE_UNAVAILABLE` | financeiro indisponível | tentar novamente |
 
 ## Permissões

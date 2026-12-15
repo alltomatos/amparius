@@ -239,7 +239,11 @@ são `null` quando ausentes. `rule_id`, `rule_version` e `interest_from` são
 item traz também `reversal`, `null` quando a baixa nunca foi estornada e, caso
 contrário, um objeto com `reversal_id`, `reversed_at` (UTC), `reason_code`,
 `payment_amount_reversed_cents` e `principal_restored_cents`. O campo `note`
-do estorno nunca aparece aqui (ADR 0066 §1.2).
+do estorno nunca aparece aqui (ADR 0066 §1.2). Nota de nomenclatura: em
+`GET /v1/finance/payments` e `GET /v1/finance/payments/{id}`, o mesmo valor
+estornado é exposto como `reversal.reversed_cents`; nestas leituras de
+settlements e na resposta do `POST .../reversal` ele aparece como
+`payment_amount_reversed_cents`. O significado é o mesmo.
 
 ## `GET /v1/finance/titles/{id}/installments/{installmentId}/settlement-preview`
 
@@ -534,6 +538,9 @@ o pagamento tem um estorno gravado; `reversal` é `null` quando nunca foi
 estornado e, caso contrário, traz `reversal_id`, `reason_code`,
 `reversed_cents`, `principal_restored_cents` e `reversed_at` (UTC). O campo
 `note` do estorno nunca aparece aqui, só na tabela de estorno (ADR 0066 §1.2).
+Nota de nomenclatura: o mesmo valor estornado aparece como
+`payment_amount_reversed_cents` em `GET /v1/finance/titles/{id}/settlements` e
+na resposta do `POST .../reversal`; o conteúdo é o mesmo.
 `paid_cents`/`balance_cents` por parcela e por título (`GET /titles/{id}`,
 `GET /titles/{id}/installments`) passam a ser líquidos de estornos
 (ADR 0066 §4.2): um pagamento estornado deixa de contar como recebido/pago

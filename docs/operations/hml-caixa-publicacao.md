@@ -2370,14 +2370,47 @@ ordem explícita.
 - Métricas: `API_METRICS_PORT=9100` só em `127.0.0.1` dentro do contêiner:
   `docker exec amparius-staging-api-live-629dcc7 wget -qO- http://127.0.0.1:9100/metrics | grep amparius_http_request_duration_seconds`.
 
-### Não provado / NEEDS EVIDENCE (Testador de Homologação)
+### Homologação em hml (15/12/2026)
 
-- Navegador autenticado: Pagamentos/estorno (diálogo, motivo controlado, selo Estornado,
-  invalidação de cache, impacto na lista/detalhe, permissão `finance:reverse_payment` para perfis
-  sem ela, estados 401/403/404/409/503, foco/teclado, ajuda índice 45/guia estorno v2, console/CSP
-  limpos) e efeitos de caixa conforme sessão (P4) em tela. → **NEEDS EVIDENCE (Testador)**.
-- A prova de ausência de `note` nos logs foi feita no caminho de sucesso e falha acima; não em
-  todos os códigos de erro possíveis.
+**APROVADO COM RESSALVAS** pelo Testador de Homologação no parecer
+`docs/qa/hml-estorno-284-629dcc7-2026-12-15.md`, com 9 prints e
+`evidencias-tecnicas.md` em `docs/qa/evidencias/estorno-284-629dcc7/`: os 6
+blocos do roteiro foram executados em navegador autenticado e por API. Foram
+provados permissão própria (`finance:reverse_payment`), diálogo (motivo, nota,
+estimativa de saldo/situação, offline, confirmação), estorno feliz com selo e
+motivo/data em São Paulo sem reload, saldos/status líquidos em AR e AP,
+histórico do título preservado, LIFO (`409 REVERSAL_NOT_LATEST`), `409
+REVERSAL_ALREADY_EXISTS`, `409 REVERSAL_CASH_SESSION_IN_BATCH`, `409
+IDEMPOTENCY_CONFLICT`, retry após 503 preservando chave/corpo, Caixa aberto
+líquido, snapshot de Caixa fechado intacto, ajuda índice 45/guia de estorno v2
+e console/CSP limpos com 0 5xx/429 na janela.
+
+Ressalvas baixas: divergência de nomenclatura do valor estornado entre
+endpoints (`reversed_cents` em `GET /payments` versus
+`payment_amount_reversed_cents` no POST e em `GET /titles/{id}/settlements`) —
+esclarecida por nota no contrato `finance-titles-payments-v1.md`; guia de
+estorno dizia “Parcialmente pago” onde a tela mostra “Parcial” — corrigido no
+guia v3 (índice 46); baixa legada sem settlement continua fora do histórico do
+título (documentado, não bloqueante).
+
+### Não provado em hml
+
+- Estorno real de baixa legada sem settlement: não executado para não alterar
+  dados de demonstração pré-existentes; o caminho é coberto por contrato e
+  testes locais do backend.
+- Estorno com composição não-zero (multa/juros/desconto/principal abatido sem
+  pagamento): hml não tem regra de encargo ativa; todas as composições foram
+  zero.
+- Escopo restrito por CNPJ no estorno: não há em hml usuário restrito com
+  `finance:reverse_payment`; 404 de pagamento existente fora do escopo não foi
+  provado. O 404 de UUID inexistente e o 403 sem permissão foram provados.
+- Estados 401/403/404/409-FINANCE_CONFLICT/503 na UI dentro do diálogo foram
+  simulados no cliente; o 409 de lote ativo foi real apenas na API. Isolamento
+  entre tenants distintos, leitor de tela, largura estreita, regressão completa
+  das demais telas e `audit.log`/outbox/`/metrics` no servidor não foram
+  exercitados nesta rodada.
+- A ausência de `note` nos logs foi confirmada no caminho de sucesso e falha;
+  não em todos os códigos de erro possíveis.
 - `go test ./...` completo não foi repetido (ver §7.20 para falhas de ambiente fora do diff); CI
   do GitHub não é gate.
-- Runbook registrado em commit local (sem push).
+- Runbook registrado no commit `ad6094d`, publicado na `main` junto com o parecer de hml.

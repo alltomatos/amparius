@@ -2,13 +2,13 @@
 help_id: erp-financeiro-estorno-baixa
 title: Estornar uma baixa
 locale: pt-BR
-version: 2
+version: 3
 app: erp-web
 module: finance
 screen_id: erp.finance.payments.reversal
 kind: modal
 status: published
-updated_at: 2026-12-14
+updated_at: 2026-12-15
 keywords: [estorno, baixa, pagamento, motivo, nota, auditoria, saldo, situação, permissão, legado]
 related: [erp-financeiro-pagamentos, erp-financeiro-parcelas, erp-financeiro-contas-a-pagar, erp-financeiro-contas-a-receber, caixa-sessoes-e-conciliacao]
 ---
@@ -41,9 +41,9 @@ por esse caminho, mas não aparecem no histórico de baixas do título.
 | Valor da baixa | não (exibição) | reais | R$ 250,00 |
 | Principal a restaurar | não (exibição) | reais | R$ 250,00 |
 | Saldo estimado do título após o estorno | não (exibição) | reais, calculado a partir dos saldos atuais | R$ 1.000,00 |
-| Situação estimada do título após o estorno | não (exibição) | Em aberto, Parcialmente pago ou Pago | Em aberto |
+| Situação estimada do título após o estorno | não (exibição) | Em aberto, Parcial ou Pago | Em aberto |
 | Saldo estimado da parcela após o estorno | não (exibição) | reais | R$ 500,00 |
-| Situação estimada da parcela após o estorno | não (exibição) | Em aberto, Parcialmente pago ou Pago | Em aberto |
+| Situação estimada da parcela após o estorno | não (exibição) | Em aberto, Parcial ou Pago | Em aberto |
 
 A estimativa usa os dados atuais do título e das parcelas só para orientar a
 confirmação. Ela não é o resultado garantido: se não puder ser calculada, a

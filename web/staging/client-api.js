@@ -492,6 +492,20 @@
       return { items: payload.items, nextCursor: payload.next_cursor || null };
     }
 
+    async function listInstallments({ due_from, due_to, status, direction, company_id, cursor, limit } = {}, signal) {
+      const payload = await privateRead("/v1/finance/installments", {
+        due_from, due_to, status, direction, company_id, cursor, limit,
+      }, readCentsJSON, signal);
+      if (!Array.isArray(payload?.items) ||
+          payload.items.some((item) => !item?.id || !item.title_id ||
+            typeof item.amount_cents !== "bigint" || typeof item.paid_cents !== "bigint" ||
+            typeof item.balance_cents !== "bigint") ||
+          (payload.next_cursor !== undefined && typeof payload.next_cursor !== "string")) {
+        throw invalidReadResponse();
+      }
+      return { items: payload.items, nextCursor: payload.next_cursor || null };
+    }
+
     async function listPayments(filters, signal) {
       const { paid_from, paid_to, method, direction, company_id, cursor } = filters;
       const payload = await privateRead("/v1/finance/payments", {
@@ -831,6 +845,7 @@
       searchPriceLists,
       listAgenda,
       listTitles,
+      listInstallments,
       listPayments,
       exportPayments,
       getPayment,

@@ -183,6 +183,7 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
     close();
     setSuccess(true);
     void client.invalidateQueries({ queryKey: scope });
+    void client.invalidateQueries({ queryKey: ["finance", "installments", tenantId, user.id] });
     void client.invalidateQueries({ queryKey: ["finance", "titles", user.companyId, user.id] });
     void client.invalidateQueries({ queryKey: ["finance", "titles", tenantId, user.id, title.data.direction] });
   }

@@ -68,6 +68,7 @@ export default function PaymentDetail({ api, scopeKey, id, listHref, t, canRever
     void client.invalidateQueries({ queryKey: scopeKey });
     const [, , tenantId, userId, companyId] = scopeKey;
     void client.invalidateQueries({ queryKey: ["finance-title-detail", tenantId, companyId, userId, item.title_id] });
+    void client.invalidateQueries({ queryKey: ["finance", "installments", tenantId, userId] });
     void client.invalidateQueries({ queryKey: ["finance", "titles", tenantId, userId, item.direction] });
     void client.invalidateQueries({ queryKey: ["finance", "titles", companyId, userId, "all"] });
     if (item.cash_session_id) {

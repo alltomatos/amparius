@@ -1096,6 +1096,31 @@ test("settlement preview uses authenticated GET, exact cents and cancellation", 
   }
 });
 
+test("lista parcelas com filtros, cursor opaco e centavos exatos", async () => {
+  const fetch = captureFetch([new Response(
+    '{"items":[{"id":"i","title_id":"t","amount_cents":9007199254740993,"paid_cents":1,"balance_cents":9007199254740992}],"next_cursor":"b"}',
+  )]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  const signal = new AbortController().signal;
+  const result = await api.listInstallments({
+    due_from: "2026-12-10", due_to: "2026-12-10", status: "open", direction: "receivable",
+    company_id: "company", cursor: "a+=", limit: 20,
+  }, signal);
+  const [{ url, init }] = fetch.calls;
+  const target = new URL(url);
+  assert.equal(target.pathname, "/v1/finance/installments");
+  assert.deepEqual(Object.fromEntries(target.searchParams), {
+    due_from: "2026-12-10", due_to: "2026-12-10", status: "open", direction: "receivable",
+    company_id: "company", cursor: "a+=", limit: "20",
+  });
+  assert.equal(init.headers.Authorization, "Bearer tok");
+  assert.equal(init.signal, signal);
+  assert.equal(result.nextCursor, "b");
+  assert.equal(result.items[0].amount_cents, 9007199254740993n);
+  assert.equal(result.items[0].paid_cents, 1n);
+  assert.equal(result.items[0].balance_cents, 9007199254740992n);
+});
+
 test("estorno envia o contrato com Bearer e chave idempotente", async () => {
   const id = "01900000-0000-7000-8000-000000000001";
   const record = { payment_id: id, reversal_id: "reversal-1", reversed_at: "2026-12-14T18:00:00Z" };

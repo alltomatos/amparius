@@ -697,9 +697,13 @@ uma falha de auditoria (`stage=audit`) em vez da etapa real (`stage=flush`)
 não muda.
 
 Além da renovação por lote, a exportação tem um teto total documentado de
-**5 minutos** (contados desde o início da requisição, via contexto), que
-encerra o export mesmo com um leitor sempre progressivo — generoso para ~100
-mil linhas, com folga para volumes maiores. Estourar esse teto durante a
+**5 minutos**, contados após a validação dos filtros — o prazo do contexto da
+exportação começa no handler, depois dos filtros e antes da primeira consulta
+(via contexto), não no início da requisição HTTP. Cada escrita tem até
+**15 segundos** dentro desse prazo: o socket é armado para o menor valor entre
+`agora + 15 s` e o tempo restante até o teto total (o clamp descrito acima).
+O teto encerra o export mesmo com um leitor sempre progressivo — generoso para
+~100 mil linhas, com folga para volumes maiores. Estourar esse teto durante a
 consulta ao banco aparece como `stage=query`; durante a escrita/flush de um
 lote, como `stage=flush` (pelo clamp acima); durante a auditoria final, como
 `stage=audit` — sempre pela mesma via de aborto já existente.

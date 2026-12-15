@@ -2,14 +2,14 @@
 help_id: erp-financeiro-pagamentos
 title: Consultar pagamentos
 locale: pt-BR
-version: 5
+version: 6
 app: erp-web
 module: finance
 screen_id: erp.finance.payments
 kind: screen
 status: published
 updated_at: 2026-12-15
-keywords: [pagamentos, baixas, recebimentos, filtros, cursor, detalhe, composição, juros, multa, desconto, contraparte]
+keywords: [pagamentos, baixas, filtros, cursor, detalhe, composição, juros, multa, desconto, contraparte, exportar, csv]
 related: [erp-financeiro-estorno-baixa, erp-financeiro, erp-financeiro-contas-a-pagar, erp-financeiro-contas-a-receber, erp-financeiro-parcelas]
 ---
 
@@ -17,7 +17,8 @@ related: [erp-financeiro-estorno-baixa, erp-financeiro, erp-financeiro-contas-a-
 
 Mostra as baixas (pagamentos) já registradas em Contas a pagar e Contas a
 receber, com filtros por período, método, direção e empresa, lista paginada e
-detalhe com a composição registrada da baixa. Usuários autorizados podem registrar o estorno integral no detalhe.
+detalhe com a composição registrada da baixa. Usuários autorizados podem
+registrar o estorno integral no detalhe e exportar a lista filtrada em CSV.
 
 ## Quando usar
 
@@ -77,9 +78,17 @@ distinguir.
   selecione **Exportar CSV**. O arquivo inclui todas as baixas elegíveis no
   seu escopo financeiro. A exportação usa os filtros aplicados na lista e
   abrange todas as páginas. Confira o escopo exibido antes de exportar.
-  Depois de receber o CSV, confira o escopo solicitado e a data-base em
-  São Paulo. Se houver interrupção, o aplicativo não oferece o CSV
-  daquela tentativa. Use **Exportar CSV** novamente.
+  A tela mostra apenas "Baixando CSV…" enquanto o arquivo é gerado, sem barra
+  de progresso. Exportações grandes podem levar até **5 minutos**: o servidor
+  renova o prazo de escrita a cada lote (até **15 segundos** por escrita) e
+  encerra a exportação em **5 minutos** no total, contados após a validação dos
+  filtros. Se a tentativa for interrompida (pelo prazo, pelo teto ou pela
+  rede), nenhum arquivo é baixado e o aplicativo não oferece o CSV daquela
+  tentativa; a mensagem pode dizer "Download interrompido. Se houver um
+  arquivo, ele pode estar incompleto.", mas a tela não dispara download nesse
+  caso. Use **Exportar CSV** novamente; para bases muito grandes, prefira
+  filtrar por período. Depois de receber o CSV, confira o escopo solicitado e
+  a data-base em São Paulo.
 - **Carregar mais** — busca a página seguinte com o cursor opaco devolvido pelo
   servidor, mantendo os filtros, e acrescenta as linhas sem duplicar as já
   exibidas. O botão só aparece quando há próxima página e ignora cliques

@@ -611,7 +611,8 @@ func withFinanceScope(resolver platformauth.FinanceScopeResolver, routes []https
 func financeAuthenticatedRoutes(repository *finance.Repository, identities *identity.Repository) []httpserver.AuthenticatedRoute {
 	resolver := financeScopeResolver(identities)
 	routes := withFinanceScope(resolver, finance.AuthenticatedRoutes(repository, identities))
-	return append(routes, withFinanceScope(resolver, finance.ApprovalAuthenticatedRoutes(repository, resolver))...)
+	routes = append(routes, withFinanceScope(resolver, finance.ApprovalAuthenticatedRoutes(repository, resolver))...)
+	return append(routes, withFinanceScope(resolver, finance.ReversalAuthenticatedRoutes(repository, resolver))...)
 }
 
 // withDevelopmentFinanceScope injeta o escopo global apenas na composição dev

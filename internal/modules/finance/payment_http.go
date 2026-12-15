@@ -97,6 +97,17 @@ func paymentListItemResponse(item PaymentListItem) map[string]any {
 		principalPaid = item.PrincipalAmountCents
 		totalDue = item.AmountCents
 	}
+	var reversal any
+	if item.Reversal != nil {
+		rev := item.Reversal
+		reversal = map[string]any{
+			"reversal_id":              rev.ID.String(),
+			"reason_code":              rev.ReasonCode,
+			"reversed_cents":           rev.PaymentAmountReversedCents,
+			"principal_restored_cents": rev.PrincipalRestoredCents,
+			"reversed_at":              rev.ReversedAt.UTC().Format(time.RFC3339Nano),
+		}
+	}
 	return map[string]any{
 		"id":                          item.ID.String(),
 		"installment_id":              item.InstallmentID.String(),
@@ -131,7 +142,7 @@ func paymentListItemResponse(item PaymentListItem) map[string]any {
 		"rule_version":                ruleVersion,
 		"interest_from":               interestFrom,
 		"computed_at":                 computedAt,
-		"reversed":                    false,
-		"reversal":                    nil,
+		"reversed":                    item.Reversal != nil,
+		"reversal":                    reversal,
 	}
 }

@@ -99,3 +99,18 @@ const paymentsClosed = [
 ];
 for (const [m, p] of paymentsClosed)
   test(`mantem fechada ${m} ${p}`, () => assert.ok(!allows(m, p)));
+
+// Estorno auditado de baixa (ADR 0066, issue #284, migration 0077).
+const reversal = ["POST", `/v1/finance/payments/${paymentId}/reversal`];
+test(`libera ${reversal[0]} ${reversal[1]}`, () => assert.ok(allows(...reversal)));
+
+const reversalClosed = [
+  ["GET", `/v1/finance/payments/${paymentId}/reversal`],
+  ["PUT", `/v1/finance/payments/${paymentId}/reversal`],
+  ["DELETE", `/v1/finance/payments/${paymentId}/reversal`],
+  ["POST", `/v1/finance/payments/${paymentId}/reversal/extra`],
+  ["POST", `/v1/finance/payments/${paymentId}/reversal/`],
+  ["POST", "/v1/finance/payments/x/reversal"],
+];
+for (const [m, p] of reversalClosed)
+  test(`mantem fechada ${m} ${p}`, () => assert.ok(!allows(m, p)));

@@ -914,18 +914,25 @@ func settlementBalance(amount, paid int64) int64 {
 }
 
 // installmentPrincipalReductionSQL é a ÚNICA definição da fórmula de redução
-// de principal de uma parcela (ADR 0058 §1.1; reworks #4/#5): por pagamento,
-// baixas com settlement usam o principal líquido de desconto
+// de principal de uma parcela (ADR 0058 §1.1; ADR 0066 §4.2; reworks #4/#5):
+// por pagamento, baixas com settlement usam o principal líquido de desconto
 // (principal_paid + principal_written_off); baixas legadas sem settlement caem
-// para payment.principal_amount. É soma simples, independente da ordem de
-// paid_at/gravação. Espera a linha externa aliased `i` com (tenant_id, id) e
-// devolve uma linha por pagamento da parcela. Consumida por
-// ListInstallmentBalances, GetTitleBalance, ProjectCashFlow e
-// installmentPrincipalBefore (prévia/baixa AR, AP e retomada).
+// para payment.principal_amount; o total de cada pagamento é líquido de
+// finance.payment_reversal.principal_restored (estorno devolve principal ao
+// saldo). É soma simples, independente da ordem de paid_at/gravação. Espera a
+// linha externa aliased `i` com (tenant_id, id) e devolve uma linha por
+// pagamento da parcela. Consumida por ListInstallmentBalances, GetTitleBalance,
+// ProjectCashFlow e installmentPrincipalBefore (prévia/baixa AR, AP e retomada).
 const installmentPrincipalReductionSQL = `SELECT pay.installment_id,
-       SUM(COALESCE(s.principal_paid + s.principal_written_off, pay.principal_amount)) AS total
+       SUM(COALESCE(s.principal_paid + s.principal_written_off, pay.principal_amount)
+           - COALESCE(rev.restored, 0)) AS total
 FROM finance.payment pay
 LEFT JOIN finance.settlement s ON s.tenant_id=pay.tenant_id AND s.payment_id=pay.id
+LEFT JOIN LATERAL (
+    SELECT SUM(r.principal_restored) AS restored
+    FROM finance.payment_reversal r
+    WHERE r.tenant_id=pay.tenant_id AND r.payment_id=pay.id
+) rev ON true
 WHERE pay.tenant_id=i.tenant_id AND pay.installment_id=i.id
 GROUP BY pay.installment_id`
 
@@ -944,9 +951,14 @@ func (r *Repository) ListInstallmentBalances(ctx context.Context, titleID uuid.U
 			       COALESCE(p.paid,'0')::text, (i.amount - COALESCE(reduction.total,0))::text
 			FROM finance.installment i
 			LEFT JOIN (
-				SELECT pay.installment_id, SUM(pay.amount) AS paid
+				SELECT pay.installment_id, SUM(pay.amount - COALESCE(rev.reversed, 0)) AS paid
 				FROM finance.payment pay
 				JOIN finance.installment pi ON pi.id=pay.installment_id AND pi.tenant_id=pay.tenant_id
+				LEFT JOIN LATERAL (
+					SELECT SUM(r.payment_amount_reversed) AS reversed
+					FROM finance.payment_reversal r
+					WHERE r.tenant_id=pay.tenant_id AND r.payment_id=pay.id
+				) rev ON true
 				WHERE pay.tenant_id=$1 AND ($2='00000000-0000-0000-0000-000000000000'::uuid OR pi.title_id=$2)
 				GROUP BY pay.installment_id
 			) p ON p.installment_id=i.id
@@ -969,9 +981,9 @@ func (r *Repository) ListInstallmentBalances(ctx context.Context, titleID uuid.U
 				return err
 			}
 			// PaidCents preserva a semântica legada (dinheiro recebido/pago em
-			// caixa); o saldo, porém, segue o principal residual (ADR 0058
-			// §1.1), que já desconta o principal quitado via desconto, não só
-			// o dinheiro pago.
+			// caixa), líquido de estornos (ADR 0066 §4.2/§7.2); o saldo segue o
+			// principal residual (ADR 0058 §1.1), que já desconta o principal
+			// quitado via desconto, não só o dinheiro pago.
 			item.PaidCents, err = numericToCents(paid)
 			if err != nil {
 				return err
@@ -1005,7 +1017,10 @@ func (r *Repository) GetTitleBalance(ctx context.Context, titleID uuid.UUID) (Ti
 		}
 		return tx.QueryRow(ctx, `
 			SELECT t.amount::text,
-			       COALESCE((SELECT SUM(p.amount) FROM finance.payment p
+			       COALESCE((SELECT SUM(p.amount - COALESCE((
+			                     SELECT SUM(r.payment_amount_reversed) FROM finance.payment_reversal r
+			                     WHERE r.tenant_id=p.tenant_id AND r.payment_id=p.id),0))
+			                 FROM finance.payment p
 			                 JOIN finance.installment pi ON pi.tenant_id=p.tenant_id AND pi.id=p.installment_id
 			                 WHERE p.tenant_id=t.tenant_id AND pi.title_id=t.id),0)::text,
 			       COALESCE((SELECT SUM(i.amount - COALESCE(reduction.total,0))

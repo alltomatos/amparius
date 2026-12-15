@@ -235,6 +235,12 @@ Valores monetários são inteiros em centavos; `paid_at` e `computed_at` são UT
 são `null` quando ausentes. `rule_id`, `rule_version` e `interest_from` são
 `null` quando a baixa não usou regra de encargo.
 
+**Campo aditivo `reversal` (ADR 0066 §7.2, implementado nesta fatia):** cada
+item traz também `reversal`, `null` quando a baixa nunca foi estornada e, caso
+contrário, um objeto com `reversal_id`, `reversed_at` (UTC), `reason_code`,
+`payment_amount_reversed_cents` e `principal_restored_cents`. O campo `note`
+do estorno nunca aparece aqui (ADR 0066 §1.2).
+
 ## `GET /v1/finance/titles/{id}/installments/{installmentId}/settlement-preview`
 
 Requer `finance:read`. Calcula a mesma composição da baixa para o saldo atual
@@ -520,8 +526,19 @@ Campos do pagamento: `id`, `installment_id`, `title_id`, `company_id`,
 `discount_total_cents`, `penalty_paid_cents`, `interest_paid_cents`,
 `principal_paid_cents`, `principal_written_off_cents`, `charges_paid_cents`,
 `total_due_cents`, `days_late`, `grace_days`, `rule_id`, `rule_version`,
-`interest_from`, `computed_at`. Campos aditivos da F2-3: `reversed` (nesta
-fatia sempre `false`) e `reversal` (nesta fatia sempre `null`).
+`interest_from`, `computed_at`.
+
+**Campos aditivos `reversed`/`reversal` (ADR 0066 §7.2, implementado em
+14/12/2026 junto com o estorno auditado da #284):** `reversed` é `true` quando
+o pagamento tem um estorno gravado; `reversal` é `null` quando nunca foi
+estornado e, caso contrário, traz `reversal_id`, `reason_code`,
+`reversed_cents`, `principal_restored_cents` e `reversed_at` (UTC). O campo
+`note` do estorno nunca aparece aqui, só na tabela de estorno (ADR 0066 §1.2).
+`paid_cents`/`balance_cents` por parcela e por título (`GET /titles/{id}`,
+`GET /titles/{id}/installments`) passam a ser líquidos de estornos
+(ADR 0066 §4.2): um pagamento estornado deixa de contar como recebido/pago
+para o saldo, mesmo continuando visível (e marcado `reversed: true`) na
+listagem e no detalhe de pagamentos.
 
 **Baixa legada sem settlement:** quando não existe linha em
 `finance.settlement`, `settlement_id`, `rule_id`, `rule_version`,
@@ -532,6 +549,79 @@ principal legado (`payment.principal_amount`, que no legado é igual a
 multa, juros, desconto, encargos pagos e principal baixado por desconto ficam
 zerados. A semântica das composições existentes em
 `GET /v1/finance/titles/{id}/settlements` não muda.
+
+## `POST /v1/finance/payments/{payment_id}/reversal`
+
+Status: implementado em 14/12/2026 (issue #284, Trello 996WOQIJ, [ADR
+0066](../adr/0066-estorno-auditado-baixa-financeiro.md)). Estorno auditado de
+uma baixa (pagamento) existente.
+
+Exige a permissão própria **`finance:reverse_payment`** (ADR 0066 P3) —
+deliberadamente separada de `finance:write`; ter `finance:write` não basta, e
+quem fez a baixa original pode estorná-la (não há segundo aprovador nesta
+fatia). Exige o cabeçalho `Idempotency-Key` (1 a 200 caracteres); ausente ou
+fora do tamanho responde `400 VALIDATION_ERROR`.
+
+```json
+{"reason_code":"erro_operacional","note":"observação interna opcional"}
+```
+
+| Campo | Regra |
+| --- | --- |
+| `reason_code` | Obrigatório, vocabulário controlado. Ausente ou inválido responde `400 VALIDATION_ERROR`. |
+| `note` | Opcional, até 500 caracteres. Acima disso responde `400 VALIDATION_ERROR`. **Nunca é logada, auditada, enviada ao outbox nem devolvida em nenhuma resposta** — é dado livre, pode conter PII, e fica só na tabela de estorno (ADR 0066 §1.2). |
+
+Comportamento (ADR 0066 P1–P6):
+
+- **Somente a baixa íntegra e mais recente:** só a última baixa não estornada
+  da parcela (LIFO) pode ser estornada; tentar estornar uma baixa anterior
+  responde `409 REVERSAL_NOT_LATEST`. Não há estorno parcial.
+- **Escopo por CNPJ:** pagamento inexistente, de outro tenant ou fora do
+  escopo restrito do usuário responde `404 FINANCE_REFERENCE_NOT_FOUND`, sem
+  revelar existência; sem escopo resolvido, `503 FINANCE_SCOPE_UNAVAILABLE`.
+- **Sessão de caixa (P4):** se o pagamento foi baixado numa sessão de caixa
+  ainda aberta, o estorno ajusta o total líquido esperado da sessão por
+  compensação (sem gravar `cash_movement` automático). Se a sessão já está
+  fechada mas fora de um lote de conferência ativo, o estorno é permitido e o
+  snapshot congelado da sessão (`expected_amount`/`counted_amount`/
+  `difference_amount`) não muda. Se a sessão está vinculada a um lote de
+  conferência ainda ativo (`cash_batch_item.released_at IS NULL`), o estorno é
+  bloqueado com `409 REVERSAL_CASH_SESSION_IN_BATCH`.
+- **Recálculo de saldo/status:** o principal restaurado volta ao saldo da
+  parcela e do título; `paid_cents`/`balance_cents` e o `status` da parcela e
+  do título são recalculados líquidos do estorno (ADR 0066 §4.2).
+- **`reversed_at`:** sempre o instante do servidor no momento do estorno,
+  nunca informado pelo chamador (P6).
+- **Idempotência:** repetir a mesma `Idempotency-Key` com o mesmo corpo
+  devolve o mesmo resultado; reutilizá-la com corpo diferente responde
+  `409 IDEMPOTENCY_CONFLICT`. Pagamento já estornado responde
+  `409 REVERSAL_ALREADY_EXISTS`.
+
+Resposta `201 Created`:
+
+```json
+{
+  "reversal_id": "<uuid>",
+  "payment_id": "<uuid>",
+  "settlement_id": "<uuid ou null>",
+  "installment_id": "<uuid>",
+  "reason_code": "erro_operacional",
+  "payment_amount_reversed_cents": 25600,
+  "penalty_reversed_cents": 500,
+  "interest_reversed_cents": 100,
+  "principal_reversed_cents": 25000,
+  "written_off_reversed_cents": 0,
+  "principal_restored_cents": 25000,
+  "principal_before_cents": 0,
+  "principal_after_cents": 25000,
+  "reversed_by": "<user uuid>",
+  "reversed_at": "2026-12-14T18:00:00Z"
+}
+```
+
+A resposta nunca inclui `note`. `settlement_id` é o settlement da baixa
+estornada ou `null` em pagamento legado sem settlement (mesmo vínculo gravado em
+`finance.payment_reversal` e enviado em auditoria/evento).
 
 ## `PATCH /v1/finance/titles/{id}/cost-center`
 
@@ -592,14 +682,17 @@ Envelope `{code, message, details, traceId}`.
 | --- | --- | --- |
 | `AUTHENTICATION_REQUIRED` | 401 | credencial ausente ou inválida |
 | `SCOPE_FORBIDDEN` | 403 | empresa/tenant fora do escopo do principal |
-| `PERMISSION_DENIED` | 403 | papel sem `finance:read`/`finance:write` |
+| `PERMISSION_DENIED` | 403 | papel sem `finance:read`/`finance:write`/`finance:reverse_payment` |
 | `FINANCE_SCOPE_DENIED` | 403 | empresa ativa da sessão fora do escopo financeiro do usuário, empresa do principal fora do escopo na criação de título, ou sessão de caixa/conta visível com empresa divergente da do título (coerência) |
 | `FINANCE_SCOPE_UNAVAILABLE` | 503 | escopo financeiro não resolvido (fail-closed) |
-| `VALIDATION_ERROR` | 400 | corpo, campo, pagamento ou filtro inválido (`limit`, `cursor`, `paid_from`/`paid_to`, `method`, `direction`, `company_id`), `Idempotency-Key` ausente/inválida, consulta de duplicata sem os campos mínimos |
+| `VALIDATION_ERROR` | 400 | corpo, campo, pagamento ou filtro inválido (`limit`, `cursor`, `paid_from`/`paid_to`, `method`, `direction`, `company_id`), `Idempotency-Key` ausente/inválida, consulta de duplicata sem os campos mínimos, `reason_code` ausente/inválido ou `note` acima de 500 caracteres no estorno |
 | `FINANCE_REFERENCE_NOT_FOUND` | 404 | título, parcela, pagamento, **contraparte** ou referência inexistente, de outro tenant, **ou alvo (título, parcela, pagamento, sessão, conta) fora do escopo restrito do usuário** — mesma equivalência de inexistente |
 | `FINANCE_CONFLICT` | 409 | domínio rejeitado, sobrepagamento ou duplicidade |
 | `CASH_SESSION_ALREADY_CLOSED` | 409 | nova baixa vinculada a caixa fechado |
-| `IDEMPOTENCY_CONFLICT` | 409 | chave de baixa reutilizada com outro vínculo ou corpo incompatível com uma baixa vinculada; chave de reclassificação reutilizada com outro título ou destino; chave de criação de título reutilizada com título ou parcelas divergentes |
+| `REVERSAL_NOT_LATEST` | 409 | tentativa de estornar uma baixa que não é a última não estornada da parcela (ADR 0066 P5) |
+| `REVERSAL_ALREADY_EXISTS` | 409 | pagamento já estornado |
+| `REVERSAL_CASH_SESSION_IN_BATCH` | 409 | sessão de caixa do pagamento vinculada a lote de conferência ainda ativo (ADR 0066 P4) |
+| `IDEMPOTENCY_CONFLICT` | 409 | chave de baixa reutilizada com outro vínculo ou corpo incompatível com uma baixa vinculada; chave de reclassificação reutilizada com outro título ou destino; chave de criação de título reutilizada com título ou parcelas divergentes; chave de estorno reutilizada com corpo diferente |
 | `VERSION_CONFLICT` | 409 | `expected_version` diferente da versão atual do título na reclassificação de centro de custo |
 | `FINANCE_UNAVAILABLE` | 503 | repositório indisponível; na criação de título com `party_id`, também a validação de contraparte não configurada (`ErrPartyValidationUnavailable`) — nada é gravado |
 

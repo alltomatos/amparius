@@ -46,6 +46,9 @@ type PaymentListItem struct {
 	PartyID    uuid.UUID
 	PartyName  string
 	Settlement *Settlement
+	// Reversal é o estorno auditado da baixa (ADR 0066 §7.2), nil quando o
+	// pagamento nunca foi estornado.
+	Reversal *PaymentReversal
 }
 
 func (p PaymentListPosition) encode() string {
@@ -167,13 +170,18 @@ const paymentReadSelect = `p.id,p.tenant_id,p.installment_id,
 	COALESCE((s.penalty_paid*100)::bigint,0),COALESCE((s.interest_paid*100)::bigint,0),
 	COALESCE((s.principal_paid*100)::bigint,0),COALESCE((s.principal_written_off*100)::bigint,0),
 	COALESCE((s.charges_paid*100)::bigint,0),COALESCE((s.total_due*100)::bigint,0),
-	COALESCE(s.days_late,0),COALESCE(s.grace_days,0),s.interest_from,s.computed_at`
+	COALESCE(s.days_late,0),COALESCE(s.grace_days,0),s.interest_from,s.computed_at,
+	r.id,r.reason_code,(r.payment_amount_reversed*100)::bigint,(r.principal_restored*100)::bigint,r.reversed_at`
 
 func scanPaymentListItem(row pgx.Row) (PaymentListItem, error) {
 	var item PaymentListItem
 	var settlementID *uuid.UUID
 	var settlement Settlement
 	var computedAt *time.Time
+	var reversalID *uuid.UUID
+	var reversalReasonCode *string
+	var reversalAmountCents, reversalPrincipalRestoredCents *int64
+	var reversalReversedAt *time.Time
 	err := row.Scan(
 		&item.ID, &item.TenantID, &item.InstallmentID, &item.BankAccountID,
 		&item.AmountCents, &item.PrincipalAmountCents,
@@ -188,6 +196,7 @@ func scanPaymentListItem(row pgx.Row) (PaymentListItem, error) {
 		&settlement.PrincipalPaidCents, &settlement.PrincipalWrittenOffCents,
 		&settlement.ChargesPaidCents, &settlement.TotalDueCents,
 		&settlement.DaysLate, &settlement.GraceDays, &settlement.InterestFrom, &computedAt,
+		&reversalID, &reversalReasonCode, &reversalAmountCents, &reversalPrincipalRestoredCents, &reversalReversedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PaymentListItem{}, ErrNotFound
@@ -205,6 +214,18 @@ func scanPaymentListItem(row pgx.Row) (PaymentListItem, error) {
 			settlement.ComputedAt = *computedAt
 		}
 		item.Settlement = &settlement
+	}
+	if reversalID != nil {
+		item.Reversal = &PaymentReversal{
+			ID:                         *reversalID,
+			TenantID:                   item.TenantID,
+			PaymentID:                  item.ID,
+			InstallmentID:              item.InstallmentID,
+			ReasonCode:                 *reversalReasonCode,
+			PaymentAmountReversedCents: *reversalAmountCents,
+			PrincipalRestoredCents:     *reversalPrincipalRestoredCents,
+			ReversedAt:                 *reversalReversedAt,
+		}
 	}
 	return item, nil
 }
@@ -263,6 +284,7 @@ func (r *Repository) listPayments(ctx context.Context, tenantID uuid.UUID, filte
 			JOIN finance.installment i ON i.tenant_id=p.tenant_id AND i.id=p.installment_id
 			JOIN finance.title t ON t.tenant_id=i.tenant_id AND t.id=i.title_id
 			LEFT JOIN finance.settlement s ON s.tenant_id=p.tenant_id AND s.payment_id=p.id
+				LEFT JOIN finance.payment_reversal r ON r.tenant_id=p.tenant_id AND r.payment_id=p.id
 			WHERE p.tenant_id=$1
 			  AND ($2::timestamptz IS NULL OR p.paid_at >= $2)
 			  AND ($3::timestamptz IS NULL OR p.paid_at < $3)
@@ -346,6 +368,7 @@ func (r *Repository) GetPaymentByID(ctx context.Context, id uuid.UUID) (PaymentL
 			JOIN finance.installment i ON i.tenant_id=p.tenant_id AND i.id=p.installment_id
 			JOIN finance.title t ON t.tenant_id=i.tenant_id AND t.id=i.title_id
 			LEFT JOIN finance.settlement s ON s.tenant_id=p.tenant_id AND s.payment_id=p.id
+				LEFT JOIN finance.payment_reversal r ON r.tenant_id=p.tenant_id AND r.payment_id=p.id
 			WHERE p.tenant_id=$1 AND p.id=$2
 			  AND ($3::uuid[] IS NULL OR t.company_id = ANY($3))`, tenantID, id, scopeCompanyIDs))
 		return scanErr

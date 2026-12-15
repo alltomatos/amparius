@@ -852,8 +852,14 @@ const cashTotalsSQL = `WITH movements AS (
 		COALESCE(sum(amount) FILTER (WHERE kind='out'), 0) AS total_out
 	FROM finance.cash_movement WHERE tenant_id=$1 AND session_id=$2
 ), methods AS (
-	SELECT method, sum(amount) AS amount FROM finance.payment
-	WHERE tenant_id=$1 AND session_id=$2 GROUP BY method
+	SELECT pay.method, sum(pay.amount - COALESCE(rev.reversed, 0)) AS amount
+	FROM finance.payment pay
+	LEFT JOIN LATERAL (
+		SELECT SUM(r.payment_amount_reversed) AS reversed
+		FROM finance.payment_reversal r
+		WHERE r.tenant_id=pay.tenant_id AND r.payment_id=pay.id
+	) rev ON true
+	WHERE pay.tenant_id=$1 AND pay.session_id=$2 GROUP BY pay.method
 ), payments AS (
 	SELECT COALESCE(max(amount) FILTER (WHERE method='cash'), 0) AS cash,
 		COALESCE(jsonb_object_agg(method, (amount * 100)::bigint), '{}'::jsonb) AS by_method

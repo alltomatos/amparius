@@ -297,8 +297,10 @@ func (r *Repository) PreviewInstallmentSettlement(ctx context.Context, titleID, 
 
 		var priorPenaltyTotal, priorPenaltyPaid int64
 		var priorInterestFrom *time.Time
-		priorRow := tx.QueryRow(ctx, `SELECT `+settlementColumns+` FROM finance.settlement
-			WHERE tenant_id=$1 AND installment_id=$2 ORDER BY paid_at DESC, id DESC LIMIT 1`, tenantID, installmentID)
+		priorRow := tx.QueryRow(ctx, `SELECT `+settlementColumns+` FROM finance.settlement s
+			WHERE s.tenant_id=$1 AND s.installment_id=$2
+			  AND NOT EXISTS (SELECT 1 FROM finance.payment_reversal r WHERE r.tenant_id=s.tenant_id AND r.payment_id=s.payment_id)
+			ORDER BY s.paid_at DESC, s.id DESC LIMIT 1`, tenantID, installmentID)
 		priorSettlement, priorErr := scanSettlement(priorRow)
 		if priorErr == nil {
 			priorPenaltyTotal = priorSettlement.PenaltyTotalCents
@@ -352,6 +354,9 @@ type Settlement struct {
 	// ListTitleSettlements, que faz o JOIN; demais consultas deixam-os zerados.
 	Method, Reference            string
 	BankAccountID, CashSessionID uuid.UUID
+	// Reversal é o estorno auditado da baixa (ADR 0066 §7.2); preenchido só
+	// por ListTitleSettlements, nil quando a baixa nunca foi estornada.
+	Reversal *PaymentReversal
 }
 
 const settlementColumns = `id,tenant_id,payment_id,installment_id,
@@ -379,6 +384,10 @@ func scanSettlement(row pgx.Row) (Settlement, error) {
 // trazidos pelo JOIN de ListTitleSettlements.
 func scanSettlementWithPayment(row pgx.Row) (Settlement, error) {
 	var item Settlement
+	var reversalID *uuid.UUID
+	var reversalReasonCode *string
+	var reversalAmountCents, reversalPrincipalRestoredCents *int64
+	var reversalReversedAt *time.Time
 	err := row.Scan(&item.ID, &item.TenantID, &item.PaymentID, &item.InstallmentID,
 		&item.RuleID, &item.RuleVersion,
 		&item.PaymentAmountCents, &item.PrincipalBeforeCents, &item.PrincipalAfterCents,
@@ -386,8 +395,24 @@ func scanSettlementWithPayment(row pgx.Row) (Settlement, error) {
 		&item.PenaltyPaidCents, &item.InterestPaidCents, &item.PrincipalPaidCents,
 		&item.PrincipalWrittenOffCents, &item.ChargesPaidCents, &item.TotalDueCents,
 		&item.DaysLate, &item.GraceDays, &item.InterestFrom, &item.PaidAt, &item.ComputedAt,
-		&item.Method, &item.Reference, &item.BankAccountID, &item.CashSessionID)
-	return item, err
+		&item.Method, &item.Reference, &item.BankAccountID, &item.CashSessionID,
+		&reversalID, &reversalReasonCode, &reversalAmountCents, &reversalPrincipalRestoredCents, &reversalReversedAt)
+	if err != nil {
+		return item, err
+	}
+	if reversalID != nil {
+		item.Reversal = &PaymentReversal{
+			ID:                         *reversalID,
+			TenantID:                   item.TenantID,
+			PaymentID:                  item.PaymentID,
+			InstallmentID:              item.InstallmentID,
+			ReasonCode:                 *reversalReasonCode,
+			PaymentAmountReversedCents: *reversalAmountCents,
+			PrincipalRestoredCents:     *reversalPrincipalRestoredCents,
+			ReversedAt:                 *reversalReversedAt,
+		}
+	}
+	return item, nil
 }
 
 // SettleInstallment executa a baixa determinística de uma parcela (ADR 0058
@@ -536,8 +561,10 @@ func (r *Repository) SettleInstallment(ctx context.Context, idempotencyKeyValue 
 		// acumulados e interest_from da última baixa (ADR §2.3).
 		var priorPenaltyTotal, priorPenaltyPaid int64
 		var priorInterestFrom *time.Time
-		priorRow := tx.QueryRow(ctx, `SELECT `+settlementColumns+` FROM finance.settlement
-			WHERE tenant_id=$1 AND installment_id=$2 ORDER BY paid_at DESC, id DESC LIMIT 1`, tenantID, installmentID)
+		priorRow := tx.QueryRow(ctx, `SELECT `+settlementColumns+` FROM finance.settlement s
+			WHERE s.tenant_id=$1 AND s.installment_id=$2
+			  AND NOT EXISTS (SELECT 1 FROM finance.payment_reversal r WHERE r.tenant_id=s.tenant_id AND r.payment_id=s.payment_id)
+			ORDER BY s.paid_at DESC, s.id DESC LIMIT 1`, tenantID, installmentID)
 		priorSettlement, priorErr := scanSettlement(priorRow)
 		if priorErr == nil {
 			priorPenaltyTotal = priorSettlement.PenaltyTotalCents
@@ -707,7 +734,8 @@ func (r *Repository) ListTitleSettlements(ctx context.Context, titleID uuid.UUID
 		s.days_late,s.grace_days,s.interest_from,s.paid_at,s.computed_at,
 		p.method,COALESCE(p.reference,''),
 		COALESCE(p.bank_account_id,'00000000-0000-0000-0000-000000000000'::uuid),
-		COALESCE(p.session_id,'00000000-0000-0000-0000-000000000000'::uuid)`
+		COALESCE(p.session_id,'00000000-0000-0000-0000-000000000000'::uuid),
+		r.id,r.reason_code,(r.payment_amount_reversed*100)::bigint,(r.principal_restored*100)::bigint,r.reversed_at`
 	result := []Settlement{}
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := requireTitleScopeOrEmpty(ctx, tx, tenantID, titleID); err != nil {
@@ -715,6 +743,7 @@ func (r *Repository) ListTitleSettlements(ctx context.Context, titleID uuid.UUID
 		}
 		rows, err := tx.Query(ctx, `SELECT `+settlementColumnsWithPayment+` FROM finance.settlement s
 			JOIN finance.payment p ON p.tenant_id=s.tenant_id AND p.id=s.payment_id
+			LEFT JOIN finance.payment_reversal r ON r.tenant_id=s.tenant_id AND r.payment_id=s.payment_id
 			WHERE s.tenant_id=$1
 			  AND s.installment_id IN (
 				SELECT id FROM finance.installment WHERE tenant_id=$1 AND title_id=$2

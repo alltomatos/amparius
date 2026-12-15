@@ -58,10 +58,15 @@ const (
 	// Deliberadamente distinta das permissões approve_*: quem define o teto
 	// não precisa ser quem aprova baixas acima dele.
 	PermissionFinanceConfigureApprovalThreshold Permission = "finance:configure_approval_threshold"
-	PermissionFuneralRead                       Permission = "funeral:read"
-	PermissionFuneralWrite                      Permission = "funeral:write"
-	PermissionInventoryRead                     Permission = "inventory:read"
-	PermissionInventoryWrite                    Permission = "inventory:write"
+	// PermissionFinanceReversePayment autoriza o estorno auditado de uma baixa
+	// (ADR 0066 §3/§9 P3): permissão própria, deliberadamente separada de
+	// finance:write, sem segundo aprovador nesta fatia; o autor original da
+	// baixa não é bloqueado de estornar.
+	PermissionFinanceReversePayment Permission = "finance:reverse_payment"
+	PermissionFuneralRead           Permission = "funeral:read"
+	PermissionFuneralWrite          Permission = "funeral:write"
+	PermissionInventoryRead         Permission = "inventory:read"
+	PermissionInventoryWrite        Permission = "inventory:write"
 
 	// Permissões finas de administração de acesso (ADR 0056 §2, RBAC-01B).
 	// São as mesmas concedidas ao grupo access_manager na migration 0048 e a

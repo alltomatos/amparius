@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -146,8 +147,16 @@ func loadSessionCashAmounts(ctx context.Context, tx pgx.Tx, tenantID, sessionID 
 		result.CountedByMethod["cash"] = *countedCents
 	}
 
-	paymentRows, err := tx.Query(ctx, `SELECT method, (sum(amount)*100)::bigint FROM finance.payment
-		WHERE tenant_id=$1 AND session_id=$2 GROUP BY method`, tenantID, sessionID)
+	paymentRows, err := tx.Query(ctx, `
+		SELECT pay.method, (sum(pay.amount - COALESCE(rev.reversed, 0)) * 100)::bigint
+		FROM finance.payment pay
+		LEFT JOIN LATERAL (
+			SELECT SUM(r.payment_amount_reversed) AS reversed
+			FROM finance.payment_reversal r
+			WHERE r.tenant_id=pay.tenant_id AND r.payment_id=pay.id
+		) rev ON true
+		WHERE pay.tenant_id=$1 AND pay.session_id=$2
+		GROUP BY pay.method`, tenantID, sessionID)
 	if err != nil {
 		return result, err
 	}
@@ -257,6 +266,15 @@ func (r *Repository) CreateCashBatch(ctx context.Context, key string, request Ca
 			return lookupErr
 		}
 
+		// Locks das sessões ANTES de qualquer cálculo do lote, em ordem estável
+		// de UUID (rework parecer r2 P2): serializa contra ReversePayment e
+		// evita deadlock quando o mesmo conjunto é incluído fora de ordem.
+		sessionIDs := append([]uuid.UUID(nil), request.SessionIDs...)
+		sort.Slice(sessionIDs, func(i, j int) bool { return sessionIDs[i].String() < sessionIDs[j].String() })
+		if err := lockCashSessionsSorted(ctx, tx, tenantID, sessionIDs); err != nil {
+			return err
+		}
+
 		batch, err := scanCashBatch(tx.QueryRow(ctx, `
 			INSERT INTO finance.cash_batch (tenant_id, company_id, destination_session_id, status, idempotency_key)
 			VALUES ($1,$2,$3,'draft',$4) RETURNING `+cashBatchColumns,
@@ -264,7 +282,7 @@ func (r *Repository) CreateCashBatch(ctx context.Context, key string, request Ca
 		if err != nil {
 			return fmt.Errorf("inserir lote de caixa: %w", err)
 		}
-		for _, sessionID := range request.SessionIDs {
+		for _, sessionID := range sessionIDs {
 			if err := requireCashSessionInCompany(ctx, tx, tenantID, sessionID, companyID); err != nil {
 				return err
 			}
@@ -315,7 +333,61 @@ func cashBatchMatchesRequest(ctx context.Context, tx pgx.Tx, tenantID, batchID u
 	return true, nil
 }
 
+// lockCashSessionsSorted trava as sessões de caixa em ordem estável de UUID
+// (FOR UPDATE compartilhado com ReversePayment, ADR 0066 P4) antes de qualquer
+// leitura de totais que vá ser persistida (rework parecer r2 P2).
+func lockCashSessionsSorted(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, sessionIDs []uuid.UUID) error {
+	seen := make(map[uuid.UUID]struct{}, len(sessionIDs))
+	unique := make([]uuid.UUID, 0, len(sessionIDs))
+	for _, id := range sessionIDs {
+		if id == uuid.Nil {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	sort.Slice(unique, func(i, j int) bool { return unique[i].String() < unique[j].String() })
+	for _, id := range unique {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM finance.cash_session WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
+			tenantID, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// lockCashBatchActiveSessions trava as sessões dos itens ativos do lote em
+// ordem estável antes de qualquer carga de totais em caminhos de mutação.
+func lockCashBatchActiveSessions(ctx context.Context, tx pgx.Tx, tenantID, batchID uuid.UUID) error {
+	rows, err := tx.Query(ctx, `SELECT session_id FROM finance.cash_batch_item
+		WHERE tenant_id=$1 AND batch_id=$2 AND released_at IS NULL`, tenantID, batchID)
+	if err != nil {
+		return err
+	}
+	sessions := make([]uuid.UUID, 0)
+	for rows.Next() {
+		var sessionID uuid.UUID
+		if err := rows.Scan(&sessionID); err != nil {
+			rows.Close()
+			return err
+		}
+		sessions = append(sessions, sessionID)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	return lockCashSessionsSorted(ctx, tx, tenantID, sessions)
+}
+
 func insertCashBatchItem(ctx context.Context, tx pgx.Tx, tenantID, batchID, sessionID uuid.UUID) error {
+	if err := lockCashSessionsSorted(ctx, tx, tenantID, []uuid.UUID{sessionID}); err != nil {
+		return err
+	}
 	amounts, err := loadSessionCashAmounts(ctx, tx, tenantID, sessionID)
 	if err != nil {
 		return err
@@ -369,6 +441,18 @@ func (r *Repository) recalcCashBatchTx(ctx context.Context, tx pgx.Tx, tenantID,
 		return CashBatch{}, err
 	}
 	itemRows.Close()
+
+	// Recalcula sob o lock das sessões ativas, em ordem estável, em todos os
+	// caminhos que persistem totais (criar, incluir, liberar, contar, fechar).
+	activeSessionIDs := make([]uuid.UUID, 0, len(items))
+	for _, item := range items {
+		if item.ReleasedAt == nil {
+			activeSessionIDs = append(activeSessionIDs, item.SessionID)
+		}
+	}
+	if err := lockCashSessionsSorted(ctx, tx, tenantID, activeSessionIDs); err != nil {
+		return CashBatch{}, err
+	}
 
 	expectedTotal := int64(0)
 	expectedByMethod := map[string]int64{"cash": 0}
@@ -736,6 +820,13 @@ func (r *Repository) AddCashBatchSession(ctx context.Context, id uuid.UUID, expe
 		if expectedVersion != version {
 			return ErrVersionConflict
 		}
+		// Lock compartilhado com ReversePayment (ADR 0066 P4): serializa
+		// inclusão da sessão em lote versus estorno de uma baixa dela
+		// (rework parecer 2026-12-14).
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM finance.cash_session WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
+			tenantID, sessionID); err != nil {
+			return err
+		}
 		if err := insertCashBatchItem(ctx, tx, tenantID, id, sessionID); err != nil {
 			return err
 		}
@@ -838,6 +929,9 @@ func (r *Repository) CountCashBatch(ctx context.Context, id uuid.UUID, expectedV
 		if expectedVersion != version {
 			return ErrVersionConflict
 		}
+		if err := lockCashBatchActiveSessions(ctx, tx, tenantID, id); err != nil {
+			return err
+		}
 		activeMethods, err := activeCashBatchMethods(ctx, tx, tenantID, id)
 		if err != nil {
 			return err
@@ -933,6 +1027,9 @@ func (r *Repository) CloseCashBatch(ctx context.Context, id uuid.UUID, expectedV
 
 		items, err := cashBatchItems(ctx, tx, tenantID, id)
 		if err != nil {
+			return err
+		}
+		if err := lockCashBatchActiveSessions(ctx, tx, tenantID, id); err != nil {
 			return err
 		}
 		methods, err := cashBatchMethods(ctx, tx, tenantID, id)

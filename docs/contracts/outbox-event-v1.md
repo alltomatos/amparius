@@ -227,6 +227,36 @@ sessão de destino quando `cash_cents > 0`.
 
 Chave: `finance.cash_batch.imported:<batch_id>`.
 
+### `finance.payment.reversed` — v1 (ADR 0066 / #284)
+
+Agregado: `finance.payment` (a baixa original permanece intacta; o estorno é
+evento compensatório). Publicado na outbox na mesma transação da linha em
+`finance.payment_reversal` e da auditoria. `note` nunca entra no payload;
+`settlement_id` é `null` em pagamento legado sem settlement.
+
+```json
+{
+  "reversal_id": "0190f3c8-6d3b-7c1a-9b8e-2f4d5a6b7c8d",
+  "company_id": "0190f3c8-6d3b-7c1a-9b8e-2f4d5a6b7c8d",
+  "title_id": "0190f3c8-6d3b-7c1a-9b8e-2f4d5a6b7c8d",
+  "payment_id": "0190f3c8-6d3b-7c1a-9b8e-2f4d5a6b7c8d",
+  "settlement_id": "0190f3c8-6d3b-7c1a-9b8e-2f4d5a6b7c8d",
+  "installment_id": "0190f3c8-6d3b-7c1a-9b8e-2f4d5a6b7c8d",
+  "direction": "receivable",
+  "reason_code": "duplicidade",
+  "payment_amount_reversed_cents": 103000,
+  "penalty_reversed_cents": 2000,
+  "interest_reversed_cents": 1000,
+  "principal_reversed_cents": 100000,
+  "written_off_reversed_cents": 0,
+  "principal_restored_cents": 100000,
+  "reversed_by": "0190f3c8-6d3b-7c1a-9b8e-2f4d5a6b7c8d",
+  "reversed_at": "2026-12-14T18:00:00Z"
+}
+```
+
+Chave: `finance.payment.reversed:<reversal_id>`.
+
 ### `fiscal.document.requested` — v1
 
 Agregado: `funeral.contract`. O evento solicita a criação do documento fiscal,

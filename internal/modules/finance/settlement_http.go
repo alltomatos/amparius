@@ -198,5 +198,17 @@ func settlementResponse(item Settlement) map[string]any {
 	}
 	response["bank_account_id"] = optionalID(item.BankAccountID)
 	response["cash_session_id"] = optionalID(item.CashSessionID)
+	if item.Reversal != nil {
+		rev := item.Reversal
+		response["reversal"] = map[string]any{
+			"reversal_id":                   rev.ID,
+			"reversed_at":                   rev.ReversedAt.UTC().Format(time.RFC3339Nano),
+			"reason_code":                   rev.ReasonCode,
+			"payment_amount_reversed_cents": rev.PaymentAmountReversedCents,
+			"principal_restored_cents":      rev.PrincipalRestoredCents,
+		}
+	} else {
+		response["reversal"] = nil
+	}
 	return response
 }

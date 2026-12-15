@@ -2438,3 +2438,16 @@ Publicado em hml. Sem migration nova (goose 77). Commit ordenado: `7dfc46d` (mai
 **Rollback:** `/opt/amparius-staging-releases/pub-7dfc46d/ROLLBACK.txt` (web-cutover rollback; web-classicos rollback 7dfc46d; restaurar `Caddyfile.previous` sha `689f043a…545d6` e `docker restart amparius-staging-https`; parar 7dfc46d opcional). Sem down de banco.
 
 **Não provado:** UI no navegador (botão Exportar CSV, download real, ajuda/guia, console/CSP) e nome de arquivo no navegador.
+
+## §7.24 API `a8f4133` - #335: prazo de escrita por lote e teto de 5 min no export CSV de pagamentos (15/12/2026)
+
+Só API (imagem `amparius-api:staging-a8f4133`, `sha256:cc53fe0a0b3b57d019139a9ba80d48ce3d6249502f2c9595051cb947a8ed3911`, 9.869.613 B, linux/amd64, user amparius, `docker build --check` sem avisos). Web `IWSRT2II`, índice de ajuda 47 e goose 77 inalterados. Contêiner `amparius-staging-api-live-a8f4133` em 127.0.0.1:18107; 18106 (7dfc46d) mantido para rollback.
+
+**Gates locais:** build/vet OK; `go test` finance (111,9 s), platform/http e cmd/api PASS em Postgres 16 descartável (schema 77).
+**Backup:** `/opt/amparius-staging-backups/pre-a8f4133-335-20261215T114241Z` (amparius.dump 3.202.150 B sha256 `a9bcee12…e948`; amparius_control.dump 38.839 B sha256 `4cbe8787…c598`; restore --list 1360 e 114 linhas).
+**Caddy:** ativo `d2fcc922…5170` -> `1c2e172b7722ff2d0c04f0a479f09c23ec67ef819fdad0180a74f5bdacfb8ffc` (16 upstreams 18107; Caddyfile do repo usa 18082 como porta de referência, então o render é 18082->18107). Sem timeout de resposta/escrita no Caddyfile (grep vazio); caddy 2.10.2 sem limite padrão de escrita.
+**Incidente:** a 1ª tentativa de corte renderizou 18106->18107 sobre o arquivo do repo (que não tem 18106): upstreams ficaram 18082, rotas de API 404 por ~1-2 min; rollback imediato ao hash d2fcc922 (export sem token voltou a 401), refeito com render correto. Lição: o script caddy-cutover.sh só serve quando CUR_PORT é a porta de referência do repo.
+**Smoke pela borda:** sem token 401; healthz/readyz/`/`/login.html/manager 200; `/_dev/`, `/painel/`, `/v1/context`, `/metrics`, `/version` 404; export completo 200, 35.490.753 B, 100.004 linhas, BOM, CRLF final, 39 colunas, 18,5 s (leitor normal) e 33,6 s (1 MB/s, acima dos 15 s antigos), mesmo sha256 `9fe90aa1…04ed`. Logs: 21 INFO, 0 WARN/ERROR, 0 `http_export_aborted`, métrica sem série; auditoria 6 `finance.payments.exported`, max row_count 100003, 0 vazamento. Índice de ajuda: indexVersion 47, manifest idêntico ao do 7dfc46d.
+**Acesso do Testador:** owner FICTICIO `testador.ficticio335@example.com` (tenant `01a2782f-17cf-7bb5-99db-783849f8d76c`); senha só em `/root/.amparius-testador335.cred` (0600) na VPS.
+**Rollback:** `/opt/amparius-staging-releases/pub-a8f4133/ROLLBACK.txt` (restaurar Caddyfile.previous sha `d2fcc922…5170` + restart da borda).
+**Não provado:** abort real por prazo de escrita/teto de 5 min em hml (não provocado); UI/navegador (Testador).

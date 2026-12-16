@@ -139,7 +139,7 @@ it("Aprovações: confirmação e retorno em es-419", async () => {
 it("Abrir caja: rótulos de ponto e caixa ocupada em es-419", async () => {
   const user = userEvent.setup();
   const api = cashApi();
-  renderEs(<CaixaPanel ctx={{ session: { currentUser: () => ({ id: "u1", companyId: "company", roles: ["manager"] }) }, clientAPI: api }} />);
+  renderEs(<CaixaPanel ctx={{ session: { currentUser: () => ({ id: "u1", companyId: "company", roles: [], effectivePermissions: ["finance:read", "finance:write"] }) }, clientAPI: api }} />);
 
   await user.click(await screen.findByRole("button", { name: "Abrir caja" }));
   const dialog = await screen.findByRole("dialog");

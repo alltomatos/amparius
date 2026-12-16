@@ -6,7 +6,7 @@
   "finance.cash.title": "Caixa",
   "finance.cash.description": "Abertura, movimentos, reconciliação e fechamento das sessões de caixa.",
   "finance.cash.open": "Abrir caixa",
-  "finance.cash.read_only": "Seu perfil tem acesso de leitura ao financeiro. Abrir caixa exige a permissão finance:write (owner, admin ou manager).",
+  "finance.cash.read_only": "Seu perfil tem acesso de leitura ao financeiro. Abrir caixa exige a permissão finance:write.",
   "finance.cash.opened": "Sessão de caixa aberta.",
   "finance.cash.open_only": "Mostrando apenas as sessões abertas.",
   "finance.detail.label": "Detalhe da sessão de caixa",

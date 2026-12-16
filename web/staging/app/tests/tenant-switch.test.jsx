@@ -253,6 +253,67 @@ describe("isolamento por tenant", () => {
     expect(screen.queryByText(code)).toBeNull();
   });
 
+  it("falha ao carregar a lista com 403 mostra falta de permissão, não erro de troca", async () => {
+    const client = new QueryClient();
+    const loadCompanies = vi.fn().mockRejectedValue(
+      Object.assign(new Error("sem permissão"), { status: 403, code: "PERMISSION_DENIED" }),
+    );
+    const controller = {
+      loadCompanies,
+      listCompanies: () => [],
+      switchTo: async () => ({ ok: true }),
+    };
+    render(
+      <QueryClientProvider client={client}>
+        <TenantSwitcher
+          controller={controller}
+          client={client}
+          user={{ email: "marina@exemplo.test" }}
+          activeCompanyId={TENANT_A.id}
+          onCompanyChanged={() => {}}
+          onLogout={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Sem permissão para listar as empresas da sua conta.");
+    expect(screen.queryByText("Não foi possível trocar de empresa. Tente novamente.")).toBeNull();
+    expect(screen.queryByLabelText("Trocar de empresa")).toBeNull();
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(loadCompanies).toHaveBeenCalledTimes(1);
+  });
+
+  it("falha de rede/servidor ao carregar a lista mostra erro de carregamento, não de troca", async () => {
+    const client = new QueryClient();
+    const loadCompanies = vi.fn().mockRejectedValue(
+      Object.assign(new Error("indisponível"), { status: 503, code: "UNAVAILABLE" }),
+    );
+    const controller = {
+      loadCompanies,
+      listCompanies: () => [],
+      switchTo: async () => ({ ok: true }),
+    };
+    render(
+      <QueryClientProvider client={client}>
+        <TenantSwitcher
+          controller={controller}
+          client={client}
+          user={{ email: "marina@exemplo.test" }}
+          activeCompanyId={TENANT_A.id}
+          onCompanyChanged={() => {}}
+          onLogout={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Não foi possível carregar a lista de empresas. Tente novamente.");
+    expect(screen.queryByText("Não foi possível trocar de empresa. Tente novamente.")).toBeNull();
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(loadCompanies).toHaveBeenCalledTimes(1);
+  });
+
   it("R3: SESSION_CLOSED continua silencioso no seletor", async () => {
     const user = userEvent.setup();
     const client = new QueryClient();

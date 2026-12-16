@@ -100,9 +100,17 @@ function renderWithClient(node) {
   return client;
 }
 
-function ctxFor(api, roles = ["manager"]) {
+function ctxFor(api, userOverrides = {}) {
   return {
-    session: { currentUser: () => ({ id: USER_ID, companyId: TENANT_ID, roles }) },
+    session: {
+      currentUser: () => ({
+        id: USER_ID,
+        companyId: TENANT_ID,
+        roles: [],
+        effectivePermissions: ["finance:read", "finance:write"],
+        ...userOverrides,
+      }),
+    },
     clientAPI: api,
   };
 }
@@ -326,11 +334,34 @@ describe("CaixaPanel — abrir sessão", () => {
     expect(await screen.findByText("Mostrando apenas as sessões abertas.")).toBeInTheDocument();
   });
 
+  it("usuário com finance:write via grupo e roles vazio pode abrir caixa", async () => {
+    const user = userEvent.setup();
+    const api = fakeApi({ listCashSessions: vi.fn().mockResolvedValue(page([])) });
+    render(<CaixaPanel ctx={ctxFor(api, { roles: [], effectivePermissions: ["finance:read", "finance:write"] })} />);
+
+    const open = await screen.findByRole("button", { name: "Abrir caixa" });
+    expect(open).toBeEnabled();
+    expect(screen.queryByText(/finance:write/)).toBeNull();
+    await user.click(open);
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+
   it("perfil sem finance:write não oferece a ação e explica o motivo", async () => {
     const api = fakeApi({
       listCashSessions: vi.fn().mockResolvedValue(page([session()])),
     });
-    render(<CaixaPanel ctx={ctxFor(api, ["operator"])} />);
+    render(<CaixaPanel ctx={ctxFor(api, { effectivePermissions: ["finance:read"] })} />);
+
+    await screen.findByText("Aberta");
+    expect(screen.getByRole("button", { name: "Abrir caixa" })).toBeDisabled();
+    expect(screen.getByText(/finance:write/)).toBeInTheDocument();
+  });
+
+  it("sem effectivePermissions no payload mantém somente leitura (nem papel legado libera)", async () => {
+    const api = fakeApi({
+      listCashSessions: vi.fn().mockResolvedValue(page([session()])),
+    });
+    render(<CaixaPanel ctx={ctxFor(api, { roles: ["owner"], effectivePermissions: undefined })} />);
 
     await screen.findByText("Aberta");
     expect(screen.getByRole("button", { name: "Abrir caixa" })).toBeDisabled();

@@ -47,7 +47,7 @@ function CaixaView({ user, api, detailId }) {
   const [notice, setNotice] = useState(null);
   const openTriggerRef = useRef(null);
 
-  const canWrite = canWriteFinance(user.roles);
+  const canWrite = canWriteFinance(user);
 
   // Invalida só as consultas do caixa: a tabela de títulos tem chave própria
   // e não precisa refazer a busca porque o caixa mudou.

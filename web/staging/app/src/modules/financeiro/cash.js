@@ -23,15 +23,17 @@ export function sessionStatusLabel(status, t = defaultText) {
   return status === "open" || status === "closed" ? t("finance.cash.status_" + status) : status || "—";
 }
 
-// Espelho da política de papéis do servidor (internal/platform/auth/auth.go,
-// DefaultRolePolicy): só owner, admin e manager têm finance:write. O servidor
-// continua sendo a autoridade — se ele responder 403, a tela mostra o erro
-// real; esta checagem só evita oferecer uma ação que vai ser negada.
-const FINANCE_WRITE_ROLES = new Set(["owner", "admin", "manager"]);
+// Gate de escrita pela permissão efetiva que o login devolve
+// (effectivePermissions), nunca por papel legado: usuário com finance:write
+// via grupo pode ter roles vazio. O servidor continua sendo a autoridade — se
+// ele responder 403, a tela mostra o erro real. Sem a lista de permissões
+// efetivas no payload (qualquer caminho), o padrão é somente leitura.
+export const FINANCE_WRITE_PERMISSION = "finance:write";
 
-export function canWriteFinance(roles) {
-  if (!Array.isArray(roles)) return false;
-  return roles.some((role) => FINANCE_WRITE_ROLES.has(String(role || "").trim()));
+export function canWriteFinance(user) {
+  const permissions = user && user.effectivePermissions;
+  if (!Array.isArray(permissions)) return false;
+  return permissions.some((permission) => String(permission || "").trim() === FINANCE_WRITE_PERMISSION);
 }
 
 /** BigInt | number | string inteira -> BigInt. null/undefined -> null. */

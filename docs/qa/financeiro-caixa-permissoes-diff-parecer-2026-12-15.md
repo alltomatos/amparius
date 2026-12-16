@@ -1,0 +1,91 @@
+# Parecer técnico — diff local #326 (Caixa por `finance:write` e `TenantSwitcher` load error)
+
+- **Data:** 15/12/2026
+- **Escopo:** 12 arquivos modificados não commitados em `web/staging/app` (produção, catálogos e testes). Nenhum código de produção foi alterado por este parecer.
+- **Método:** leitura do `git diff`, do código cliente/servidor/contrato e execução dos cinco arquivos de teste alterados e do teste de catálogos i18n. A evidência de `npm test` completo e de `npm run build` foi fornecida pelo autor e conferida contra `dist/bundle-report.json`; o build completo não foi reexecutado nesta revisão.
+- **Veredito: APROVADO COM RESSALVAS.** A correção funcional está correta e não encontrei P1. As ressalvas são P2 de gate (folga de bundle e `hookTimeout` padrão) e P2/P3 de recuperação/cobertura no `TenantSwitcher`.
+
+## 1. Veredito e justificativa
+
+O diff resolve os dois defeitos dentro do escopo decidido:
+
+1. o gate de escrita do Caixa passa a usar a permissão efetiva `finance:write` (`web/staging/app/src/modules/financeiro/cash.js:26-37`), sem depender de papéis legados e falhando fechado quando `effectivePermissions` não vem no payload;
+2. o `TenantSwitcher` separa falha de carregamento da lista (`load-error`, com `load_denied` para 403 e `load_error` para rede/servidor) de falha de troca (`error`), sem mostrar o erro de troca no lugar errado (`web/staging/app/src/TenantSwitcher.jsx:33-39,72-80,144-153`).
+
+Os testes alterados passaram nesta revisão (`npx vitest run` nos 5 arquivos: 86/86; `node --test tests/i18n-catalog.test.mjs`: 6/6). As ressalvas não invalidam a correção, mas precisam ser tratadas antes de encerrar o gate e em cards separados quando não pertencerem a este assunto.
+
+## 2. `canWriteFinance(user)`
+
+- Implementação em `web/staging/app/src/modules/financeiro/cash.js:31-37`: `FINANCE_WRITE_PERMISSION = "finance:write"` e `canWriteFinance(user)` lê `user && user.effectivePermissions`, exige `Array.isArray` e compara o valor normalizado com `trim()` de forma estrita.
+- `user` indefinido ou `null` retorna `false` (`cash.js:34-35`). Lista ausente, `undefined` ou `null` também retorna `false` (fail-closed), mesmo com `roles: ["owner","admin","manager"]` (`tests/cash-rules.test.jsx:94-104`).
+- `grep` em `web/` confirma que `canWriteFinance` é usado em produção somente em `CaixaPanel.jsx:18,50`; os demais usos são testes (`tests/cash-rules.test.jsx:6,90-103`). Não há chamada legada passando array de papéis nem resquício de `FINANCE_WRITE_ROLES`.
+- Cobertura das ações de escrita:
+  - **Abrir:** botão desabilitado quando `!canWrite`, com `aria-describedby="cash-write-block"` e motivo explícito (`CaixaPanel.jsx:82-97`); o diálogo só é montado quando `openDialog` (`CaixaPanel.jsx:134-146`), e o POST fica em `CashDialogs.jsx:113`.
+  - **Movimentar:** `canWrite` é passado ao detalhe (`CaixaPanel.jsx:128`); `blockReason = !canWrite` (`CashSessionDetail.jsx:76-80`), `canAct` (`:113`) desabilita o botão de movimento (`:258-268`), e o POST fica em `CashDialogs.jsx:253`.
+  - **Fechar:** o mesmo `canAct` desabilita o botão de fechamento (`CashSessionDetail.jsx:269-280`), e o POST fica em `CashDialogs.jsx:437`.
+  - Os diálogos `MovementDialog` e `CloseSessionDialog` só são montados a partir desses botões (`CashSessionDetail.jsx:353-381`); não verifiquei outro entry point de montagem no `src`.
+- O servidor continua sendo a autoridade: em 403 real, `writeErrorMessage` mapeia `PERMISSION_DENIED` para `finance.cash.permission` (`cash.js:162-195`, em especial `:181-182`) e o erro permanece visível no diálogo. Os testes existentes de 403 em movimento e fechamento preservam campos e reenvio (`tests/cash-sessions.test.jsx:819-866`).
+- Observação de defesa em profundidade (P3, não bloqueante): os diálogos em si não repetem a checagem de `canWrite`; hoje isso é seguro porque só são alcançáveis pelos botões desabilitados e o servidor rejeita a escrita.
+
+## 3. Contrato de login: `effectivePermissions` em todos os caminhos
+
+Confirmei o contrato no servidor e no cliente:
+
+- **Backend:** login (`internal/modules/identity/login_http.go:97`), refresh (`:130`) e bootstrap/recovery complete (`:224`) respondem por `sessionResponse` (`:252-296`). `sessionResponse` sempre inclui `user.effectivePermissions` (`:284`) e converte `nil` em lista vazia explícita (`:253-259`). O contrato em `docs/contracts/auth-login-v1.md:57-71` exige array, nunca `null` nem omitido, calculado para a empresa ativa; a sessão restrita traz só permissões globais de configuração (`:112,118-119`). Testes cobrem login/refresh HTTP (`internal/modules/identity/rbac_effective_permissions_login_test.go:163-245`) e a troca de empresa recalcula sem vazar permissões da empresa anterior (`:114-160`).
+- **Cliente:** `client-api.js` devolve o JSON cru de login/refresh/bootstrap-complete via `authRequest` (`web/staging/client-api.js:752-814`); `auth-session.js` guarda `user = sessionResult.user || null` em `applySession` (`web/staging/auth-session.js:232-239`). O refresh/restore/switch passa por `renew` e chama `applySession(result)` (`:331-358`), `switchCompany` usa `doRefresh(target)` (`:377-400`), `login`/`completeActivation` passam por `finishAuthentication` (`:402-424`), e `restoreSession` usa `refreshNow()` (`:514-537`). `currentUser()` devolve o `user` armazenado (`:463-465`).
+- **Caminhos de boot e troca:** `session.js` monta `clientAPI` e a sessão (`web/staging/app/src/session.js:31-46`); `app.js:61-85` restaura pelo refresh; `AuthenticatedApp.jsx:63-64,122-124` lê o usuário atual para empresa ativa/restrita; `Activation.jsx` chama `completeActivation` e `login-controller.js:16-21` chama `login` (o payload de ambos termina em `sessionResponse`). A sessão entre abas usa `currentSession()` com o `user` recebido e `applySession(session, expiresAt, true)` (`auth-session.js:154-184,191-194`), preservando o campo.
+- **Risco de caminho sem o campo:** não encontrei caminho de sessão que não passe por `sessionResponse`. O único payload sem `user`/`effectivePermissions` é `company_selection_required` (`login_http.go:235-249`, `auth-session.js:416-419`), que não cria sessão; depois da escolha da empresa o segundo login devolve a sessão completa. Se um proxy/versão antiga omitir o campo, `canWriteFinance` cai em somente leitura por desenho.
+- `tests/app-boot-restore.test.jsx:12,26-31` usa um `USER` de teste com `effectivePermissions: []`; é evidência de que o boot restaura um `user` completo, mas não exercita especificamente um usuário com `finance:write` restaurado pelo refresh até o Caixa (coberto em partes pelo teste de contrato do backend e pelos testes unitários). Não é bloqueante; ver P3.
+
+## 4. `TenantSwitcher`: `load-error` versus erro de troca
+
+- O erro de carregamento agora tem estado próprio `load-error` (`TenantSwitcher.jsx:72-80`) e é renderizado como alerta separado do alerta de troca (`:144-153`). `isLoadDenied` (`:33-39`) considera negado quando `err.status === 403`, `err.code === "PERMISSION_DENIED"` ou código terminado em `NO_PERMISSION`.
+- **Aderência aos erros reais do `clientAPI`:** `normalizeError` preserva `status` e o `code` do envelope de produção, e no fallback usa `statusToCode` — 403→`PERMISSION_DENIED`, 401→`AUTHENTICATION_REQUIRED`, 0→`OFFLINE`, 5xx→`UNAVAILABLE` (`web/staging/client-api.js:35-44,46-85`); falha de rede vira `OFFLINE` com status 0 (`:130-175`). A rota `GET /v1/companies` exige `context:read` (`cmd/api/main.go:295`); negativa de permissão no middleware responde 403 `PERMISSION_DENIED` (`internal/platform/auth/middleware.go:150-163,177-182,206-232`), enquanto indisponibilidade responde 503 (`:112-115`, `:152-155`; `internal/modules/controlplane/http.go:98-100`). Assim, 403→`load_denied` e 503/rede→`load_error` está correto. O regex `NO_PERMISSION$` é heurística herdada de outros endpoints; para esta rota o caminho real é 403 `PERMISSION_DENIED`, mas não causa falso negativo nos formatos atuais.
+- Efeito e cancelamento: `cancelled` é ativado no cleanup e guarda ambos `.then` e `.catch` (`TenantSwitcher.jsx:58-84`), evitando atualização após desmontagem/troca de controller. A dependência é só `[controller]`; `controller` é estável (`app.js:199-206`, `src/tenant/switch-controller.js:5-8`). Omitir `activeCompanyId` evita recarregar a lista a cada troca bem-sucedida, pois `onSwitched` atualiza o estado local `active` (`TenantSwitcher.jsx:99-105`); no fluxo atual de troca por outra aba/expiração há remontagem do `AuthenticatedApp` (`app.js:94-115,157-160`). Não há caminho atual conhecido em que `activeCompanyId` mude sem atualização local/remontagem, então não há bug confirmado; a dependência implícita fica frágil a mudanças futuras (P3).
+- Acessibilidade e recuperação: em `load-error` o `<select>` é ocultado (`TenantSwitcher.jsx:129-143`) porque não há lista carregada para oferecer; o alerta usa `role="alert"` (`:149-153`), portanto é anunciado por leitor de tela. Porém a mensagem diz "Tente novamente" e não há botão/retentativa dentro do componente: o efeito só roda na montagem ou troca de `controller` (`:58-84`), então uma falha transitória (503/offline) só se recupera recarregando a página; em 403 persistente o usuário também não tem outro caminho além de sair ou recarregar. Além disso, o nome da empresa ativa não fica visível fora do `<select>` escolhido. Isso não compromete o diagnóstico do erro, mas é uma lacuna de recuperação/UX (P2/P3; ver seção 7).
+- Testes novos (`tests/tenant-switch.test.jsx:256-315`) cobrem 403 e 503 simulando rejeição do controller e verificam texto, ausência de mensagem de troca, um único `alert` e uma chamada a `loadCompanies`; não exercitam cancelamento em voo, troca de controller, retry nem o `normalizeError` real do `clientAPI`.
+
+## 5. Cobertura de testes
+
+Coberto:
+
+- `canWriteFinance`: permissão via grupo com `roles: []` (`tests/cash-rules.test.jsx:89-92`), papel legado sem `finance:write` negado (`:94-98`), usuário `undefined`, `effectivePermissions` ausente/`undefined`/`null` em somente leitura (`:97,100-104`);
+- UI do Caixa: abrir habilitado com `finance:write` via grupo e `roles: []` (`tests/cash-sessions.test.jsx:337-347`), abrir desabilitado e motivo visível sem a permissão (`:349-358`), somente leitura sem `effectivePermissions` mesmo com `roles: ["owner"]` (`:360-369`), ações do detalhe desabilitadas com `canWrite: false` (`:869-876`), 403 em movimento/fechamento preservando campos e idempotência (`:819-866`);
+- `TenantSwitcher`: 403→`load_denied`, 503→`load_error`, sem mensagem de troca e sem seletor/um alerta (`tests/tenant-switch.test.jsx:256-315`); erros de troca continuam cobertos pelos casos existentes (`:178-254,471-541`);
+- i18n: catálogos pt-BR/es-419 com mesmas chaves/parâmetros (`tests/i18n-catalog.test.mjs:8-35`), verdes nesta revisão (6/6).
+
+Casos obrigatórios faltantes (P3, não bloqueiam o diff):
+
+1. `canWriteFinance(null)` e valores não-string/whitespace não têm teste direto (o código cobre por construção em `cash.js:34-36`).
+2. No teste de somente leitura do detalhe (`cash-sessions.test.jsx:869-876`) só o botão "Registrar movimento" é verificado como desabilitado; falta assertar também o botão "Fechar caixa" e que nenhum diálogo de escrita monta nesse estado.
+3. O teste de 403 do Caixa usa o código `CASH_SESSION_NOT_OPENER`; falta um caso de 403 `PERMISSION_DENIED` no diálogo de abertura/movimento/fechamento verificado contra `writeErrorMessage` (hoje há só o teste unitário da mensagem em `cash-rules.test.jsx:113`).
+4. `TenantSwitcher`: falta teste com o `clientAPI.listCompanies()` real ou pelo menos com `normalizeError` para 403 sem corpo (fallback `statusToCode`), 401/`OFFLINE` (devem cair em `load_error`, não `load_denied`), `NO_PERMISSION` e cancelamento quando o componente desmonta ou o `controller` muda antes da promise resolver.
+5. Falta um teste de integração do caminho restore/refresh com `finance:write` até o Caixa; o contrato do servidor e as regras do cliente estão cobertos separadamente.
+
+## 6. i18n pt-BR/es-419 e papéis legados
+
+- As duas chaves novas de shell existem nos dois catálogos: `shell.pt-BR.json:51-52` e `es-419.json:51-52`, com parágrafos equivalentes e sem citar papéis legados.
+- `finance.cash.read_only` foi atualizada nos dois idiomas (`finance.pt-BR.json:9`, `finance.es-419.json:9`) e agora cita apenas `finance:write`; `finance.detail.read_only` já citava `finance:write` nos dois catálogos (`:186` em ambos). Não há referência a `owner`, `admin` ou `manager` nessas mensagens alteradas.
+- A paridade de chaves e parâmetros passou em `node --test tests/i18n-catalog.test.mjs` (6/6, incluindo shell e finance). O teste `finance-i18n-es419.test.jsx:139-154` foi atualizado para o novo formato de usuário e continua verificando es-419 em "Abrir caja".
+
+## 7. Riscos P1/P2/P3 — antes do commit versus card separado
+
+| Severidade | Achado | Evidência | Ação |
+|---|---|---|---|
+| **P1** | Nenhum achado bloqueante de correção, segurança ou vazamento de permissão. | Seções 2–4 acima | — |
+| **P2** | **Folga do fluxo `home-app` no limite:** 40.987/41.000 B gzip, folga de **13 B** (o log arredonda para 0,0 KB). As chaves novas de shell entram nesse fluxo (o catálogo pt-BR é importado por `AuthenticatedApp`/`AppShell`, e o es-419 entra na closure dinâmica). Qualquer byte adicional em `TenantSwitcher`/`shell.pt-BR`/`es-419` derruba `npm run build`. | `budgets.json:2,11-16`; `dist/bundle-report.json:29-36`; `build.mjs:239,255-275`; `AuthenticatedApp.jsx:19`; `TenantSwitcher.jsx:17`; `load-app.js:1-7` | **Antes de commitar:** congelar o diff no shell/catálogos, rodar `npm run build` final e anexar a saída/`dist/bundle-report.json`; não alterar o teto sem decisão registrada. **Card separado:** recuperar folga (code-split já previsto em `budgets.json:2`). |
+| **P2** | **Gate de testes não reprodutível com `npm test` padrão:** o suite completo estoura `HookTimeoutError` de 10 s em dois `beforeAll` que fazem `import()` dinâmico (`payments-panel.test.jsx:29`, `title-detail.test.jsx:37`). Os arquivos passam isolados; o suite completo só passou com `--hookTimeout=60000` (37 arquivos/432 testes, evidência do autor). O problema é pré-existente e já aparece documentado em `docs/operations/hml-caixa-publicacao.md:1679-1687`. | `vitest.config.js:30-37`; `package.json:10`; evidência do autor; docs acima | **Antes de mesclar/declarar pronto:** resolver o timeout de forma versionada em commit/card separado e anexar saída do comando reproduzível; ver recomendação na seção 8. |
+| **P2/P3** | **Recuperação fraca no `load-error`:** alerta acessível (`role="alert"`) e seletor oculto coerente com a ausência de lista, mas a mensagem "Tente novamente" não tem controle de retry; falha transitória exige reload manual e o nome da empresa ativa desaparece da interface. | `TenantSwitcher.jsx:58-84,129-153` | **Card separado** (ou pequeno ajuste antes do commit, se aceito no escopo): botão "Tentar novamente" que dispare o efeito (estado/versão) e manter contexto da empresa atual; não bloqueia a correção do diagnóstico. |
+| **P3** | **Heurística `isLoadDenied` e cobertura do erro real:** qualquer 403 vira `load_denied` (coerente com a decisão "403 → permissão negada"), mas `err.code === "PERMISSION_DENIED"` e `/NO_PERMISSION$/` são mais amplos que o contrato atual de `/v1/companies` (403 `PERMISSION_DENIED`/503); faltam testes de 401/`OFFLINE`/fallback sem corpo e do caminho real `clientAPI.listCompanies`. | `TenantSwitcher.jsx:33-39`; `client-api.js:35-44,46-85,130-175,427-431`; `cmd/api/main.go:295`; `middleware.go:150-163` | **Card separado:** alinhar o predicado ao contrato da rota (ou documentar o 403 genérico) e adicionar testes de classificação com erros reais; não bloqueia o diff atual. |
+| **P3** | **Dependências do efeito e defesa em profundidade:** `[controller]` sem `activeCompanyId` é seguro no fluxo atual (estado local atualizado no switch; remontagem em peer/restauração), mas não há teste de cancelamento/remoção; diálogos de escrita não repetem `canWrite`; falta assertar o botão de fechar no cenário `canWrite: false`. | `TenantSwitcher.jsx:58-84,99-105`; `app.js:94-115,157-160`; `CashDialogs.jsx:218-355,362-530`; `cash-sessions.test.jsx:869-876` | **Card separado:** testes de cancelamento e de gating do botão de fechar; defesa em profundidade nos diálogos só se o time quiser proteção adicional além do servidor. |
+
+## 8. Recomendação sobre `hookTimeout` em `vitest.config.js`
+
+**Recomendo versionar um timeout explícito, mas em commit/card separado do diff do #326**, porque o defeito é de infraestrutura de teste pré-existente (dois arquivos fora deste diff) e a regra do repositório pede um PR por assunto. Não recomendo declarar o gate verde usando apenas `npx vitest run --hookTimeout=60000` como comando não versionado, porque o comando documentado `npm test` continua falhando por padrão.
+
+Opções, em ordem de preferência:
+
+1. **Timeout explícito no `vitest.config.js`**, por exemplo `test.hookTimeout: 30000` (ou `60000` se o tempo real do hook sob carga passar de 30 s), com comentário apontando os dois `beforeAll` de import dinâmico. É a opção que torna `npm test` diretamente reproduzível; `30000` é um valor razoável, mas **não confirmei o tempo real do hook sob carga** — a evidência disponível só mostra que 10 s falha e 60 s passa. Se escolher 30 s, rode o suite completo pelo menos duas vezes e anexe a saída; se quiser usar a única evidência já observada, use 60 s.
+2. **Alternativa mais cirúrgica:** `beforeAll(..., 30000)` (ou 60000) somente nos dois hooks problemáticos (`tests/payments-panel.test.jsx:29` e `tests/title-detail.test.jsx:37`), sem afetar todos os hooks do projeto. Também resolve `npm test` de forma reproduzível e evita mascarar outros hooks lentos; fica no mesmo card de teste.
+
+Em qualquer opção, o PR/card deve colar a saída de `npm test` (ou do comando exatamente documentado) e de `npm run build` com o novo `dist/bundle-report.json`, conforme a definição de pronto do `AGENTS.md`. Se a decisão for manter este diff sem tocar em `vitest.config.js`, registre a saída do `npm test` com a falha pré-existente e a saída verde do comando alternativo em card próprio, para não repetir a exceção não versionada já registrada em `docs/operations/hml-caixa-publicacao.md:1679-1687`.

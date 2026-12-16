@@ -30,6 +30,14 @@ function switchErrorMessage(t, code) {
   return t(switchErrorKeys[code] || "shell.company.error");
 }
 
+// Falha ao carregar GET /v1/companies não é falha de troca: 403 vira falta de
+// permissão para listar empresas; qualquer outra (rede/servidor) vira falha
+// de carregamento da lista.
+function isLoadDenied(err) {
+  return Boolean(err) && (err.status === 403 ||
+    err.code === "PERMISSION_DENIED" || /NO_PERMISSION$/.test(String(err.code || "")));
+}
+
 export function TenantSwitcher({
   controller,
   client,
@@ -48,18 +56,31 @@ export function TenantSwitcher({
   });
 
   useEffect(() => {
+    let cancelled = false;
     if (!controller) {
       setState({ status: "empty", companies: [], active: activeCompanyId || null, error: null });
-      return;
+      return undefined;
     }
     controller
       .loadCompanies()
       .then(() => {
+        if (cancelled) return;
         const companies = controller.listCompanies();
         const active = activeCompanyId || (companies[0] && companies[0].id) || null;
         setState({ status: companies.length ? "idle" : "empty", companies, active, error: null });
       })
-      .catch(() => setState((s) => Object.assign({}, s, { status: "error" })));
+      .catch((err) => {
+        if (cancelled) return;
+        setState({
+          status: "load-error",
+          companies: [],
+          active: activeCompanyId || null,
+          error: isLoadDenied(err) ? "load_denied" : "load_error",
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [controller]);
 
   async function handleSwitch(companyId) {
@@ -105,7 +126,7 @@ export function TenantSwitcher({
 
   return (
     <div class="flex min-w-0 items-center gap-2">
-      {state.status !== "empty" && (
+      {state.status !== "empty" && state.status !== "load-error" && (
         <select
           aria-label={t("shell.company.switch")}
           disabled={state.status === "loading"}
@@ -123,6 +144,11 @@ export function TenantSwitcher({
       {state.status === "error" && switchErrorMessage(t, state.error) && (
         <span role="alert" class="text-xs font-medium text-destructive">
           {switchErrorMessage(t, state.error)}
+        </span>
+      )}
+      {state.status === "load-error" && (
+        <span role="alert" class="text-xs font-medium text-destructive">
+          {t("shell.company." + state.error)}
         </span>
       )}
       {email && (

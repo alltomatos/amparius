@@ -86,13 +86,21 @@ describe("differenceView", () => {
 });
 
 describe("permissão de escrita", () => {
-  it("espelha a política de papéis do servidor (finance:write)", () => {
-    expect(canWriteFinance(["owner"])).toBe(true);
-    expect(canWriteFinance(["admin"])).toBe(true);
-    expect(canWriteFinance(["manager"])).toBe(true);
-    expect(canWriteFinance(["operator"])).toBe(false);
-    expect(canWriteFinance(["auditor"])).toBe(false);
+  it("usa a permissão efetiva: finance:write via grupo habilita mesmo com roles vazio", () => {
+    expect(canWriteFinance({ roles: [], effectivePermissions: ["finance:read", "finance:write"] })).toBe(true);
+    expect(canWriteFinance({ roles: ["operator"], effectivePermissions: ["finance:read", "finance:write"] })).toBe(true);
+  });
+
+  it("sem finance:write não habilita, mesmo com papel legado de gestão", () => {
+    expect(canWriteFinance({ roles: [], effectivePermissions: ["finance:read"] })).toBe(false);
+    expect(canWriteFinance({ roles: ["owner", "admin", "manager"], effectivePermissions: ["finance:read"] })).toBe(false);
     expect(canWriteFinance(undefined)).toBe(false);
+  });
+
+  it("sem lista de permissões efetivas no payload o padrão é somente leitura", () => {
+    expect(canWriteFinance({ roles: ["owner"] })).toBe(false);
+    expect(canWriteFinance({ roles: [], effectivePermissions: undefined })).toBe(false);
+    expect(canWriteFinance({ roles: [], effectivePermissions: null })).toBe(false);
   });
 });
 

@@ -6,7 +6,7 @@
   "finance.cash.title": "Caja",
   "finance.cash.description": "Apertura, movimientos, conciliación y cierre de sesiones de caja.",
   "finance.cash.open": "Abrir caja",
-  "finance.cash.read_only": "Su perfil tiene acceso de lectura a Finanzas. Abrir caja requiere el permiso finance:write (owner, admin o manager).",
+  "finance.cash.read_only": "Su perfil tiene acceso de lectura a Finanzas. Abrir caja requiere el permiso finance:write.",
   "finance.cash.opened": "Sesión de caja abierta.",
   "finance.cash.open_only": "Mostrando solo las sesiones abiertas.",
   "finance.detail.label": "Detalle de la sesión de caja",

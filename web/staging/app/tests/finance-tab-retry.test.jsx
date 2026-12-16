@@ -19,7 +19,7 @@ it.each(["aprovacoes", "parcelas", "contas-a-pagar"])("recupera a aba %s no deta
   window.addEventListener("error", globalError);
   window.addEventListener("unhandledrejection", globalError);
   const ctx = {
-    session: { currentUser: () => ({ id: "operator", companyId: "A", roles: ["manager"], effectivePermissions: ["finance:read"] }) },
+    session: { currentUser: () => ({ id: "operator", companyId: "A", roles: [], effectivePermissions: ["finance:read", "finance:write"] }) },
     clientAPI: {
       listCashSessions: vi.fn(async () => ({ items: [] })),
       listCashPoints: vi.fn(async () => [{ id: "p1", company_id: "A", name: "Loja", code: "01", status: "active" }]),

@@ -48,6 +48,8 @@
   "settings.page.language_loading": "Guardando el idioma…",
   "shell.access.admin": "Administración de accesos",
   "shell.company.error": "No se pudo cambiar de empresa. Inténtelo de nuevo.",
+  "shell.company.load_denied": "Sin permiso para listar las empresas de su cuenta.",
+  "shell.company.load_error": "No se pudo cargar la lista de empresas. Inténtelo de nuevo.",
   "shell.company.denied": "No tiene acceso a la empresa seleccionada. La empresa anterior sigue activa.",
   "shell.company.session_invalid": "Su sesión expiró. Inicie sesión de nuevo.",
   "shell.company.mismatch": "La empresa activa no cambió. Inténtelo de nuevo."

@@ -72,7 +72,10 @@ func TestTitleCostCenterReclassify(t *testing.T) {
 	}
 	// status entrou na migration 0059 (FIN-03B, issue #159): a baixa
 	// determinística precisa transicionar open -> partially_paid -> paid.
-	want := []string{"cost_center_id", "cost_center_reclass_idempotency_key", "status", "updated_at", "version"}
+	// category_id e category_reclass_idempotency_key entraram na migration 0079
+	// (#272): o grant continua sendo mínimo, só com as colunas das duas
+	// reclassificações e o núcleo de versão/status.
+	want := []string{"category_id", "category_reclass_idempotency_key", "cost_center_id", "cost_center_reclass_idempotency_key", "status", "updated_at", "version"}
 	if len(updatableColumns) != len(want) {
 		t.Fatalf("grant de UPDATE em finance.title deveria ter %d colunas, tem %v", len(want), updatableColumns)
 	}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alltomatos/amparius/internal/modules/finance"
 	"github.com/alltomatos/amparius/internal/modules/identity"
@@ -15,12 +16,85 @@ import (
 	"github.com/alltomatos/amparius/internal/platform/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// cleanupOnboardedTenants remove tenants criados via identity.Onboard nos
+// testes desta fatia. Assim como os demais testes financeiros, desabilita os
+// triggers append-only/histórico só durante a limpeza e sempre os reabilita.
+func cleanupOnboardedTenants(t *testing.T, admin *pgxpool.Pool, tenants []uuid.UUID) {
+	t.Helper()
+	t.Cleanup(func() {
+		cleanupCtx, stop := context.WithTimeout(context.Background(), 15*time.Second)
+		defer stop()
+		disable := []string{
+			"ALTER TABLE finance.settlement DISABLE TRIGGER settlement_append_only",
+			"ALTER TABLE finance.payment DISABLE TRIGGER payment_append_only",
+			"ALTER TABLE finance.installment DISABLE TRIGGER installment_history_preserve",
+			"ALTER TABLE finance.title DISABLE TRIGGER title_history_preserve",
+			"ALTER TABLE audit.log DISABLE TRIGGER audit_log_append_only",
+		}
+		enable := []string{
+			"ALTER TABLE audit.log ENABLE TRIGGER audit_log_append_only",
+			"ALTER TABLE finance.title ENABLE TRIGGER title_history_preserve",
+			"ALTER TABLE finance.installment ENABLE TRIGGER installment_history_preserve",
+			"ALTER TABLE finance.payment ENABLE TRIGGER payment_append_only",
+			"ALTER TABLE finance.settlement ENABLE TRIGGER settlement_append_only",
+		}
+		for _, statement := range disable {
+			if _, err := admin.Exec(cleanupCtx, statement); err != nil {
+				t.Logf("desabilitar trigger: %v", err)
+			}
+		}
+		defer func() {
+			for _, statement := range enable {
+				if _, err := admin.Exec(cleanupCtx, statement); err != nil {
+					t.Logf("reabilitar trigger: %v", err)
+				}
+			}
+		}()
+		tx, err := admin.Begin(cleanupCtx)
+		if err != nil {
+			t.Errorf("abrir cleanup: %v", err)
+			return
+		}
+		defer func() { _ = tx.Rollback(cleanupCtx) }()
+		for _, statement := range []string{
+			"DELETE FROM finance.settlement WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.payment WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.installment WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.title WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.cost_center WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM audit.log WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.user_company WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.user_role WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.role WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.onboarding_request WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.user_group WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.group_permission WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.access_group WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM party.party WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.app_user WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.establishment WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.company WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM identity.tenant WHERE id = ANY($1::uuid[])",
+		} {
+			if _, err := tx.Exec(cleanupCtx, statement, tenants); err != nil {
+				t.Errorf("cleanup %q: %v", statement, err)
+				return
+			}
+		}
+		if err := tx.Commit(cleanupCtx); err != nil {
+			t.Errorf("cleanup commit: %v", err)
+		}
+	})
+}
 
 func TestCategoryCRUDPostgres(t *testing.T) {
 	dsn := os.Getenv("AMPA_TEST_POSTGRES_DSN")
-	if dsn == "" {
-		t.Skip("AMPA_TEST_POSTGRES_DSN required")
+	adminDSN := os.Getenv("AMPA_TEST_POSTGRES_ADMIN_DSN")
+	if dsn == "" || adminDSN == "" {
+		t.Skip("PostgreSQL DSNs required")
 	}
 	ctx := context.Background()
 	database, err := db.New(ctx, dsn)
@@ -28,6 +102,15 @@ func TestCategoryCRUDPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
+	admin, err := pgxpool.New(ctx, adminDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.Ping(ctx); err != nil {
+		admin.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(admin.Close)
 	repo, err := finance.NewRepository(database)
 	if err != nil {
 		t.Fatal(err)
@@ -44,6 +127,7 @@ func TestCategoryCRUDPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cleanupOnboardedTenants(t, admin, []uuid.UUID{tenant.TenantID, other.TenantID})
 	global := auth.FinanceCompanyScope{Global: true}
 	restricted := auth.FinanceCompanyScope{CompanyIDs: []uuid.UUID{tenant.CompanyID}}
 	empty := auth.FinanceCompanyScope{}

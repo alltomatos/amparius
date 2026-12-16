@@ -21,6 +21,7 @@ import (
 // FinanceOperationalService é o contrato autenticado do financeiro usado pela
 // jornada online da #76: título e baixa idempotente.
 type FinanceOperationalService interface {
+	ReclassifyTitleCategory(context.Context, string, uuid.UUID, uuid.UUID, int, string) (Title, error)
 	ListCategories(context.Context, *uuid.UUID, string, int, int) ([]Category, error)
 	CreateCategory(context.Context, categoryCreate) (Category, bool, error)
 	UpdateCategory(context.Context, uuid.UUID, categoryPatch) (Category, error)
@@ -91,6 +92,7 @@ func AuthenticatedRoutes(service FinanceOperationalService, grants ...auth.Effec
 		{Pattern: "GET /v1/finance/installments", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listInstallmentPage)},
 		{Pattern: "GET /v1/finance/titles/{id}/settlements", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listTitleSettlements)},
 		{Pattern: "GET /v1/finance/titles/{id}/installments/{installmentId}/settlement-preview", Permission: auth.PermissionFinanceRead, Handler: h.available(h.previewInstallmentSettlement)},
+		{Pattern: "PATCH /v1/finance/titles/{id}/category", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.reclassifyTitleCategory)},
 		{Pattern: "PATCH /v1/finance/titles/{id}/cost-center", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.reclassifyTitleCostCenter)},
 		{Pattern: "GET /v1/finance/payments", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listPayments)},
 		{Pattern: "GET /v1/finance/payments/export.csv", Permission: auth.PermissionFinanceRead, Handler: h.available(h.exportPaymentsCSV)},
@@ -421,6 +423,10 @@ func cashFlowResponse(p CashFlowProjection) map[string]any {
 
 func writeFinanceProductionServiceError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, errCategoryInactive):
+		writeFinanceProductionError(w, r, http.StatusConflict, "CATEGORY_INACTIVE", "categoria inativa")
+	case errors.Is(err, errTitleCancelled):
+		writeFinanceProductionError(w, r, http.StatusConflict, "TITLE_CANCELLED", "titulo cancelado")
 	case errors.Is(err, ErrFinanceScopeDenied):
 		writeFinanceProductionError(w, r, http.StatusForbidden, "FINANCE_SCOPE_DENIED", "empresa fora do escopo financeiro do usuário")
 	case errors.Is(err, ErrFinanceScopeUnavailable):

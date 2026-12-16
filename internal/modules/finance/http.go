@@ -56,6 +56,7 @@ type accountPayload struct {
 }
 
 type titlePayload struct {
+	CategoryID   *string                   `json:"category_id"`
 	Direction    *string                   `json:"direction"`
 	PartyID      *string                   `json:"party_id"`
 	CostCenterID *string                   `json:"cost_center_id"`
@@ -596,6 +597,10 @@ func accountFromPayload(p accountPayload) (Account, error) {
 }
 
 func titleFromPayload(p titlePayload) (Title, error) {
+	categoryID, err := optionalFinanceUUID("category_id", p.CategoryID)
+	if err != nil {
+		return Title{}, err
+	}
 	partyID, err := optionalFinanceUUID("party_id", p.PartyID)
 	if err != nil {
 		return Title{}, err
@@ -628,7 +633,7 @@ func titleFromPayload(p titlePayload) (Title, error) {
 	if err != nil {
 		return Title{}, err
 	}
-	return Title{PartyID: partyID, CostCenterID: costCenterID, Direction: direction, AmountCents: amount, DueDate: dueDate, Status: status, Origin: origin, Description: optionalFinanceString(p.Description), Installments: installments}, nil
+	return Title{CategoryID: categoryID, PartyID: partyID, CostCenterID: costCenterID, Direction: direction, AmountCents: amount, DueDate: dueDate, Status: status, Origin: origin, Description: optionalFinanceString(p.Description), Installments: installments}, nil
 }
 
 // installmentsFromTitlePayload aplica a regra "sem parcela = uma parcela à
@@ -939,7 +944,7 @@ func accountResponse(item Account) map[string]any {
 	return map[string]any{"id": item.ID.String(), "code": item.Code, "name": item.Name, "type": item.Type, "status": item.Status, "parent_id": optionalID(item.ParentID)}
 }
 func titleResponse(item Title) map[string]any {
-	return map[string]any{"id": item.ID.String(), "direction": item.Direction, "party_id": optionalID(item.PartyID), "party_name": optionalFinanceStringValue(item.PartyName), "cost_center_id": optionalID(item.CostCenterID), "company_id": optionalID(item.CompanyID), "amount_cents": item.AmountCents, "due_date": item.DueDate.Format("2006-01-02"), "status": item.Status, "origin": item.Origin, "description": item.Description, "version": item.Version}
+	return map[string]any{"id": item.ID.String(), "direction": item.Direction, "party_id": optionalID(item.PartyID), "party_name": optionalFinanceStringValue(item.PartyName), "category_id": optionalID(item.CategoryID), "category_name": item.CategoryName, "cost_center_id": optionalID(item.CostCenterID), "company_id": optionalID(item.CompanyID), "amount_cents": item.AmountCents, "due_date": item.DueDate.Format("2006-01-02"), "status": item.Status, "origin": item.Origin, "description": item.Description, "version": item.Version}
 }
 
 // optionalFinanceStringValue devolve nil para string vazia (parte ausente ou

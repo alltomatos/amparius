@@ -52,6 +52,8 @@ type Account struct {
 	Code, Name, Type, Status string
 }
 type Title struct {
+	CategoryID                                     uuid.UUID
+	CategoryName                                   *string
 	ID, TenantID, PartyID, CostCenterID, CompanyID uuid.UUID
 	Direction                                      string
 	AmountCents                                    int64
@@ -461,7 +463,11 @@ func (r *Repository) CreateTitle(ctx context.Context, title Title) (Title, error
 	title.TenantID = tenantID
 	installments := title.Installments
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `INSERT INTO finance.title (tenant_id,direction,party_id,cost_center_id,company_id,amount,due_date,status,origin,description,idempotency_key) VALUES ($1,$2,$3,$4,$5,$6::numeric,$7,$8,$9,$10,$11) RETURNING id,version`, tenantID, title.Direction, optionalUUID(title.PartyID), optionalUUID(title.CostCenterID), optionalUUID(title.CompanyID), amount, title.DueDate, title.Status, title.Origin, optionalString(title.Description), optionalString(title.IdempotencyKey)).Scan(&title.ID, &title.Version); err != nil {
+		title.CategoryName, err = lockTitleCategory(ctx, tx, tenantID, title.CompanyID, title.CategoryID)
+		if err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `INSERT INTO finance.title (tenant_id,direction,party_id,cost_center_id,company_id,amount,due_date,status,origin,description,idempotency_key,category_id) VALUES ($1,$2,$3,$4,$5,$6::numeric,$7,$8,$9,$10,$11,$12) RETURNING id,version`, tenantID, title.Direction, optionalUUID(title.PartyID), optionalUUID(title.CostCenterID), optionalUUID(title.CompanyID), amount, title.DueDate, title.Status, title.Origin, optionalString(title.Description), optionalString(title.IdempotencyKey), optionalUUID(title.CategoryID)).Scan(&title.ID, &title.Version); err != nil {
 			return err
 		}
 		return insertTitleInstallments(ctx, tx, tenantID, title.ID, installments)
@@ -498,50 +504,47 @@ func (r *Repository) CreateTitleIdempotent(ctx context.Context, key string, titl
 	}
 	title.TenantID, title.IdempotencyKey = tenantID, key
 	requested := title
-	var storedAmount, storedDescription string
 	var storedInstallments []Installment
-	const titleColumns = `id,tenant_id,COALESCE(company_id,'00000000-0000-0000-0000-000000000000'::uuid),COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),COALESCE(cost_center_id,'00000000-0000-0000-0000-000000000000'::uuid),direction,amount::text,due_date,status,origin,COALESCE(description,''),idempotency_key,version`
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		insert := `INSERT INTO finance.title
-			(tenant_id,company_id,direction,party_id,cost_center_id,amount,due_date,status,origin,description,idempotency_key)
-			VALUES ($1,$2,$3,$4,$5,$6::numeric,$7,$8,$9,$10,$11)
-			ON CONFLICT (tenant_id,idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
-			RETURNING ` + titleColumns
-		err := tx.QueryRow(ctx, insert, tenantID, optionalUUID(title.CompanyID), title.Direction, optionalUUID(title.PartyID), optionalUUID(title.CostCenterID), amount, title.DueDate, title.Status, title.Origin, optionalString(title.Description), key).
-			Scan(&title.ID, &title.TenantID, &title.CompanyID, &title.PartyID, &title.CostCenterID, &title.Direction, &storedAmount, &title.DueDate, &title.Status, &title.Origin, &storedDescription, &title.IdempotencyKey, &title.Version)
+		if err := lockFinanceKey(ctx, tx, tenantID, "title-create", key); err != nil {
+			return err
+		}
+		existing, err := scanTitle(tx.QueryRow(ctx, "SELECT "+categoryTitleProjection+" WHERE t.tenant_id=$1 AND t.idempotency_key=$2", tenantID, key), true)
 		if err == nil {
-			title.Description = storedDescription
-			storedInstallments = requested.Installments
-			return insertTitleInstallments(ctx, tx, tenantID, title.ID, requested.Installments)
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
+			title = existing
+			storedInstallments, err = titleInstallmentsWithinTx(ctx, tx, tenantID, title.ID)
 			return err
 		}
-		if err := tx.QueryRow(ctx, `SELECT `+titleColumns+` FROM finance.title WHERE tenant_id=$1 AND idempotency_key=$2`, tenantID, key).
-			Scan(&title.ID, &title.TenantID, &title.CompanyID, &title.PartyID, &title.CostCenterID, &title.Direction, &storedAmount, &title.DueDate, &title.Status, &title.Origin, &storedDescription, &title.IdempotencyKey, &title.Version); err != nil {
+		if !errors.Is(err, ErrNotFound) {
 			return err
 		}
-		storedInstallments, err = titleInstallmentsWithinTx(ctx, tx, tenantID, title.ID)
-		return err
+		title.CategoryName, err = lockTitleCategory(ctx, tx, tenantID, title.CompanyID, title.CategoryID)
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRow(ctx, `INSERT INTO finance.title
+   (tenant_id,company_id,direction,party_id,cost_center_id,amount,due_date,status,origin,description,idempotency_key,category_id)
+   VALUES ($1,$2,$3,$4,$5,$6::numeric,$7,$8,$9,$10,$11,$12) RETURNING id,version`,
+			tenantID, optionalUUID(title.CompanyID), title.Direction, optionalUUID(title.PartyID), optionalUUID(title.CostCenterID),
+			amount, title.DueDate, title.Status, title.Origin, optionalString(title.Description), key, optionalUUID(title.CategoryID)).Scan(&title.ID, &title.Version)
+		if err != nil {
+			return err
+		}
+		storedInstallments = requested.Installments
+		return insertTitleInstallments(ctx, tx, tenantID, title.ID, requested.Installments)
 	})
 	if err != nil {
-		return Title{}, fmt.Errorf("criar título idempotente: %w", err)
-	}
-	storedCents, err := numericToCents(storedAmount)
-	if err != nil {
-		return Title{}, fmt.Errorf("converter título: %w", err)
+		return Title{}, fmt.Errorf("criar titulo idempotente: %w", err)
 	}
 	if title.CompanyID != requested.CompanyID ||
 		title.Direction != requested.Direction || title.PartyID != requested.PartyID ||
-		title.CostCenterID != requested.CostCenterID ||
+		title.CostCenterID != requested.CostCenterID || title.CategoryID != requested.CategoryID ||
 		title.DueDate.UTC().Format("2006-01-02") != requested.DueDate.UTC().Format("2006-01-02") || title.Status != requested.Status ||
-		title.Origin != requested.Origin || storedCents != requested.AmountCents ||
-		storedDescription != requested.Description ||
+		title.Origin != requested.Origin || title.AmountCents != requested.AmountCents ||
+		title.Description != requested.Description ||
 		!sameInstallmentSet(requested.Installments, storedInstallments) {
 		return Title{}, ErrIdempotencyConflict
 	}
-	title.AmountCents = storedCents
-	title.Description = storedDescription
 	title.Installments = storedInstallments
 	return title, nil
 }
@@ -596,12 +599,14 @@ func (r *Repository) GetTitleByID(ctx context.Context, id uuid.UUID) (Title, err
 		return Title{}, err
 	}
 	var result Title
-	var amount string
+
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := requireTitleScope(ctx, tx, tenantID, id); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `SELECT id,tenant_id,COALESCE(company_id,'00000000-0000-0000-0000-000000000000'::uuid),COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),COALESCE(cost_center_id,'00000000-0000-0000-0000-000000000000'::uuid),direction,amount::text,due_date,status,origin,COALESCE(description,''),COALESCE(idempotency_key,''),version FROM finance.title WHERE id=$1 AND tenant_id=$2`, id, tenantID).Scan(&result.ID, &result.TenantID, &result.CompanyID, &result.PartyID, &result.CostCenterID, &result.Direction, &amount, &result.DueDate, &result.Status, &result.Origin, &result.Description, &result.IdempotencyKey, &result.Version)
+
+		result, err = readCategorizedTitle(ctx, tx, tenantID, id)
+		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Title{}, ErrNotFound
@@ -612,10 +617,7 @@ func (r *Repository) GetTitleByID(ctx context.Context, id uuid.UUID) (Title, err
 	if err != nil {
 		return Title{}, fmt.Errorf("buscar título: %w", err)
 	}
-	result.AmountCents, err = numericToCents(amount)
-	if err != nil {
-		return Title{}, fmt.Errorf("converter título: %w", err)
-	}
+
 	items := []Title{result}
 	if err := r.resolvePartyNames(ctx, items); err != nil {
 		return Title{}, err
@@ -721,15 +723,23 @@ func optionalIDString(id uuid.UUID) string {
 	return id.String()
 }
 
-func scanTitle(row pgx.Row) (Title, error) {
+func scanTitle(row pgx.Row, categorized ...bool) (Title, error) {
 	var item Title
 	var amount string
-	err := row.Scan(&item.ID, &item.TenantID, &item.CompanyID, &item.PartyID, &item.CostCenterID, &item.Direction, &amount, &item.DueDate, &item.Status, &item.Origin, &item.Description, &item.IdempotencyKey, &item.Version)
+	var categoryID *uuid.UUID
+	dest := []any{&item.ID, &item.TenantID, &item.CompanyID, &item.PartyID, &item.CostCenterID, &item.Direction, &amount, &item.DueDate, &item.Status, &item.Origin, &item.Description, &item.IdempotencyKey, &item.Version}
+	if len(categorized) > 0 && categorized[0] {
+		dest = append(dest, &categoryID, &item.CategoryName)
+	}
+	err := row.Scan(dest...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Title{}, ErrNotFound
 	}
 	if err != nil {
 		return Title{}, err
+	}
+	if categoryID != nil {
+		item.CategoryID = *categoryID
 	}
 	item.AmountCents, err = numericToCents(amount)
 	if err != nil {
@@ -768,32 +778,22 @@ func (r *Repository) listTitles(ctx context.Context, filter TitleListFilter, lim
 		if err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `
-			SELECT id,tenant_id,COALESCE(company_id,'00000000-0000-0000-0000-000000000000'::uuid),
-			       COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),
-			       COALESCE(cost_center_id,'00000000-0000-0000-0000-000000000000'::uuid),
-			       direction,amount::text,due_date,status,origin,COALESCE(description,''),COALESCE(idempotency_key,''),version
-			FROM finance.title
-			WHERE tenant_id=$1
-			  AND ($2='' OR status=$2)
-			  AND ($3='' OR direction=$3)
-			  AND ($4::date IS NULL OR due_date >= $4)
-			  AND ($5::date IS NULL OR due_date <= $5)
-			  AND ($6::date IS NULL OR (due_date,id) > ($6,$7::uuid))
-			  AND ($9::uuid[] IS NULL OR company_id = ANY($9))
-			ORDER BY due_date,id
-			LIMIT $8`, tenantID, filter.Status, filter.Direction, filter.DueFrom, filter.DueTo, afterDate, afterID, limit, scopeCompanyIDs)
+		rows, err := tx.Query(ctx, "SELECT "+categoryTitleProjection+`
+   WHERE t.tenant_id=$1
+     AND ($2='' OR t.status=$2)
+     AND ($3='' OR t.direction=$3)
+     AND ($4::date IS NULL OR t.due_date >= $4)
+     AND ($5::date IS NULL OR t.due_date <= $5)
+     AND ($6::date IS NULL OR (t.due_date,t.id) > ($6,$7::uuid))
+     AND ($9::uuid[] IS NULL OR t.company_id = ANY($9))
+   ORDER BY t.due_date,t.id
+   LIMIT $8`, tenantID, filter.Status, filter.Direction, filter.DueFrom, filter.DueTo, afterDate, afterID, limit, scopeCompanyIDs)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var item Title
-			var amount string
-			if err := rows.Scan(&item.ID, &item.TenantID, &item.CompanyID, &item.PartyID, &item.CostCenterID, &item.Direction, &amount, &item.DueDate, &item.Status, &item.Origin, &item.Description, &item.IdempotencyKey, &item.Version); err != nil {
-				return err
-			}
-			item.AmountCents, err = numericToCents(amount)
+			item, err := scanTitle(rows, true)
 			if err != nil {
 				return err
 			}

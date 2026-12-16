@@ -659,17 +659,26 @@ consumidor futuro precisar de `finance.category.*` como evento versionado,
 
 ### 10.2 Título
 
-- `POST /v1/finance/titles`: ganha `category_id` opcional no corpo;
-  fingerprint da `Idempotency-Key` passa a incluir `category_id` (replay com
-  `category_id` diferente → `409 IDEMPOTENCY_CONFLICT`, mesmo padrão de
-  qualquer campo que mude o resultado esperado).
-- `PATCH /v1/finance/titles/{id}/category`: `Idempotency-Key`,
-  `expected_version`, `category_id` (ou `null`), `reason_code` obrigatório
-  (§6.1). Resposta `200` com o título atualizado (`category_id`,
-  `category_name` resolvidos).
-- `GET /v1/finance/titles`/detalhe: ganham `category_id` e `category_name`
-  (resolvidos no servidor, `JOIN` interno ao schema `finance`, permitido por
-  AGENTS.md §4 — mesmo schema, não é módulo diferente).
+- `POST /v1/finance/titles` aceita `category_id` opcional. A comparação
+  de idempotência inclui a categoria, com `409 IDEMPOTENCY_CONFLICT`
+  para um destino diferente. Como já ocorre com o centro de custo, a
+  comparação usa o estado persistido do título; depois de uma
+  reclassificação, repetir a chave original com a categoria antiga
+  resulta em `409 IDEMPOTENCY_CONFLICT`.
+- `PATCH /v1/finance/titles/{id}/category` exige `finance:write`,
+  `Idempotency-Key` e corpo `{category_id, reason_code, expected_version}`.
+  Envie `category_id: null` para remover a classificação. Retorna `200`
+  com o título atualizado. O replay da reclassificação mais recente com
+  o mesmo destino retorna o título atual. Depois de outra reclassificação,
+  a chave anterior com a versão original resulta em `409 VERSION_CONFLICT`.
+- Na criação e na reclassificação, a categoria é validada sob `FOR SHARE`.
+  Título ou categoria invisível retorna `404 FINANCE_REFERENCE_NOT_FOUND`.
+  Uma categoria visível de CNPJ divergente retorna `403 FINANCE_SCOPE_DENIED`.
+  Categoria inativa retorna `409 CATEGORY_INACTIVE`. Reclassificar título
+  cancelado retorna `409 TITLE_CANCELLED`.
+- O título retornado na criação, no PATCH, na lista e no detalhe inclui
+  `category_id` e `category_name`. Ambos são nulos quando o título não
+  tem classificação. Na lista e no detalhe, o nome vem da categoria atual.
 
 ### 10.3 Histórico de categoria (P3-N2)
 
@@ -810,3 +819,10 @@ continua sendo só redação técnica, sem código.
   sufixo numérico em código, nunca `409` ao cliente só por essa colisão
   interna); `409 FINANCE_CONFLICT` é reservado para colisão de `name`. Testado
   na fatia de backend do `#272` (reexecução do seed + colisão por nome).
+- **N-6 (gate da 3c):** `finance.category` é semeada em todo onboarding
+  (`0079`), então a FK sem cascade bloqueava a exclusão administrativa/de teste
+  de `identity.tenant` e `identity.company` em testes de vários módulos que não
+  conhecem a tabela. A migration `0080` recria `category_tenant_id_fkey` e
+  `category_tenant_company_fk` com `ON DELETE CASCADE`; `title_tenant_category_fk`
+  permanece sem cascade, de modo que um título que ainda referencie a
+  categoria continua bloqueando a exclusão.

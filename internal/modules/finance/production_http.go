@@ -21,6 +21,9 @@ import (
 // FinanceOperationalService é o contrato autenticado do financeiro usado pela
 // jornada online da #76: título e baixa idempotente.
 type FinanceOperationalService interface {
+	ListCategories(context.Context, *uuid.UUID, string, int, int) ([]Category, error)
+	CreateCategory(context.Context, categoryCreate) (Category, bool, error)
+	UpdateCategory(context.Context, uuid.UUID, categoryPatch) (Category, error)
 	CreateTitle(context.Context, Title) (Title, error)
 	GetTitleByID(context.Context, uuid.UUID) (Title, error)
 	GetTitleBalance(context.Context, uuid.UUID) (TitleBalance, error)
@@ -77,6 +80,9 @@ func AuthenticatedRoutes(service FinanceOperationalService, grants ...auth.Effec
 		h.thresholdGrants = grants[0]
 	}
 	return []httpserver.AuthenticatedRoute{
+		{Pattern: "GET /v1/finance/categories", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listCategories)},
+		{Pattern: "POST /v1/finance/categories", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.createCategory)},
+		{Pattern: "PATCH /v1/finance/categories/{id}", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.updateCategory)},
 		{Pattern: "POST /v1/finance/titles", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.createTitle)},
 		{Pattern: "GET /v1/finance/titles", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listTitles)},
 		{Pattern: "GET /v1/finance/titles/duplicates", Permission: auth.PermissionFinanceRead, Handler: h.available(h.findDuplicateTitles)},

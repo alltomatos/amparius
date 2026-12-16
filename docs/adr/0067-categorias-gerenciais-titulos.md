@@ -633,25 +633,29 @@ consumidor futuro precisar de `finance.category.*` como evento versionado,
 
 ### 10.1 Categorias
 
-- `GET /v1/finance/categories?company_id=&status=` — `finance:read`; união de
-  escopo do §3; resposta paginada com `id`, `company_id` (`null` = global),
-  `code`, `name`, `direction_hint`, `status`, `display_order`, `version`.
-- `POST /v1/finance/categories` — `finance:write` (+ `finance_scope = global`
-  se `company_id` for `null` no corpo); `Idempotency-Key` obrigatório; corpo
-  `{name, direction_hint, company_id}` (`company_id` omitido/`null` = global,
-  só aceito para quem tem escopo global); resposta `201` com a categoria
-  criada (`code` gerado pelo servidor); replay idempotente com mesmo corpo
-  devolve a mesma categoria; corpo diferente → `409 IDEMPOTENCY_CONFLICT`.
-- `PATCH /v1/finance/categories/{id}` — `finance:write` (+ regra de escopo
-  global do §8); corpo `{name?, status?, expected_version}`; nunca aceita
-  `direction_hint`, `code`, `company_id`, `origin` (ausência de grant torna
-  qualquer tentativa um erro de implementação, não um caminho possível em
-  produção). Resposta `200` com a categoria atualizada; `409
-  VERSION_CONFLICT` em `expected_version` divergente.
-- Reativar é o mesmo `PATCH` com `status = 'active'` — não há endpoint
-  separado (o desenho §4.3 trata como ação simétrica, não como rota própria).
-- **Não há `DELETE`** — grants não incluem `DELETE` (§4); desativar é a única
-  forma de remoção lógica.
+- `GET /v1/finance/categories?company_id=&status=&limit=&offset=` exige
+  `finance:read`. Retorna `{items, next_offset}`, com `next_offset: null`
+  na última página. O limite padrão é 50 (máximo 100) e o offset inicial é
+  0. A ordenação é por `display_order`, `name` e `id`. O filtro de empresa
+  mantém as globais e restringe as empresariais ao CNPJ informado dentro
+  do escopo do usuário.
+- `POST /v1/finance/categories` exige `finance:write` e cabeçalho
+  `Idempotency-Key`. Corpo `{name, direction_hint, company_id}`.
+  `company_id` omitido ou nulo exige escopo global. Retorna `201` na
+  criação e `200` quando o nome exato (após remover espaços nas bordas)
+  já pertence a uma categoria ativa do mesmo escopo e com o mesmo
+  `direction_hint`. Variação de caixa, nome inativo ou divergência de
+  direção retornam `409 FINANCE_CONFLICT`. A unicidade persistida
+  identifica o replay conforme §15/N-2.
+- `PATCH /v1/finance/categories/{id}` exige `finance:write`.
+  Corpo `{name?, status?, expected_version}`. Retorna `200` com a categoria
+  atualizada e `409 VERSION_CONFLICT` em versão divergente. Uma categoria
+  global exige escopo global para escrita. Alvo invisível retorna `404`.
+  Use `status: "inactive"` para desativar e `status: "active"` para reativar.
+- Cada categoria serializa `id`, `company_id` (nulo para global), `code`,
+  `name`, `direction_hint`, `status`, `display_order` e `version`.
+  O servidor gera o `code`. O PATCH só permite nome e status.
+  A remoção é lógica via PATCH.
 
 ### 10.2 Título
 

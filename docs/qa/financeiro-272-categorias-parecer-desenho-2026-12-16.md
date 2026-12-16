@@ -66,7 +66,12 @@ altera o rótulo e a disponibilidade vistos por C. Adicionar critério de
 aceite e teste.
 
 **P1-3. Semeadura "por segmento" não tem fonte de dado nem mecanismo
-(Designer + ADR).** Não existe segmento do tenant no sistema; §1 lista 4
+(Designer + ADR).** *Atualização 16/12: o Líder decidiu a opção (a) — os 4
+blocos entram como globais, ativos e editáveis/desativáveis em todo tenant;
+segmento deixa de ser necessário. Permanecem exigidos: backfill idempotente em
+tenants existentes, semeadura em tenants novos, `code` de seed reservado e
+prova com ≥2 tenants. Severidade cai para P2; Designer deve ajustar o texto de
+§1/§6 ("por segmento" vira rótulo de agrupamento).* Não existe segmento do tenant no sistema; §1 lista 4
 blocos e §1.4 diz "todas vêm pré-cadastradas", o que contradiz "por
 segmento". Decidir: (a) semear os 4 blocos globais em todo tenant (simples;
 tenant desativa o que não usa — recomendado) ou (b) criar atributo de

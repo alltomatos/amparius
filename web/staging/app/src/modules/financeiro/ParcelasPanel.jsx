@@ -23,11 +23,14 @@ const feedback = {
   retry: "Tentar novamente",
 };
 
-function FilterSelect({ name, label, options, all = "Todos" }) {
+function FilterSelect({ name, label, options, all = "Todos", loading = false }) {
   return <label>{label}
-    <select name={name} class="block max-w-full rounded-md border bg-background px-2 py-1">
-      <option value="">{all}</option>
-      {options.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+    <select name={name} disabled={loading} aria-busy={loading || undefined}
+      class="block max-w-full rounded-md border bg-background px-2 py-1">
+      {loading ? <option value="">Carregando empresas…</option> : <>
+        <option value="">{all}</option>
+        {options.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+      </>}
     </select>
   </label>;
 }
@@ -37,7 +40,7 @@ function InstallmentList({ api, ctx, scopeKey, companies, active, titleId }) {
   const [invalid, setInvalid] = useState(false);
   const client = useQueryClient();
   const categoryText = useCategoryText();
-  const companyLabel = useCompanyLabel(ctx, { active: active && !titleId });
+  const companyLabels = useCompanyLabel(ctx, { active: active && !titleId });
   const [showCategory, setShowCategory] = useState(true);
   const form = useRef(null);
   const trigger = useRef(null);
@@ -78,8 +81,8 @@ function InstallmentList({ api, ctx, scopeKey, companies, active, titleId }) {
           aria-describedby={invalid ? "installments-date-error" : undefined} /></label>)}
       <FilterSelect name="status" label="Situação da parcela" options={Object.entries(statuses)} all="Todas" />
       <FilterSelect name="direction" label="Direção" options={Object.entries(directions)} all="Todas" />
-      {companies.length > 0 && <FilterSelect name="company_id" label="Empresa"
-        options={companies.map((id) => [id, companyLabel(id)])} all="Todas do escopo" />}
+      {companies.length > 0 && <FilterSelect name="company_id" label="Empresa" loading={companyLabels.pending}
+        options={companies.map((id) => [id, companyLabels.label(id)])} all="Todas do escopo" />}
       <Button type="submit">Aplicar filtros</Button>
     </form>
     {invalid && <p role="alert" id="installments-date-error">O vencimento inicial deve ser anterior ou igual ao final.</p>}

@@ -205,6 +205,7 @@
   "finance.payments.method": "Método",
   "finance.payments.direction": "Direção",
   "finance.payments.company_id": "Empresa",
+  "finance.payments.companyLoading": "Carregando empresas…",
   "finance.payments.cash": "Dinheiro",
   "finance.payments.pix": "Pix",
   "finance.payments.bank_transfer": "Transferência bancária",

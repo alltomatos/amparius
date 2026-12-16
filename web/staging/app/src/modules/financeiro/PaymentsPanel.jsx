@@ -16,7 +16,7 @@ const methods = ["cash", "pix", "bank_transfer", "card", "boleto"];
 const directions = ["payable", "receivable"];
 
 function PaymentList({ ctx, scopeKey, companyIds, detailId, active, t }) {
-  const companyLabel = useCompanyLabel(ctx, { active: active && !detailId });
+  const companyLabels = useCompanyLabel(ctx, { active: active && !detailId });
   const [filters, setFilters] = useState({});
   const [invalid, setInvalid] = useState(false);
   const trigger = useRef(null);
@@ -45,10 +45,13 @@ function PaymentList({ ctx, scopeKey, companyIds, detailId, active, t }) {
     if (!badRange) setFilters(next);
   }
 
-  function select(name, options, label = t) {
-    return <label>{t(name)} <select name={name} class="rounded-md border bg-background px-2 py-1">
-      <option value="">{t("all")}</option>
-      {options.map((option) => <option key={option} value={option}>{label(option)}</option>)}
+  function select(name, options, label = t, { loading = false } = {}) {
+    return <label>{t(name)} <select name={name} disabled={loading} aria-busy={loading || undefined}
+      class="rounded-md border bg-background px-2 py-1">
+      {loading ? <option value="">{t("companyLoading")}</option> : <>
+        <option value="">{t("all")}</option>
+        {options.map((option) => <option key={option} value={option}>{label(option)}</option>)}
+      </>}
     </select></label>;
   }
 
@@ -60,7 +63,7 @@ function PaymentList({ ctx, scopeKey, companyIds, detailId, active, t }) {
           name={name} type="date" aria-invalid={invalid} class="rounded-md border bg-background px-2 py-1" /></label>)}
         {select("method", methods)}
         {select("direction", directions)}
-        {companyIds.length > 0 && select("company_id", companyIds, companyLabel)}
+        {companyIds.length > 0 && select("company_id", companyIds, companyLabels.label, { loading: companyLabels.pending })}
         <Button type="submit">{t("apply")}</Button>
       </form>
       <PaymentExport api={ctx.clientAPI} filters={filters} t={t} />

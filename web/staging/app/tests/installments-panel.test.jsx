@@ -24,6 +24,13 @@ function fixture() {
   return { ctx, user, listInstallments };
 }
 
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
 beforeEach(() => getQueryClient().clear());
 
 it("uses installment fields and resets the cursor when the applied filters change", async () => {
@@ -75,6 +82,93 @@ it("labels the company filter with name and masked CNPJ while sending the compan
     expect.objectContaining({ company_id: "b" }), expect.anything()));
 });
 
+it("does not render UUID options while company labels load, then shows name and masked CNPJ", async () => {
+  const { ctx, user } = fixture();
+  user.effectivePermissions.push("context:read");
+  const pending = deferred();
+  ctx.clientAPI.listCompanies = vi.fn().mockReturnValueOnce(pending.promise);
+  render(<ParcelasPanel ctx={ctx} />);
+  const select = screen.getByLabelText("Empresa");
+  expect(select.disabled).toBe(true);
+  expect(select.getAttribute("aria-busy")).toBe("true");
+  expect(within(select).getAllByRole("option").map((option) => [option.value, option.textContent]))
+    .toEqual([["", "Carregando empresas…"]]);
+  expect(ctx.clientAPI.listCompanies).toHaveBeenCalledWith({ cursor: undefined });
+  pending.resolve({
+    items: [
+      { id: "a", legalName: "Empresa Matriz", cnpj: "**************0001" },
+      { id: "b", legalName: "Empresa Filial", cnpj: "**************0002" },
+    ],
+    nextCursor: null,
+  });
+  await waitFor(() => expect(select.disabled).toBe(false));
+  expect(within(select).getByRole("option", { name: "Empresa Matriz · **************0001" }).value).toBe("a");
+  expect(within(select).getByRole("option", { name: "Empresa Filial · **************0002" }).value).toBe("b");
+});
+
+it("keeps resolved labels during a background refetch without flashing UUIDs", async () => {
+  const { ctx, user } = fixture();
+  user.effectivePermissions.push("context:read");
+  const refetch = deferred();
+  ctx.clientAPI.listCompanies = vi.fn()
+    .mockResolvedValueOnce({
+      items: [
+        { id: "a", legalName: "Empresa Matriz", cnpj: "**************0001" },
+        { id: "b", legalName: "Empresa Filial", cnpj: "**************0002" },
+      ],
+      nextCursor: null,
+    })
+    .mockReturnValueOnce(refetch.promise);
+  render(<ParcelasPanel ctx={ctx} />);
+  const select = screen.getByLabelText("Empresa");
+  await within(select).findByRole("option", { name: "Empresa Filial · **************0002" });
+  void getQueryClient().invalidateQueries({ queryKey: ["finance", "company-labels"] });
+  await waitFor(() => expect(ctx.clientAPI.listCompanies).toHaveBeenCalledTimes(2));
+  expect(select.disabled).toBe(false);
+  expect(within(select).getByRole("option", { name: "Empresa Matriz · **************0001" }).value).toBe("a");
+  expect(within(select).getByRole("option", { name: "Empresa Filial · **************0002" }).value).toBe("b");
+  refetch.resolve({
+    items: [
+      { id: "a", legalName: "Empresa Matriz", cnpj: "**************0001" },
+      { id: "b", legalName: "Empresa Filial", cnpj: "**************0002" },
+    ],
+    nextCursor: null,
+  });
+  await waitFor(() => expect(within(select).getByRole("option", { name: "Empresa Filial · **************0002" })).toBeTruthy());
+});
+
+it("shows loading instead of the new UUID after a company scope switch with cold label cache", async () => {
+  const { ctx, user } = fixture();
+  user.effectivePermissions.push("context:read");
+  const second = deferred();
+  ctx.clientAPI.listCompanies = vi.fn()
+    .mockResolvedValueOnce({
+      items: [
+        { id: "a", legalName: "Empresa Matriz", cnpj: "**************0001" },
+        { id: "b", legalName: "Empresa Filial", cnpj: "**************0002" },
+      ],
+      nextCursor: null,
+    })
+    .mockReturnValueOnce(second.promise);
+  const { rerender } = render(<ParcelasPanel ctx={ctx} />);
+  await within(screen.getByLabelText("Empresa")).findByRole("option", { name: "Empresa Matriz · **************0001" });
+  user.companyId = "b";
+  rerender(<ParcelasPanel ctx={ctx} />);
+  const select = screen.getByLabelText("Empresa");
+  expect(select.disabled).toBe(true);
+  expect(within(select).getAllByRole("option").map((option) => [option.value, option.textContent]))
+    .toEqual([["", "Carregando empresas…"]]);
+  second.resolve({
+    items: [
+      { id: "a", legalName: "Empresa Matriz", cnpj: "**************0001" },
+      { id: "b", legalName: "Empresa Filial", cnpj: "**************0002" },
+    ],
+    nextCursor: null,
+  });
+  await waitFor(() => expect(select.disabled).toBe(false));
+  expect(within(select).getByRole("option", { name: "Empresa Filial · **************0002" }).value).toBe("b");
+});
+
 it.each([
   ["403", { status: 403, code: "PERMISSION_DENIED" }],
   ["network", new Error("offline")],
@@ -84,8 +178,11 @@ it.each([
   ctx.clientAPI.listCompanies = vi.fn().mockRejectedValue(error);
   render(<ParcelasPanel ctx={ctx} />);
   const select = screen.getByLabelText("Empresa");
-  await waitFor(() => expect(ctx.clientAPI.listCompanies).toHaveBeenCalled());
-  expect(within(select).getByRole("option", { name: "b" }).value).toBe("b");
+  expect(select.disabled).toBe(true);
+  const fallback = await within(select).findByRole("option", { name: "b" });
+  expect(fallback.value).toBe("b");
+  expect(select.disabled).toBe(false);
+  expect(ctx.clientAPI.listCompanies).toHaveBeenCalled();
   fireEvent.change(select, { target: { value: "b" } });
   fireEvent.click(screen.getByRole("button", { name: "Aplicar filtros" }));
   await waitFor(() => expect(listInstallments).toHaveBeenLastCalledWith(

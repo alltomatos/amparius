@@ -243,7 +243,7 @@ func TestFuneralContractHTTPIntegrationRLSIdempotencyAndCleanup(t *testing.T) {
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM outbox.event WHERE tenant_id=$1 AND aggregate_id=$2`, tenantA, uuid.MustParse(contractID)).Scan(&eventCount); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM outbox.event WHERE tenant_id=$1 AND aggregate_id=$2 AND event_type='finance.title.requested' AND event_version=1`, tenantA, uuid.MustParse(contractID)).Scan(&billingEventCount); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM outbox.event WHERE tenant_id=$1 AND aggregate_id=$2 AND event_type='finance.title.requested' AND event_version=1 AND payload->>'category_id' IS NULL`, tenantA, uuid.MustParse(contractID)).Scan(&billingEventCount); err != nil {
 			return err
 		}
 		return tx.QueryRow(ctx, `SELECT count(*) FROM outbox.event WHERE tenant_id=$1 AND aggregate_id=$2 AND event_type='fiscal.document.requested' AND event_version=1`, tenantA, uuid.MustParse(contractID)).Scan(&fiscalEventCount)

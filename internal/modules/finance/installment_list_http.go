@@ -33,6 +33,8 @@ func installmentListItemResponse(item InstallmentListItem) map[string]any {
 	response["company_id"] = optionalID(item.CompanyID)
 	response["party_id"] = optionalID(item.PartyID)
 	response["party_name"] = optionalFinanceStringValue(item.PartyName)
+	response["category_id"] = item.CategoryID
+	response["category_name"] = item.CategoryName
 	response["title_status"] = item.TitleStatus
 	response["title_due_date"] = item.TitleDueDate.Format(titleDateLayout)
 	response["title_description"] = item.TitleDescription

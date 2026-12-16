@@ -180,45 +180,62 @@ CREATE TRIGGER category_validate_domains
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION finance.seed_categories(p_tenant_id uuid) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = finance, public, pg_temp AS $$
+DECLARE
+    v_seed record;
+    v_missing text[] := ARRAY[]::text[];
 BEGIN
-    INSERT INTO finance.category (tenant_id, company_id, code, name, direction_hint, status, origin, display_order)
+    FOR v_seed IN SELECT * FROM (
     VALUES
         -- Compartilhadas (15) — desenho #272 §1 (e3fbf48), tabela canonica
-        (p_tenant_id, NULL, 'salarios_encargos', 'Salários e encargos', 'payable', 'active', 'seed', 10),
-        (p_tenant_id, NULL, 'aluguel', 'Aluguel', 'payable', 'active', 'seed', 20),
-        (p_tenant_id, NULL, 'agua_luz_telefone', 'Água, luz, telefone e internet', 'payable', 'active', 'seed', 30),
-        (p_tenant_id, NULL, 'materiais_escritorio', 'Materiais de escritório', 'payable', 'active', 'seed', 40),
-        (p_tenant_id, NULL, 'manutencao_predial', 'Manutenção predial', 'payable', 'active', 'seed', 50),
-        (p_tenant_id, NULL, 'marketing_publicidade', 'Marketing e publicidade', 'payable', 'active', 'seed', 60),
-        (p_tenant_id, NULL, 'impostos_taxas', 'Impostos e taxas', 'payable', 'active', 'seed', 70),
-        (p_tenant_id, NULL, 'tarifas_bancarias', 'Tarifas bancárias', 'payable', 'active', 'seed', 80),
-        (p_tenant_id, NULL, 'combustivel_veiculos', 'Combustível e veículos', 'payable', 'active', 'seed', 90),
-        (p_tenant_id, NULL, 'seguros', 'Seguros', 'payable', 'active', 'seed', 100),
-        (p_tenant_id, NULL, 'servicos_terceiros', 'Serviços de terceiros', 'payable', 'active', 'seed', 110),
-        (p_tenant_id, NULL, 'vendas_avulsas', 'Vendas avulsas', 'receivable', 'active', 'seed', 120),
-        (p_tenant_id, NULL, 'juros_multas_recebidos', 'Juros e multas recebidos', 'receivable', 'active', 'seed', 125),
-        (p_tenant_id, NULL, 'outras_receitas', 'Outras receitas', 'receivable', 'active', 'seed', 130),
-        (p_tenant_id, NULL, 'outras_despesas', 'Outras despesas', 'payable', 'active', 'seed', 140),
+        ('salarios_encargos', 'Salários e encargos', 'payable', 10),
+        ('aluguel', 'Aluguel', 'payable', 20),
+        ('agua_luz_telefone', 'Água, luz, telefone e internet', 'payable', 30),
+        ('materiais_escritorio', 'Materiais de escritório', 'payable', 40),
+        ('manutencao_predial', 'Manutenção predial', 'payable', 50),
+        ('marketing_publicidade', 'Marketing e publicidade', 'payable', 60),
+        ('impostos_taxas', 'Impostos e taxas', 'payable', 70),
+        ('tarifas_bancarias', 'Tarifas bancárias', 'payable', 80),
+        ('combustivel_veiculos', 'Combustível e veículos', 'payable', 90),
+        ('seguros', 'Seguros', 'payable', 100),
+        ('servicos_terceiros', 'Serviços de terceiros', 'payable', 110),
+        ('vendas_avulsas', 'Vendas avulsas', 'receivable', 120),
+        ('juros_multas_recebidos', 'Juros e multas recebidos', 'receivable', 125),
+        ('outras_receitas', 'Outras receitas', 'receivable', 130),
+        ('outras_despesas', 'Outras despesas', 'payable', 140),
         -- Funerária (7)
-        (p_tenant_id, NULL, 'servicos_funerarios', 'Serviços funerários', 'receivable', 'active', 'seed', 200),
-        (p_tenant_id, NULL, 'planos_funerarios', 'Planos funerários (assinatura)', 'receivable', 'active', 'seed', 210),
-        (p_tenant_id, NULL, 'urnas_caixoes', 'Urnas e caixões', 'payable', 'active', 'seed', 220),
-        (p_tenant_id, NULL, 'transporte_funebre', 'Transporte fúnebre', 'payable', 'active', 'seed', 230),
-        (p_tenant_id, NULL, 'preparacao_tanatopraxia', 'Preparação e tanatopraxia', 'payable', 'active', 'seed', 240),
-        (p_tenant_id, NULL, 'flores_coroas_funeral', 'Flores e coroas (funeral)', 'payable', 'active', 'seed', 250),
-        (p_tenant_id, NULL, 'taxas_cartorio_documentos', 'Taxas de cartório e documentos', 'payable', 'active', 'seed', 260),
+        ('servicos_funerarios', 'Serviços funerários', 'receivable', 200),
+        ('planos_funerarios', 'Planos funerários (assinatura)', 'receivable', 210),
+        ('urnas_caixoes', 'Urnas e caixões', 'payable', 220),
+        ('transporte_funebre', 'Transporte fúnebre', 'payable', 230),
+        ('preparacao_tanatopraxia', 'Preparação e tanatopraxia', 'payable', 240),
+        ('flores_coroas_funeral', 'Flores e coroas (funeral)', 'payable', 250),
+        ('taxas_cartorio_documentos', 'Taxas de cartório e documentos', 'payable', 260),
         -- Cemitério (5)
-        (p_tenant_id, NULL, 'venda_jazigos', 'Venda de jazigos e gavetas', 'receivable', 'active', 'seed', 300),
-        (p_tenant_id, NULL, 'taxa_manutencao_perpetua', 'Taxa de manutenção perpétua', 'receivable', 'active', 'seed', 310),
-        (p_tenant_id, NULL, 'servicos_exumacao_translado', 'Exumação e translado', 'receivable', 'active', 'seed', 320),
-        (p_tenant_id, NULL, 'construcao_reforma_jazigo', 'Construção e reforma de jazigo', 'payable', 'active', 'seed', 330),
-        (p_tenant_id, NULL, 'jardinagem_limpeza', 'Jardinagem e limpeza de área', 'payable', 'active', 'seed', 340),
+        ('venda_jazigos', 'Venda de jazigos e gavetas', 'receivable', 300),
+        ('taxa_manutencao_perpetua', 'Taxa de manutenção perpétua', 'receivable', 310),
+        ('servicos_exumacao_translado', 'Exumação e translado', 'receivable', 320),
+        ('construcao_reforma_jazigo', 'Construção e reforma de jazigo', 'payable', 330),
+        ('jardinagem_limpeza', 'Jardinagem e limpeza de área', 'payable', 340),
         -- Floricultura (4)
-        (p_tenant_id, NULL, 'venda_flores_arranjos', 'Venda de flores e arranjos', 'receivable', 'active', 'seed', 400),
-        (p_tenant_id, NULL, 'compra_flores_insumos', 'Compra de flores e insumos', 'payable', 'active', 'seed', 410),
-        (p_tenant_id, NULL, 'entrega_frete', 'Entrega e frete', 'both', 'active', 'seed', 420),
-        (p_tenant_id, NULL, 'refrigeracao_conservacao', 'Refrigeração e conservação', 'payable', 'active', 'seed', 430)
-    ON CONFLICT (tenant_id, code) WHERE company_id IS NULL DO NOTHING;
+        ('venda_flores_arranjos', 'Venda de flores e arranjos', 'receivable', 400),
+        ('compra_flores_insumos', 'Compra de flores e insumos', 'payable', 410),
+        ('entrega_frete', 'Entrega e frete', 'both', 420),
+        ('refrigeracao_conservacao', 'Refrigeração e conservação', 'payable', 430)
+    ) AS seed(code, name, direction_hint, display_order)
+    LOOP
+        INSERT INTO finance.category (tenant_id, company_id, code, name, direction_hint, status, origin, display_order)
+        VALUES (p_tenant_id, NULL, v_seed.code, v_seed.name, v_seed.direction_hint, 'active', 'seed', v_seed.display_order)
+        ON CONFLICT DO NOTHING;
+        IF NOT FOUND AND NOT EXISTS (
+            SELECT 1 FROM finance.category
+            WHERE tenant_id = p_tenant_id AND company_id IS NULL AND code = v_seed.code AND origin = 'seed'
+        ) THEN
+            v_missing := array_append(v_missing, v_seed.code);
+        END IF;
+    END LOOP;
+    IF cardinality(v_missing) > 0 THEN
+        RAISE NOTICE 'finance.seed_categories: % categorias de seed ausentes: %', cardinality(v_missing), v_missing;
+    END IF;
 END;
 $$;
 -- +goose StatementEnd
@@ -646,7 +663,7 @@ $$;
 DROP TRIGGER title_assert_category_company ON finance.title;
 DROP FUNCTION finance.assert_category_company();
 
-REVOKE UPDATE (category_id, category_reclass_idempotency_key, updated_at, version)
+REVOKE UPDATE (category_id, category_reclass_idempotency_key)
     ON finance.title FROM amparius_app;
 
 DROP INDEX finance.title_tenant_category_reclass_key_uq;

@@ -237,6 +237,56 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 		request(t, denied, http.MethodGet, titles, "owner-a", "", 403, "PERMISSION_DENIED")
 		request(t, denied, http.MethodPost, payments, "owner-a", `{}`, 403, "PERMISSION_DENIED")
 		request(t, denied, http.MethodPost, titles, "owner-a", `{"direction":"receivable","amount_cents":10000,"due_date":"2026-12-01","status":"open","origin":"sale"}`, 403, "PERMISSION_DENIED")
+		request(t, denied, http.MethodGet, "/v1/finance/categories", "owner-a", "", 403, "PERMISSION_DENIED")
+		request(t, denied, http.MethodPost, "/v1/finance/categories", "owner-a", `{}`, 403, "PERMISSION_DENIED")
+		request(t, denied, http.MethodPatch, "/v1/finance/categories/"+uuid.NewString(), "owner-a", `{}`, 403, "PERMISSION_DENIED")
+		request(t, denied, http.MethodPatch, titles+"/"+uuid.NewString()+"/category", "owner-a", `{}`, 403, "PERMISSION_DENIED")
+
+	})
+
+	t.Run("lista de categorias com middleware, escopo A+B e paginação", func(t *testing.T) {
+		var companyA3 uuid.UUID
+		if err := admin.QueryRow(ctx, `INSERT INTO identity.company(tenant_id,document,name,kind,status)
+    VALUES($1,$2,'Empresa C','funeral','active') RETURNING id`, ownerA.TenantID, "cnpj-cat-"+uuid.NewString()).Scan(&companyA3); err != nil {
+			t.Fatal(err)
+		}
+		for index, company := range []uuid.UUID{ownerA.CompanyID, companyA2, companyA3} {
+			label := []string{"Escopo A", "Escopo B", "Escopo C"}[index]
+			if _, err := admin.Exec(ctx, `INSERT INTO finance.category(tenant_id,company_id,name,code,direction_hint)
+      VALUES($1,$2,$3,$3,'both')`, ownerA.TenantID, company, label); err != nil {
+				t.Fatal(err)
+			}
+		}
+		routes := finance.AuthenticatedRoutes(repo)
+		t.Cleanup(func() {
+			if _, err := admin.Exec(context.Background(), `DELETE FROM identity.user_finance_company WHERE tenant_id=$1 AND user_id=$2`, ownerA.TenantID, ownerAUser); err != nil {
+				t.Error(err)
+			}
+			if _, err := admin.Exec(context.Background(), `UPDATE identity.app_user SET finance_scope='global' WHERE tenant_id=$1 AND id=$2`, ownerA.TenantID, ownerAUser); err != nil {
+				t.Error(err)
+			}
+		})
+		if _, err := admin.Exec(ctx, `UPDATE identity.app_user SET finance_scope='restricted' WHERE tenant_id=$1 AND id=$2`, ownerA.TenantID, ownerAUser); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := admin.Exec(ctx, `INSERT INTO identity.user_finance_company(tenant_id,user_id,company_id) VALUES($1,$2,$3),($1,$2,$4)`,
+			ownerA.TenantID, ownerAUser, ownerA.CompanyID, companyA2); err != nil {
+			t.Fatal(err)
+		}
+		for index := range routes {
+			routes[index].Handler = auth.RequireFinanceScope(identities)(routes[index].Handler)
+		}
+
+		scoped := httpserver.New(logger, httpserver.Options{Authenticator: gate, AuthenticatedRoutes: routes}).Handler()
+		const categories = "/v1/finance/categories"
+		first := request(t, scoped, http.MethodGet, categories+"?limit=1", "owner-a", "", 200, "")
+		if !strings.Contains(string(first), `"name":"Escopo A"`) || !strings.Contains(string(first), `"next_offset":1`) {
+			t.Fatalf("primeira página: %s", first)
+		}
+		next := request(t, scoped, http.MethodGet, categories+"?limit=100&offset=1", "owner-a", "", 200, "")
+		if !strings.Contains(string(next), `"name":"Escopo B"`) || !strings.Contains(string(next), `"name":"Aluguel"`) || strings.Contains(string(next), `"name":"Escopo C"`) || !strings.Contains(string(next), `"next_offset":null`) {
+			t.Fatalf("segunda página: %s", next)
+		}
 	})
 
 	t.Run("cria título, lista e consulta persistido", func(t *testing.T) {

@@ -48,6 +48,8 @@ type InstallmentListItem struct {
 	TitleStatus      string
 	TitleDueDate     time.Time
 	TitleDescription string
+	CategoryID       *uuid.UUID
+	CategoryName     *string
 }
 
 func (p InstallmentListPosition) encode() string {
@@ -190,9 +192,10 @@ func (r *Repository) listInstallmentsAcrossTitles(ctx context.Context, tenantID 
 			       t.direction,
 			       COALESCE(t.company_id,'00000000-0000-0000-0000-000000000000'::uuid),
 			       COALESCE(t.party_id,'00000000-0000-0000-0000-000000000000'::uuid),
-			       t.status,t.due_date,COALESCE(t.description,'')
+			       t.status,t.due_date,COALESCE(t.description,''),c.id,c.name
 			FROM finance.installment i
 			JOIN finance.title t ON t.tenant_id=i.tenant_id AND t.id=i.title_id
+			LEFT JOIN finance.category c ON c.tenant_id=t.tenant_id AND c.id=t.category_id
 			LEFT JOIN LATERAL (
 				SELECT SUM(pay.amount - COALESCE(rev.reversed, 0)) AS paid
 				FROM finance.payment pay
@@ -224,7 +227,7 @@ func (r *Repository) listInstallmentsAcrossTitles(ctx context.Context, tenantID 
 			var amount, paid, balance string
 			if err := rows.Scan(&item.ID, &item.TenantID, &item.TitleID, &item.Number, &amount, &item.DueDate, &item.Status,
 				&paid, &balance, &item.Direction, &item.CompanyID, &item.PartyID, &item.TitleStatus, &item.TitleDueDate,
-				&item.TitleDescription); err != nil {
+				&item.TitleDescription, &item.CategoryID, &item.CategoryName); err != nil {
 				return err
 			}
 			item.AmountCents, err = numericToCents(amount)

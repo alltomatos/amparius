@@ -4,7 +4,8 @@
 -- finance.seed_categories (migration 0079). As FKs originais sem cascade
 -- bloqueavam a exclusao administrativa/de teste de identity.tenant e
 -- identity.company (inclusive em limpezas de testes de outros modulos que nao
--- conhecem a tabela). O cascade remove somente as categorias derivadas; um
+-- conhecem a tabela). O cascade remove categorias de seed e customizadas do
+-- pai excluido. Excluir empresa preserva categorias globais do tenant. Um
 -- titulo que ainda referencie a categoria continua bloqueando a exclusao por
 -- title_tenant_category_fk, que permanece sem cascade.
 

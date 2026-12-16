@@ -188,13 +188,11 @@ de `current_setting('app.company_id', true)`.
 
 ### 2.4 Rejeição e códigos de erro
 
-- Referência a `category_id` de outro tenant: RLS já nega a leitura → **404**
-  (mesmo padrão de "não encontrado" usado hoje para título de outro tenant).
-- Referência a categoria de empresa diferente da do título (§2.3): **422
-  VALIDATION_ERROR** — código único, fixado aqui para não deixar ambíguo
-  (P2-9-i). Hipótese a confirmar pelo Go contra o handler real do centro de
-  custo antes da implementação; se o handler atual usar outro código para o
-  caso equivalente, a ADR 0067 registra o ajuste, não este documento.
+- Categoria ausente ou invisível, inclusive de outro tenant, retorna
+  **404 FINANCE_REFERENCE_NOT_FOUND**.
+- Categoria visível de empresa incompatível retorna **403 FINANCE_SCOPE_DENIED**.
+  Se a rede de segurança SQL detectar a incompatibilidade, retorna
+  **409 FINANCE_CONFLICT**.
 - Referência a categoria `inactive` em criação de título ou em
   reclassificação: **409 CATEGORY_INACTIVE**. Categoria já vinculada que foi
   desativada depois continua exibida normalmente (não é erro de leitura).
@@ -391,9 +389,9 @@ ficam fechados na ADR 0067 (P2-4/P2-5); aqui só a forma do contrato:
 - Categoria em título existente **só muda por**
   `PATCH /v1/finance/titles/{id}/category` (§2.9) — nunca por edição genérica
   do título.
-- `POST /v1/finance/categories` (criar) com `Idempotency-Key` — replay com o
-  mesmo corpo devolve a mesma categoria; corpo diferente é
-  `409 IDEMPOTENCY_CONFLICT` (P2-4).
+- `POST /v1/finance/categories` (criar) exige `Idempotency-Key`. A unicidade
+  persistida devolve `200` para nome exato ativo, mesma direção e escopo
+  visível; conflitos de nome retornam `409 FINANCE_CONFLICT`.
 - `GET /v1/finance/categories`: lista com filtro `company_id`/`status`,
   aplicando a união de escopo do §2.2 (nunca RLS por `app.company_id`).
 - `PATCH /v1/finance/categories/{id}`: renomear e/ou mudar `status`, com
@@ -597,8 +595,9 @@ pela Documentação/Userguide, registrado aqui como requisito (P3-3).
 6. **Selecionar no título**: ao criar título da empresa B, a lista de
    categorias mostra as globais + as de B, e não mostra as de C.
 7. **Rejeitar fora do escopo**: enviar `category_id` de C num título de B
-   retorna `422 VALIDATION_ERROR` (código fixado em §2.4) e não grava a
-   referência.
+   retorna `404 FINANCE_REFERENCE_NOT_FOUND` quando invisível ou
+   `403 FINANCE_SCOPE_DENIED` quando visível e incompatível. A referência
+   não é gravada.
 8. **Rejeitar categoria inativa**: enviar `category_id` inativo na criação ou
    na reclassificação retorna `409 CATEGORY_INACTIVE`; título já classificado
    com ela antes de desativar continua exibindo normalmente.
@@ -629,9 +628,10 @@ pela Documentação/Userguide, registrado aqui como requisito (P3-3).
     consistente (nunca título classificado numa categoria que ficou inativa
     sem detecção) — prova com duas transações concorrentes em banco real,
     cobrindo os dois pontos de entrada.
-15. **Replay de `POST /categories`**: repetir a criação com a mesma
-    `Idempotency-Key` e mesmo corpo devolve a mesma categoria; corpo
-    diferente é `409 IDEMPOTENCY_CONFLICT`.
+15. **Replay de `POST /categories`**: `Idempotency-Key` obrigatório.
+    A unicidade persistida garante a deduplicação, sem cache. Nome exato
+    ativo, mesma direção e escopo visível retornam `200`. Conflito de nome
+    retorna `409 FINANCE_CONFLICT`.
 16. **Fingerprint do `POST /titles` inclui categoria**: duas chamadas com a
     mesma `Idempotency-Key` e `category_id` diferente são
     `409 IDEMPOTENCY_CONFLICT` (P2-3).

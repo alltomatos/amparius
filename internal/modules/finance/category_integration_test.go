@@ -180,6 +180,27 @@ func TestCategoryCRUDPostgres(t *testing.T) {
 	if replay := decode(post(global, body, 200, "")); replay != shared {
 		t.Fatalf("replay: %+v", replay)
 	}
+	var categoryCount, auditCount int
+	readCounts := func() (int, int) {
+		t.Helper()
+		err := admin.QueryRow(ctx, `SELECT
+      (SELECT count(*) FROM finance.category WHERE tenant_id=$1),
+      (SELECT count(*) FROM audit.log WHERE tenant_id=$1 AND resource_type='finance.category')`, tenant.TenantID).Scan(&categoryCount, &auditCount)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return categoryCount, auditCount
+	}
+	beforeCategories, beforeAudits := readCounts()
+	for _, label := range []string{"123456789012", "a@b.com", strings.Repeat("ç", 257)} {
+		invalid, _ := json.Marshal(map[string]string{"name": label, "direction_hint": "both"})
+		post(global, string(invalid), 400, "VALIDATION_ERROR")
+		invalid, _ = json.Marshal(map[string]any{"name": label, "expected_version": 1})
+		request(tenantCtx, global, "PATCH", path+"/"+shared.ID.String(), string(invalid), "", 400, "VALIDATION_ERROR")
+	}
+	if categories, audits := readCounts(); categories != beforeCategories || audits != beforeAudits {
+		t.Fatalf("rótulo rejeitado alterou registros: %d categorias, %d auditorias", categories, audits)
+	}
 	post(global, `{"name":"ops 272","direction_hint":"both"}`, 409, "FINANCE_CONFLICT")
 	post(global, `{"name":"Ops 272","direction_hint":"payable"}`, 409, "FINANCE_CONFLICT")
 	collision := decode(post(global, `{"name":"Ops-272","direction_hint":"both"}`, 201, ""))
@@ -214,6 +235,17 @@ func TestCategoryCRUDPostgres(t *testing.T) {
 	updated := decode(patch(tenantCtx, global, shared.ID, `{"name":"Operacao","status":"active","expected_version":2}`, 200, ""))
 	if updated.Name != "Operacao" || updated.Status != "active" || updated.Code != shared.Code || updated.Version != 3 {
 		t.Fatalf("patch: %+v", updated)
+	}
+	var created, renamed, codeInAudit int
+	if err := admin.QueryRow(ctx, `SELECT
+      count(*) FILTER(WHERE action='finance.category.created' AND detail->'after'->>'label'='Ops 272'),
+      count(*) FILTER(WHERE action='finance.category.renamed' AND detail->'before'->>'label'='Ops 272' AND detail->'after'->>'label'='Operacao'),
+      count(*) FILTER(WHERE detail ? 'code' OR detail->'before' ? 'code' OR detail->'after' ? 'code')
+      FROM audit.log WHERE tenant_id=$1 AND resource_id=$2 AND resource_type='finance.category'`, tenant.TenantID, shared.ID).Scan(&created, &renamed, &codeInAudit); err != nil {
+		t.Fatal(err)
+	}
+	if created != 1 || renamed != 1 || codeInAudit != 0 {
+		t.Fatalf("auditoria: criação=%d rename=%d código=%d", created, renamed, codeInAudit)
 	}
 	list := request(tenantCtx, restricted, "GET", path+"?company_id="+tenant.CompanyID.String()+"&status=active", "", "", 200, "")
 	if !strings.Contains(string(list), shared.ID.String()) || !strings.Contains(string(list), company.ID.String()) {

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"strings"
 )
 
 func TestOnboardingSeedCategoriesPostgres(t *testing.T) {
@@ -220,4 +221,39 @@ func TestOnboardingSeedCategoriesPostgres(t *testing.T) {
 	}
 	reseed(noCompany.TenantID)
 	assertSeed(noCompany.TenantID, false)
+	tag, err = admin.Exec(ctx, `DELETE FROM finance.category WHERE tenant_id=$1 AND code='salarios_encargos'`, noCompany.TenantID)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("preparar colisão: %v (%s)", err, tag)
+	}
+	var custom uuid.UUID
+	if err := admin.QueryRow(ctx, `INSERT INTO finance.category(tenant_id,code,name,direction_hint)
+ VALUES($1,'folha_custom','Salários e encargos','both') RETURNING id`, noCompany.TenantID).Scan(&custom); err != nil {
+		t.Fatal(err)
+	}
+	config, err := pgx.ParseConfig(adminDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var diagnostic string
+	config.OnNotice = func(_ *pgconn.PgConn, notice *pgconn.Notice) { diagnostic = notice.Message }
+	conn, err := pgx.ConnectConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	if _, err = conn.Exec(ctx, `SELECT finance.seed_categories($1)`, noCompany.TenantID); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(diagnostic, "1 categorias de seed ausentes") || !strings.Contains(diagnostic, "salarios_encargos") {
+		t.Fatalf("diagnóstico: %q", diagnostic)
+	}
+	var kept, seedCount int
+	if err := admin.QueryRow(ctx, `SELECT count(*) FILTER(WHERE id=$2 AND name='Salários e encargos' AND origin='custom'),
+  count(*) FILTER(WHERE origin='seed'),count(*) FROM finance.category WHERE tenant_id=$1`, noCompany.TenantID, custom).Scan(&kept, &seedCount, &count); err != nil {
+		t.Fatal(err)
+	}
+	if kept != 1 || seedCount != 30 || count != 31 {
+		t.Fatalf("colisão: custom=%d seed=%d total=%d", kept, seedCount, count)
+	}
+
 }

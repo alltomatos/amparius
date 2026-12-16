@@ -14,6 +14,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+const titleCategoryReclassificationCounter = "amparius_finance_title_category_reclassifications_total"
+
 var errCategoryInactive = errors.New("categoria inativa")
 var errTitleCancelled = errors.New("titulo cancelado")
 
@@ -21,10 +23,10 @@ const categoryTitleProjection = `t.id,t.tenant_id,COALESCE(t.company_id,'0000000
  COALESCE(t.party_id,'00000000-0000-0000-0000-000000000000'::uuid),
  COALESCE(t.cost_center_id,'00000000-0000-0000-0000-000000000000'::uuid),
  t.direction,t.amount::text,t.due_date,t.status,t.origin,COALESCE(t.description,''),COALESCE(t.idempotency_key,''),t.version,
- t.category_id,c.name FROM finance.title t LEFT JOIN finance.category c ON c.tenant_id=t.tenant_id AND c.id=t.category_id`
+ t.category_id,c.name,c.status FROM finance.title t LEFT JOIN finance.category c ON c.tenant_id=t.tenant_id AND c.id=t.category_id`
 
 func readCategorizedTitle(ctx context.Context, tx pgx.Tx, tenantID, titleID uuid.UUID) (Title, error) {
-	return scanTitle(tx.QueryRow(ctx, "SELECT "+categoryTitleProjection+" WHERE t.tenant_id=$1 AND t.id=$2", tenantID, titleID), true)
+	return scanTitle(tx.QueryRow(ctx, "SELECT "+categoryTitleProjection+" WHERE t.tenant_id=$1 AND t.id=$2", tenantID, titleID))
 }
 
 func lockTitleCategory(ctx context.Context, tx pgx.Tx, tenantID, companyID, categoryID uuid.UUID) (*string, error) {
@@ -69,6 +71,7 @@ func (r *Repository) ReclassifyTitleCategory(ctx context.Context, key string, ti
 		return Title{}, ErrInvalidHTTPFinanceRequest
 	}
 	var result Title
+	mutated := false
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := requireTitleScope(ctx, tx, tenantID, titleID); err != nil {
 			return err
@@ -133,8 +136,12 @@ func (r *Repository) ReclassifyTitleCategory(ctx context.Context, key string, ti
 		}
 		_, err = audit.AppendTx(ctx, tx, audit.Entry{Action: "finance.title.category_reclassified", ResourceType: "finance.title",
 			ResourceID: titleID, Outcome: audit.OutcomeSuccess, Detail: detail, RetentionUntil: time.Now().UTC().Add(financeAuditRetention)})
+		mutated = err == nil
 		return err
 	})
+	if err == nil && mutated && r.metrics != nil {
+		r.metrics.AddCounter(titleCategoryReclassificationCounter, nil, 1)
+	}
 	return result, err
 }
 

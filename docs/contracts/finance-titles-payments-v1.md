@@ -150,6 +150,57 @@ de desconto (`principal_paid + principal_written_off`); baixa legada sem
 settlement cai para `finance.payment.principal_amount`. A soma não depende da
 ordem de `paid_at` ou de gravação. A lista não carrega esses campos.
 
+## Categorias gerenciais de títulos
+
+`POST /v1/finance/titles` aceita `category_id` opcional e nulo. A criação,
+lista, detalhe e respostas de PATCH de categoria e de centro de custo
+expõem `category_id`, `category_name` e `category_status` (`active` ou
+`inactive`). Sem categoria, os três campos são nulos. Uma categoria
+desativada continua aparecendo nos títulos vinculados. Renomear altera o
+rótulo lido também nas parcelas já existentes.
+
+A comparação de replay de criação usa o estado persistido. Repetir a
+criação com a categoria anterior após reclassificar dá
+`409 IDEMPOTENCY_CONFLICT`.
+
+### `PATCH /v1/finance/titles/{id}/category`
+
+Exige `finance:write`, `Idempotency-Key` e os campos `category_id`,
+`reason_code` e `expected_version`. Envie `category_id: null` para remover
+a classificação. Os motivos permitidos são `correcao_cadastro`,
+`mudanca_classificacao`, `categoria_desativada` e `outro`. Responde `200`
+com o título atualizado. Repetir a última chave com o mesmo destino
+retorna `200` sem duplicar auditoria. Repetir chave anterior com a versão
+original retorna `409 VERSION_CONFLICT`.
+
+Na criação e reclassificação, categoria ausente ou invisível retorna
+`404 FINANCE_REFERENCE_NOT_FOUND`, visível e incompatível com a empresa
+retorna `403 FINANCE_SCOPE_DENIED` e inativa retorna `409 CATEGORY_INACTIVE`.
+Reclassificar título cancelado retorna `409 TITLE_CANCELLED`. Motivo
+inválido ou ausente retorna `400 VALIDATION_ERROR`.
+
+### `GET/POST /v1/finance/categories` e `PATCH /v1/finance/categories/{id}`
+
+- GET exige `finance:read`, aceita `company_id`, `status`, `limit` (padrão
+  50, máximo 100) e `offset` (padrão 0). Retorna `items` e `next_offset`
+  (nulo na última página). O filtro mantém as categorias globais e limita
+  as de empresa ao CNPJ selecionado no escopo autorizado.
+- POST exige `finance:write` e `Idempotency-Key`. Corpo com `name`,
+  `direction_hint` e `company_id` opcional ou nulo para categoria global.
+  Responde `201` na criação. Unicidade persistida devolve `200` para nome
+  exato ativo com a mesma direção e escopo visível. Conflito de nome,
+  inclusive variação de caixa, categoria inativa ou direção divergente,
+  retorna `409 FINANCE_CONFLICT`.
+- PATCH exige `finance:write`, `expected_version` e `name` e/ou `status`.
+  Responde `200`, `409 VERSION_CONFLICT` para versão antiga ou
+  `409 FINANCE_CONFLICT` para conflito de nome.
+- Nas mutações, alvo invisível retorna `404 FINANCE_REFERENCE_NOT_FOUND` e
+  escopo restrito tentando alterar ou criar categoria global retorna
+  `403 FINANCE_SCOPE_DENIED`. Após trim, rótulo vazio, NUL, `@`, mais de
+  256 runas ou 10 a 14 dígitos sem letras retornam `400 VALIDATION_ERROR`.
+- Itens retornam `id`, `company_id`, `code`, `name`, `direction_hint`,
+  `status`, `display_order` e `version`.
+
 ## `GET /v1/finance/titles/duplicates`
 
 Status: implementado em 11/12/2026 (#264, FIN-UI-05). Aviso **consultivo e não
@@ -214,6 +265,11 @@ O saldo é derivado das baixas; o `status` persistido da parcela não é
 recalculado por esta leitura.
 
 ## `GET /v1/finance/installments`
+
+Cada item inclui `category_id` e `category_name` da categoria atual do
+título. Os dois campos são nulos em título legado sem categoria ou quando
+a categoria não estiver disponível.
+
 
 Status: implementado em 15/12/2026 (#271, FIN-UI-12). Exige `finance:read`.
 Listagem **transversal de parcelas** de todos os títulos do tenant, para a aba

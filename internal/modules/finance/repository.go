@@ -53,7 +53,7 @@ type Account struct {
 }
 type Title struct {
 	CategoryID                                     uuid.UUID
-	CategoryName                                   *string
+	CategoryName, CategoryStatus                   *string
 	ID, TenantID, PartyID, CostCenterID, CompanyID uuid.UUID
 	Direction                                      string
 	AmountCents                                    int64
@@ -182,6 +182,10 @@ func WithCashSessionObservability(logger *slog.Logger, metrics *observability.Me
 		repo.metrics = metrics
 		metrics.AddCounter(cashDifferenceCounter, nil, 0)
 		metrics.AddCounter(identityNameLookupFailureCounter, nil, 0)
+		for _, action := range []string{"created", "renamed", "deactivated", "reactivated"} {
+			metrics.AddCounter(categoryMutationCounter, map[string]string{"action": action}, 0)
+		}
+		metrics.AddCounter(titleCategoryReclassificationCounter, nil, 0)
 	}
 }
 
@@ -467,6 +471,7 @@ func (r *Repository) CreateTitle(ctx context.Context, title Title) (Title, error
 		if err != nil {
 			return err
 		}
+		setCreatedCategoryStatus(&title)
 		if err := tx.QueryRow(ctx, `INSERT INTO finance.title (tenant_id,direction,party_id,cost_center_id,company_id,amount,due_date,status,origin,description,idempotency_key,category_id) VALUES ($1,$2,$3,$4,$5,$6::numeric,$7,$8,$9,$10,$11,$12) RETURNING id,version`, tenantID, title.Direction, optionalUUID(title.PartyID), optionalUUID(title.CostCenterID), optionalUUID(title.CompanyID), amount, title.DueDate, title.Status, title.Origin, optionalString(title.Description), optionalString(title.IdempotencyKey), optionalUUID(title.CategoryID)).Scan(&title.ID, &title.Version); err != nil {
 			return err
 		}
@@ -509,7 +514,7 @@ func (r *Repository) CreateTitleIdempotent(ctx context.Context, key string, titl
 		if err := lockFinanceKey(ctx, tx, tenantID, "title-create", key); err != nil {
 			return err
 		}
-		existing, err := scanTitle(tx.QueryRow(ctx, "SELECT "+categoryTitleProjection+" WHERE t.tenant_id=$1 AND t.idempotency_key=$2", tenantID, key), true)
+		existing, err := scanTitle(tx.QueryRow(ctx, "SELECT "+categoryTitleProjection+" WHERE t.tenant_id=$1 AND t.idempotency_key=$2", tenantID, key))
 		if err == nil {
 			title = existing
 			storedInstallments, err = titleInstallmentsWithinTx(ctx, tx, tenantID, title.ID)
@@ -522,6 +527,7 @@ func (r *Repository) CreateTitleIdempotent(ctx context.Context, key string, titl
 		if err != nil {
 			return err
 		}
+		setCreatedCategoryStatus(&title)
 		err = tx.QueryRow(ctx, `INSERT INTO finance.title
    (tenant_id,company_id,direction,party_id,cost_center_id,amount,due_date,status,origin,description,idempotency_key,category_id)
    VALUES ($1,$2,$3,$4,$5,$6::numeric,$7,$8,$9,$10,$11,$12) RETURNING id,version`,
@@ -654,7 +660,6 @@ func (r *Repository) ReclassifyTitleCostCenter(ctx context.Context, idempotencyK
 	if !reasonCodePattern.MatchString(reasonCode) {
 		return Title{}, ErrInvalidReasonCode
 	}
-	const titleColumns = `id,tenant_id,COALESCE(company_id,'00000000-0000-0000-0000-000000000000'::uuid),COALESCE(party_id,'00000000-0000-0000-0000-000000000000'::uuid),COALESCE(cost_center_id,'00000000-0000-0000-0000-000000000000'::uuid),direction,amount::text,due_date,status,origin,COALESCE(description,''),COALESCE(idempotency_key,''),version`
 	var result Title
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := lockFinanceKey(ctx, tx, tenantID, "title-cost-center-reclassify", key); err != nil {
@@ -663,8 +668,7 @@ func (r *Repository) ReclassifyTitleCostCenter(ctx context.Context, idempotencyK
 		if err := requireTitleScope(ctx, tx, tenantID, titleID); err != nil {
 			return err
 		}
-		existing, err := scanTitle(tx.QueryRow(ctx, `SELECT `+titleColumns+
-			` FROM finance.title WHERE tenant_id=$1 AND cost_center_reclass_idempotency_key=$2`, tenantID, key))
+		existing, err := scanTitle(tx.QueryRow(ctx, "SELECT "+categoryTitleProjection+" WHERE t.tenant_id=$1 AND t.cost_center_reclass_idempotency_key=$2", tenantID, key))
 		if err == nil {
 			if existing.ID != titleID || existing.CostCenterID != newCostCenterID {
 				return ErrIdempotencyConflict
@@ -688,12 +692,18 @@ func (r *Repository) ReclassifyTitleCostCenter(ctx context.Context, idempotencyK
 		if currentVersion != expectedVersion {
 			return ErrVersionConflict
 		}
-		updated, updateErr := scanTitle(tx.QueryRow(ctx, `UPDATE finance.title
-			SET cost_center_id=$1, cost_center_reclass_idempotency_key=$2, updated_at=statement_timestamp(), version=version+1
-			WHERE tenant_id=$3 AND id=$4 AND version=$5
-			RETURNING `+titleColumns, optionalUUID(newCostCenterID), key, tenantID, titleID, expectedVersion))
+		tag, updateErr := tx.Exec(ctx, `UPDATE finance.title
+            SET cost_center_id=$1, cost_center_reclass_idempotency_key=$2, updated_at=statement_timestamp(), version=version+1
+            WHERE tenant_id=$3 AND id=$4 AND version=$5`, optionalUUID(newCostCenterID), key, tenantID, titleID, expectedVersion)
 		if updateErr != nil {
 			return updateErr
+		}
+		if tag.RowsAffected() != 1 {
+			return ErrNotFound
+		}
+		updated, err := readCategorizedTitle(ctx, tx, tenantID, titleID)
+		if err != nil {
+			return err
 		}
 		detail := fmt.Sprintf(`{"before_cost_center_id":%q,"after_cost_center_id":%q,"reason_code":%q,"expected_version":%d}`,
 			optionalIDString(before), optionalIDString(newCostCenterID), reasonCode, expectedVersion)
@@ -723,15 +733,18 @@ func optionalIDString(id uuid.UUID) string {
 	return id.String()
 }
 
-func scanTitle(row pgx.Row, categorized ...bool) (Title, error) {
+func setCreatedCategoryStatus(title *Title) {
+	if title.CategoryID != uuid.Nil {
+		status := "active"
+		title.CategoryStatus = &status
+	}
+}
+
+func scanTitle(row pgx.Row) (Title, error) {
 	var item Title
 	var amount string
 	var categoryID *uuid.UUID
-	dest := []any{&item.ID, &item.TenantID, &item.CompanyID, &item.PartyID, &item.CostCenterID, &item.Direction, &amount, &item.DueDate, &item.Status, &item.Origin, &item.Description, &item.IdempotencyKey, &item.Version}
-	if len(categorized) > 0 && categorized[0] {
-		dest = append(dest, &categoryID, &item.CategoryName)
-	}
-	err := row.Scan(dest...)
+	err := row.Scan(&item.ID, &item.TenantID, &item.CompanyID, &item.PartyID, &item.CostCenterID, &item.Direction, &amount, &item.DueDate, &item.Status, &item.Origin, &item.Description, &item.IdempotencyKey, &item.Version, &categoryID, &item.CategoryName, &item.CategoryStatus)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Title{}, ErrNotFound
 	}
@@ -793,7 +806,7 @@ func (r *Repository) listTitles(ctx context.Context, filter TitleListFilter, lim
 		}
 		defer rows.Close()
 		for rows.Next() {
-			item, err := scanTitle(rows, true)
+			item, err := scanTitle(rows)
 			if err != nil {
 				return err
 			}

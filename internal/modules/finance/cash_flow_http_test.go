@@ -244,6 +244,16 @@ func TestCashFlowProjectionHTTP(t *testing.T) {
 		t.Fatalf("criar ciclo billed: %v", err)
 	}
 
+	var categorized bool
+	if err := admin.QueryRow(ctx, `SELECT t.category_id IS NOT NULL
+ FROM finance.plan_cycle pc JOIN finance.title t ON t.tenant_id=pc.tenant_id AND t.id=pc.title_id
+ WHERE pc.tenant_id=$1 AND pc.plan_contract_id=$2 AND pc.status='billed'`, tenantID, planContractID).Scan(&categorized); err != nil {
+		t.Fatal(err)
+	}
+	if categorized {
+		t.Fatal("título da fixture de ciclo faturado recebeu categoria sem solicitação")
+	}
+
 	// Horizonte configurado de 30 dias só para a empresa A (AC-19: nunca
 	// herdado por outra empresa).
 	if _, err := admin.Exec(ctx,

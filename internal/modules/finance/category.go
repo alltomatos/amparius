@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/alltomatos/amparius/internal/platform/audit"
 	"github.com/alltomatos/amparius/internal/platform/db"
@@ -19,6 +20,7 @@ import (
 )
 
 type Category struct {
+	origin        string
 	ID            uuid.UUID  `json:"id"`
 	CompanyID     *uuid.UUID `json:"company_id"`
 	Code          string     `json:"code"`
@@ -41,13 +43,16 @@ type categoryPatch struct {
 	ExpectedVersion int     `json:"expected_version"`
 }
 
-const categoryColumns = "id, company_id, code, name, direction_hint, status, display_order, version"
+const categoryColumns = "id, company_id, code, name, direction_hint, status, display_order, version, origin"
 
 var categorySlugSeparator = regexp.MustCompile("[^a-z0-9]+")
+
+const categoryMutationCounter = "amparius_finance_category_mutations_total"
+
 var errCategoryConflict = errors.New("categoria em conflito")
 
 func (c *Category) scan(row pgx.Row) error {
-	return row.Scan(&c.ID, &c.CompanyID, &c.Code, &c.Name, &c.DirectionHint, &c.Status, &c.DisplayOrder, &c.Version)
+	return row.Scan(&c.ID, &c.CompanyID, &c.Code, &c.Name, &c.DirectionHint, &c.Status, &c.DisplayOrder, &c.Version, &c.origin)
 }
 
 func categorySlug(name string) string {
@@ -117,7 +122,7 @@ func (r *Repository) CreateCategory(ctx context.Context, input categoryCreate) (
 		return Category{}, false, err
 	}
 	input.Name = strings.TrimSpace(input.Name)
-	if input.Name == "" || strings.ContainsRune(input.Name, 0) || (input.CompanyID != nil && *input.CompanyID == uuid.Nil) {
+	if !validCategoryLabel(input.Name) || (input.CompanyID != nil && *input.CompanyID == uuid.Nil) {
 		return Category{}, false, ErrInvalidHTTPFinanceRequest
 	}
 	if input.CompanyID == nil {
@@ -169,6 +174,9 @@ func (r *Repository) CreateCategory(ctx context.Context, input categoryCreate) (
 			return nil
 		}
 	})
+	if err == nil && created && r.metrics != nil {
+		r.metrics.AddCounter(categoryMutationCounter, map[string]string{"action": "created"}, 1)
+	}
 	return item, created, err
 }
 
@@ -185,12 +193,14 @@ func (r *Repository) UpdateCategory(ctx context.Context, id uuid.UUID, input cat
 	}
 	if input.Name != nil {
 		name := strings.TrimSpace(*input.Name)
-		if name == "" || strings.ContainsRune(name, 0) {
+		if !validCategoryLabel(name) {
 			return Category{}, ErrInvalidHTTPFinanceRequest
 		}
 		input.Name = &name
 	}
 	var item Category
+	renamed := false
+	statusAction := ""
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var before Category
 		err := before.scan(tx.QueryRow(ctx, "SELECT "+categoryColumns+" FROM finance.category WHERE tenant_id=$1 AND id=$2 FOR UPDATE", tenant, id))
@@ -221,6 +231,7 @@ func (r *Repository) UpdateCategory(ctx context.Context, id uuid.UUID, input cat
 			return err
 		}
 		if item.Name != before.Name {
+			renamed = true
 			if err := auditCategory(ctx, tx, tenant, "renamed", &before, item); err != nil {
 				return err
 			}
@@ -230,18 +241,44 @@ func (r *Repository) UpdateCategory(ctx context.Context, id uuid.UUID, input cat
 			if item.Status == "active" {
 				action = "reactivated"
 			}
+			statusAction = action
 			return auditCategory(ctx, tx, tenant, action, &before, item)
 		}
 		return nil
 	})
+	if err == nil && r.metrics != nil {
+		if renamed {
+			r.metrics.AddCounter(categoryMutationCounter, map[string]string{"action": "renamed"}, 1)
+		}
+		if statusAction != "" {
+			r.metrics.AddCounter(categoryMutationCounter, map[string]string{"action": statusAction}, 1)
+		}
+	}
 	return item, err
+}
+
+func validCategoryLabel(label string) bool {
+	if label == "" || strings.ContainsAny(label, "@\x00") || utf8.RuneCountInString(label) > 256 {
+		return false
+	}
+	digits := 0
+	for _, r := range label {
+		if unicode.IsLetter(r) {
+			return true
+		}
+		if unicode.IsDigit(r) {
+			digits++
+		}
+	}
+	return digits < 10 || digits > 14
 }
 
 func categoryAuditState(item Category) map[string]any {
 	return map[string]any{
 		"id":             item.ID,
 		"company_id":     item.CompanyID,
-		"code":           item.Code,
+		"label":          item.Name,
+		"origin":         item.origin,
 		"direction_hint": item.DirectionHint,
 		"status":         item.Status,
 		"display_order":  item.DisplayOrder,
@@ -249,8 +286,6 @@ func categoryAuditState(item Category) map[string]any {
 	}
 }
 
-// auditCategory registra só ids, código e estado — nunca o nome livre da
-// categoria, que a guarda de PII do audit (chave "name") rejeita.
 func auditCategory(ctx context.Context, tx pgx.Tx, tenant uuid.UUID, action string, before *Category, after Category) error {
 	var beforeState map[string]any
 	if before != nil {

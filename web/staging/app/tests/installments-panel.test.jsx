@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/preact";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, expect, it, vi } from "vitest";
 import ParcelasPanel from "../src/modules/financeiro/ParcelasPanel.jsx";
 import { getQueryClient } from "../src/tenant/query.js";
@@ -54,6 +54,52 @@ it("uses installment fields and resets the cursor when the applied filters chang
   expect(listInstallments.mock.calls[2][0]).toEqual({
     due_from: "2026-12-10", due_to: "2026-12-10", status: "open", direction: "receivable", company_id: "b", cursor: null,
   });
+});
+
+it("labels the company filter with name and masked CNPJ while sending the company UUID", async () => {
+  const { ctx, user, listInstallments } = fixture();
+  user.effectivePermissions.push("context:read");
+  ctx.clientAPI.listCompanies = vi.fn()
+    .mockResolvedValueOnce({ items: [{ id: "a", legalName: "Empresa Matriz", cnpj: "**************0001" }], nextCursor: "next" })
+    .mockResolvedValueOnce({ items: [{ id: "b", legalName: "Empresa Filial", cnpj: "**************0002" }], nextCursor: null });
+  render(<ParcelasPanel ctx={ctx} />);
+  const select = screen.getByLabelText("Empresa");
+  const option = await within(select).findByRole("option", { name: "Empresa Filial · **************0002" });
+  expect(option.value).toBe("b");
+  expect(within(select).getByRole("option", { name: "Empresa Matriz · **************0001" }).value).toBe("a");
+  expect(ctx.clientAPI.listCompanies).toHaveBeenCalledWith({ cursor: undefined });
+  expect(ctx.clientAPI.listCompanies).toHaveBeenCalledWith({ cursor: "next" });
+  fireEvent.change(select, { target: { value: "b" } });
+  fireEvent.click(screen.getByRole("button", { name: "Aplicar filtros" }));
+  await waitFor(() => expect(listInstallments).toHaveBeenLastCalledWith(
+    expect.objectContaining({ company_id: "b" }), expect.anything()));
+});
+
+it.each([
+  ["403", { status: 403, code: "PERMISSION_DENIED" }],
+  ["network", new Error("offline")],
+])("keeps the UUID fallback when listCompanies fails (%s)", async (_label, error) => {
+  const { ctx, user, listInstallments } = fixture();
+  user.effectivePermissions.push("context:read");
+  ctx.clientAPI.listCompanies = vi.fn().mockRejectedValue(error);
+  render(<ParcelasPanel ctx={ctx} />);
+  const select = screen.getByLabelText("Empresa");
+  await waitFor(() => expect(ctx.clientAPI.listCompanies).toHaveBeenCalled());
+  expect(within(select).getByRole("option", { name: "b" }).value).toBe("b");
+  fireEvent.change(select, { target: { value: "b" } });
+  fireEvent.click(screen.getByRole("button", { name: "Aplicar filtros" }));
+  await waitFor(() => expect(listInstallments).toHaveBeenLastCalledWith(
+    expect.objectContaining({ company_id: "b" }), expect.anything()));
+});
+
+it("keeps the UUID fallback without reading companies when context:read is missing", async () => {
+  const { ctx } = fixture();
+  ctx.clientAPI.listCompanies = vi.fn();
+  render(<ParcelasPanel ctx={ctx} />);
+  const select = screen.getByLabelText("Empresa");
+  expect(within(select).getByRole("option", { name: "b" }).value).toBe("b");
+  await screen.findByText("Nenhuma parcela encontrada.");
+  expect(ctx.clientAPI.listCompanies).not.toHaveBeenCalled();
 });
 
 it("cancels the previous company's request and renders only the new scope", async () => {

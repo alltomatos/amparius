@@ -8,6 +8,7 @@ import { Button } from "../../components/ui/button.jsx";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table.jsx";
 import PaymentExport from "./PaymentExport.jsx";
 import PaymentDetail, { PaymentFeedback } from "./PaymentDetail.jsx";
+import { useCompanyLabel } from "./company-labels.js";
 import { formatCents, formatDateTime } from "./format.js";
 
 const listHref = "#/m/financeiro/pagamentos";
@@ -15,6 +16,7 @@ const methods = ["cash", "pix", "bank_transfer", "card", "boleto"];
 const directions = ["payable", "receivable"];
 
 function PaymentList({ ctx, scopeKey, companyIds, detailId, active, t }) {
+  const companyLabel = useCompanyLabel(ctx, { active: active && !detailId });
   const [filters, setFilters] = useState({});
   const [invalid, setInvalid] = useState(false);
   const trigger = useRef(null);
@@ -58,7 +60,7 @@ function PaymentList({ ctx, scopeKey, companyIds, detailId, active, t }) {
           name={name} type="date" aria-invalid={invalid} class="rounded-md border bg-background px-2 py-1" /></label>)}
         {select("method", methods)}
         {select("direction", directions)}
-        {companyIds.length > 0 && select("company_id", companyIds, (id) => id)}
+        {companyIds.length > 0 && select("company_id", companyIds, companyLabel)}
         <Button type="submit">{t("apply")}</Button>
       </form>
       <PaymentExport api={ctx.clientAPI} filters={filters} t={t} />

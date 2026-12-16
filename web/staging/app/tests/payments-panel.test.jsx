@@ -368,6 +368,52 @@ it.each([
   expect(screen.queryByText(/CSV recebido/)).toBeNull();
 });
 
+it("labels the company filter with name and masked CNPJ while sending the company UUID", async () => {
+  const { ctx, user, listPayments } = fixture();
+  user.effectivePermissions.push("context:read");
+  ctx.clientAPI.listCompanies = vi.fn()
+    .mockResolvedValueOnce({ items: [{ id: "a", legalName: "Empresa Matriz", cnpj: "**************0001" }], nextCursor: "next" })
+    .mockResolvedValueOnce({ items: [{ id: "b", legalName: "Empresa Filial", cnpj: "**************0002" }], nextCursor: null });
+  render(<PaymentsPanel ctx={ctx} />);
+  const select = screen.getByLabelText("Empresa");
+  const option = await within(select).findByRole("option", { name: "Empresa Filial · **************0002" });
+  expect(option.value).toBe("b");
+  expect(within(select).getByRole("option", { name: "Empresa Matriz · **************0001" }).value).toBe("a");
+  expect(ctx.clientAPI.listCompanies).toHaveBeenCalledWith({ cursor: undefined });
+  expect(ctx.clientAPI.listCompanies).toHaveBeenCalledWith({ cursor: "next" });
+  fireEvent.change(select, { target: { value: "b" } });
+  fireEvent.click(screen.getByRole("button", { name: "Aplicar filtros" }));
+  await waitFor(() => expect(listPayments).toHaveBeenLastCalledWith(
+    expect.objectContaining({ company_id: "b", cursor: null }), expect.anything()));
+});
+
+it.each([
+  ["403", { status: 403, code: "PERMISSION_DENIED" }],
+  ["network", new Error("offline")],
+])("keeps the UUID fallback when listCompanies fails (%s)", async (_label, error) => {
+  const { ctx, user, listPayments } = fixture();
+  user.effectivePermissions.push("context:read");
+  ctx.clientAPI.listCompanies = vi.fn().mockRejectedValue(error);
+  render(<PaymentsPanel ctx={ctx} />);
+  const select = screen.getByLabelText("Empresa");
+  await waitFor(() => expect(ctx.clientAPI.listCompanies).toHaveBeenCalled());
+  expect(within(select).getByRole("option", { name: "b" }).value).toBe("b");
+  fireEvent.change(select, { target: { value: "b" } });
+  fireEvent.click(screen.getByRole("button", { name: "Aplicar filtros" }));
+  await waitFor(() => expect(listPayments).toHaveBeenLastCalledWith(
+    expect.objectContaining({ company_id: "b", cursor: null }), expect.anything()));
+});
+
+it("keeps the UUID fallback without reading companies when context:read is missing", async () => {
+  const { ctx } = fixture();
+  ctx.clientAPI.listCompanies = vi.fn();
+  render(<PaymentsPanel ctx={ctx} />);
+  const select = screen.getByLabelText("Empresa");
+  expect(within(select).getByRole("option", { name: "b" }).value).toBe("b");
+  await screen.findByText("Nenhum pagamento encontrado.");
+  expect(ctx.clientAPI.listCompanies).not.toHaveBeenCalled();
+});
+
 it("blocks offline export and hides the action without finance:read", () => {
   const { ctx, user } = fixture();
   ctx.clientAPI.exportPayments = vi.fn();

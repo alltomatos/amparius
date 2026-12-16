@@ -8,6 +8,7 @@ import { getQueryClient } from "../../tenant/query.js";
 import { accessScope } from "../configuracoes/access-api.js";
 import { PaymentFeedback } from "./PaymentDetail.jsx";
 import { TitleDetail } from "./TitleDetail.jsx";
+import { useCompanyLabel } from "./company-labels.js";
 import { formatCents, formatDueDate } from "./format.js";
 
 const statuses = { open: "Em aberto", partially_paid: "Parcial", paid: "Paga", cancelled: "Cancelada" };
@@ -31,11 +32,12 @@ function FilterSelect({ name, label, options, all = "Todos" }) {
   </label>;
 }
 
-function InstallmentList({ api, scopeKey, companies, active, titleId }) {
+function InstallmentList({ api, ctx, scopeKey, companies, active, titleId }) {
   const [filters, setFilters] = useState({});
   const [invalid, setInvalid] = useState(false);
   const client = useQueryClient();
   const categoryText = useCategoryText();
+  const companyLabel = useCompanyLabel(ctx, { active: active && !titleId });
   const [showCategory, setShowCategory] = useState(true);
   const form = useRef(null);
   const trigger = useRef(null);
@@ -77,7 +79,7 @@ function InstallmentList({ api, scopeKey, companies, active, titleId }) {
       <FilterSelect name="status" label="Situação da parcela" options={Object.entries(statuses)} all="Todas" />
       <FilterSelect name="direction" label="Direção" options={Object.entries(directions)} all="Todas" />
       {companies.length > 0 && <FilterSelect name="company_id" label="Empresa"
-        options={companies.map((id) => [id, id])} all="Todas do escopo" />}
+        options={companies.map((id) => [id, companyLabel(id)])} all="Todas do escopo" />}
       <Button type="submit">Aplicar filtros</Button>
     </form>
     {invalid && <p role="alert" id="installments-date-error">O vencimento inicial deve ser anterior ou igual ao final.</p>}
@@ -121,7 +123,7 @@ export default function ParcelasPanel({ ctx, titleId, active = true }) {
   const scopeKey = ["finance", "installments", scope.tenantId, scope.userId, scope.companyId, companies];
   return <QueryClientProvider client={getQueryClient()}>
     <InstallmentList key={JSON.stringify(scopeKey)} scopeKey={scopeKey} companies={companies}
-      api={ctx.clientAPI} titleId={titleId} active={active} />
+      api={ctx.clientAPI} ctx={ctx} titleId={titleId} active={active} />
     {titleId && <TitleDetail key={JSON.stringify([scopeKey, titleId])} user={user} titleId={titleId} ctx={ctx} />}
   </QueryClientProvider>;
 }

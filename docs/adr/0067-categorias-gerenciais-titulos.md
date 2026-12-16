@@ -776,3 +776,33 @@ onboarding/migração a usar no `GRANT EXECUTE` de `seed_categories` (P2-1);
 existência de endpoint genérico de leitura de `audit.log` por `resource_id`
 (P3-3); nenhum teste ou migração foi executado nesta revisão — esta ADR
 continua sendo só redação técnica, sem código.
+
+## 15. Erratos do parecer de re-revisão (2026-12-16, aplicados na migration `0079`)
+
+- **N-1:** o papel `amparius_migrator` citado no §7.1/§4 não existe neste
+  projeto. `finance.seed_categories(uuid)` não recebe nenhum `GRANT EXECUTE`:
+  segue exatamente `identity.seed_rbac_groups` (`0049`/`0052`), só com
+  `REVOKE ALL ... FROM PUBLIC, amparius_app;` — as migrations rodam como
+  `amparius_admin` (dono dos objetos), que não precisa de grant.
+- **N-2:** o texto do §10 sobre cache em memória e `409 IDEMPOTENCY_CONFLICT`
+  em `POST /categories` não se aplica: a idempotência é só a unicidade
+  persistida (§2.1, já estava correto ali). Um replay por nome igual devolve
+  `200` com o recurso existente apenas se também estiver no escopo do usuário
+  e com o mesmo `direction_hint`; divergência de `direction_hint` no replay é
+  `409 FINANCE_CONFLICT`, nunca aceita silenciosamente como a mesma categoria.
+- **N-3:** `P0002`/`42501` não têm mapeamento automático para `404`/`500`: o
+  mapeador genérico de `pgconn.PgError` do financeiro cai em `503` por
+  padrão. O backend trata "categoria inexistente" explicitamente em código
+  como `404 FINANCE_REFERENCE_NOT_FOUND` (checagem de existência antes da
+  escrita); o trigger de `finance.assert_category_company` é só rede de
+  segurança, nunca a fonte prometida do `404`.
+- **N-4:** `finance.validate_domains()` foi redefinida a partir do corpo
+  vigente (confirmado: só a migration `0003` a definia) acrescentando o ramo
+  de `'category'`, com `CREATE TRIGGER category_validate_domains BEFORE
+  INSERT OR UPDATE OF direction_hint, status, origin ON finance.category`,
+  usando `identity.domain_value`/`finance.assert_domain_value` como os demais
+  ramos, em vez do `CHECK` nativo sugerido em revisões anteriores.
+- **N-5:** colisão de `code` na criação de categoria segue o §6.3 (retry com
+  sufixo numérico em código, nunca `409` ao cliente só por essa colisão
+  interna); `409 FINANCE_CONFLICT` é reservado para colisão de `name`. Testado
+  na fatia de backend do `#272` (reexecução do seed + colisão por nome).

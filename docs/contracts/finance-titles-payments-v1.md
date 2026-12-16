@@ -1078,17 +1078,12 @@ Query: `company_id` (**obrigatório**, UUID — ausente/inválido:
 `400 VALIDATION_ERROR`), `status` (`active`/`inactive`, opcional),
 `limit`/`offset` (mesmo padrão de `/v1/finance/categories`).
 
-- Empresa fora do escopo financeiro do usuário (restrito sem aquele CNPJ,
-  ou CNPJ de outro tenant): **`404 FINANCE_REFERENCE_NOT_FOUND`** (opaco,
-  mesma convenção de `requireFinanceVisibility` — nunca `403` aqui; `403`
-  fica reservado para checagens de coerência entre referências, como a
-  reclassificação acima).
-- Empresa no escopo mas inexistente no tenant (escopo global aceita
-  qualquer UUID — por si só não garante este `404`): checada explicitamente
-  via o resolvedor público do Identity antes de consultar
-  `finance.cost_center`; não encontrada → mesmo `404
-  FINANCE_REFERENCE_NOT_FOUND`. Empresa existente e visível sem nenhum
-  centro cadastrado → `200` com lista vazia.
+- Empresa fora do escopo financeiro, inexistente ou pertencente a outro
+  tenant retorna o mesmo `404 FINANCE_REFERENCE_NOT_FOUND`. O resolvedor
+  público do Identity confirma a existência no tenant.
+- Empresa existente no escopo retorna `403 FINANCE_SCOPE_DENIED` quando
+  falta `finance:read` efetivo nessa empresa. Com autorização e sem centros
+  cadastrados, a resposta é `200` com lista vazia.
 - Empresa confirmada: aplica `db.WithCompany` e lista sob a RLS existente de
   `finance.cost_center`, filtrada só por aquele CNPJ. Sem fan-out
   cross-empresa — uma chamada sempre cobre uma única empresa.
@@ -1099,34 +1094,29 @@ Resposta com `items` e `next_offset` (nulo ao fim). Cada item contém
 Sem `company_name` — quando necessário, a UI resolve o nome da empresa
 separadamente (contrato interno `CompanyNameResolver`, não exposto aqui).
 
-## `GET /v1/finance/titles/{id}/cost-center-history` (proposta — #273 v4, não implementado)
+## `GET /v1/finance/titles/{id}/cost-center-history` (#273 v4)
 
-Status: **proposta (revisão 4, 16/12/2026)**, mesmo desenho. Exige só
-`finance:read` (nunca `identity.user:read`); aplica `requireTitleScope`
-(título fora do escopo do usuário ou inexistente responde ambos
-`404 FINANCE_REFERENCE_NOT_FOUND`, indistinguíveis).
+Exige `finance:read` e resolve a visibilidade do título. Antes de ler a
+auditoria, confirma `finance:read` efetivo na empresa do título. Título
+ausente, invisível, legado sem empresa ou cuja empresa não conceda essa
+permissão retorna o mesmo `404 FINANCE_REFERENCE_NOT_FOUND`, sem linhas de
+histórico. A rota mantém as verificações de sessão e empresa ativa do
+middleware financeiro.
 
-Lê `audit.log` filtrado por `resource_type = finance.title`,
-`resource_id = {id}`, `action = finance.title.cost_center_reclassified`,
-`outcome = success`, ordenado por `occurred_at DESC, id DESC` (desempate
-explícito em caso de timestamps iguais), paginado (`limit`/`offset`).
+Lê somente eventos `finance.title.cost_center_reclassified` com
+`outcome = success`, do título e tenant solicitados, em ordem
+`occurred_at DESC, id DESC`. Aceita `limit` (padrão 50, máximo 100) e
+`offset` (padrão 0). Responde com `items` e `next_offset` (nulo ao fim).
 
-Resposta por item:
-`{"occurred_at","actor_user_id","actor_name","before_cost_center_id","before_cost_center_name","after_cost_center_id","after_cost_center_name","after_cost_center_status","reason_code"}`.
-`before_cost_center_id`/`before_cost_center_name` e seus equivalentes de
-`after_*` são `null` (nunca string vazia) quando o título ficou sem centro.
-`actor_name` é resolvido no servidor (padrão `appUserNamesOrEmpty` já usado
-em Caixa); os nomes de centro `before`/`after` são resolvidos via `LEFT
-JOIN` quando o título é da empresa ativa, ou, quando diverge (leitor global
-com `finance:read` efetivo na empresa do título, checado via
-`AllowsEffectiveForCompany`), numa transação só de leitura escopada por
-`db.WithCompany(ctx, título.company_id)` — nunca por função `SECURITY
-DEFINER` nem privilégio elevado. Sem essa permissão efetiva na empresa do
-título, os nomes vêm `null` (nunca o UUID, nunca erro). A UI nunca precisa
-chamar `GET /cost-centers` nem qualquer rota de Identity para montar esta
-tela, e falha de resolução vira nome vazio (fail-open), nunca erro 5xx.
-Centro desativado depois da reclassificação continua aparecendo com nome
-(não é filtrado pelo `status` atual).
+Cada item contém `occurred_at`, `actor_user_id`, `actor_name`,
+`before_cost_center_id`, `before_cost_center_name`, `after_cost_center_id`,
+`after_cost_center_name`, `after_cost_center_status` e `reason_code`.
+IDs de centro vazios ou ausentes tornam-se nulos. O servidor resolve nomes
+de ator em lote e nomes/status de centro sob a RLS da empresa do título,
+incluindo centros inativos. Nome de ator indisponível é a string vazia.
+Nome/status de centro indisponível é nulo. A UI usa um rótulo de reserva
+para nomes indisponíveis. O cliente não precisa de permissão de Identity
+nem recebe o detalhe bruto da auditoria.
 
 ## `cost_center_name`/`cost_center_status` em título (#273 v4)
 

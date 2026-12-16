@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -119,7 +120,7 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	repo, err := finance.NewRepository(database, finance.WithPartyNameResolver(parties), finance.WithPartyExistenceResolver(parties), finance.WithCostCenterCompanyAccess(identities))
+	repo, err := finance.NewRepository(database, finance.WithPartyNameResolver(parties), finance.WithPartyExistenceResolver(parties), finance.WithCostCenterCompanyAccess(identities), finance.WithAppUserNameResolver(identities))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,6 +322,82 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 		request(t, readerHTTP, "GET", centers+"?company_id="+companyA2.String(), "owner-a", "", 200, "")
 		request(t, readerHTTP, "PATCH", titles+"/"+title+"/cost-center", "owner-a", "", 403, "PERMISSION_DENIED")
 
+		historyTitle := makeTitle("open")
+		historyPath := titles + "/" + historyTitle + "/cost-center-history"
+		// Uma remoção real valida o formato já persistido pelas reclassificações.
+		patch("owner-a-company-2", historyTitle, "cc-history-remove", "null", 200, `"cost_center_id":null`)
+		actorName := "Proprietário de Desenvolvimento"
+		hiddenCenter := costCenterA
+		tiedTime := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+		historicalID := uuid.MustParse("00000000-0000-4000-8000-000000000011")
+		newestID := uuid.MustParse("00000000-0000-4000-8000-000000000012")
+		for _, entry := range []struct {
+			id                      uuid.UUID
+			action, outcome, detail string
+		}{
+			{historicalID, "finance.title.cost_center_reclassified", "success", fmt.Sprintf(`{"before_cost_center_id":%q,"after_cost_center_id":%q,"reason_code":"primeiro_empate"}`, hiddenCenter, centerB)},
+			{newestID, "finance.title.cost_center_reclassified", "success", fmt.Sprintf(`{"after_cost_center_id":%q,"reason_code":"segundo_empate"}`, centerB)},
+			{uuid.New(), "finance.title.cost_center_reclassified", "denied", `{"reason_code":"excluir_negado"}`},
+			{uuid.New(), "finance.title.category_reclassified", "success", `{"reason_code":"excluir_outra_acao"}`},
+		} {
+			if _, err := admin.Exec(ctx, `INSERT INTO audit.log
+           (id,tenant_id,company_id,actor_user_id,actor_kind,action,resource_type,resource_id,outcome,detail,occurred_at,retention_until)
+           VALUES($1,$2,$3,$4,'user',$5,'finance.title',$6,$7,$8,$9,$10)`,
+				entry.id, ownerA.TenantID, companyA2, ownerAUser, entry.action, historyTitle, entry.outcome, entry.detail, tiedTime, tiedTime.Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		type historyPage struct {
+			Items      []finance.CostCenterHistoryItem
+			NextOffset *int `json:"next_offset"`
+		}
+		readHistory := func(handler http.Handler, path string) historyPage {
+			t.Helper()
+			raw := request(t, handler, "GET", path, "owner-a", "", 200, "")
+			var page historyPage
+			if err := json.Unmarshal(raw, &page); err != nil {
+				t.Fatalf("histórico inválido: %s (%v)", raw, err)
+			}
+			return page
+		}
+		firstHistory := readHistory(readerHTTP, historyPath+"?limit=1")
+		if len(firstHistory.Items) != 1 || firstHistory.NextOffset == nil || *firstHistory.NextOffset != 1 {
+			t.Fatalf("primeira página de histórico: %+v", firstHistory)
+		}
+		top := firstHistory.Items[0]
+		if top.ReasonCode != "segundo_empate" || !top.OccurredAt.Equal(tiedTime) || top.ActorUserID == nil || *top.ActorUserID != ownerAUser || top.ActorName != actorName ||
+			top.BeforeCostCenterID != nil || top.BeforeCostCenterName != nil || top.AfterCostCenterID == nil || *top.AfterCostCenterID != centerB ||
+			top.AfterCostCenterName == nil || *top.AfterCostCenterName != "Centro B inativo" || top.AfterCostCenterStatus == nil || *top.AfterCostCenterStatus != "inactive" {
+			t.Fatalf("histórico mais recente: %+v", top)
+		}
+		rest := readHistory(readerHTTP, historyPath+"?offset=1&limit=2")
+		if len(rest.Items) != 2 || rest.NextOffset != nil {
+			t.Fatalf("página final do histórico: %+v", rest)
+		}
+		firstTie, removal := rest.Items[0], rest.Items[1]
+		if firstTie.ReasonCode != "primeiro_empate" || !firstTie.OccurredAt.Equal(tiedTime) || firstTie.BeforeCostCenterID == nil ||
+			*firstTie.BeforeCostCenterID != hiddenCenter || firstTie.BeforeCostCenterName != nil {
+			t.Fatalf("desempate ou projeção de centro externo: %+v", firstTie)
+		}
+		if removal.ReasonCode != "correcao_centro_custo" || removal.OccurredAt.IsZero() || removal.BeforeCostCenterID == nil ||
+			*removal.BeforeCostCenterID != centerB || removal.BeforeCostCenterName == nil || *removal.BeforeCostCenterName != "Centro B inativo" ||
+			removal.AfterCostCenterID != nil || removal.AfterCostCenterName != nil || removal.AfterCostCenterStatus != nil {
+			t.Fatalf("remoção: %+v", removal)
+		}
+		request(t, readerHTTP, "GET", historyPath+"?limit=101", "owner-a", "", 400, "VALIDATION_ERROR")
+		request(t, readerHTTP, "GET", historyPath, "owner-b", "", 404, "FINANCE_REFERENCE_NOT_FOUND")
+		request(t, readerHTTP, "GET", titles+"/"+uuid.NewString()+"/cost-center-history", "owner-a", "", 404, "FINANCE_REFERENCE_NOT_FOUND")
+		request(t, readerHTTP, "GET", titles+"/"+legacy.String()+"/cost-center-history", "owner-a", "", 404, "FINANCE_REFERENCE_NOT_FOUND")
+		withoutNames, err := finance.NewRepository(database, finance.WithCostCenterCompanyAccess(identities), finance.WithAppUserNameResolver(failingAppUserNames{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fallback := httpserver.New(logger, httpserver.Options{Authenticator: reader, AuthenticatedRoutes: scopedAuthenticatedRoutes(withoutNames)}).Handler()
+		fallbackPage := readHistory(fallback, historyPath+"?limit=1")
+		if len(fallbackPage.Items) != 1 || fallbackPage.Items[0].ActorName != "" {
+			t.Fatalf("fallback do ator: %+v", fallbackPage)
+		}
+
 		// Restringe finance:read à empresa ativa nas concessões persistidas.
 		rows, err := admin.Query(ctx, `UPDATE identity.group_permission SET company_id=$2
           WHERE tenant_id=$1 AND module_code='finance' AND action='read' AND company_id IS NULL RETURNING id`, ownerA.TenantID, ownerA.CompanyID)
@@ -346,6 +423,11 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 			}
 		})
 		request(t, readerHTTP, "GET", centers+"?company_id="+companyA2.String(), "owner-a", "", 403, "FINANCE_SCOPE_DENIED")
+		unavailableHistory := request(t, readerHTTP, "GET", historyPath, "owner-a", "", 404, "FINANCE_REFERENCE_NOT_FOUND")
+		if strings.Contains(string(unavailableHistory), ownerAUser.String()) || strings.Contains(string(unavailableHistory), "reason_code") || strings.Contains(string(unavailableHistory), centerB.String()) {
+			t.Fatalf("histórico sem permissão expôs dados: %s", unavailableHistory)
+		}
+
 		hiddenLabel := request(t, readerHTTP, "GET", titles+"/"+title, "owner-a", "", 200, "")
 		if !strings.Contains(string(hiddenLabel), `"cost_center_name":null`) || !strings.Contains(string(hiddenLabel), `"cost_center_status":null`) {
 			t.Fatalf("finance:read sem concessão em B revelou rótulo: %s", hiddenLabel)
@@ -373,6 +455,16 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 		request(t, scoped, "GET", centers+"?company_id="+companyA2.String(), "owner-a", "", 404, "FINANCE_REFERENCE_NOT_FOUND")
 		request(t, scoped, "GET", titles, "owner-a", "", 403, "FINANCE_SCOPE_DENIED")
 		patch("owner-a", title, "cc-scope-hidden", "null", 404, "FINANCE_REFERENCE_NOT_FOUND")
+		if _, err := admin.Exec(ctx, `INSERT INTO identity.user_finance_company(tenant_id,user_id,company_id) VALUES($1,$2,$3)`, ownerA.TenantID, ownerAUser, ownerA.CompanyID); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if _, err := admin.Exec(context.Background(), `DELETE FROM identity.user_finance_company WHERE tenant_id=$1 AND user_id=$2`, ownerA.TenantID, ownerAUser); err != nil {
+				t.Error(err)
+			}
+		})
+		request(t, readerHTTP, "GET", historyPath, "owner-a", "", 404, "FINANCE_REFERENCE_NOT_FOUND")
+
 		request(t, httpserver.New(logger, httpserver.Options{Authenticator: gate, AuthenticatedRoutes: finance.AuthenticatedRoutes(repo)}).Handler(),
 			"GET", centers+"?company_id="+companyA2.String(), "owner-a", "", 503, "FINANCE_SCOPE_UNAVAILABLE")
 	})
@@ -398,6 +490,7 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 		request(t, denied, http.MethodPost, "/v1/finance/categories", "owner-a", `{}`, 403, "PERMISSION_DENIED")
 		request(t, denied, http.MethodPatch, "/v1/finance/categories/"+uuid.NewString(), "owner-a", `{}`, 403, "PERMISSION_DENIED")
 		request(t, denied, http.MethodPatch, titles+"/"+uuid.NewString()+"/category", "owner-a", `{}`, 403, "PERMISSION_DENIED")
+		request(t, denied, http.MethodGet, titles+"/"+uuid.NewString()+"/cost-center-history", "owner-a", "", 403, "PERMISSION_DENIED")
 
 	})
 

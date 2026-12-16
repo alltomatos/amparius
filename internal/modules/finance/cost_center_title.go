@@ -135,24 +135,7 @@ func (r *Repository) resolveOtherCompanyCostCenters(ctx context.Context, tenantI
 		for _, i := range indices {
 			ids = append(ids, titles[i].CostCenterID)
 		}
-		type label struct{ name, status string }
-		labels := make(map[uuid.UUID]label)
-		err = r.database.WithTenantReadTx(db.WithCompany(ctx, company), func(ctx context.Context, tx pgx.Tx) error {
-			rows, err := tx.Query(ctx, `SELECT id,name,status FROM finance.cost_center WHERE tenant_id=$1 AND company_id=$2 AND id=ANY($3)`, tenantID, company, ids)
-			if err != nil {
-				return err
-			}
-			defer rows.Close()
-			for rows.Next() {
-				var id uuid.UUID
-				var value label
-				if err := rows.Scan(&id, &value.name, &value.status); err != nil {
-					return err
-				}
-				labels[id] = value
-			}
-			return rows.Err()
-		})
+		labels, err := r.costCenterLabels(ctx, tenantID, company, ids)
 		if err != nil {
 			continue
 		}
@@ -163,6 +146,35 @@ func (r *Repository) resolveOtherCompanyCostCenters(ctx context.Context, tenantI
 			}
 		}
 	}
+}
+
+type costCenterLabel struct{ name, status string }
+
+func (r *Repository) costCenterLabels(ctx context.Context, tenantID, companyID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]costCenterLabel, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	labels := make(map[uuid.UUID]costCenterLabel)
+	err := r.database.WithTenantReadTx(db.WithCompany(ctx, companyID), func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id,name,status FROM finance.cost_center WHERE tenant_id=$1 AND company_id=$2 AND id=ANY($3)`, tenantID, companyID, ids)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id uuid.UUID
+			var label costCenterLabel
+			if err := rows.Scan(&id, &label.name, &label.status); err != nil {
+				return err
+			}
+			labels[id] = label
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return labels, nil
 }
 
 func (h productionHandler) listCostCenters(w http.ResponseWriter, r *http.Request) {

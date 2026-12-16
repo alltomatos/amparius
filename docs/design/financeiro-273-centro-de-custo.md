@@ -379,22 +379,17 @@ ausente/resolução falha vira **string vazia** (fail-open, nunca erro —
 mesmo padrão já usado para `OpenedByName`), e a UI mostra um rótulo de
 reserva (`"Usuário removido"` ou similar) em vez de UUID cru.
 
-Pelo mesmo motivo do §3 (o histórico pode listar reclassificações de um
-título cuja empresa diverge da sessão ativa, e centros `before`/`after` de
-reclassificações passadas podem ter sido de outra empresa ainda), os nomes
-de centro (`before`/`after`) usam o mesmo mecanismo do §3: checa
-`AllowsEffectiveForCompany(ctx, principal, PermissionFinanceRead,
-title.CompanyID)` uma vez por chamada (o título é sempre o mesmo ao longo
-da página do histórico); sem a permissão, `before_cost_center_name`/
-`after_cost_center_name` voltam `null` (nunca o UUID, nunca erro); com a
-permissão, abre uma transação só de leitura escopada via
-`db.WithCompany(ctx, title.CompanyID)` + `SET TRANSACTION READ ONLY`,
-fechada após o `SELECT` em lote dos `cost_center_id` de `before`/`after` da
-página — **sem** aplicar filtro de `status` (centro desativado depois da
-reclassificação ainda precisa aparecer com nome no histórico, não some),
-devolvendo nome + `status` atual do centro para a UI poder marcar
-"(inativo)" ao lado do nome antigo quando aplicável. Nenhuma função
-`SECURITY DEFINER`, nenhum `GRANT` privilegiado.
+Antes de consultar a auditoria, exigir `finance:read` efetivo na empresa
+do título, inclusive quando igual à empresa ativa. Sem essa permissão,
+retornar `404 FINANCE_REFERENCE_NOT_FOUND` sem expor nenhuma linha. Título
+legado sem empresa recebe o mesmo 404. Mantém-se o middleware padrão de
+escopo financeiro.
+
+Nomes de centro (`before`/`after`) são resolvidos em lote numa transação
+iniciada em modo somente leitura e escopada via
+`db.WithCompany(ctx, title.CompanyID)`. Centro inativo mantém nome e
+status. Centro indisponível ou de outra empresa tem nome/status nulos.
+Nenhuma função `SECURITY DEFINER` ou grant adicional.
 
 **Resposta por item:**
 ```json
@@ -449,8 +444,7 @@ dispensa).
 6. Falha do resolvedor de nomes (Identity indisponível) não derruba a
    listagem — aparece página com `actor_name` vazio, não erro 5xx.
 
-**Migração:** nenhuma — `audit.log` já existe; é leitura nova mais a
-interface `CompanyNameResolver` (código Go, sem SQL).
+**Migração:** nenhuma. A fatia usa a tabela `audit.log` e seus grants/RLS atuais.
 
 ## 5. Comportamento do `PATCH /v1/finance/titles/{id}/cost-center` — especificação de borda
 

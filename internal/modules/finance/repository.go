@@ -671,23 +671,13 @@ func (r *Repository) ReclassifyTitleCostCenter(ctx context.Context, idempotencyK
 	}
 	var result Title
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if err := requireTitleScope(ctx, tx, tenantID, titleID); err != nil {
-			return err
-		}
-		var companyID *uuid.UUID
-		if err := tx.QueryRow(ctx, `SELECT company_id FROM finance.title WHERE tenant_id=$1 AND id=$2`, tenantID, titleID).Scan(&companyID); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrNotFound
-			}
+		companyID, err := titleCompanyInScope(ctx, tx, tenantID, titleID)
+		if err != nil {
 			return err
 		}
 		active, _ := db.CompanyFromContext(ctx)
-		if companyID == nil || *companyID != active {
-			var target uuid.UUID
-			if companyID != nil {
-				target = *companyID
-			}
-			return financeCompanyMismatch{companyID: target}
+		if companyID == uuid.Nil || companyID != active {
+			return financeCompanyMismatch{companyID: companyID}
 		}
 		if err := lockFinanceKey(ctx, tx, tenantID, "title-cost-center-reclassify", key); err != nil {
 			return err
@@ -723,7 +713,7 @@ func (r *Repository) ReclassifyTitleCostCenter(ctx context.Context, idempotencyK
 		if currentVersion != expectedVersion {
 			return ErrVersionConflict
 		}
-		if _, _, err := readTitleCostCenter(ctx, tx, tenantID, *companyID, newCostCenterID); err != nil {
+		if _, _, err := readTitleCostCenter(ctx, tx, tenantID, companyID, newCostCenterID); err != nil {
 			return err
 		}
 		tag, updateErr := tx.Exec(ctx, `UPDATE finance.title
@@ -742,7 +732,7 @@ func (r *Repository) ReclassifyTitleCostCenter(ctx context.Context, idempotencyK
 		detail := fmt.Sprintf(`{"before_cost_center_id":%q,"after_cost_center_id":%q,"reason_code":%q,"expected_version":%d}`,
 			optionalIDString(before), optionalIDString(newCostCenterID), reasonCode, expectedVersion)
 		if _, auditErr := audit.AppendTx(ctx, tx, audit.Entry{
-			Action:         "finance.title.cost_center_reclassified",
+			Action:         costCenterReclassifiedAction,
 			ResourceType:   "finance.title",
 			ResourceID:     titleID,
 			Outcome:        audit.OutcomeSuccess,

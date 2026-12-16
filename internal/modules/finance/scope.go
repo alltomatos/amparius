@@ -79,23 +79,27 @@ func requireFinanceCompany(ctx context.Context, companyID uuid.UUID) error {
 // título ausente (#261-A2, parecer 8a570be P2 — alvo opaco do recorte).
 // Título sem CNPJ (company_id NULL) é visível apenas ao escopo global.
 func requireTitleScope(ctx context.Context, tx pgx.Tx, tenantID, titleID uuid.UUID) error {
+	_, err := titleCompanyInScope(ctx, tx, tenantID, titleID)
+	return err
+}
+
+func titleCompanyInScope(ctx context.Context, tx pgx.Tx, tenantID, titleID uuid.UUID) (uuid.UUID, error) {
 	if _, err := resolvedFinanceScope(ctx); err != nil {
-		return err
+		return uuid.Nil, err
 	}
-	var companyID *uuid.UUID
-	err := tx.QueryRow(ctx,
-		`SELECT company_id FROM finance.title WHERE tenant_id=$1 AND id=$2`,
-		tenantID, titleID).Scan(&companyID)
+	var company *uuid.UUID
+	err := tx.QueryRow(ctx, `SELECT company_id FROM finance.title WHERE tenant_id=$1 AND id=$2`, tenantID, titleID).Scan(&company)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrNotFound
+		return uuid.Nil, ErrNotFound
 	}
 	if err != nil {
-		return err
+		return uuid.Nil, err
 	}
-	if companyID == nil {
-		return requireFinanceVisibility(ctx, uuid.Nil)
+	companyID := uuid.Nil
+	if company != nil {
+		companyID = *company
 	}
-	return requireFinanceVisibility(ctx, *companyID)
+	return companyID, requireFinanceVisibility(ctx, companyID)
 }
 
 // requireTitleScopeOrEmpty é a variante para listagens: título inexistente no

@@ -21,6 +21,7 @@ import (
 // FinanceOperationalService é o contrato autenticado do financeiro usado pela
 // jornada online da #76: título e baixa idempotente.
 type FinanceOperationalService interface {
+	ListTitleCostCenterHistory(context.Context, uuid.UUID, int, int) ([]CostCenterHistoryItem, *int, error)
 	ListCostCenters(context.Context, uuid.UUID, string, int, int) ([]CostCenterListItem, error)
 	ReclassifyTitleCategory(context.Context, string, uuid.UUID, uuid.UUID, int, string) (Title, error)
 	ListCategories(context.Context, *uuid.UUID, string, int, int) ([]Category, error)
@@ -82,6 +83,7 @@ func AuthenticatedRoutes(service FinanceOperationalService, grants ...auth.Effec
 		h.thresholdGrants = grants[0]
 	}
 	return []httpserver.AuthenticatedRoute{
+		{Pattern: "GET /v1/finance/titles/{id}/cost-center-history", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listTitleCostCenterHistory)},
 		{Pattern: "GET /v1/finance/cost-centers", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listCostCenters)},
 		{Pattern: "GET /v1/finance/categories", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listCategories)},
 		{Pattern: "POST /v1/finance/categories", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.createCategory)},

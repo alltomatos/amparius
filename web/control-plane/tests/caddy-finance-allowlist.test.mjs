@@ -171,3 +171,11 @@ const categoryClosed = [
 ];
 for (const [m, p] of categoryOpen) test(`libera ${m} ${p}`, () => assert.ok(allows(m, p)));
 for (const [m, p] of categoryClosed) test(`mantem fechada ${m} ${p}`, () => assert.ok(!allows(m, p)));
+
+// #273 B: histórico aceita apenas GET e UUID de título no caminho exato.
+const costCenterHistory = "/v1/finance/titles/01900000-0000-7000-8000-000000000001/cost-center-history";
+test("libera GET do histórico de centro de custo", () => assert.ok(allows("GET", costCenterHistory)));
+test("bloqueia PATCH do histórico de centro de custo", () => assert.ok(!allows("PATCH", costCenterHistory)));
+test("bloqueia DELETE do histórico de centro de custo", () => assert.ok(!allows("DELETE", costCenterHistory)));
+test("bloqueia histórico com UUID inválido", () => assert.ok(!allows("GET", "/v1/finance/titles/invalido/cost-center-history")));
+test("bloqueia segmento adicional no histórico", () => assert.ok(!allows("GET", costCenterHistory + "/extra")));

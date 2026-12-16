@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
+import { QueryClientProvider } from "@tanstack/preact-query";
 import userEvent from "@testing-library/user-event";
 import PayableCreate from "@/modules/financeiro/PayableCreate";
 import FinanceiroModule from "@/modules/financeiro/index";
@@ -221,4 +222,128 @@ it("oculta a ação de criação sem finance:write", async () => {
   const { ctx } = setup([], ["finance:read"]);
   await waitFor(() => expect(ctx.clientAPI.listTitles).toHaveBeenCalled());
   expect(screen.queryByRole("button", { name: "Nova conta" })).toBeNull();
+});
+
+const pickerCategories = [
+  { id: "global-ap", name: "Salário", company_id: null, direction_hint: "payable", status: "active", display_order: 1 },
+  { id: "global-ar", name: "Serviço", company_id: null, direction_hint: "receivable", status: "active", display_order: 2 },
+  { id: "company-a", name: "Flores", company_id: "A", direction_hint: "receivable", status: "active", display_order: 3 },
+  { id: "company-b", name: "Outra", company_id: "B", direction_hint: "both", status: "active", display_order: 4 },
+  { id: "inactive", name: "Velha", company_id: null, direction_hint: "both", status: "inactive", display_order: 5 },
+];
+
+async function mountCreate({ direction = "payable", categories = pickerCategories, respond, listCategories } = {}) {
+  const user = { id: "operator", companyId: "A", effectivePermissions: ["finance:read", "finance:write"] };
+  const list = listCategories || vi.fn(async () => ({ items: categories }));
+  const onSuccess = vi.fn();
+  const ctx = {
+    apiBase: "",
+    session: {
+      currentUser: () => user,
+      getAccessToken: () => "header." + btoa(JSON.stringify({
+        tenant_id: "tenant", sub: user.id, company_id: user.companyId,
+      })) + ".signature",
+    },
+    clientAPI: {
+      listCategories: list,
+      searchParties: vi.fn(async () => [{ id: "supplier", name: "Fornecedor A" }]),
+    },
+    fetchImpl: vi.fn(async (url, init) => {
+      if (init.method !== "POST") return new Response(JSON.stringify({ count: 0, title_ids: [] }), { status: 200 });
+      return respond ? respond(url, init) : new Response(JSON.stringify({ id: "created-1" }), { status: 201 });
+    }),
+  };
+  render(<QueryClientProvider client={getQueryClient()}>
+    <PayableCreate ctx={ctx} direction={direction} href={(id) => "#/m/financeiro/" + id} sameScope={() => true}
+      onClose={vi.fn()} onSuccess={onSuccess} trigger={document.createElement("button")} />
+  </QueryClientProvider>);
+  return { ctx, listCategories: list, onSuccess, form: within(await screen.findByRole("dialog")) };
+}
+
+it("1: reenvio após perda de resposta preserva corpo e chave mesmo com ida e volta offline", async () => {
+  const created = new Map();
+  let postCalls = 0;
+  const { ctx, onSuccess, form } = await mountCreate({
+    respond: async (url, init) => {
+      postCalls++;
+      const key = init.headers["Idempotency-Key"];
+      if (!created.has(key)) created.set(key, { id: "created-1", body: init.body });
+      if (postCalls === 1) throw new TypeError("response lost");
+      return new Response(JSON.stringify({ id: created.get(key).id }), { status: 201 });
+    },
+  });
+  await fillSupplier(form);
+  const category = await form.findByLabelText("Categoria", { exact: true });
+  await waitFor(() => expect(category).toBeEnabled());
+  fireEvent.change(category, { target: { value: "company-a" } });
+  save(form);
+  expect(await form.findByRole("alert")).toHaveTextContent("Não foi possível confirmar");
+  const posts = () => ctx.fetchImpl.mock.calls.filter(([, init]) => init.method === "POST");
+  expect(posts()).toHaveLength(1);
+  expect(JSON.parse(posts()[0][1].body)).toMatchObject({ category_id: "company-a" });
+  expect(form.getByLabelText("Categoria", { exact: true })).toBeDisabled();
+
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  try {
+    fireEvent(window, new Event("offline"));
+    const button = form.getByRole("button", { name: "Salvar" });
+    await waitFor(() => expect(button).toBeDisabled());
+    fireEvent.submit(button.closest("form"));
+    expect(posts()).toHaveLength(1);
+
+    online.mockReturnValue(true);
+    fireEvent(window, new Event("online"));
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledExactlyOnceWith("created-1"));
+  } finally {
+    online.mockRestore();
+  }
+  expect(posts()).toHaveLength(2);
+  expect(posts()[1][1].body).toBe(posts()[0][1].body);
+  expect(posts()[1][1].headers["Idempotency-Key"]).toBe(posts()[0][1].headers["Idempotency-Key"]);
+  expect(JSON.parse(posts()[1][1].body).category_id).toBe("company-a");
+  expect(created.size).toBe(1);
+});
+
+it.each(["payable", "receivable"])("criação %s mostra globais e categorias ativas da empresa com legenda de uso", async (direction) => {
+  const { ctx, form } = await mountCreate({ direction });
+  const category = await form.findByLabelText("Categoria", { exact: true });
+  await waitFor(() => expect(category).toBeEnabled());
+  const options = within(category).getAllByRole("option").map((option) => option.textContent);
+  expect(options).toEqual(expect.arrayContaining(["Salário · AP · Global", "Serviço · AR · Global", "Flores · AR"]));
+  expect(options.join("|")).not.toContain("Outra");
+  expect(options.join("|")).not.toContain("Velha");
+  expect(ctx.clientAPI.listCategories).toHaveBeenCalledWith(
+    expect.objectContaining({ company_id: "A", status: "active" }), expect.anything());
+});
+
+it("criação offline não oferece categoria e informa a limitação", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  try {
+    const { form } = await mountCreate();
+    expect(form.getByText("Categoria só pode ser atribuída com conexão com a internet; classifique depois de sincronizar.")).toBeTruthy();
+    expect(form.queryByLabelText("Categoria", { exact: true })).toBeNull();
+  } finally {
+    online.mockRestore();
+  }
+});
+
+it("409 CATEGORY_INACTIVE na criação mostra mensagem própria, limpa a seleção e atualiza as opções", async () => {
+  const listCategories = vi.fn(async () => ({ items: pickerCategories }));
+  const { ctx, form } = await mountCreate({
+    listCategories,
+    respond: async () => new Response(JSON.stringify({ code: "CATEGORY_INACTIVE", message: "categoria inativa" }), { status: 409 }),
+  });
+  await fillSupplier(form);
+  const category = await form.findByLabelText("Categoria", { exact: true });
+  await waitFor(() => expect(category).toBeEnabled());
+  fireEvent.change(category, { target: { value: "company-a" } });
+  expect(listCategories).toHaveBeenCalledTimes(1);
+  save(form);
+  expect(await form.findByRole("alert")).toHaveTextContent("A categoria está inativa. Escolha outra.");
+  expect(form.getByLabelText("Categoria", { exact: true })).toHaveValue("");
+  await waitFor(() => expect(listCategories.mock.calls.length).toBeGreaterThanOrEqual(2));
+  expect(form.getByLabelText("Categoria", { exact: true })).toBeEnabled();
+  expect(ctx.fetchImpl.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(1);
 });

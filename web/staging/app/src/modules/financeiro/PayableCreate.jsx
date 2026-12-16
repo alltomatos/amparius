@@ -1,3 +1,4 @@
+import { getQueryClient } from "../../tenant/query.js";
 import { CategoryFields } from "./CategoryFields.jsx";
 import { useCategoryOnline, useCategoryText } from "./categories.js";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -80,12 +81,13 @@ export default function PayableCreate({ ctx, href, sameScope, onClose, onSuccess
 
   async function submit(event) {
     event.preventDefault();
-    if (sending.current || !sameScope()) return;
-    const { body, error: validation } = payableBody(draft, direction);
-    if (validation) return setError(validation);
-    if (online && category) body.category_id = category;
-    const serialized = JSON.stringify(body);
-    if (attempt.current?.body !== serialized) attempt.current = { body: serialized, key: crypto.randomUUID() };
+    if (sending.current || !online || !navigator.onLine || !sameScope()) return;
+    if (!attempt.current) {
+      const { body, error: validation } = payableBody(draft, direction);
+      if (validation) return setError(validation);
+      if (category) body.category_id = category;
+      attempt.current = { body: JSON.stringify(body), key: crypto.randomUUID() };
+    }
     sending.current = true;
     setBusy(true);
     setError("");
@@ -94,7 +96,7 @@ export default function PayableCreate({ ctx, href, sameScope, onClose, onSuccess
       const response = await authorizedFetch(ctx, "/v1/finance/titles", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Idempotency-Key": attempt.current.key },
-        body: serialized,
+        body: attempt.current.body,
       });
       if (!mounted.current || !sameScope()) return;
       if (response.status === 201) {
@@ -105,7 +107,19 @@ export default function PayableCreate({ ctx, href, sameScope, onClose, onSuccess
         onSuccess(title.id);
         return;
       }
-      setLocked(![400, 403, 404, 409, 503].includes(response.status));
+      const definitive = [400, 403, 404, 409].includes(response.status);
+      if (definitive) attempt.current = null;
+      setLocked(!definitive);
+      if (response.status === 409) {
+        const details = await response.json().catch(() => null);
+        if (!mounted.current || !sameScope()) return;
+        if (details?.code?.split(".").at(-1) === "CATEGORY_INACTIVE") {
+          setCategory("");
+          setError("categoryInactive");
+          void getQueryClient().invalidateQueries({ queryKey: ["finance", "categories"] });
+          return;
+        }
+      }
       setError(({ 400: "validation", 403: "denied", 404: "missing", 409: "conflict", 503: "unavailable" })[response.status] || "uncertain");
     } catch {
       if (mounted.current && sameScope()) {
@@ -167,7 +181,7 @@ export default function PayableCreate({ ctx, href, sameScope, onClose, onSuccess
             </label>
             {!online ? <p>{categoryText("offlineAssignment")}</p> : ctx.clientAPI.listCategories &&
               <CategoryFields ctx={ctx} companyId={ctx.session.currentUser?.()?.companyId}
-                direction={direction} value={category} onChange={setCategory} />}
+                value={category} onChange={setCategory} />}
             {field("description", draft.description, (description) => update({ description }), { maxLength: 500 })}
             <label class="grid gap-1">{t("payment")}
               <select class={selectClass} value={rows ? "split" : "single"} onChange={(event) => update({
@@ -186,10 +200,10 @@ export default function PayableCreate({ ctx, href, sameScope, onClose, onSuccess
             {rows && <Button type="button" variant="outline" onClick={() => update({ rows: [...rows, { amount: "", due: draft.due }] })}>{t("add")}</Button>}
           </fieldset>
         </div>
-        {error && <p role="alert">{t(error)}</p>}
+        {error && <p role="alert">{error === "categoryInactive" ? categoryText("inactiveError") : t(error)}</p>}
         <div class="flex justify-end gap-2">
           <Button type="button" variant="outline" disabled={busy} onClick={onClose}>{t("cancel")}</Button>
-          <Button type="submit" disabled={busy}>{t(busy ? "saving" : "save")}</Button>
+          <Button type="submit" disabled={busy || !online}>{t(busy ? "saving" : "save")}</Button>
         </div>
       </form>
     </DialogContent>

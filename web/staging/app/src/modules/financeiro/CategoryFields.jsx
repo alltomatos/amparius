@@ -5,7 +5,7 @@ import { Button } from "../../components/ui/button.jsx";
 import { accessScope } from "../configuracoes/access-api.js";
 import { useCategoryText } from "./categories.js";
 
-export function CategoryFields({ ctx, companyId, direction, value, onChange }) {
+export function CategoryFields({ ctx, companyId, value, currentLabel, onChange }) {
   const t = useCategoryText();
   const scope = accessScope(ctx);
   const [search, setSearch] = useState("");
@@ -22,8 +22,7 @@ export function CategoryFields({ ctx, companyId, direction, value, onChange }) {
     if (query.hasNextPage && !query.isFetching && !query.isError) void query.fetchNextPage();
   }, [query.data, query.isFetching, query.isError]);
   const options = (query.data?.pages.flatMap((page) => page.items) || [])
-    .filter((item) => item.status === "active" && (!item.company_id || item.company_id === companyId) &&
-      [direction, "both"].includes(item.direction_hint))
+    .filter((item) => item.status === "active" && (!item.company_id || (companyId && item.company_id === companyId)))
     .sort((a, b) => a.display_order - b.display_order || a.name.localeCompare(b.name));
   const ready = query.isSuccess && !query.hasNextPage;
   return <div class="grid gap-2">
@@ -34,8 +33,10 @@ export function CategoryFields({ ctx, companyId, direction, value, onChange }) {
       <select name="category" class="rounded-md border bg-background p-2" value={value} disabled={!ready}
         onChange={(event) => onChange(event.currentTarget.value, options.find((item) => item.id === event.currentTarget.value)?.name)}>
         <option value="">{t("none")}</option>
+        {value && currentLabel && !options.some((item) => item.id === value) &&
+          <option value={value} disabled>{currentLabel}</option>}
         {options.filter((item) => item.id === value || item.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
-          .map((item) => <option key={item.id} value={item.id}>{item.name}{!item.company_id && " · " + t("global")}</option>)}
+          .map((item) => <option key={item.id} value={item.id}>{item.name}{" · "}{t(item.direction_hint)}{!item.company_id && " · " + t("global")}</option>)}
       </select>
     </label>
     {query.isError && <div role="alert">{t("loadError")} <Button type="button" onClick={() =>

@@ -1,7 +1,7 @@
-import { useState } from "preact/hooks";
+import { useId, useRef, useState } from "preact/hooks";
 import { QueryClientProvider, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/preact-query";
 import { getQueryClient } from "../../tenant/query.js";
-import { accessRequest, accessScope } from "../configuracoes/access-api.js";
+import { accessScope } from "../configuracoes/access-api.js";
 import { Button } from "../../components/ui/button.jsx";
 import { Badge } from "../../components/ui/badge.jsx";
 import { Input } from "../../components/ui/input.jsx";
@@ -18,13 +18,10 @@ function CategoryList({ ctx, scope, user, active }) {
   const [inactives, setInactives] = useState(false);
   const [company, setCompany] = useState(scope.companyId || "");
   const [action, setAction] = useState(null);
+  const sectionRef = useRef(null);
+  const titleId = useId();
   const key = [scope.tenantId, scope.userId, scope.companyId];
-  const financeScope = useQuery({
-    queryKey: ["finance", "category-scope", ...key],
-    enabled: online && active && write && user.effectivePermissions.includes("identity.user:read"),
-    queryFn: ({ signal }) => accessRequest(ctx, "/users/" + encodeURIComponent(scope.userId) + "/finance-scope", { signal }),
-  });
-  const global = financeScope.isSuccess && financeScope.data?.scope === "global";
+  const global = user.financeScope === "global";
   const companies = useQuery({
     queryKey: ["finance", "category-companies", ...key],
     enabled: online && active && Boolean(api.listCompanies) && user.effectivePermissions.includes("context:read"),
@@ -76,8 +73,8 @@ function CategoryList({ ctx, scope, user, active }) {
     invalidate();
   };
   return <div class="grid gap-4">
-    <section class="grid gap-3">
-      <h2 class="font-semibold">{t("categories")}</h2>
+    <section ref={sectionRef} tabIndex={-1} aria-labelledby={titleId} class="grid gap-3">
+      <h2 id={titleId} class="font-semibold">{t("categories")}</h2>
       {!online ? <p role="status">{t("offline")}</p> : <>
         <div class="flex flex-wrap items-end gap-3">
           <label class="grid gap-1">{t("company")}
@@ -122,6 +119,7 @@ function CategoryList({ ctx, scope, user, active }) {
       <h2 class="font-semibold">{t("accounting")}</h2><p>{t("accountingPending")}</p>
     </section>
     {active && action && <CategoryDialog title={t(action.mode)} trigger={action.trigger} close={close} save={save}
+      fallbackFocus={sectionRef} preferFallback={action.mode === "deactivate" && !inactives}
       onConflict={invalidate} disabled={!online || !write || (action.item && !action.item.company_id && !global)}
       description={action.mode === "deactivate" || action.mode === "reactivate"
         ? t(action.mode) + " “" + action.item.name + "”? " + t("keepTitles") : t("form")}>

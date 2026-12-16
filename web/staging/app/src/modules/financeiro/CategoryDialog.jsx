@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../com
 import { HelpButton } from "../../help.js";
 import { categoryError, useCategoryText } from "./categories.js";
 
-export function CategoryDialog({ title, description, close, trigger, save, children, disabled, onConflict }) {
+export function CategoryDialog({ title, description, close, trigger, fallbackFocus, preferFallback, save, children, disabled, onConflict }) {
   const t = useCategoryText();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -42,7 +42,9 @@ export function CategoryDialog({ title, description, close, trigger, save, child
       }
     }} onCloseAutoFocus={(event) => {
       event.preventDefault();
-      if (trigger?.isConnected && !trigger.disabled) trigger.focus();
+      if (!preferFallback && trigger?.isConnected && !trigger.disabled) trigger.focus();
+      else if (fallbackFocus?.current?.isConnected) fallbackFocus.current.focus();
+      else if (trigger?.isConnected && !trigger.disabled) trigger.focus();
     }}>
       <div class="flex items-center gap-2">
         <DialogTitle>{title}</DialogTitle>

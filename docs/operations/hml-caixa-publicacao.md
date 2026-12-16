@@ -2522,4 +2522,4 @@ Scripts de produção commitados e publicados em `main` (`6983951`: `scripts/fin
 - **Homologação:** [smoke de homologação](../qa/hml-web-77e49ec-caixa-tenant-2026-12-16.md) e [parecer final](../qa/financeiro-caixa-permissoes-hml-77e49ec-parecer-final-2026-12-16.md). Evidências em `docs/qa/evidencias/77e49ec/` (e-mails e nomes de pessoas mascarados).
 - **Fixture de HML:** a sessão de Caixa de R$ 15,00 aberta em 16/12/2026 no tenant `01a24a90` ficou aberta e permanece como fixture de homologação.
 
-- **Evidências:** o print `t04` (recarga do perfil Testador) não foi versionado: o mascaramento danificou a captura e não há cópia do original; recaptura pendente. Os demais (t01–t03, t05–t10) estão versionados.
+- **Evidências:** o print `t04` foi recapturado pelo Testador em 16/12/2026 (48.260 B, sha256 `31a6481d7d08a8500f508f9c78aed7dff95cb196ba07344587ef3214c5c0a42c`); a lista completa t01–t10 está versionada. Os demais prints (t01–t03 e t05–t10) seguem como no commit `49ecfca`.

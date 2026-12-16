@@ -2511,3 +2511,15 @@ Scripts de produção commitados e publicados em `main` (`6983951`: `scripts/fin
 - **Rollback (não executado):** restaurar o snapshot das tabelas `finance.title`/`finance.installment` a partir de `finance_title_installment.dump` (ou `pg_restore` em base de teste e cópia dos dados), pois o script não apaga linhas e `title`/`installment` têm trigger append-only para DELETE. Não há migration/down.
 - **Ressalvas P3 do Analista (não bloqueantes):** o pós-commit não falha sozinho se o resíduo for >0 — a evidência de sucesso exige `linhas_incoerentes_restantes=0` no log; o advisory lock usa o texto bruto de `app.tenant_id` (sempre UUID minúsculo); não foram provados estorno, desconto, título já cancelado com pagamentos, `plan_cycle` e parcela zero.
 - **Homologação:** parecer final do Testador em `docs/qa/hml-remediacao-326-6983951-2026-12-15.md` (**APROVADO COM RESSALVAS** baixas, nos dois tenants com dados; 8 IDs recalculados conferem com `docs/qa/remediacao-326-6983951-ids.md`, commit `8935c24`). Prints em `docs/qa/evidencias/326-remediacao-6983951/`.
+
+## §7.29 Publicação web do hotfix do Caixa e do seletor de empresa - `77e49ec` (16/12/2026)
+
+- **Escopo:** web `77e49ec` (`77e49eca14d4b7f3da2a18e2ce823c9c58a5b5e8`): escrita do Caixa por `finance:write` (sem depender de papel legado) e erro de carga único no seletor de empresa quando a lista devolve 403. Somente web; sem migração e sem mudança de API.
+- **Artefatos publicados:** entry `app-MPAPOXCX.js` (16.033 B, sha256 `e4be50816b6afcc494f29e22829c3b82f2deaa012e8ba77981ae00ab43b3e587`); CSS `app-7592d58e95d5.css` (45.366 B, sha256 `7592d58e95d5d7e758128d96fa282d17c76fbeb92e3960a0fc4d9a6a3e62991f`).
+- **API:** mantida em `c5dd300` (sem alteração).
+- **Rollback (não executado):** via `app.previous` (`app-VZYXQ22T.js`).
+- **Gates locais (parecer final):** `npm run build` OK; `help:check` OK; `npx --no-install vitest run --hookTimeout=60000 --testTimeout=90000 --maxWorkers=2` = 432/432. O `npm test` padrão ficou instável por timeout (pendência registrada no quadro).
+- **Homologação:** [smoke de homologação](../qa/hml-web-77e49ec-caixa-tenant-2026-12-16.md) e [parecer final](../qa/financeiro-caixa-permissoes-hml-77e49ec-parecer-final-2026-12-16.md). Evidências em `docs/qa/evidencias/77e49ec/` (e-mails e nomes de pessoas mascarados).
+- **Fixture de HML:** a sessão de Caixa de R$ 15,00 aberta em 16/12/2026 no tenant `01a24a90` ficou aberta e permanece como fixture de homologação.
+
+- **Evidências:** o print `t04` (recarga do perfil Testador) não foi versionado: o mascaramento danificou a captura e não há cópia do original; recaptura pendente. Os demais (t01–t03, t05–t10) estão versionados.

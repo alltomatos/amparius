@@ -2,14 +2,14 @@
 help_id: erp-financeiro-parcelas
 title: Parcelas e títulos
 locale: pt-BR
-version: 9
+version: 10
 app: erp-web
 module: finance
 screen_id: erp.finance.titles
 kind: screen
 status: published
-updated_at: 2026-12-15
-keywords: [parcelas, títulos, vencimento, filtros, direção, empresa, saldo de principal, situação persistida, carregar mais, baixa, estorno, histórico de baixas]
+updated_at: 2026-12-16
+keywords: [parcelas, títulos, vencimento, filtros, direção, empresa, categoria, reclassificar, saldo de principal, situação persistida, baixa, estorno]
 related: [erp-financeiro, caixa-sessoes-e-conciliacao, erp-financeiro-contas-a-pagar, erp-financeiro-contas-a-receber, erp-financeiro-pagamentos, erp-financeiro-estorno-baixa]
 ---
 
@@ -38,7 +38,9 @@ parcela. Os filtros são aplicados ao clicar em **Aplicar filtros**. O detalhe
 | Vencimento da parcela de / até | datas inclusivas, comparadas com o vencimento da **parcela**; se a data inicial for maior que a final, a tela avisa "O vencimento inicial deve ser anterior ou igual ao final." e não consulta |
 | Situação da parcela | Em aberto, Parcial, Paga ou Cancelada (padrão: Todas) |
 | Direção | A pagar ou A receber, conforme o título da parcela (padrão: Todas) |
-| Empresa | aparece quando há CNPJs no escopo; padrão "Todas do escopo". A lista mostra "Nome · CNPJ mascarado" (ex.: Funerária Exemplo · **************0001) quando a empresa é resolvida com a permissão `context:read`; o valor enviado à API continua sendo o identificador, que também aparece como alternativa sem permissão, em erro ou se a empresa não for encontrada |
+| Empresa | aparece quando há CNPJs no escopo; padrão "Todas do escopo". A lista mostra "Nome · CNPJ mascarado" (ex.: Funerária Exemplo · **************0001) quando a empresa é resolvida com a permissão `context:read`; o valor enviado à API continua sendo o identificador, que também aparece como alternativa sem permissão, em erro ou se a empresa não for encontrada. Enquanto as empresas carregam, o seletor fica desabilitado com "Carregando empresas…" |
+
+Não há filtro por Categoria nesta lista: a categoria aparece como coluna e é alterada no detalhe do título.
 
 **Situação persistida x saldo de principal**
 
@@ -67,6 +69,9 @@ A lista e o detalhe respeitam o escopo financeiro de CNPJs do usuário
 | Valor da parcela | não (exibição) | reais | R$ 1.250,00 |
 | Saldo de principal | não (exibição) | reais, sem multa/juros/desconto | R$ 900,00 |
 | Título | não (exibição) | descrição e número da parcela; é o link para o detalhe | Serviço de velório · Parcela 1 |
+| Categoria (coluna) | não (exibição) | nome da categoria gerencial do título; sem categoria, "—"; última coluna da tabela | Serviços |
+| Categoria (caixa de seleção acima da tabela) | não | marcada por padrão; desmarcar oculta a coluna Categoria, marcar a mostra de novo; vale só nesta tela e não filtra linhas | marcada |
+| Categoria (detalhe do título) | não (exibição) | "Categoria: nome" ou "Sem categoria"; selo "Inativa" quando a categoria foi desativada | Categoria: Serviços |
 | Tipo do título | não (exibição, detalhe) | "A receber" ou "A pagar" | A receber |
 | Total, pago e saldo | não (exibição, detalhe) | reais | R$ 1.200,00 / R$ 300,00 / R$ 900,00 |
 | Histórico de baixas | não (exibição, detalhe) | data, parcela, valor, forma, referência, conta e sessão de caixa; selo de estorno com motivo e data quando houver | 06/12/2026 · Pix · COMP-1234 · Estornado |
@@ -81,6 +86,16 @@ lançado sem parte vinculada, não erro de tela.
   sem filtros, mostra todas as parcelas do escopo.
 - **Carregar mais (lista)** — busca a próxima página de parcelas (100 por vez),
   sem duplicar linhas; some quando não há mais páginas.
+- **Mostrar ou ocultar a coluna Categoria** — caixa de seleção "Categoria"
+  acima da tabela; não refaz a consulta nem filtra parcelas.
+- **Reclassificar categoria** — no detalhe do título, o botão aparece com
+  `finance:write` e exige conexão; fica indisponível em título cancelado
+  ("Título cancelado não permite reclassificação.") ou offline. No diálogo,
+  escolha a nova categoria (ou nenhuma), selecione o **Motivo** (Correção de
+  cadastro, Mudança de classificação, Categoria foi desativada ou Outro) e
+  salve; a tela mostra "De → Para". Salvar só habilita com motivo e categoria
+  diferente da atual. Se o título mudou desde a abertura, a tela pede para
+  fechar e abrir de novo. A lista de parcelas e de títulos é atualizada.
 - **Abrir detalhe** — clique no link da coluna Título. O detalhe carrega título,
   parcelas e histórico; se um bloco falhar, os outros continuam visíveis.
 - **Voltar** — retorna à lista de parcelas, preservando o foco no link aberto.
@@ -160,7 +175,7 @@ lançado sem parte vinculada, não erro de tela.
 ## Permissões
 
 Exige `finance:read` para listar e abrir o detalhe; `finance:write` para
-baixar parcela. As permissões de aprovação por teto são decididas no backend
+baixar parcela e reclassificar a categoria do título. As permissões de aprovação por teto são decididas no backend
 e não mudam o acesso à tela. O estorno não é feito nesta tela: exige
 `finance:reverse_payment` (não implicada por `finance:write`) no detalhe de
 Pagamentos.

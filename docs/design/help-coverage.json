@@ -165,6 +165,15 @@
     },
     {
       "app": "erp-web",
+      "screenId": "erp.finance.categories",
+      "helpId": "erp-financeiro-categorias",
+      "kind": "screen",
+      "status": "published",
+      "specRef": "#272",
+      "note": "Categorias gerenciais, selecao e reclassificacao de titulos."
+    },
+    {
+      "app": "erp-web",
       "screenId": "erp.finance.titles",
       "helpId": "erp-financeiro-parcelas",
       "kind": "screen",

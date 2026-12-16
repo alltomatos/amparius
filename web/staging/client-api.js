@@ -492,6 +492,23 @@
       return { items: payload.items, nextCursor: payload.next_cursor || null };
     }
 
+    function listCategories(filters, signal) {
+      return privateRead("/v1/finance/categories", filters, undefined, signal);
+    }
+
+    function createCategory(body, key) {
+      return privateWrite("/v1/finance/categories", body, idempotencyHeaders(key));
+    }
+
+    function updateCategory(id, body) {
+      return privateWrite("/v1/finance/categories/" + requireId(id, "Categoria"), body, undefined, "PATCH");
+    }
+
+    function reclassifyTitle(id, body, key) {
+      return privateWrite("/v1/finance/titles/" + requireId(id, "Título") + "/category",
+        body, idempotencyHeaders(key), "PATCH", readCentsJSON);
+    }
+
     async function listInstallments({ due_from, due_to, status, direction, company_id, cursor, limit } = {}, signal) {
       const payload = await privateRead("/v1/finance/installments", {
         due_from, due_to, status, direction, company_id, cursor, limit,
@@ -649,9 +666,9 @@
     }
 
     // Escrita autenticada: as rotas de caixa não existem no modo dev.
-    function privateWrite(path, body, headers) {
+    function privateWrite(path, body, headers, method = "POST", readJSON) {
       if (mode !== "bearer") throw normalizeError(null, 401);
-      return request(path, { method: "POST", body, headers, privateRead: true });
+      return request(path, { method, body, headers, privateRead: true, readJSON });
     }
 
     async function listCashSessions({ status, cursor, limit } = {}) {
@@ -846,6 +863,10 @@
       listAgenda,
       listTitles,
       listInstallments,
+      listCategories,
+      createCategory,
+      updateCategory,
+      reclassifyTitle,
       listPayments,
       exportPayments,
       getPayment,

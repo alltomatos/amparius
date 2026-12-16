@@ -13,6 +13,7 @@ it("abre a ajuda de Contas a pagar na lista, no detalhe e no diálogo de criaç�
     ["Parcelas", "parcelas", "erp-financeiro-parcelas"],
     ["Parcelas", "parcelas?id=payable", "erp-financeiro-parcelas"],
     ["Contas a receber", "contas-a-receber", "erp-financeiro-contas-a-receber"],
+    ["Categorias", "categorias", "erp-financeiro-categorias"],
   ];
   const user = { id: "user", companyId: "company", effectivePermissions: ["finance:read", "finance:write"] };
   const token = "x." + btoa(JSON.stringify({ tenant_id: "tenant", sub: user.id, company_id: user.companyId })) + ".x";
@@ -33,6 +34,8 @@ it("abre a ajuda de Contas a pagar na lista, no detalhe e no diálogo de criaç�
         return Response.json({ navMode: "top", locale: "pt-BR" });
       case "/v1/finance/titles":
         return Response.json({ items: [title] });
+      case "/v1/finance/categories":
+        return Response.json({ items: [], next_offset: null });
       case "/v1/finance/titles/payable":
         return Response.json(title);
       case "/v1/finance/titles/payable/installments":

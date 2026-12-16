@@ -1,3 +1,4 @@
+import { useCategoryText } from "./categories.js";
 import { useRef, useEffect, useState } from "preact/hooks";
 import { QueryClientProvider, useInfiniteQuery, useQueryClient } from "@tanstack/preact-query";
 import { Button } from "../../components/ui/button.jsx";
@@ -34,6 +35,8 @@ function InstallmentList({ api, scopeKey, companies, active, titleId }) {
   const [filters, setFilters] = useState({});
   const [invalid, setInvalid] = useState(false);
   const client = useQueryClient();
+  const categoryText = useCategoryText();
+  const [showCategory, setShowCategory] = useState(true);
   const form = useRef(null);
   const trigger = useRef(null);
   const query = useInfiniteQuery({
@@ -78,6 +81,8 @@ function InstallmentList({ api, scopeKey, companies, active, titleId }) {
       <Button type="submit">Aplicar filtros</Button>
     </form>
     {invalid && <p role="alert" id="installments-date-error">O vencimento inicial deve ser anterior ou igual ao final.</p>}
+    <label class="flex min-h-9 items-center gap-2"><input type="checkbox" checked={showCategory}
+      onChange={(event) => setShowCategory(event.currentTarget.checked)} />{categoryText("category")}</label>
     <PaymentFeedback query={query} retry={retry} t={(key) => key === "error503" && scopeUnavailable
       ? "Escopo financeiro temporariamente indisponível." : feedback[key]} />
     {query.isSuccess && items.length === 0 && <p role="status">Nenhuma parcela encontrada.</p>}
@@ -85,7 +90,7 @@ function InstallmentList({ api, scopeKey, companies, active, titleId }) {
       (query.isFetchNextPageError && ![401, 403, 503].includes(query.error?.status))) &&
       <Table aria-label="Parcelas">
         <TableHeader><TableRow>{["Vencimento da parcela", "Situação da parcela", "Direção",
-          "Pessoa", "Valor da parcela", "Saldo de principal", "Título"].map((label) =>
+          "Pessoa", "Valor da parcela", "Saldo de principal", "Título", ...(showCategory ? [categoryText("category")] : [])].map((label) =>
           <TableHead key={label} scope="col">{label}</TableHead>)}</TableRow></TableHeader>
         <TableBody>{items.map((item) => <TableRow key={item.id}>
           <TableCell>{formatDueDate(item.due_date)}</TableCell>
@@ -98,6 +103,7 @@ function InstallmentList({ api, scopeKey, companies, active, titleId }) {
             onClick={(event) => { trigger.current = event.currentTarget; }}>
             {item.title_description || "Abrir título"} · Parcela {item.number}
           </a></TableCell>
+          {showCategory && <TableCell>{item.category_name || "\u2014"}</TableCell>}
         </TableRow>)}</TableBody>
       </Table>}
     {query.hasNextPage && !query.isError && <Button type="button" variant="outline"

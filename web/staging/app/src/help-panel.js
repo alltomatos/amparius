@@ -11,6 +11,7 @@ export function helpScreen(route, allowed) {
       : /^pagamentos(?:\?|$)/.test(route.tab || "") ? "erp.finance.payments"
       : /^contas-a-receber(?:\?|$)/.test(route.tab || "") ? "erp.finance.receivables"
       : /^aprovacoes(?:\?|$)/.test(route.tab || "") ? "erp.finance.approvals"
+      : /^categorias(?:\?|$)/.test(route.tab || "") ? "erp.finance.categories"
       : /^parcelas(?:\?|$)/.test(route.tab || "") ? "erp.finance.titles"
       : /^(?:caixa(?:\?|$)|$)/.test(route.tab || "") ? "erp.finance.cash" : "erp.finance";
     case "access_control": return route.tab === "usuarios" ? "erp.access.users" : "erp.access.groups";

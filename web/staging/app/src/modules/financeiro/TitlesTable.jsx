@@ -10,6 +10,7 @@
 import { useMessages } from "../../i18n.js";
 import messages from "../../locales/finance.pt-BR.json";
 import payableMessages from "../../locales/finance-payable.pt-BR.json";
+import { useCategoryText } from "./categories.js";
 import { useState } from "preact/hooks";
 import { useInfiniteQuery, useQuery } from "@tanstack/preact-query";
 import { createColumnHelper, rowPaginationFeature, tableFeatures, useTable } from "@tanstack/preact-table";
@@ -37,7 +38,8 @@ const STATUS_VARIANT = {
 };
 
 const helper = createColumnHelper();
-const createColumns = (t, linkDetails, listHref) => helper.columns([
+const createColumns = (t, linkDetails, listHref, categoryLabel) => helper.columns([
+  ...(categoryLabel ? [helper.accessor("category_name", { header: categoryLabel, cell: (ctx) => ctx.getValue() || "\u2014" })] : []),
   helper.accessor("due_date", {
     header: t("finance.titles.due_date"),
     cell: (ctx) => <span class="tabular-nums">{formatDueDate(ctx.getValue())}</span>,
@@ -95,7 +97,9 @@ export function TitlesTable({ tenantId, userId, api, direction, linkDetails, sta
   const { situation, dueFrom, dueTo } = filters;
   const selectedStatus = hasFilters ? situation : status;
   const invalidDates = Boolean(dueFrom && dueTo && dueFrom > dueTo);
-  const columns = createColumns(t, linkDetails, listHref);
+  const categoryText = useCategoryText();
+  const [showCategory, setShowCategory] = useState(true);
+  const columns = createColumns(t, linkDetails, listHref, showCategory && categoryText("category"));
   const pageSizeDefault = 10;
   // Escopo = empresa + usuário + filtros. A tabela não remonta na troca de
   // empresa; sem escopar pageIndex/cursors, a página 2 da empresa B saía com o
@@ -199,6 +203,8 @@ export function TitlesTable({ tenantId, userId, api, direction, linkDetails, sta
           </label>
         ))}
       </div>}
+      <label class="flex min-h-9 items-center gap-2"><input type="checkbox" checked={showCategory}
+        onChange={(event) => setShowCategory(event.currentTarget.checked)} />{categoryText("category")}</label>
       {invalidDates ? <p role="alert">{t("finance.payable.invalid_dates")}</p> : <>
         <div class="overflow-hidden rounded-lg border">
           <Table aria-label={t(receivable ? "finance.tabs.contas_a_receber" : payable ? "finance.tabs.contas_a_pagar" : "finance.titles.list")} aria-busy={query.isPending}>

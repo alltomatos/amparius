@@ -1,4 +1,5 @@
 {
+  "finance.tabs.categorias": "Categorias",
   "finance.tabs.load_error": "Não foi possível carregar esta aba.",
   "finance.cash.point_company_required": "Este ponto de caixa não está vinculado a uma empresa. Selecione um ponto da empresa ativa.",
   "finance.cash.already_open_at_point": "Já existe um caixa aberto para este usuário neste ponto.",

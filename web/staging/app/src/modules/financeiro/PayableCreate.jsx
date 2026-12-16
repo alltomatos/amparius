@@ -1,3 +1,5 @@
+import { CategoryFields } from "./CategoryFields.jsx";
+import { useCategoryOnline, useCategoryText } from "./categories.js";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Button } from "../../components/ui/button.jsx";
 import { Input } from "../../components/ui/input.jsx";
@@ -16,6 +18,9 @@ export default function PayableCreate({ ctx, href, sameScope, onClose, onSuccess
   const [term, setTerm] = useState("");
   const [selected, setSelected] = useState(null);
   const [search, setSearch] = useState({});
+  const online = useCategoryOnline();
+  const categoryText = useCategoryText();
+  const [category, setCategory] = useState("");
   const [warning, setWarning] = useState(null);
   const [busy, setBusy] = useState(false);
   const [locked, setLocked] = useState(false);
@@ -78,6 +83,7 @@ export default function PayableCreate({ ctx, href, sameScope, onClose, onSuccess
     if (sending.current || !sameScope()) return;
     const { body, error: validation } = payableBody(draft, direction);
     if (validation) return setError(validation);
+    if (online && category) body.category_id = category;
     const serialized = JSON.stringify(body);
     if (attempt.current?.body !== serialized) attempt.current = { body: serialized, key: crypto.randomUUID() };
     sending.current = true;
@@ -159,6 +165,9 @@ export default function PayableCreate({ ctx, href, sameScope, onClose, onSuccess
                 {!receivable && <option value="purchase">{t("purchase")}</option>}<option value="manual">{t("manual")}</option>
               </select>
             </label>
+            {!online ? <p>{categoryText("offlineAssignment")}</p> : ctx.clientAPI.listCategories &&
+              <CategoryFields ctx={ctx} companyId={ctx.session.currentUser?.()?.companyId}
+                direction={direction} value={category} onChange={setCategory} />}
             {field("description", draft.description, (description) => update({ description }), { maxLength: 500 })}
             <label class="grid gap-1">{t("payment")}
               <select class={selectClass} value={rows ? "split" : "single"} onChange={(event) => update({

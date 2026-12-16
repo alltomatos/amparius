@@ -8,6 +8,7 @@ const row = {
   due_date: "2026-12-10", title_due_date: "2026-12-01",
   status: "open", title_status: "paid", direction: "receivable",
   amount_cents: 10000n, balance_cents: 3000n, party_name: "Pessoa A",
+  category_name: "Flores",
 };
 
 function fixture() {
@@ -36,6 +37,9 @@ it("uses installment fields and resets the cursor when the applied filters chang
   expect(screen.getByText("10/12/2026")).toBeTruthy();
   expect(screen.queryByText("01/12/2026")).toBeNull();
   expect(screen.getByRole("cell", { name: "Em aberto" })).toBeTruthy();
+  expect(screen.getByRole("cell", { name: "Flores" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Categoria" }));
+  expect(screen.queryByRole("columnheader", { name: "Categoria" })).toBeNull();
   expect(screen.getByRole("cell", { name: /^R\$\s+30,00$/ })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Carregar mais" }));
   await screen.findByText("Pessoa B");

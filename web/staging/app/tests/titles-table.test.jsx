@@ -38,6 +38,13 @@ function setup(api) {
 }
 
 describe("TitlesTable", () => {
+  it("exibe a categoria do título e permite ocultar a coluna", async () => {
+    setup({ listTitles: vi.fn().mockResolvedValue(page([title(1, { category_name: "Flores" })])) });
+    await screen.findByRole("cell", { name: "Flores" });
+    await userEvent.setup().click(screen.getByRole("checkbox", { name: "Categoria" }));
+    expect(screen.queryByRole("columnheader", { name: "Categoria" })).toBeNull();
+  });
+
   it("mostra esqueleto de carregamento e depois as linhas da primeira página", async () => {
     const api = { listTitles: vi.fn().mockResolvedValue(page([title(1), title(2)])) };
     setup(api);

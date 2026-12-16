@@ -5,6 +5,7 @@ export const FINANCEIRO_TABS = [
   { id: "parcelas", label: "Parcelas", status: "ready" },
   { id: "contas-a-pagar", label: "Contas a pagar", status: "ready" },
   { id: "contas-a-receber", label: "Contas a receber", status: "ready" },
+  { id: "categorias", label: "Categorias", status: "ready" },
 ];
 
 export function defaultTabId() {

@@ -1,4 +1,5 @@
 export const loaders = {
+  categorias: () => import("./CategoriesPanel.jsx"),
   pagamentos: () => import("./PaymentsPanel.jsx"),
   aprovacoes: () => import("./ApprovalQueue.jsx"),
   parcelas: () => import("./ParcelasPanel.jsx"),

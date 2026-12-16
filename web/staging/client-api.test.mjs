@@ -1121,6 +1121,33 @@ test("lista parcelas com filtros, cursor opaco e centavos exatos", async () => {
   assert.equal(result.items[0].balance_cents, 9007199254740992n);
 });
 
+test("categorias e reclassificação usam métodos, versões e chaves do contrato", async () => {
+  const category = { id: "category", name: "Flores", direction_hint: "both", version: 2 };
+  const updated = { id: "title", category_id: null, version: 5, amount_cents: 100 };
+  const fetch = captureFetch([
+    mockResponse(200, { items: [category], next_offset: 50 }),
+    mockResponse(200, category), mockResponse(200, category), mockResponse(200, updated),
+  ]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  const page = await api.listCategories({ company_id: "company", offset: 0, limit: 50, status: "active" });
+  assert.equal(page.next_offset, 50);
+  await api.createCategory({ name: "Flores", direction_hint: "both", company_id: "company" }, "create-key");
+  await api.updateCategory("category", { status: "inactive", expected_version: 2 });
+  const body = { category_id: null, reason_code: "outro", expected_version: 4 };
+  assert.deepEqual(await api.reclassifyTitle("title", body, "title-key"), { ...updated, amount_cents: 100n });
+  const [list, create, patch, reclassify] = fetch.calls;
+  assert.equal(new URL(list.url).searchParams.get("offset"), "0");
+  assert.equal(create.init.method, "POST");
+  assert.equal(create.init.headers["Idempotency-Key"], "create-key");
+  assert.equal(patch.init.method, "PATCH");
+  assert.deepEqual(JSON.parse(patch.init.body), { status: "inactive", expected_version: 2 });
+  assert.equal(reclassify.url, "http://api/v1/finance/titles/title/category");
+  assert.equal(reclassify.init.method, "PATCH");
+  assert.equal(reclassify.init.headers.Authorization, "Bearer tok");
+  assert.equal(reclassify.init.headers["Idempotency-Key"], "title-key");
+  assert.deepEqual(JSON.parse(reclassify.init.body), body);
+});
+
 test("estorno envia o contrato com Bearer e chave idempotente", async () => {
   const id = "01900000-0000-7000-8000-000000000001";
   const record = { payment_id: id, reversal_id: "reversal-1", reversed_at: "2026-12-14T18:00:00Z" };

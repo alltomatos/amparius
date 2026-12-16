@@ -1,3 +1,4 @@
+import TitleCategory from "./TitleCategory.jsx";
 import { ReversalMark } from "./ReversalMark.jsx";
 import { accessScope } from "../configuracoes/access-api.js";
 import { clearTenantCache } from "../../tenant/query.js";
@@ -215,6 +216,11 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
           <p>{title.data.party_name ? `${t(title.data.direction === "receivable" ? "customer" : "supplier")}: ${title.data.party_name}` : t("noParty")}</p>
           <p>{t("due")}: {formatDueDate(title.data.due_date)}</p>
           {title.data.cost_center_name && <p>{t("costCenter")}: {title.data.cost_center_name}</p>}
+          <TitleCategory ctx={ctx} title={title.data} canWrite={canWrite && Boolean(api.reclassifyTitle)}
+            online={online} update={(data) => {
+              client.setQueryData([...scope, "title"], (previous) => ({ ...previous, ...data }));
+              void title.refetch();
+            }} refresh={title.refetch} />
           <dl class="flex flex-wrap gap-6">
             {[["total", "amount_cents"], ["paidAmount", "paid_cents"], ["balance", "balance_cents"]].map(([label, key]) =>
               <div key={key}><dt>{t(label)}</dt><dd class="font-semibold tabular-nums">{formatCents(title.data[key])}</dd></div>)}

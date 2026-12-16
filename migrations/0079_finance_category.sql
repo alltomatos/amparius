@@ -183,41 +183,41 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = finance, public, pg_temp AS 
 BEGIN
     INSERT INTO finance.category (tenant_id, company_id, code, name, direction_hint, status, origin, display_order)
     VALUES
-        -- Compartilhadas (15)
-        (p_tenant_id, NULL, 'salarios_encargos', 'Salarios e Encargos', 'payable', 'active', 'seed', 1),
-        (p_tenant_id, NULL, 'aluguel', 'Aluguel', 'payable', 'active', 'seed', 2),
-        (p_tenant_id, NULL, 'agua_luz_telefone', 'Agua, Luz e Telefone', 'payable', 'active', 'seed', 3),
-        (p_tenant_id, NULL, 'materiais_escritorio', 'Materiais de Escritorio', 'payable', 'active', 'seed', 4),
-        (p_tenant_id, NULL, 'manutencao_predial', 'Manutencao Predial', 'payable', 'active', 'seed', 5),
-        (p_tenant_id, NULL, 'marketing_publicidade', 'Marketing e Publicidade', 'payable', 'active', 'seed', 6),
-        (p_tenant_id, NULL, 'impostos_taxas', 'Impostos e Taxas', 'payable', 'active', 'seed', 7),
-        (p_tenant_id, NULL, 'tarifas_bancarias', 'Tarifas Bancarias', 'payable', 'active', 'seed', 8),
-        (p_tenant_id, NULL, 'combustivel_veiculos', 'Combustivel e Veiculos', 'payable', 'active', 'seed', 9),
-        (p_tenant_id, NULL, 'seguros', 'Seguros', 'payable', 'active', 'seed', 10),
-        (p_tenant_id, NULL, 'servicos_terceiros', 'Servicos de Terceiros', 'payable', 'active', 'seed', 11),
-        (p_tenant_id, NULL, 'vendas_avulsas', 'Vendas Avulsas', 'receivable', 'active', 'seed', 12),
-        (p_tenant_id, NULL, 'juros_multas_recebidos', 'Juros e Multas Recebidos', 'receivable', 'active', 'seed', 13),
-        (p_tenant_id, NULL, 'outras_receitas', 'Outras Receitas', 'receivable', 'active', 'seed', 14),
-        (p_tenant_id, NULL, 'outras_despesas', 'Outras Despesas', 'payable', 'active', 'seed', 15),
-        -- Funeraria (7)
-        (p_tenant_id, NULL, 'servicos_funerarios', 'Servicos Funerarios', 'receivable', 'active', 'seed', 16),
-        (p_tenant_id, NULL, 'planos_funerarios', 'Planos Funerarios', 'receivable', 'active', 'seed', 17),
-        (p_tenant_id, NULL, 'urnas_caixoes', 'Urnas e Caixoes', 'receivable', 'active', 'seed', 18),
-        (p_tenant_id, NULL, 'transporte_funebre', 'Transporte Funebre', 'receivable', 'active', 'seed', 19),
-        (p_tenant_id, NULL, 'preparacao_tanatopraxia', 'Preparacao e Tanatopraxia', 'receivable', 'active', 'seed', 20),
-        (p_tenant_id, NULL, 'flores_coroas_funeral', 'Flores e Coroas de Funeral', 'receivable', 'active', 'seed', 21),
-        (p_tenant_id, NULL, 'taxas_cartorio_documentos', 'Taxas de Cartorio e Documentos', 'payable', 'active', 'seed', 22),
-        -- Cemiterio (5)
-        (p_tenant_id, NULL, 'venda_jazigos', 'Venda de Jazigos', 'receivable', 'active', 'seed', 23),
-        (p_tenant_id, NULL, 'taxa_manutencao_perpetua', 'Taxa de Manutencao Perpetua', 'receivable', 'active', 'seed', 24),
-        (p_tenant_id, NULL, 'servicos_exumacao_translado', 'Servicos de Exumacao e Translado', 'receivable', 'active', 'seed', 25),
-        (p_tenant_id, NULL, 'construcao_reforma_jazigo', 'Construcao e Reforma de Jazigo', 'receivable', 'active', 'seed', 26),
-        (p_tenant_id, NULL, 'jardinagem_limpeza', 'Jardinagem e Limpeza', 'payable', 'active', 'seed', 27),
+        -- Compartilhadas (15) — desenho #272 §1 (e3fbf48), tabela canonica
+        (p_tenant_id, NULL, 'salarios_encargos', 'Salários e encargos', 'payable', 'active', 'seed', 10),
+        (p_tenant_id, NULL, 'aluguel', 'Aluguel', 'payable', 'active', 'seed', 20),
+        (p_tenant_id, NULL, 'agua_luz_telefone', 'Água, luz, telefone e internet', 'payable', 'active', 'seed', 30),
+        (p_tenant_id, NULL, 'materiais_escritorio', 'Materiais de escritório', 'payable', 'active', 'seed', 40),
+        (p_tenant_id, NULL, 'manutencao_predial', 'Manutenção predial', 'payable', 'active', 'seed', 50),
+        (p_tenant_id, NULL, 'marketing_publicidade', 'Marketing e publicidade', 'payable', 'active', 'seed', 60),
+        (p_tenant_id, NULL, 'impostos_taxas', 'Impostos e taxas', 'payable', 'active', 'seed', 70),
+        (p_tenant_id, NULL, 'tarifas_bancarias', 'Tarifas bancárias', 'payable', 'active', 'seed', 80),
+        (p_tenant_id, NULL, 'combustivel_veiculos', 'Combustível e veículos', 'payable', 'active', 'seed', 90),
+        (p_tenant_id, NULL, 'seguros', 'Seguros', 'payable', 'active', 'seed', 100),
+        (p_tenant_id, NULL, 'servicos_terceiros', 'Serviços de terceiros', 'payable', 'active', 'seed', 110),
+        (p_tenant_id, NULL, 'vendas_avulsas', 'Vendas avulsas', 'receivable', 'active', 'seed', 120),
+        (p_tenant_id, NULL, 'juros_multas_recebidos', 'Juros e multas recebidos', 'receivable', 'active', 'seed', 125),
+        (p_tenant_id, NULL, 'outras_receitas', 'Outras receitas', 'receivable', 'active', 'seed', 130),
+        (p_tenant_id, NULL, 'outras_despesas', 'Outras despesas', 'payable', 'active', 'seed', 140),
+        -- Funerária (7)
+        (p_tenant_id, NULL, 'servicos_funerarios', 'Serviços funerários', 'receivable', 'active', 'seed', 200),
+        (p_tenant_id, NULL, 'planos_funerarios', 'Planos funerários (assinatura)', 'receivable', 'active', 'seed', 210),
+        (p_tenant_id, NULL, 'urnas_caixoes', 'Urnas e caixões', 'payable', 'active', 'seed', 220),
+        (p_tenant_id, NULL, 'transporte_funebre', 'Transporte fúnebre', 'payable', 'active', 'seed', 230),
+        (p_tenant_id, NULL, 'preparacao_tanatopraxia', 'Preparação e tanatopraxia', 'payable', 'active', 'seed', 240),
+        (p_tenant_id, NULL, 'flores_coroas_funeral', 'Flores e coroas (funeral)', 'payable', 'active', 'seed', 250),
+        (p_tenant_id, NULL, 'taxas_cartorio_documentos', 'Taxas de cartório e documentos', 'payable', 'active', 'seed', 260),
+        -- Cemitério (5)
+        (p_tenant_id, NULL, 'venda_jazigos', 'Venda de jazigos e gavetas', 'receivable', 'active', 'seed', 300),
+        (p_tenant_id, NULL, 'taxa_manutencao_perpetua', 'Taxa de manutenção perpétua', 'receivable', 'active', 'seed', 310),
+        (p_tenant_id, NULL, 'servicos_exumacao_translado', 'Exumação e translado', 'receivable', 'active', 'seed', 320),
+        (p_tenant_id, NULL, 'construcao_reforma_jazigo', 'Construção e reforma de jazigo', 'payable', 'active', 'seed', 330),
+        (p_tenant_id, NULL, 'jardinagem_limpeza', 'Jardinagem e limpeza de área', 'payable', 'active', 'seed', 340),
         -- Floricultura (4)
-        (p_tenant_id, NULL, 'venda_flores_arranjos', 'Venda de Flores e Arranjos', 'receivable', 'active', 'seed', 28),
-        (p_tenant_id, NULL, 'compra_flores_insumos', 'Compra de Flores e Insumos', 'payable', 'active', 'seed', 29),
-        (p_tenant_id, NULL, 'entrega_frete', 'Entrega e Frete', 'both', 'active', 'seed', 30),
-        (p_tenant_id, NULL, 'refrigeracao_conservacao', 'Refrigeracao e Conservacao', 'payable', 'active', 'seed', 31)
+        (p_tenant_id, NULL, 'venda_flores_arranjos', 'Venda de flores e arranjos', 'receivable', 'active', 'seed', 400),
+        (p_tenant_id, NULL, 'compra_flores_insumos', 'Compra de flores e insumos', 'payable', 'active', 'seed', 410),
+        (p_tenant_id, NULL, 'entrega_frete', 'Entrega e frete', 'both', 'active', 'seed', 420),
+        (p_tenant_id, NULL, 'refrigeracao_conservacao', 'Refrigeração e conservação', 'payable', 'active', 'seed', 430)
     ON CONFLICT (tenant_id, code) WHERE company_id IS NULL DO NOTHING;
 END;
 $$;

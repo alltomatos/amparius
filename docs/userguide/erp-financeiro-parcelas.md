@@ -2,7 +2,7 @@
 help_id: erp-financeiro-parcelas
 title: Parcelas e títulos
 locale: pt-BR
-version: 8
+version: 9
 app: erp-web
 module: finance
 screen_id: erp.finance.titles
@@ -38,7 +38,7 @@ parcela. Os filtros são aplicados ao clicar em **Aplicar filtros**. O detalhe
 | Vencimento da parcela de / até | datas inclusivas, comparadas com o vencimento da **parcela**; se a data inicial for maior que a final, a tela avisa "O vencimento inicial deve ser anterior ou igual ao final." e não consulta |
 | Situação da parcela | Em aberto, Parcial, Paga ou Cancelada (padrão: Todas) |
 | Direção | A pagar ou A receber, conforme o título da parcela (padrão: Todas) |
-| Empresa | aparece quando há CNPJs no escopo; padrão "Todas do escopo". A lista mostra o identificador da empresa, não o nome |
+| Empresa | aparece quando há CNPJs no escopo; padrão "Todas do escopo". A lista mostra "Nome · CNPJ mascarado" (ex.: Funerária Exemplo · **************0001) quando a empresa é resolvida com a permissão `context:read`; o valor enviado à API continua sendo o identificador, que também aparece como alternativa sem permissão, em erro ou se a empresa não for encontrada |
 
 **Situação persistida x saldo de principal**
 

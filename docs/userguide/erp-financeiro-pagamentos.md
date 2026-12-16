@@ -2,7 +2,7 @@
 help_id: erp-financeiro-pagamentos
 title: Consultar pagamentos
 locale: pt-BR
-version: 6
+version: 7
 app: erp-web
 module: finance
 screen_id: erp.finance.payments
@@ -41,7 +41,7 @@ os CNPJs atribuídos, sem as baixas antigas sem CNPJ).
 | Data final (filtro) | não | data civil no seletor do navegador, inclusiva no fuso de São Paulo | 06/12/2026 |
 | Método (filtro) | não | Todos, Dinheiro, Pix, Transferência bancária, Cartão ou Boleto | Pix |
 | Direção (filtro) | não | Todos, Entrada ou Saída | Saída |
-| Empresa (filtro) | não | Todos ou um identificador de empresa do escopo financeiro; aparece quando o usuário tem empresas financeiras na sessão | Identificador da Funerária Exemplo |
+| Empresa (filtro) | não | Todos ou uma empresa do escopo financeiro, exibida como "Nome · CNPJ mascarado"; aparece quando o usuário tem empresas financeiras na sessão | Funerária Exemplo · **************0001 |
 | Data da baixa (coluna e detalhe) | não (exibição) | data e hora no fuso de São Paulo | 05/12/2026 00:00 |
 | Contraparte (coluna e detalhe) | não (exibição) | nome resolvido no tenant; sem nome, "Não informado" | Fornecedor Exemplo |
 | Método (coluna e detalhe) | não (exibição) | Dinheiro, Pix, Transferência bancária, Cartão ou Boleto | Pix |
@@ -53,9 +53,12 @@ os CNPJs atribuídos, sem as baixas antigas sem CNPJ).
 | Composição da baixa (detalhe) | não (exibição) | Baixa, Valor da baixa, Principal anterior, Principal restante, Multa calculada, Juros calculados, Desconto calculado, Multa paga, Juros pagos, Principal pago, Principal abatido sem pagamento, Encargos pagos, Total devido, Dias em atraso, Dias de carência, Regra de encargo, Versão da regra, Início dos juros e Calculado em | Valor da baixa R$ 250,00 |
 
 O período usa datas civis inclusivas no fuso de São Paulo e aceita só uma das
-pontas. O seletor **Empresa** mostra hoje o identificador (UUID) das empresas
-do escopo financeiro, não o nome fantasia; o valor enviado à API é esse mesmo
-identificador. Quando a lista de empresas da sessão está vazia, o filtro não
+pontas. O seletor **Empresa** mostra cada empresa do escopo financeiro como
+"Nome · CNPJ mascarado" (por exemplo, Funerária Exemplo · **************0001)
+quando a empresa é resolvida pela lista de empresas, que exige a permissão
+`context:read`. O valor enviado à API continua sendo o identificador (UUID) da
+empresa. Sem a permissão, em caso de erro ou se a empresa não for encontrada, o
+seletor mostra o identificador. Quando a lista de empresas da sessão está vazia, o filtro não
 aparece.
 
 O detalhe exibe apenas os campos listados acima e a composição. A referência, a

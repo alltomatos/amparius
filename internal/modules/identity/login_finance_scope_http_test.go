@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,6 +61,7 @@ func TestFinanceScopeHTTPSessionContract(t *testing.T) {
 	if activateRec.Code != http.StatusOK {
 		t.Fatalf("bootstrap/complete: %d %s", activateRec.Code, activateRec.Body.String())
 	}
+	assertSessionFinanceScope(t, activateRec, identity.FinanceScopeGlobal)
 	activateBody := decodeAdminBody(t, activateRec)
 	activateUser, ok := activateBody["user"].(map[string]any)
 	if !ok {
@@ -77,6 +80,24 @@ func TestFinanceScopeHTTPSessionContract(t *testing.T) {
 	}
 	refreshToken := activateBody["refreshToken"].(string)
 
+	rotated := post("/v1/auth/refresh", map[string]any{"refreshToken": refreshToken})
+	assertSessionFinanceScope(t, rotated, identity.FinanceScopeGlobal)
+	refreshToken = decodeAdminBody(t, rotated)["refreshToken"].(string)
+
+	t.Run("bootstrap de escopo restrito", func(t *testing.T) {
+		pending := f.onboard(t, "fin-http-restricted-bootstrap-"+uuid.NewString())
+		if _, err := f.adminPool.Exec(f.ctx, `UPDATE identity.app_user SET finance_scope='restricted',email='bootstrap.' || id::text || '@amparius.invalid' WHERE tenant_id=$1 AND id=$2`, pending.TenantID, pending.OwnerUserID); err != nil {
+			t.Fatal(err)
+		}
+		ctx := db.WithTenant(f.ctx, pending.TenantID)
+		token, _, err := f.repo.IssueCredentialToken(ctx, pending.OwnerUserID, "bootstrap", time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := post("/v1/auth/bootstrap/complete", map[string]any{"token": token, "password": password, "companyId": pending.CompanyID.String()})
+		assertSessionFinanceScope(t, rec, identity.FinanceScopeRestricted)
+	})
+
 	t.Run("login JSON expõe financeCompanyIds (global = todo o tenant)", func(t *testing.T) {
 		rec := post("/v1/auth/login", map[string]any{
 			"email": "owner.dev@amparius.invalid", "password": password, "companyId": owner.CompanyID.String(),
@@ -84,6 +105,7 @@ func TestFinanceScopeHTTPSessionContract(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("login: %d %s", rec.Code, rec.Body.String())
 		}
+		assertSessionFinanceScope(t, rec, identity.FinanceScopeGlobal)
 		body := decodeAdminBody(t, rec)
 		userBody, ok := body["user"].(map[string]any)
 		if !ok {
@@ -112,6 +134,7 @@ func TestFinanceScopeHTTPSessionContract(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("refresh: %d %s", rec.Code, rec.Body.String())
 		}
+		assertSessionFinanceScope(t, rec, identity.FinanceScopeRestricted)
 		body := decodeAdminBody(t, rec)
 		userBody, ok := body["user"].(map[string]any)
 		if !ok {
@@ -137,6 +160,7 @@ func TestFinanceScopeHTTPSessionContract(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("login: %d %s", rec.Code, rec.Body.String())
 		}
+		assertSessionFinanceScope(t, rec, identity.FinanceScopeRestricted)
 		raw, exists := decodeRawUserField(t, rec, "financeCompanyIds")
 		if !exists {
 			t.Fatalf("financeCompanyIds ausente no corpo: %s", rec.Body.String())
@@ -152,6 +176,25 @@ func TestFinanceScopeHTTPSessionContract(t *testing.T) {
 			t.Fatalf("financeCompanyIds = %v, esperado []", ids)
 		}
 	})
+	t.Run("operador global com finance:write sem identity.user:read", func(t *testing.T) {
+		if _, err := f.adminPool.Exec(f.ctx, `DELETE FROM identity.group_permission WHERE tenant_id=$1 AND module_code='identity.user' AND action='read'`, owner.TenantID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.adminPool.Exec(f.ctx, `UPDATE identity.app_user SET finance_scope='global' WHERE tenant_id=$1 AND id=$2`, owner.TenantID, owner.OwnerUserID); err != nil {
+			t.Fatal(err)
+		}
+		rec := post("/v1/auth/login", map[string]any{"email": "owner.dev@amparius.invalid", "password": password, "companyId": owner.CompanyID.String()})
+		assertSessionFinanceScope(t, rec, identity.FinanceScopeGlobal)
+		raw, _ := decodeRawUserField(t, rec, "effectivePermissions")
+		var permissions []string
+		if err := json.Unmarshal(raw, &permissions); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(permissions, "finance:write") || slices.Contains(permissions, "identity.user:read") {
+			t.Fatalf("permissões do operador não atendem à fixture: %v", permissions)
+		}
+	})
+
 }
 
 // TestFinanceScopeHTTPRecoveryContract cobre o item 2 do reteste r3/r4 (#259):
@@ -197,6 +240,7 @@ func TestFinanceScopeHTTPRecoveryContract(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("recovery/complete: %d %s", rec.Code, rec.Body.String())
 	}
+	assertSessionFinanceScope(t, rec, identity.FinanceScopeGlobal)
 	body := decodeAdminBody(t, rec)
 	userBody, ok := body["user"].(map[string]any)
 	if !ok {
@@ -212,6 +256,32 @@ func TestFinanceScopeHTTPRecoveryContract(t *testing.T) {
 	}
 	if len(got) != 2 || !got[owner.CompanyID.String()] || !got[companyB.String()] {
 		t.Fatalf("financeCompanyIds de recovery/complete = %v, esperado as 2 empresas do tenant (global)", ids)
+	}
+	if _, err := f.repo.SetUserFinanceScope(ctxTenant, "fin-rec-restrict-"+uuid.NewString(), owner.OwnerUserID, owner.OwnerUserID, identity.FinanceScopeRestricted, []uuid.UUID{companyB}); err != nil {
+		t.Fatal(err)
+	}
+	token, _, err = f.repo.IssueCredentialToken(ctxTenant, owner.OwnerUserID, "recovery", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = post("/v1/auth/recovery/complete", map[string]any{"token": token, "password": "Finance-Http-Rec-Next-789!", "companyId": owner.CompanyID.String()})
+	assertSessionFinanceScope(t, rec, identity.FinanceScopeRestricted)
+	raw, _ := decodeRawUserField(t, rec, "financeCompanyIds")
+	var restrictedIDs []uuid.UUID
+	if err := json.Unmarshal(raw, &restrictedIDs); err != nil || !slices.Equal(restrictedIDs, []uuid.UUID{companyB}) {
+		t.Fatalf("financeCompanyIds do recovery restrito: %s (%v)", raw, err)
+	}
+
+}
+
+func assertSessionFinanceScope(t *testing.T, rec *httptest.ResponseRecorder, want string) {
+	t.Helper()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("sessão HTTP: %d %s", rec.Code, rec.Body.String())
+	}
+	raw, exists := decodeRawUserField(t, rec, "financeScope")
+	if !exists || string(raw) != `"`+want+`"` {
+		t.Fatalf("user.financeScope=%q, esperado %q", strings.Trim(string(raw), `"`), want)
 	}
 }
 

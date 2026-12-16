@@ -111,6 +111,7 @@ type SessionResult struct {
 	// sessão (CompanyID) nem o enforcement das consultas do Financeiro — isso
 	// é a #261.
 	FinanceCompanyIDs []uuid.UUID
+	FinanceScope      string
 }
 
 // LoginService orquestra a autenticação de tenant: resolução de candidato,
@@ -319,7 +320,7 @@ func (s *LoginService) restrictedSession(ctxTenant context.Context, matched Logi
 	return s.issueSession(ctxTenant, matched.TenantID, matched.UserID, uuid.Nil, roles)
 }
 
-// financeAccessibleCompanies resolve a lista de empresas financeiramente
+// sessionFinanceScope resolve a lista de empresas financeiramente
 // acessíveis (#259) para a sessão: 'global' expõe TODAS as empresas do
 // tenant (decisão 4 de docs/design/financeiro-decisoes-2026-12-10.md —
 // correção do parecer do Analista sobre fcb2a0b: global não é "as mesmas
@@ -327,15 +328,15 @@ func (s *LoginService) restrictedSession(ctxTenant context.Context, matched Logi
 // identity.ListTenantCompanyIDs; 'restricted' expõe só o que está em
 // identity.user_finance_company, mesmo que o conjunto não coincida com as
 // empresas de login (as duas dimensões são independentes por desenho).
-func (s *LoginService) financeAccessibleCompanies(ctxTenant context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
+func (s *LoginService) sessionFinanceScope(ctxTenant context.Context, userID uuid.UUID) (FinanceScope, error) {
 	scope, err := s.repo.GetUserFinanceScope(ctxTenant, userID)
 	if err != nil {
-		return nil, err
+		return FinanceScope{}, err
 	}
 	if scope.Scope == FinanceScopeGlobal {
-		return s.repo.ListTenantCompanyIDs(ctxTenant)
+		scope.CompanyIDs, err = s.repo.ListTenantCompanyIDs(ctxTenant)
 	}
-	return scope.CompanyIDs, nil
+	return scope, err
 }
 
 func (s *LoginService) issueSession(ctxTenant context.Context, tenantID, userID, companyID uuid.UUID, roles []string) (SessionResult, error) {
@@ -343,7 +344,7 @@ func (s *LoginService) issueSession(ctxTenant context.Context, tenantID, userID,
 	if err != nil {
 		return SessionResult{}, err
 	}
-	financeCompanyIDs, err := s.financeAccessibleCompanies(ctxTenant, userID)
+	financeScope, err := s.sessionFinanceScope(ctxTenant, userID)
 	if err != nil {
 		return SessionResult{}, err
 	}
@@ -374,7 +375,8 @@ func (s *LoginService) issueSession(ctxTenant context.Context, tenantID, userID,
 		Roles:                 roles,
 		CompanyID:             companyID,
 		Permissions:           permissions,
-		FinanceCompanyIDs:     financeCompanyIDs,
+		FinanceCompanyIDs:     financeScope.CompanyIDs,
+		FinanceScope:          financeScope.Scope,
 	}, nil
 }
 
@@ -536,7 +538,7 @@ func (s *LoginService) Refresh(ctx context.Context, rawToken string, companyID *
 	if err != nil {
 		return SessionResult{}, err
 	}
-	financeCompanyIDs, err := s.financeAccessibleCompanies(ctxTenant, record.UserID)
+	financeScope, err := s.sessionFinanceScope(ctxTenant, record.UserID)
 	if err != nil {
 		return SessionResult{}, err
 	}
@@ -562,7 +564,8 @@ func (s *LoginService) Refresh(ctx context.Context, rawToken string, companyID *
 		Roles:                 subject.Roles,
 		CompanyID:             finalCompanyID,
 		Permissions:           permissions,
-		FinanceCompanyIDs:     financeCompanyIDs,
+		FinanceCompanyIDs:     financeScope.CompanyIDs,
+		FinanceScope:          financeScope.Scope,
 	}
 	if idempotencyKey != "" {
 		s.idempotency.Put(idempotencyKey, tokenHash, result)

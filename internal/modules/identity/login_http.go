@@ -257,6 +257,10 @@ func sessionResponse(result SessionResult) map[string]any {
 		// acesso" e não como "campo não implementado" (fail-closed na UI).
 		permissions = []string{}
 	}
+	financeScope := FinanceScopeRestricted
+	if result.FinanceScope == FinanceScopeGlobal {
+		financeScope = FinanceScopeGlobal
+	}
 	financeCompanyIDs := make([]string, 0, len(result.FinanceCompanyIDs))
 	for _, id := range result.FinanceCompanyIDs {
 		financeCompanyIDs = append(financeCompanyIDs, id.String())
@@ -291,6 +295,7 @@ func sessionResponse(result SessionResult) map[string]any {
 			// (fail-closed). Não substitui nem filtra companyId; o
 			// enforcement por CNPJ nas consultas do Financeiro é a #261.
 			"financeCompanyIds": financeCompanyIDs,
+			"financeScope":      financeScope,
 		},
 	}
 }

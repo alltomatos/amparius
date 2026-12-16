@@ -294,3 +294,12 @@ mas nenhuma cobre o requisito sem efeito colateral:
   durante a troca é operacional (orquestração de deploy), fora do alcance
   deste repositório, e continua não comprovada por este fix — fica como
   verificação de implantação, não de código.
+
+## Complemento da sessão (#272)
+
+Login, refresh, bootstrap e recuperação passam a expor `user.financeScope`
+junto de `user.financeCompanyIds`. O campo usa o escopo persistido do próprio
+usuário e permite à UI identificar ações globais sem permissão administrativa
+de leitura de usuários. A autorização financeira continua revalidando escopo
+e permissões por requisição. O contrato da sessão descreve o fallback
+restritivo. [Contrato HTTP](../contracts/auth-login-v1.md)

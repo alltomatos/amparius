@@ -93,6 +93,15 @@ empresa vinculada), resposta `200`:
   (fail-closed). Esta fatia cobre títulos, aprovações, projeção e tetos; Caixa
   fica para a #261-A2.
 
+`user.financeScope` (#272) é um campo aditivo e informativo com o escopo
+financeiro vigente do próprio usuário, lido da mesma fonte de
+`user.financeCompanyIds`. Está presente em login, refresh,
+`bootstrap/complete` e `recovery/complete`, sempre como `"global"` ou
+`"restricted"`. Um valor interno desconhecido é serializado como
+`"restricted"`. A UI usa o campo para habilitar ações globais em conjunto
+com as permissões efetivas e trata ausência ou valor desconhecido como
+restrito. O servidor do Financeiro revalida o escopo em cada requisição.
+
 ### Sessão restrita sem empresa (#260-A2, ADR 0063)
 
 Tenant sem matriz apta e usuário sem vínculo de empresa:

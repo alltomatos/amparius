@@ -149,3 +149,22 @@ const installmentsClosed = [
 ];
 for (const [m, p] of installmentsClosed)
   test(`mantem fechada ${m} ${p}`, () => assert.ok(!allows(m, p)));
+
+// #272: categorias gerenciais (lista, criacao, edicao e reclassificacao de titulo).
+const categoryId = "0123abcd-0123-4abc-8def-0123456789ab";
+const categoryOpen = [
+  ["GET", "/v1/finance/categories"],
+  ["POST", "/v1/finance/categories"],
+  ["PATCH", `/v1/finance/categories/${categoryId}`],
+  ["PATCH", `/v1/finance/titles/${titleId}/category`],
+];
+const categoryClosed = [
+  ["DELETE", `/v1/finance/categories/${categoryId}`],
+  ["PUT", "/v1/finance/categories"],
+  ["GET", `/v1/finance/categories/${categoryId}`],
+  ["PATCH", "/v1/finance/categories/x"],
+  ["POST", `/v1/finance/titles/${titleId}/category`],
+  ["PATCH", `/v1/finance/titles/${titleId}/category/x`],
+];
+for (const [m, p] of categoryOpen) test(`libera ${m} ${p}`, () => assert.ok(allows(m, p)));
+for (const [m, p] of categoryClosed) test(`mantem fechada ${m} ${p}`, () => assert.ok(!allows(m, p)));

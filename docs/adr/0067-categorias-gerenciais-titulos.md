@@ -1,6 +1,8 @@
 # ADR 0067 — Categorias gerenciais nos títulos
 
-Status: **proposta** — pronta para aceite, aguardando sinal do Líder/Analista
+Status: **proposta (revisão 2)** — corrige os achados P1/P2/P3 do
+[parecer da ADR](../qa/financeiro-272-adr0067-parecer-2026-12-16.md) (`5f2398c`,
+veredito **aprovado com correções**); aguardando nova revisão do Analista
 para liberar o Engenheiro Go a iniciar a migration `0079` e o backend.
 
 Referências obrigatórias: [desenho
@@ -46,17 +48,48 @@ Schema `finance` (já existe desde `0003`). Nome da tabela confirmado:
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` |
 
-Checks adicionais:
+Checks adicionais (P3-1 — removido o `CHECK` no-op que constava aqui antes;
+não há check cruzado entre `company_id` e `direction_hint` nesta fatia, a
+relação do §1 do desenho é só orientação de UI):
 
-- `CHECK (company_id IS NOT NULL OR true)` — não há check cruzado novo aqui;
-  a relação com `direction_hint` (§1 do desenho) é orientação de UI, não
-  restrição de banco.
 - `direction_hint` e `origin` usam domínio (`identity.domain_value` +
   `finance.assert_domain_value`, padrão `0003`), não `enum` do Postgres
   (AGENTS.md §3 Go, convenção já usada por `finance.title.direction`).
 
 Nenhuma coluna desta tabela é removível por este desenho; não há `DELETE`
 físico (§4).
+
+**P2-2 — domínios declarados (padrão `0003`).** `direction_hint`, `status` e
+`origin` de `finance.category` são validados pelo mesmo mecanismo já usado
+para `finance.title.direction`/`status`/`origin` — linhas em
+`identity.domain_value` mais um ramo `ELSIF` novo em
+`finance.validate_domains()` para a tabela `finance.category`:
+
+```sql
+INSERT INTO identity.domain_value (domain_code, code, label) VALUES
+    ('finance_category_direction', 'payable', 'A pagar'),
+    ('finance_category_direction', 'receivable', 'A receber'),
+    ('finance_category_direction', 'both', 'Ambos'),
+    ('finance_category_status', 'active', 'Ativa'),
+    ('finance_category_status', 'inactive', 'Inativa'),
+    ('finance_category_origin', 'seed', 'Semeada pelo sistema'),
+    ('finance_category_origin', 'tenant', 'Criada pelo tenant')
+ON CONFLICT (domain_code, code) DO NOTHING;
+```
+
+```sql
+-- dentro de finance.validate_domains(), mesmo padrão dos ELSIF existentes:
+ELSIF TG_TABLE_NAME = 'category' THEN
+    PERFORM finance.assert_domain_value('finance_category_direction', NEW.direction_hint, 'direction_hint');
+    PERFORM finance.assert_domain_value('finance_category_status', NEW.status, 'status');
+    PERFORM finance.assert_domain_value('finance_category_origin', NEW.origin, 'origin');
+```
+
+O domínio `finance_category_reclass_reason` (§6.1) segue o mesmo mecanismo,
+com ramo equivalente para `TG_TABLE_NAME = 'title'` cobrindo o campo
+`reason_code` recebido pela reclassificação (ou validação de aplicação
+equivalente, se o trigger unificado de `title` já tiver outros `ELSIF` que
+tornem mais simples validar ali — decisão de implementação, não de modelo).
 
 ### 1.2 `finance.title.category_id`
 
@@ -82,6 +115,23 @@ Mesmo padrão exato de `cost_center_id`/`cost_center_reclass_idempotency_key`
 (migrations `0047`/`0054`). `title.company_id` permanece imutável (sem
 `UPDATE` nessa coluna, já confirmado pelo Analista) — não há "trocar a
 empresa do título" em nenhum fluxo desta fatia.
+
+**P3-2 — limitação documentada:** `category_reclass_idempotency_key` é **uma
+única coluna por título**, não uma tabela de chaves. Isso significa que só a
+**chave mais recente** usada numa reclassificação daquele título fica
+disponível para replay; uma repetição com essa mesma chave retorna o mesmo
+resultado (idempotente), mas uma reclassificação **seguinte** do mesmo título
+com chave **nova** sobrescreve a coluna, e uma tentativa de repetir a chave
+**antiga** depois disso deixa de encontrar correspondência (não há mais
+registro dela) e é tratada como pedido novo, sujeita às mesmas regras de
+estado/trava do momento (pode falhar com `409 TITLE_CANCELLED` se o título
+tiver sido cancelado nesse meio tempo, por exemplo). É a mesma limitação já
+aceita para `cost_center_reclass_idempotency_key` (`0054`); esta ADR não a
+remove, só a documenta explicitamente. Teste exigido (ver §12/checklist):
+reclassificar um título duas vezes com chaves diferentes e confirmar que (a)
+repetir a chave mais recente é idempotente, (b) repetir a chave antiga, após
+a nova reclassificação, é tratada como requisição nova e não devolve o
+resultado da primeira chamada.
 
 ## 2. Unicidade (P1-N1) — dois índices únicos parciais
 
@@ -125,6 +175,33 @@ mesmo escopo, que nunca são sobrescritos. Unicidade de `name` é
 case-insensitive, reforçada pelos dois índices de `lower(name)` acima
 (mensagem de aplicação amigável antes de a constraint rejeitar, mas a
 garantia real é o índice, não a validação de aplicação sozinha).
+
+### 2.1 Idempotência de `POST /categories` (P2-3)
+
+**Decisão desta ADR: não há tabela/coluna de chave de idempotência dedicada
+para criação de categoria.** A unicidade de `(tenant_id, company_id, name)`
+(case-insensitive, índices do bloco acima) **é** o mecanismo de idempotência:
+
+- O `Idempotency-Key` do cabeçalho (exigido pelo padrão REST do módulo) é
+  usado só para o **replay de rede** (retry de timeout/conexão), guardado em
+  memória/cache de curto prazo pela camada HTTP comum do módulo (mesmo
+  mecanismo já usado por outros `POST` financeiros) — esta ADR não introduz
+  nenhuma tabela nova de idempotência para categoria.
+- A garantia de não-duplicação de **negócio** vem do banco: se o cliente
+  tentar criar de novo uma categoria com o mesmo `name` (mesmo escopo
+  global/empresa), o `INSERT` colide no índice único de `lower(name)` (§2) e
+  o repositório responde **`200`** com o recurso já existente (mesmo
+  comportamento de "replay bem-sucedido"), em vez de `409`. Só quando o
+  `name` reaproveitado pertence a uma categoria **desativada** (`status =
+  'inactive'`) o repositório não reativa silenciosamente — reativação é ação
+  explícita via `PATCH .../categories/{id}` (§10.1), então o `POST` repetido
+  contra um nome desativado responde `409 FINANCE_CONFLICT` (P2-4), não
+  `200`.
+- Isso significa: criar a mesma categoria duas vezes com nomes diferentes
+  (ex.: erro de digitação) **não** é idempotente (cria duas categorias) — é
+  limitação aceita, pois não há campo de "chave de criação" no desenho (§2.6
+  só fala de geração de `code`, nunca de uma chave de idempotência
+  submetida pelo cliente).
 
 ## 3. RLS — só por tenant (padrão pós-#261)
 
@@ -296,24 +373,36 @@ exatamente como `CASH_BATCH_SESSION_INELIGIBLE` hoje:
 | Violação | `ERRCODE`/marcador | Resposta HTTP |
 | --- | --- | --- |
 | Categoria inexistente no tenant (`assert_category_company`) | `P0002` | `404` (padrão já usado para "não encontrado") |
-| Categoria de empresa diferente da do título (`assert_category_company`) | `P0001` + marcador `CATEGORY_COMPANY_MISMATCH` | **422 VALIDATION_ERROR** (§2.4 do desenho; hipótese a confirmar contra o handler real do centro de custo antes do código — ver "Achado" abaixo) |
+| Categoria de empresa diferente da do título — caminho primário | validação em **código**, antes do `INSERT`/`UPDATE`, usando o mesmo `SELECT ... FOR SHARE` do §5 | `403 ErrFinanceScopeDenied`/`FINANCE_SCOPE_DENIED` (ver P1-2 abaixo — decisão do Líder) |
+| Categoria de empresa diferente da do título — rede de segurança (`assert_category_company`, só dispara se a validação de código acima falhar em cobrir o caso, ex. corrida não coberta pelo `FOR SHARE`) | `P0001` + marcador `CATEGORY_COMPANY_MISMATCH` | `409 FINANCE_CONFLICT` (mapeamento genérico já existente de `P0001`, sem novo ramo no mapeador) |
 | `code`/`company_id`/`origin`/`direction_hint` alvo de `UPDATE` indevido | `42501` (grant negado pelo PostgreSQL, sem trigger) | `500` interno (bug de código; nunca deveria chegar ao banco, pois o handler Go não deve montar esse `UPDATE`) |
-| `name` duplicado no escopo (índice único) | `23505`, `ConstraintName` = `category_tenant_global_name_uq`/`category_tenant_company_name_uq` | `409 VALIDATION_ERROR`/mensagem "já existe categoria com este nome" — ver nota abaixo |
+| `name` duplicado no escopo (índice único) | `23505`, `ConstraintName` = `category_tenant_global_name_uq`/`category_tenant_company_name_uq` | `409 FINANCE_CONFLICT` (P2-4 — nunca `VALIDATION_ERROR`, reservado a `400`; replay do mesmo `name` pelo mesmo ator ativo é `200`, ver §2.1) |
 | `code` duplicado no escopo (índice único, corrida de geração) | `23505`, `ConstraintName` = `category_tenant_global_code_uq`/`category_tenant_company_code_uq` | repositório gera novo sufixo e tenta de novo (retry interno, nunca propaga 409 ao cliente por causa só do `code`, que é interno) |
 | Categoria `inactive` referenciada em criação/reclassificação | checagem em **código**, sob o `FOR SHARE` (§5), não em trigger | `409 CATEGORY_INACTIVE` |
 | Título cancelado em reclassificação | checagem em **código** (§6.2) | `409 TITLE_CANCELLED` |
-| `reason_code` ausente/fora do domínio | validação de aplicação (ou trigger de domínio, §6.1) | `400 VALIDATION_ERROR` |
+| `reason_code` ausente/fora do domínio | validação de aplicação **e** trigger `finance.validate_domains()` (P2-2, ramo `ELSIF` novo) | `400 VALIDATION_ERROR` |
 
-**Achado/questão (não decidida por esta ADR):** o desenho (§2.4) fixa `422
-VALIDATION_ERROR` para categoria de empresa diferente da do título, mas
-registra que é "hipótese a confirmar pelo Go contra o handler real do centro
-de custo" — não verifiquei o handler real de
-`ReclassifyTitleCostCenter`/`CreateTitle` nesta ADR (fora do escopo de
-redação documental, exige leitura de código que a implementação fará). Se o
-handler equivalente do centro de custo usa outro código HTTP para o caso
-análogo (categoria/centro de outra empresa), **o Engenheiro Go ajusta a
-tabela acima na implementação e documenta o ajuste no PR**, sem que isso
-exija nova ADR — é detalhe de mapeamento, não de modelo.
+**P1-2 — decisão do Líder (fecha o achado anterior sobre `422`):** `422` **não
+existe** no mapeador do módulo (`internal/modules/finance/http.go`,
+`writeFinanceServiceError`) e não é introduzido por esta fatia. A regra única,
+substituindo a §6.3/§8 da revisão anterior desta ADR, é:
+
+1. **Caminho normal:** o repositório valida em **código**, antes de qualquer
+   `INSERT`/`UPDATE`, se a categoria referenciada está fora do escopo do
+   usuário ou diverge da empresa do título — responde **`403
+   ErrFinanceScopeDenied`** (`FINANCE_SCOPE_DENIED`), mesmo código já usado
+   pela matriz do §8 para incoerência de escopo. Não há ambiguidade: é
+   sempre 403 para esse caminho, nunca 404 nem 422.
+2. **Rede de segurança:** o trigger `assert_category_company()` (§3.1)
+   permanece como última barreira de integridade, para o caso (hoje não
+   identificado, mas não descartado) de alguma via de escrita não passar
+   pela validação de código acima. Sua violação sinaliza `P0001` com o
+   marcador `CATEGORY_COMPANY_MISMATCH`, que o mapeador genérico já
+   traduz para **`409 FINANCE_CONFLICT`** — sem novo código de erro, sem
+   novo ramo no mapeador, exatamente como o `P0001` de `cash_batch.go` hoje.
+
+Isso fecha, com decisão do Líder, o achado que antes estava registrado como
+aberto no §13 (ver §13 abaixo, marcado como resolvido).
 
 ## 7. Seed — tenants existentes e novos (P1-3/P2-N3)
 
@@ -324,20 +413,30 @@ migration quanto pelo hook de tenant novo — nunca duas listas divergentes.
 
 ```sql
 CREATE OR REPLACE FUNCTION finance.seed_categories(p_tenant_id uuid)
-RETURNS void LANGUAGE plpgsql AS $$
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = finance, pg_temp
+AS $$
 BEGIN
     INSERT INTO finance.category
         (tenant_id, company_id, code, name, direction_hint, status, origin, display_order)
     VALUES
-        (p_tenant_id, NULL, 'salarios_encargos', 'Salarios e encargos', 'payable', 'active', 'seed', 10),
+        (p_tenant_id, NULL, 'salarios_encargos', 'Salários e encargos', 'payable', 'active', 'seed', 10),
         (p_tenant_id, NULL, 'aluguel', 'Aluguel', 'payable', 'active', 'seed', 20),
         -- ... as 31 linhas da §1 do desenho (financeiro-272-categorias-gerenciais.md),
-        -- copiadas literalmente (code, name, uso -> direction_hint, order),
-        -- sem reescrever a taxonomia aqui.
-        (p_tenant_id, NULL, 'refrigeracao_conservacao', 'Refrigeracao e conservacao', 'payable', 'active', 'seed', 430)
+        -- copiadas LITERALMENTE em texto (code, name com acentuação UTF-8 pt-BR
+        -- exatamente como no desenho, uso -> direction_hint, order) — P2-5:
+        -- a seed usa acentuação (ex. "Salários", "Serviços", não "Salarios"/"Servicos"),
+        -- a migration real transcreve o texto do desenho sem normalizar acento.
+        -- Esta ADR não reescreve as 31 linhas para não divergir de duas fontes.
+        (p_tenant_id, NULL, 'refrigeracao_conservacao', 'Refrigeração e conservação', 'payable', 'active', 'seed', 430)
     ON CONFLICT (tenant_id, code) WHERE company_id IS NULL DO NOTHING;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION finance.seed_categories(uuid) FROM PUBLIC, amparius_app;
+GRANT EXECUTE ON FUNCTION finance.seed_categories(uuid) TO amparius_migrator;
 ```
 
 O `ON CONFLICT (tenant_id, code) WHERE company_id IS NULL` usa o predicado do
@@ -346,9 +445,42 @@ exigida pelo PostgreSQL para resolver conflito contra um índice parcial
 (`DO NOTHING` sem lista de colunas de atualização, porque uma categoria já
 renomeada/desativada pelo tenant nunca é restaurada). A migration grava as 31
 linhas completas (code/name/direction_hint/display_order) dentro da função,
-copiadas do desenho §1; esta ADR não reproduz a tabela inteira para não
-divergir de dois lugares — a migration é a fonte executável, o desenho é a
-fonte de produto.
+copiadas do desenho §1 com a acentuação pt-BR do próprio desenho; esta ADR
+não reproduz a tabela inteira para não divergir de dois lugares — a migration
+é a fonte executável, o desenho é a fonte de produto.
+
+**P2-1 — endurecimento da função (mesmo padrão de
+`identity.seed_rbac_groups`, migrations `0049`/`0070`):** `SECURITY DEFINER`
+com `SET search_path` fixo (evita sequestro de schema); `REVOKE ALL` de
+`PUBLIC` e de `amparius_app` logo após a criação; `GRANT EXECUTE` só ao papel
+de onboarding/migração (`amparius_migrator`, mesmo papel que já roda as
+migrations e os hooks de onboarding — não um papel novo). Sem isso, o papel
+da aplicação (`amparius_app`) poderia chamar a função e semear categorias em
+qualquer tenant arbitrário, violando o isolamento por tenant do AGENTS.md
+§2.2. O nome exato do papel de migração/onboarding deve ser confirmado contra
+o que `identity.seed_rbac_groups` já usa hoje (mesmo papel, reaproveitado,
+não um papel novo).
+
+**P2-6 — fonte única e reserva de codes:** a mesma função
+`finance.seed_categories` é chamada (a) pelo backfill de tenants existentes
+(§7.2), (b) pelo hook de tenant novo (§7.3) e (c) pelos testes de integração
+(§7.4) — nunca há uma segunda lista de 31 categorias em nenhum desses três
+lugares. Os 31 `code`s de seed ficam **reservados**: se um usuário tentar
+**criar manualmente**, via `POST /categories` (§10.1), uma categoria com um
+`code` igual a um dos códigos de seed, a colisão é detectada pelo mesmo
+índice único de `code` (§2) e responde `409 FINANCE_CONFLICT` (P2-4) — nunca
+`200`, porque `code` não é gerado pelo cliente (§1.1), então a única forma de
+colidir nesse código seria o slug gerado a partir do `name` do usuário
+coincidir literalmente com um `code` de seed (ex.: usuário cria categoria
+chamada "Aluguel" manualmente antes do seed rodar, ou em paralelo) — o
+`INSERT` que perder a corrida recebe `23505` e é tratado como qualquer outra
+colisão de `code` (§6.3: retry com sufixo numérico se for o `INSERT` do
+usuário; `DO NOTHING` silencioso se for o `INSERT` do seed, que nunca
+sobrescreve uma categoria criada à mão). O backfill idempotente (§7.2),
+portanto, não duplica nem colide com categorias manuais: ou a linha de seed
+já existe (idempotência normal) ou o `code` já foi tomado por uma categoria
+manual criada antes — em ambos os casos o `ON CONFLICT ... DO NOTHING` absorve
+a tentativa sem erro.
 
 ### 7.2 Backfill em tenants existentes
 
@@ -382,18 +514,48 @@ Hoje são duas funções (`identity.create_onboarding`, migration `0052`, e
 `identity.create_onboarding_without_company`, migration `0071`); ambas já
 fazem `PERFORM identity.seed_rbac_groups(v_tenant_id);` logo após o
 `INSERT INTO identity.tenant`. A migration `0079` adiciona, no mesmo ponto
-das duas funções (via `CREATE OR REPLACE FUNCTION`, forward-only — não edita
-`0052`/`0071`, redefine a função com o corpo + a nova chamada):
+das duas funções, a chamada:
 
 ```sql
 PERFORM finance.seed_categories(v_tenant_id);
 ```
 
+**P1-1 — exigência obrigatória de procedimento (achado do parecer):**
+`identity.create_onboarding` foi redefinida por `CREATE OR REPLACE FUNCTION`
+várias vezes depois de sua criação em `0009` (em `0042`, `0052` — até a linha
+~407 — e possivelmente `0053`/`0069`/`0070`), e cada redefinição acrescentou
+comportamento (vínculo owner-empresa, seed RBAC, outros efeitos). Reescrever
+a função nesta migration `0079` a partir de um corpo **copiado de uma
+migration antiga** (por exemplo, colar aqui o corpo de `0052`) apagaria
+silenciosamente qualquer efeito adicionado depois — é uma classe de bug de
+regressão real, não hipotética, porque `CREATE OR REPLACE FUNCTION`
+substitui o corpo inteiro. Por isso a implementação da migration `0079`
+**deve**, obrigatoriamente:
+
+1. Extrair o corpo **vigente** das duas funções diretamente do banco já
+   migrado, com `SELECT pg_get_functiondef('identity.create_onboarding'::regproc)`
+   (e o equivalente para `create_onboarding_without_company`) — nunca copiar
+   o corpo de uma migration antiga do histórico do repositório como ponto de
+   partida.
+2. Aplicar sobre esse corpo vigente um **diff mínimo de uma linha**: inserir
+   `PERFORM finance.seed_categories(v_tenant_id);` logo após a linha
+   `PERFORM identity.seed_rbac_groups(v_tenant_id);` já existente, sem
+   reordenar, remover ou reescrever nenhuma outra linha da função.
+3. Cobrir com **teste de regressão de onboarding** que roda contra o banco
+   migrado até `0079` e verifica, para um tenant recém-criado por cada uma
+   das duas funções: (a) os grupos RBAC do tenant existem (mesma asserção já
+   coberta antes de `0079`); (b) o vínculo owner↔empresa existe (idem); (c)
+   as 31 categorias de seed existem. Se (a) ou (b) regredirem com `0079`
+   aplicada e passavam sem ela, a migration está errada e deve ser corrigida
+   antes do merge — não é aceitável que a adição da linha de seed de
+   categoria quebre qualquer efeito anterior da função.
+
 Isso garante: uma única fonte (`finance.seed_categories`) chamada tanto pelo
 backfill (§7.2) quanto pelo hook (uma vez por tenant novo, na mesma transação
 de criação — tenant não fica, nem por um instante, sem as 31 categorias);
 nenhuma escrita em rota de leitura; nenhuma duplicação de lista entre
-migration e código Go.
+migration e código Go; e nenhuma regressão de comportamento de onboarding já
+existente.
 
 ### 7.4 Prova exigida
 
@@ -402,6 +564,26 @@ Teste de integração com pelo menos 2 tenants: criar os dois via
 categorias; rodar `finance.seed_categories` de novo no mesmo tenant não
 duplica (prova pelo índice parcial, com `COUNT(*) = 31` antes e depois);
 renomear/desativar uma categoria e rodar o seed de novo não a restaura.
+
+Critérios adicionais exigidos por esta revisão (complementam os 21 do
+desenho, §12):
+
+- **P1-1 (regressão de onboarding):** para cada uma das duas funções de
+  criação de tenant, um tenant criado após `0079` tem grupos RBAC + vínculo
+  owner-empresa (comportamento pré-existente, não pode regredir) **e** as 31
+  categorias de seed (comportamento novo).
+- **P2-1 (privilégios de `seed_categories`):** uma conexão autenticada como
+  `amparius_app` (papel da aplicação, não o de migração) tentando `SELECT *
+  FROM finance.seed_categories(...)` ou `EXECUTE` direto recebe erro de
+  permissão (`42501`), nunca semeia.
+- **P2-3 (idempotência de criação):** `POST /categories` duas vezes com o
+  mesmo `name` (categoria ainda ativa) responde `200` nas duas chamadas com
+  o mesmo `id`; repetir o `name` de uma categoria **desativada** responde
+  `409 FINANCE_CONFLICT` na segunda chamada.
+- **P3-2 (idempotência de reclassificação):** reclassificar o mesmo título
+  duas vezes com chaves diferentes; repetir a chave mais recente é
+  idempotente; repetir a chave anterior após a segunda reclassificação não
+  reproduz o resultado da primeira chamada (é tratada como requisição nova).
 
 ## 8. Matriz de permissão e SQLSTATE (§2.5 do desenho)
 
@@ -416,12 +598,13 @@ mutação de categoria global.
 | Alvo (categoria ou título) fora do escopo de visibilidade do usuário restrito (categoria/título de CNPJ C quando só tem A+B) | `FINANCE_REFERENCE_NOT_FOUND`/`ErrNotFound` | 404 |
 | Referência a categoria/título de outro tenant | `FINANCE_REFERENCE_NOT_FOUND` | 404 |
 | Incoerência entre referências (categoria×título de escopos que não se sobrepõem, mesmo dentro do alcance do usuário) | `FINANCE_SCOPE_DENIED`/`ErrFinanceScopeDenied` | 403 |
+| **(P3-4)** Título legado (`company_id IS NULL`) reclassificado com categoria **específica de empresa** (não global) | validação em código, mesmo caminho do P1-2 — §6.3 | `403 ErrFinanceScopeDenied`/`FINANCE_SCOPE_DENIED` (mesma regra do caminho primário; título legado só aceita categoria global, §3.1) |
 
 Esta tabela só confirma, em termos de erro de contrato, a matriz já fechada
 no desenho §2.5/§3; nenhuma regra nova. 403 nunca é usado para "fora de
-escopo" (reservado às duas situações acima); 404 é sempre a resposta para
-alvo fora de visibilidade, tratando-o como opaco — mesmo padrão de
-`requireTitleScope`.
+escopo" (reservado às situações acima, incluindo P3-4); 404 é sempre a
+resposta para alvo fora de visibilidade, tratando-o como opaco — mesmo
+padrão de `requireTitleScope`.
 
 ## 9. Auditoria
 
@@ -497,6 +680,15 @@ título **não** ganha a seção "Histórico de categoria" nesta fatia; o
 Frontend não deve esperar contrato de histórico. Fica registrado como fatia
 futura (mesma lista de "fora do escopo" do §2 do desenho).
 
+**P3-3 — follow-up registrado:** esta ADR não cria o cartão, mas fixa o
+critério que o Líder deve usar ao abrir o cartão futuro de "histórico de
+categoria": endpoint de leitura (gênerico de `audit.log` por `resource_id`
+ou dedicado a `finance.category`/`finance.title`) que liste as
+reclassificações de categoria de um título (ação
+`finance.title.category_reclassified`, §9) em ordem cronológica, com
+`before`/`after`, `reason_code`, autor e data — já que essa auditoria é
+gravada por esta fatia (§9), só falta o endpoint de leitura.
+
 ## 11. Observabilidade, LGPD e rollback
 
 - **Log estruturado**: sem PII (categoria não tem dado de pessoa); IDs,
@@ -526,17 +718,18 @@ a prova de §7.4 (seed em ≥2 tenants via hook de criação) e a confirmação 
 SQLSTATE/HTTP do §6.3/§8, que os critérios 7, 8, 9, 9-A e 12 já cobrem no
 nível de comportamento observável.
 
-## 13. Achados/questões registrados (não decididos por esta ADR)
+## 13. Achados/questões registrados
 
-1. **Código HTTP de "categoria de outra empresa do título" (§2.4 do desenho,
-   §6.3 aqui):** fixado como `422 VALIDATION_ERROR` por hipótese do desenho,
-   não verificado contra o handler real do centro de custo. Se divergir, o
-   Engenheiro Go ajusta na implementação e registra no PR — não bloqueia o
-   início do código.
+1. **RESOLVIDO (P1-2, decisão do Líder nesta revisão):** código HTTP de
+   "categoria de outra empresa do título" deixou de ser hipótese — é
+   `403 ErrFinanceScopeDenied` no caminho primário (validação em código) e
+   `409 FINANCE_CONFLICT` só se a rede de segurança do trigger disparar
+   (§6.3). Nunca `422`. Não é mais um achado em aberto.
 2. **Mecanismo de validação de `reason_code` (trigger de domínio unificado vs.
-   checagem em código):** ambos atendem à regra; a implementação escolhe o
-   que for mais simples de testar no caminho real de
-   `ReclassifyTitleCategory`, análogo ao que já existe para centro de custo.
+   checagem em código):** ambos atendem à regra (P2-2 já fixa o domínio em
+   `identity.domain_value`); a implementação escolhe o que for mais simples
+   de testar no caminho real de `ReclassifyTitleCategory`, análogo ao que já
+   existe para centro de custo.
 3. **NEEDS INPUT 2/3 do desenho (§6):** segregação de permissão de
    cadastrar×reclassificar categoria, e migração de alcance (global↔CNPJ) de
    categoria já criada — ambos têm default proposto no desenho (manter
@@ -544,15 +737,31 @@ nível de comportamento observável.
    caminho) e **não bloqueiam** esta ADR nem o início do código; ficam para
    decisão de Ronaldo durante ou depois da implementação, sem redesenho de
    modelo.
+4. **Não provado nesta revisão (fica para a implementação):** a definição
+   vigente completa de `identity.create_onboarding` no banco migrado não foi
+   extraída por esta ADR (é documentação, não execução) — a migration `0079`
+   é quem deve rodar `pg_get_functiondef` contra o banco real antes de
+   escrever o diff de uma linha (P1-1). O nome exato do papel de
+   migração/onboarding (`amparius_migrator`, usado em P2-1) deve ser
+   confirmado contra o papel real já usado por
+   `identity.seed_rbac_groups`.
 
 ## 14. Verificação desta entrega
 
-Lidos: `AGENTS.md`; desenho `docs/design/financeiro-272-categorias-gerenciais.md`
-(`e3fbf48`); pareceres `docs/qa/financeiro-272-categorias-parecer-desenho-2026-12-16.md`
-e `docs/qa/financeiro-272-categorias-re-revisao-2026-12-16.md`; ADRs `0054`,
+Lidos nesta revisão 2 (além do histórico já lido na revisão 1): o
+[parecer da ADR](../qa/financeiro-272-adr0067-parecer-2026-12-16.md)
+(`5f2398c`), que apontou P1-1/P1-2/P2-1..6/P3-1..4 contra a revisão 1
+(`3ba702e`) desta mesma ADR, lendo-a contra `internal/modules/finance`
+(`http.go`/`cash_batch.go`) e migrations `0003`/`0047`/`0049`/`0052`/`0070`/
+`0071`/`0073`/`0074`.
+
+Lidos na revisão 1: `AGENTS.md`; desenho
+`docs/design/financeiro-272-categorias-gerenciais.md` (`e3fbf48`); pareceres
+`docs/qa/financeiro-272-categorias-parecer-desenho-2026-12-16.md` e
+`docs/qa/financeiro-272-categorias-re-revisao-2026-12-16.md`; ADRs `0054`,
 `0058`, `0065`, `0066`; migrations `0003`, `0047`, `0052`, `0054`, `0071`,
-`0073`, `0074`; código `internal/modules/finance/http.go`,
-`cash_batch.go`, `cash_session.go`, `cash_point.go`, `payment_threshold.go`,
+`0073`, `0074`; código `internal/modules/finance/http.go`, `cash_batch.go`,
+`cash_session.go`, `cash_point.go`, `payment_threshold.go`,
 `settlement_repository.go` (padrões de mapeamento `pgconn.PgError`→HTTP e de
 grant por coluna); confirmação de versão do PostgreSQL (`postgres:16-alpine`
 em `docker-compose.yml`/`deploy/staging/docker-compose.yml`/CI) e de uso
@@ -560,9 +769,10 @@ existente de `NULLS NOT DISTINCT` em `migrations/0048_inventory_schema.sql`
 (não adotado aqui, por decisão explícita do §2).
 
 Não verificado (fora do escopo de redação documental, fica para a
-implementação): handler real de `ReclassifyTitleCostCenter`/`CreateTitle`
-contra o código HTTP exato de empresa divergente (achado 1, §13); existência
-de endpoint genérico de leitura de `audit.log` por `resource_id` (confirmei
-apenas a ausência de rota equivalente nos módulos lidos, não uma varredura
-completa do repositório); nenhum teste ou migração foi executado — esta ADR
-é só redação técnica, sem código.
+implementação, listado também no §13): definição vigente completa de
+`identity.create_onboarding`/`create_onboarding_without_company` extraída do
+banco real via `pg_get_functiondef` (P1-1); nome exato do papel de
+onboarding/migração a usar no `GRANT EXECUTE` de `seed_categories` (P2-1);
+existência de endpoint genérico de leitura de `audit.log` por `resource_id`
+(P3-3); nenhum teste ou migração foi executado nesta revisão — esta ADR
+continua sendo só redação técnica, sem código.

@@ -2,12 +2,15 @@
 
 Status: **desenho corrigido para revisão** (Líder e Analista), 16/12/2026.
 Depende de [#271](https://github.com/alltomatos/amparius/issues/271),
-homologada com ressalvas e encerrada em 16/12/2026. Revisão anterior:
+homologada com ressalvas e encerrada em 16/12/2026. Revisões anteriores:
 [parecer do Analista](../qa/financeiro-272-categorias-parecer-desenho-2026-12-16.md)
-sobre a versão `3fc887c` — **aprovado com correções**; este documento aplica
-os P1/P2/P3 do parecer. Nenhum código, migração, configuração ou guia é
-alterado nesta entrega (AGENTS.md §2.7 e §9); a redação da ADR (próximo número
-livre **0067**) fica para o Analista/Engenheiro Go a partir deste desenho.
+sobre a versão `3fc887c` — aprovado com correções — e [re-revisão do
+Analista](../qa/financeiro-272-categorias-re-revisao-2026-12-16.md) sobre a
+versão `bb01752` — **aprovado com correções menores**; este documento aplica
+os P1/P2/P3 de ambos os pareceres. Nenhum código, migração, configuração ou
+guia é alterado nesta entrega (AGENTS.md §2.7 e §9); a redação da ADR
+(próximo número livre **0067**) fica para o Analista/Engenheiro Go a partir
+deste desenho.
 
 Premissa aprovada por Ronaldo em 16/12/2026: o sistema traz categorias
 gerenciais iniciais (ver §1); o tenant pode criar, renomear e desativar suas
@@ -93,8 +96,8 @@ editáveis e desativáveis como qualquer categoria do tenant.
 P3-1 aplicado: `taxa_manutencao_perpetua` com nome alinhado ao `code`;
 `entrega_frete` passa a `both` (floricultura cobra frete do cliente e também
 paga transportadora); nova categoria AR `juros_multas_recebidos` para
-encargos recebidos na baixa. Todas as 27 categorias acima entram como
-**globais, ativas, `origin = seed`** em todo tenant (§2.8). Podem ser
+encargos recebidos na baixa. Todas as **31 categorias** acima (15 + 7 + 5 + 4)
+entram como **globais, ativas, `origin = seed`** em todo tenant (§2.8). Podem ser
 renomeadas ou desativadas pelo tenant como qualquer categoria sua — "seed"
 não significa imutável, só reserva o `code`. "Uso" é rótulo de orientação na
 UI; não bloqueia seleção na direção oposta (ex.: cemitério registrando uma
@@ -111,14 +114,22 @@ Nova tabela `finance.category` (nome sugerido; o Engenheiro Go confirma):
   **imutável após criação**, P2-6),
 - `code` (gerado pelo servidor, `^[a-z][a-z0-9_]{1,63}$`, **imutável**),
 - `name` (editável), `direction_hint` (`payable`/`receivable`/`both` — o "uso"
-  da §1, não restritivo, editável), `status` (`active`/`inactive`),
-  `origin` (`seed`/`tenant`, **imutável**), `display_order`, `version`.
-- `UNIQUE (tenant_id, company_id, code)` — cobre globais (`company_id NULL`)
-  e específicas de CNPJ no mesmo índice (Postgres trata `NULL` como valores
-  distintos entre si, mas aqui cada tenant só tem uma linha com cada `code`
-  quando `company_id` é `NULL`, porque o `code` é gerado único por escopo no
-  servidor, não por constraint de unicidade de `NULL`; ver §2.6 para a
-  geração do `code` e a unicidade de `name`).
+  da §1; **não editável nesta fatia**, decisão do Líder — ver §4.3), `status`
+  (`active`/`inactive`), `origin` (`seed`/`tenant`, **imutável**),
+  `display_order`, `version`.
+- **Unicidade por índice único parcial, não por `UNIQUE` com `NULL` (P1-N1):**
+  no PostgreSQL, duas linhas com `company_id IS NULL` **não** colidem num
+  `UNIQUE (tenant_id, company_id, code)`, porque `NULL` é sempre distinto de
+  `NULL` — essa constraint **não impede** duas categorias globais com o mesmo
+  `code` no mesmo tenant. A unicidade real exige dois índices únicos
+  **parciais**:
+  - `(tenant_id, code) WHERE company_id IS NULL` — um `code` por tenant entre
+    as categorias globais;
+  - `(tenant_id, company_id, code) WHERE company_id IS NOT NULL` — um `code`
+    por CNPJ entre as categorias específicas daquele CNPJ.
+  O SQL exato (nomes dos índices, sintaxe de criação) fica para a ADR 0067;
+  aqui fica fixada a garantia que o Go deve implementar. Ver §2.6 para a
+  geração do `code` e a unicidade de `name` (mesmo padrão de índice parcial).
 - FK composta `(tenant_id, company_id) → identity.company` quando
   `company_id` não é nulo.
 
@@ -204,15 +215,28 @@ de CNPJs. Regra de **servidor**, não só de UI:
 | Listar categorias aplicáveis | Sim (todas) | Sim (globais + A + B) | Sim | Não (RLS, 404) |
 | Criar/renomear/desativar/reativar categoria **global** | Sim | **Não — 403** | Não — 403 | Não |
 | Criar/renomear/desativar/reativar categoria **de A ou B** | Sim | Sim | Não — 403 | Não |
-| Criar/renomear/desativar/reativar categoria **de C** (fora do escopo) | Sim | **Não — 403 ou 404** (tratado como fora de escopo, mesmo padrão de `requireTitleScope` para título de CNPJ fora do escopo) | Não | Não |
+| Criar/renomear/desativar/reativar categoria **de C** (fora do escopo) | Sim | **Não — 404** | Não — 404 | Não — 404 |
 | Reclassificar categoria em título de A ou B | Sim | Sim | Não — 403 | Não |
-| Reclassificar categoria em título de C | Sim | Não — 403/404 | Não | Não |
+| Reclassificar categoria em título de C | Sim | **Não — 404** | Não — 404 | Não — 404 |
 
-O servidor nega **403** (ou o código equivalente que `requireFinanceVisibility`
-já usa para escopo insuficiente — a decidir pelo Go para manter consistência
-com os handlers existentes) a qualquer tentativa de mutação de categoria
-global por um usuário com `finance_scope = restricted`, independente do que a
-UI esconder.
+**Regra única de código de erro (P2-N2), alinhada ao padrão vigente
+`requireTitleScope`/`requireFinanceVisibility` pós-#261:**
+
+- **403** é reservado para duas situações, nunca para "fora de escopo": (a)
+  usuário com `finance:write` mas `finance_scope = restricted` tentando
+  mutar uma categoria **global** — regra de autorização explícita do P1-2, o
+  alvo existe e está plenamente visível, só a ação é negada; (b) referência
+  incoerente entre entidades (ex.: título e categoria exigem escopos que não
+  se sobrepõem) — `ErrFinanceScopeDenied` no padrão de erro já usado hoje.
+- **404** é a resposta para qualquer alvo (categoria ou título) **fora do
+  escopo de visibilidade** do usuário — categoria de C para quem só tem A+B,
+  título de C para quem só tem A+B, ou qualquer referência de outro tenant.
+  O alvo é tratado como opaco: o usuário fora de escopo não distingue "não
+  existe" de "existe mas não é seu", mesmo padrão já aplicado a título de
+  CNPJ fora do escopo (`requireTitleScope`, `ErrNotFound`).
+- `finance:read` ausente é sempre **403** por falta de permissão de leitura,
+  nunca 404 (não há ambiguidade de escopo nesse caso — a permissão em si
+  está ausente).
 
 ### 2.6 Geração de `code` e unicidade de `name` (P2-6)
 
@@ -222,17 +246,20 @@ UI esconder.
   sufixo numérico (`_2`, `_3`, ...). O formulário de criação **não pede
   `code`**.
 - **`code` de seed é reservado**: o gerador de slug do tenant nunca produz um
-  `code` que colida com os 27 `code`s de seed da §1 **dentro do mesmo
-  escopo** — se o slug gerado coincidir com um seed, aplica-se o mesmo
+  `code` que colida com os `code`s de seed da §1 (31 ao todo) **dentro do
+  mesmo escopo** — se o slug gerado coincidir com um seed, aplica-se o mesmo
   sufixo numérico de colisão. Isso garante que o tenant pode ter um rótulo
   parecido sem sobrescrever a semântica do seed.
-- **Unicidade de `name` é case-insensitive por escopo**: duas categorias
-  globais não podem ter o mesmo nome (ignorando caixa); duas categorias do
-  mesmo CNPJ também não; uma global e uma específica de CNPJ **podem**
-  coincidir em nome (o combobox do título mostra badge "Global"/CNPJ para
-  distinguir, §4.4). Unicidade de nome é validação de aplicação (mensagem
-  clara "já existe uma categoria com este nome neste escopo"), reforçada por
-  índice único funcional `(tenant_id, company_id, lower(name))` no banco.
+- **Unicidade de `name` é case-insensitive por escopo, também por índice
+  parcial (mesmo motivo do §2.1/P1-N1):** duas categorias globais não podem
+  ter o mesmo nome (ignorando caixa); duas categorias do mesmo CNPJ também
+  não; uma global e uma específica de CNPJ **podem** coincidir em nome (o
+  combobox do título mostra badge "Global"/CNPJ para distinguir, §4.4).
+  Unicidade de nome é validação de aplicação (mensagem clara "já existe uma
+  categoria com este nome neste escopo"), reforçada por dois índices únicos
+  funcionais parciais: `(tenant_id, lower(name)) WHERE company_id IS NULL` e
+  `(tenant_id, company_id, lower(name)) WHERE company_id IS NOT NULL` —
+  nunca um único índice `UNIQUE` com `company_id` possivelmente `NULL`.
 
 ### 2.7 Desativar e renomear
 
@@ -257,26 +284,31 @@ Decisão do Líder confirmada: opção (a) — os 4 blocos da §1 entram como
 categorias **globais** em **todo** tenant.
 
 - **Tenants existentes (backfill na migration):** a migration que cria
-  `finance.category` insere as 27 linhas de seed para cada `tenant_id` já
+  `finance.category` insere as 31 linhas de seed para cada `tenant_id` já
   existente em `identity.tenant`, com `company_id = NULL`, `origin = 'seed'`,
-  `status = 'active'`. Insert idempotente via
-  `INSERT ... ON CONFLICT (tenant_id, company_id, code) DO NOTHING` — repetir
-  a migration (ou uma correção futura que rode o mesmo insert) não duplica
-  nem sobrescreve uma categoria que o tenant já renomeou/desativou depois do
-  seed original. A migration roda como **owner** (bypassa RLS por design de
-  migration, não pela aplicação) para poder inserir em nome de todos os
-  tenants de uma vez.
+  `status = 'active'`. **Idempotência via o índice único parcial do §2.1
+  (P1-N1), não via `UNIQUE (tenant_id, company_id, code)`:** o insert usa
+  `ON CONFLICT (tenant_id, code) WHERE company_id IS NULL DO NOTHING` (o
+  predicado do índice parcial precisa aparecer no `ON CONFLICT` para o
+  Postgres aceitá-lo como alvo) — repetir a migration (ou uma correção
+  futura que rode o mesmo insert) não duplica nem sobrescreve uma categoria
+  que o tenant já renomeou/desativou depois do seed original. O SQL exato
+  fica para a ADR 0067; aqui fixa-se que a garantia de idempotência depende
+  do índice parcial, nunca de um `UNIQUE` simples com `company_id NULL`. A
+  migration roda como **owner** (bypassa RLS por design de migration, não
+  pela aplicação) para poder inserir em nome de todos os tenants de uma vez.
 - **Tenants novos:** a decisão de *onde* a semeadura roda (hook de onboarding
   síncrono no cadastro do tenant, ou semeadura preguiçosa/idempotente na
   primeira leitura de categorias) fica para a ADR 0067/Engenheiro Go — ambas
-  as opções preservam o mesmo `ON CONFLICT DO NOTHING` por `(tenant_id,
-  company_id, code)`, então a escolha é de timing de infraestrutura, não de
-  modelo de dados.
+  as opções preservam o mesmo `ON CONFLICT ... WHERE company_id IS NULL DO
+  NOTHING`, então a escolha é de timing de infraestrutura, não de modelo de
+  dados.
 - **Prova exigida:** teste de integração com **pelo menos 2 tenants**
-  distintos, confirmando que cada um recebe as 27 categorias globais, que
-  rodar o seed duas vezes no mesmo tenant não duplica linhas, e que uma
-  categoria renomeada/desativada por um tenant não é "restaurada" por uma
-  nova execução do seed (idempotência real, não só ausência de erro).
+  distintos, confirmando que cada um recebe as 31 categorias globais, que
+  rodar o seed duas vezes no mesmo tenant não duplica linhas (garantido pelo
+  índice único parcial, não por suposição), e que uma categoria
+  renomeada/desativada por um tenant não é "restaurada" por uma nova
+  execução do seed (idempotência real, não só ausência de erro).
 
 ### 2.9 Reclassificação em título existente
 
@@ -298,7 +330,12 @@ abaixo:
   `SELECT ... FOR SHARE` na linha de `finance.category` referenciada, para
   que uma desativação concorrente da mesma categoria não complete entre a
   checagem de `status='active'` e o `UPDATE` do título — equivalente ao
-  travamento já usado em baixa de parcela. Mesmo com a trava, **duas ações
+  travamento já usado em baixa de parcela. **A mesma trava se aplica ao
+  `POST /v1/finance/titles` quando o corpo inclui `category_id` (P2-N2):**
+  criar título com uma categoria que é desativada na mesma janela também
+  precisa do `SELECT ... FOR SHARE` antes do `INSERT`, pelo mesmo motivo —
+  não é só a reclassificação de título já existente que corre esse risco.
+  Mesmo com a trava, **duas ações
   concorrentes e independentes sobre o mesmo título** (reclassificar
   categoria e reclassificar centro de custo) competem pela mesma coluna
   `version` do título: a segunda a chegar recebe `409` de versão divergente,
@@ -420,7 +457,7 @@ pela Documentação/Userguide, registrado aqui como requisito (P3-3).
 - Filtro por empresa (seletor já existente no shell do Financeiro, respeitando
   o escopo do usuário) e por status (padrão: mostrar só ativas, com toggle
   "mostrar inativas").
-- **Vazio**: todo tenant sempre tem as 27 categorias globais de seed (§2.8) —
+- **Vazio**: todo tenant sempre tem as 31 categorias globais de seed (§2.8) —
   vazio só ocorre se o usuário filtrar e nada bater ("Nenhuma categoria
   encontrada com este filtro."), nunca "nenhuma categoria cadastrada" cru.
 - **Carregando**: skeleton de linhas, igual ao padrão de `TitlesTable`.
@@ -436,13 +473,17 @@ pela Documentação/Userguide, registrado aqui como requisito (P3-3).
 - Modal ou painel lateral com: **Nome** (obrigatório, até 80 caracteres;
   validação de unicidade case-insensitive por escopo, §2.6 — erro "já existe
   uma categoria com este nome neste escopo"), **Uso** (seletor AP/AR/Ambos,
-  default "Ambos"), **Empresa** (seletor "Esta empresa" vs. "Todo o tenant
-  (global)" — só oferece "Todo o tenant" para usuário `finance_scope =
-  global`; default "Esta empresa" quando há `company_id` ativo). **Sem campo
-  de `code`** — gerado pelo servidor (§2.6).
-- Renomear reaproveita o mesmo formulário com Nome editável e Uso/Empresa
-  bloqueados (alcance não muda depois de criada; para mudar de escopo,
-  cria-se nova categoria e desativa a antiga — ver NEEDS INPUT 3, §6).
+  default "Ambos" — define `direction_hint` **só na criação**), **Empresa**
+  (seletor "Esta empresa" vs. "Todo o tenant (global)" — só oferece "Todo o
+  tenant" para usuário `finance_scope = global`; default "Esta empresa"
+  quando há `company_id` ativo). **Sem campo de `code`** — gerado pelo
+  servidor (§2.6).
+- Renomear reaproveita o mesmo formulário com **só o Nome editável**; Uso e
+  Empresa ficam bloqueados — `direction_hint` **não é editável nesta fatia**
+  (decisão do Líder, P3-N1: é rótulo de orientação fixado na criação, sem
+  tela/campo de edição e sem grant de `UPDATE` para essa coluna); alcance
+  também não muda depois de criada — para mudar de escopo, cria-se nova
+  categoria e desativa a antiga (ver NEEDS INPUT 3, §6).
 - Desativar/reativar é confirmação simples ("Desativar categoria 'X'? Títulos
   já classificados continuam mostrando esta categoria."), sem exigir motivo
   (diferente da reclassificação de título, que exige `reason_code`, §2.9).
@@ -536,9 +577,10 @@ pela Documentação/Userguide, registrado aqui como requisito (P3-3).
 
 ## 5. Critérios de aceite testáveis
 
-1. **Criar categoria global** (usuário `finance_scope = global` com
-   `finance:write`): `category_id` com `company_id = null`; aparece na lista
-   para qualquer CNPJ do tenant.
+1. **Criar categoria global**: usuário `finance_scope = global` com
+   `finance:write` cria categoria com `company_id = null`; a categoria criada
+   aparece na lista de categorias aplicáveis para título de **qualquer** CNPJ
+   do tenant, não só do CNPJ ativo no momento da criação.
 2. **Criar categoria por CNPJ** (usuário com `finance:write` e escopo que
    inclui a empresa B): aparece para quem tem B no escopo (global e restrito
    com B); não aparece para quem só tem C.
@@ -563,6 +605,11 @@ pela Documentação/Userguide, registrado aqui como requisito (P3-3).
 9. **Isolamento entre tenants**: tenant externo não lista, não referencia e
    não reclassifica com `category_id` de outro tenant (**404**, único
    código, P2-9-i).
+9-A. **Mutar/reclassificar fora do escopo (P2-N2)**: usuário restrito a A+B
+   tentando criar, renomear, desativar ou reativar categoria de C, ou
+   reclassificar categoria em título de C, recebe **404** (nunca 403) e
+   nenhuma alteração é persistida — alvo fora de escopo é tratado como
+   inexistente, mesmo padrão de `requireTitleScope`.
 10. **Permissão só-leitura**: usuário só com `finance:read` lista categorias e
     vê a categoria do título, mas não cria, renomeia, desativa, reativa nem
     reclassifica (**403**); recebe aviso compreensível na UI, não erro cru.
@@ -576,10 +623,12 @@ pela Documentação/Userguide, registrado aqui como requisito (P3-3).
 13. **Permitido por estado — pago**: reclassificar título com todas as
     parcelas pagas é aceito e não altera saldo, caixa nem settlement.
 14. **Concorrência desativar × classificar**: desativar uma categoria
-    concorrentemente com uma reclassificação que a referencia resulta em
-    exatamente um dos dois vencer de forma consistente (nunca título
-    classificado numa categoria que ficou inativa sem detecção) — prova com
-    duas transações concorrentes em banco real.
+    concorrentemente com uma reclassificação (`PATCH .../category`) **ou com
+    uma criação de título que a referencia (`POST /titles` com
+    `category_id`)** resulta em exatamente um dos dois vencer de forma
+    consistente (nunca título classificado numa categoria que ficou inativa
+    sem detecção) — prova com duas transações concorrentes em banco real,
+    cobrindo os dois pontos de entrada.
 15. **Replay de `POST /categories`**: repetir a criação com a mesma
     `Idempotency-Key` e mesmo corpo devolve a mesma categoria; corpo
     diferente é `409 IDEMPOTENCY_CONFLICT`.
@@ -591,8 +640,10 @@ pela Documentação/Userguide, registrado aqui como requisito (P3-3).
     mensagem clara; `code` gerado nunca colide com `code` de seed no mesmo
     escopo (sufixo numérico aplicado).
 18. **Semeadura idempotente em 2º tenant**: cadastrar um segundo tenant (ou
-    rodar o backfill duas vezes) resulta nas mesmas 27 categorias globais por
-    tenant, sem duplicar linhas e sem restaurar uma categoria que o tenant já
+    rodar o backfill duas vezes) resulta nas mesmas 31 categorias globais por
+    tenant, com a unicidade e a ausência de duplicata garantidas pelos
+    índices únicos parciais do §2.1/§2.6 (P1-N1) — não por suposição de
+    `UNIQUE` com `NULL` — e sem restaurar uma categoria que o tenant já
     renomeou/desativou.
 19. **Sem efeito em ledger/contábil (prova negativa por contagem)**: contar
     linhas de `finance.account` e `finance.ledger_entry` antes e depois de
@@ -603,10 +654,13 @@ pela Documentação/Userguide, registrado aqui como requisito (P3-3).
     `category_id = null`; aparece como "Sem categoria" no relatório/lista.
 21. **Guia, ajuda e HML**: guia do Userguide descreve as duas seções
     (Categorias e placeholder do Plano contábil) com ajuda contextual própria
-    e gate `HELP_OK`; o Testador reproduz os 20 critérios acima em
-    homologação com **pelo menos 2 CNPJs**, **tenant externo**, e usuários
-    **global**, **restrito a A+B** e **só-leitura**, com dados preservados e
-    sem marcação demo.
+    e gate `HELP_OK`; o Testador reproduz os critérios 1 a 9-A e 10 a 20
+    acima em homologação, com dados preservados e sem marcação demo.
+    **Pré-requisito de homologação, não pendência de desenho**: antes de
+    iniciar, o Testador confirma em HML a existência de **ao menos 2 CNPJs**
+    e de usuários de teste **global**, **restrito a A+B** e **só-leitura**
+    (criando-os se faltarem, sem apagar dados existentes) — sem isso, os
+    critérios 1, 2, 4, 5, 6, 9-A, 10 e 18 não são comprováveis.
 
 ## 6. Premissas adotadas e pontos para revisão
 
@@ -663,7 +717,10 @@ redigido na ADR 0067, não neste documento:
   `category_reclass_idempotency_key`, `updated_at`, `version`).
 - Auditoria de toda mutação de categoria (criar/renomear/desativar/reativar),
   não só da reclassificação de título.
-- Trava `SELECT ... FOR SHARE` na categoria durante a reclassificação (§2.9)
-  e o comportamento de conflito de `version` entre reclassificações
-  concorrentes de categoria e de centro de custo no mesmo título.
+- Trava `SELECT ... FOR SHARE` na categoria, tanto na reclassificação quanto
+  no `POST /titles` com `category_id` (§2.9), e o comportamento de conflito
+  de `version` entre reclassificações concorrentes de categoria e de centro
+  de custo no mesmo título.
+- SQL exato dos índices únicos parciais do §2.1/§2.6 (P1-N1) e do `ON
+  CONFLICT` do seed (§2.8).
 - Mapeamento de SQLSTATE dedicado por tipo de violação de trigger (P3-5).

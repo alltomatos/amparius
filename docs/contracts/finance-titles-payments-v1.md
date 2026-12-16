@@ -197,7 +197,9 @@ inválido ou ausente retorna `400 VALIDATION_ERROR`.
 - Nas mutações, alvo invisível retorna `404 FINANCE_REFERENCE_NOT_FOUND` e
   escopo restrito tentando alterar ou criar categoria global retorna
   `403 FINANCE_SCOPE_DENIED`. Após trim, rótulo vazio, NUL, `@`, mais de
-  256 runas ou 10 a 14 dígitos sem letras retornam `400 VALIDATION_ERROR`.
+  256 runas retornam `400 VALIDATION_ERROR`. A mesma resposta se aplica
+  a 10 a 14 dígitos ASCII `[0-9]` sem letra ASCII `[A-Za-z]` ou a 10 a 14
+  dígitos Unicode sem letra Unicode.
 - Itens retornam `id`, `company_id`, `code`, `name`, `direction_hint`,
   `status`, `display_order` e `version`.
 

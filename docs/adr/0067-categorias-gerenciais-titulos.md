@@ -535,7 +535,8 @@ desenho não lista nota):
   `origin` e `version`. Criação usa `before: null`. Replay não grava nova linha.
 - Criação e rename removem espaços das bordas e rejeitam com
   `400 VALIDATION_ERROR` rótulos vazios, com NUL, com `@`, com mais de
-  256 runas ou com 10 a 14 dígitos Unicode e nenhuma letra Unicode.
+  256 runas. Também rejeitam rótulos sem letra ASCII `[A-Za-z]` com 10 a
+  14 dígitos ASCII `[0-9]`, ou sem letra Unicode com 10 a 14 dígitos Unicode.
   A trilha mantém os rótulos validados e a guarda genérica de PII continua ativa.
 
 
@@ -785,3 +786,9 @@ sem consumidor que materialize o título. O fluxo de plano lê ciclos persistido
 sem gerador de faturamento. A prova local cobre o evento sem categoria e o
 título sem categoria na fixture de ciclo faturado. A criação automática
 fim a fim fica pendente até haver os dois produtores de título.
+
+- **N-11:** a [re-revisão de c612b8d](../qa/financeiro-272-backend-etapa3-re-revisao-c612b8d-2026-12-16.md)
+  identificou a diferença entre letras Unicode na guarda Go e letras ASCII
+  na guarda SQL. O POST e o PATCH de categorias aplicam ambas as regras
+  antes da escrita e devolvem `400 VALIDATION_ERROR` se qualquer uma rejeitar
+  o rótulo. Ambas as guardas de auditoria permanecem ativas.

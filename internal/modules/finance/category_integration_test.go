@@ -192,7 +192,7 @@ func TestCategoryCRUDPostgres(t *testing.T) {
 		return categoryCount, auditCount
 	}
 	beforeCategories, beforeAudits := readCounts()
-	for _, label := range []string{"123456789012", "a@b.com", strings.Repeat("ç", 257)} {
+	for _, label := range []string{"Á 202620272028", "ç 1234567890", "123456789012", "١٢٣٤٥٦٧٨٩٠", "a@b.com", "Conta\x00", strings.Repeat("ç", 257)} {
 		invalid, _ := json.Marshal(map[string]string{"name": label, "direction_hint": "both"})
 		post(global, string(invalid), 400, "VALIDATION_ERROR")
 		invalid, _ = json.Marshal(map[string]any{"name": label, "expected_version": 1})
@@ -201,6 +201,23 @@ func TestCategoryCRUDPostgres(t *testing.T) {
 	if categories, audits := readCounts(); categories != beforeCategories || audits != beforeAudits {
 		t.Fatalf("rótulo rejeitado alterou registros: %d categorias, %d auditorias", categories, audits)
 	}
+	var retainedLabel string
+	var retainedVersion int
+	if err := admin.QueryRow(ctx, `SELECT name,version FROM finance.category WHERE tenant_id=$1 AND id=$2`, tenant.TenantID, shared.ID).Scan(&retainedLabel, &retainedVersion); err != nil {
+		t.Fatal(err)
+	}
+	if retainedLabel != shared.Name || retainedVersion != shared.Version {
+		t.Fatalf("PATCH rejeitado alterou a categoria: rótulo=%q versão=%d", retainedLabel, retainedVersion)
+	}
+	for _, label := range []string{"Salários 2026", "Conta Á 1234567890", "Á 123456789", "Á 123456789012345"} {
+		payload, _ := json.Marshal(map[string]string{"name": label, "direction_hint": "both"})
+		created := decode(post(global, string(payload), 201, ""))
+		replay := decode(post(global, string(payload), 200, ""))
+		if created.Name != label || replay != created {
+			t.Fatalf("criação/replay de %q: %+v / %+v", label, created, replay)
+		}
+	}
+
 	post(global, `{"name":"ops 272","direction_hint":"both"}`, 409, "FINANCE_CONFLICT")
 	post(global, `{"name":"Ops 272","direction_hint":"payable"}`, 409, "FINANCE_CONFLICT")
 	collision := decode(post(global, `{"name":"Ops-272","direction_hint":"both"}`, 201, ""))

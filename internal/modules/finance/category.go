@@ -261,16 +261,22 @@ func validCategoryLabel(label string) bool {
 	if label == "" || strings.ContainsAny(label, "@\x00") || utf8.RuneCountInString(label) > 256 {
 		return false
 	}
-	digits := 0
+	// audit.ValidateDetail classifica caracteres Unicode e a guarda SQL usa ASCII.
+	var asciiDigits, unicodeDigits int
+	var hasASCIILetter, hasUnicodeLetter bool
 	for _, r := range label {
-		if unicode.IsLetter(r) {
-			return true
+		hasASCIILetter = hasASCIILetter || ('A' <= r && r <= 'Z') || ('a' <= r && r <= 'z')
+		hasUnicodeLetter = hasUnicodeLetter || unicode.IsLetter(r)
+		if '0' <= r && r <= '9' {
+			asciiDigits++
 		}
 		if unicode.IsDigit(r) {
-			digits++
+			unicodeDigits++
 		}
 	}
-	return digits < 10 || digits > 14
+	asciiBlocked := !hasASCIILetter && asciiDigits >= 10 && asciiDigits <= 14
+	unicodeBlocked := !hasUnicodeLetter && unicodeDigits >= 10 && unicodeDigits <= 14
+	return !asciiBlocked && !unicodeBlocked
 }
 
 func categoryAuditState(item Category) map[string]any {

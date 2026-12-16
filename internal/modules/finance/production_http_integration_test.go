@@ -114,11 +114,12 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo, err := finance.NewRepository(database, finance.WithPartyNameResolver(parties), finance.WithPartyExistenceResolver(parties))
+	identities, err := identity.NewRepository(database)
 	if err != nil {
 		t.Fatal(err)
 	}
-	identities, err := identity.NewRepository(database)
+
+	repo, err := finance.NewRepository(database, finance.WithPartyNameResolver(parties), finance.WithPartyExistenceResolver(parties), finance.WithCostCenterCompanyAccess(identities))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,6 +220,162 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 		}
 		return rec.Body.Bytes()
 	}
+
+	t.Run("centros: escopo efetivo, paginação e fronteira de escrita", func(t *testing.T) {
+		const centers = "/v1/finance/cost-centers"
+		var centerB uuid.UUID
+		if err := admin.QueryRow(ctx, `INSERT INTO finance.cost_center(tenant_id,company_id,code,name,status)
+     VALUES($1,$2,'cc-273-i','Centro B inativo','inactive') RETURNING id`, ownerA.TenantID, companyA2).Scan(&centerB); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := admin.Exec(ctx, `INSERT INTO finance.cost_center(tenant_id,company_id,code,name,status) VALUES($1,$2,'cc-273-a','Centro B ativo','active')`, ownerA.TenantID, companyA2); err != nil {
+			t.Fatal(err)
+		}
+		routes := finance.AuthenticatedRoutes(repo)
+		for i := range routes {
+			middleware := auth.RequireFinanceScope(identities)
+			switch routes[i].Pattern {
+			case "GET /v1/finance/cost-centers", "PATCH /v1/finance/titles/{id}/cost-center":
+				middleware = auth.ResolveFinanceScopeForTarget(identities)
+			}
+			routes[i].Handler = middleware(routes[i].Handler)
+		}
+		scoped := httpserver.New(logger, httpserver.Options{Authenticator: gate, AuthenticatedRoutes: routes}).Handler()
+		request(t, scoped, "GET", centers, "owner-a", "", 400, "VALIDATION_ERROR")
+		request(t, scoped, "GET", centers+"?company_id=x", "owner-a", "", 400, "VALIDATION_ERROR")
+		request(t, scoped, "GET", centers+"?company_id="+uuid.NewString(), "owner-a", "", 404, "FINANCE_REFERENCE_NOT_FOUND")
+		request(t, scoped, "GET", centers+"?company_id="+ownerB.CompanyID.String(), "owner-a", "", 404, "FINANCE_REFERENCE_NOT_FOUND")
+		empty := request(t, scoped, "GET", centers+"?company_id="+ownerB.CompanyID.String(), "owner-b", "", 200, "")
+		if !strings.Contains(string(empty), `"items":[]`) {
+			t.Fatalf("lista vazia: %s", empty)
+		}
+		first := request(t, scoped, "GET", centers+"?company_id="+companyA2.String()+"&limit=1", "owner-a", "", 200, "")
+		if !strings.Contains(string(first), `"next_offset":1`) || !strings.Contains(string(first), "Centro B ativo") {
+			t.Fatalf("primeira página: %s", first)
+		}
+		last := request(t, scoped, "GET", centers+"?company_id="+companyA2.String()+"&status=inactive", "owner-a", "", 200, "")
+		if !strings.Contains(string(last), `"next_offset":null`) || !strings.Contains(string(last), "Centro B inativo") || strings.Contains(string(last), "Centro B ativo") {
+			t.Fatalf("filtro: %s", last)
+		}
+		makeTitle := func(status string) string {
+			t.Helper()
+			raw := request(t, scoped, "POST", titles, "owner-a-company-2", `{"direction":"receivable","amount_cents":1000,"due_date":"2027-01-01","origin":"manual","status":"`+status+`","cost_center_id":"`+centerB.String()+`"}`, 201, "")
+			var item struct {
+				ID   string
+				Name string `json:"cost_center_name"`
+			}
+			if err := json.Unmarshal(raw, &item); err != nil || item.Name != "Centro B inativo" {
+				t.Fatalf("criação: %s (%v)", raw, err)
+			}
+			return item.ID
+		}
+		title := makeTitle("open")
+		detail := request(t, scoped, "GET", titles+"/"+title, "owner-a", "", 200, "")
+		if !strings.Contains(string(detail), `"cost_center_name":"Centro B inativo"`) || !strings.Contains(string(detail), `"cost_center_status":"inactive"`) {
+			t.Fatalf("detalhe cross-company: %s", detail)
+		}
+		list := request(t, scoped, "GET", titles, "owner-a", "", 200, "")
+		if !strings.Contains(string(list), `"cost_center_name":"Centro B inativo"`) {
+			t.Fatalf("lista cross-company: %s", list)
+		}
+		patch := func(token, id, key, target string, want int, code string) string {
+			t.Helper()
+			body := `{"cost_center_id":` + target + `,"reason_code":"correcao_centro_custo","expected_version":1}`
+			req := httptest.NewRequest("PATCH", titles+"/"+id+"/cost-center", strings.NewReader(body)).WithContext(ctx)
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Idempotency-Key", key)
+			rec := httptest.NewRecorder()
+			scoped.ServeHTTP(rec, req)
+			if rec.Code != want || !strings.Contains(rec.Body.String(), code) {
+				t.Fatalf("PATCH: %d %s, esperado %d %s", rec.Code, rec.Body.String(), want, code)
+			}
+			return rec.Body.String()
+		}
+		if body := patch("owner-a", title, "cc-mismatch", "null", 409, "FINANCE_COMPANY_MISMATCH"); !strings.Contains(body, `"company_id":"`+companyA2.String()+`"`) {
+			t.Fatalf("empresa do título ausente: %s", body)
+		}
+		patch("owner-a-company-2", title, "cc-hidden", `"`+costCenterA.String()+`"`, 404, "FINANCE_REFERENCE_NOT_FOUND")
+		patch("owner-a-company-2", title, "cc-unknown", `"`+uuid.NewString()+`"`, 404, "FINANCE_REFERENCE_NOT_FOUND")
+		patch("owner-b", title, "cc-other-tenant", "null", 404, "FINANCE_REFERENCE_NOT_FOUND")
+		var legacy uuid.UUID
+		if err := admin.QueryRow(ctx, `INSERT INTO finance.title(tenant_id,direction,amount,due_date,status,origin)
+          VALUES($1,'receivable',10,date '2027-01-01','open','manual') RETURNING id`, ownerA.TenantID).Scan(&legacy); err != nil {
+			t.Fatal(err)
+		}
+		if body := patch("owner-a", legacy.String(), "cc-legacy", "null", 409, "FINANCE_COMPANY_MISMATCH"); !strings.Contains(body, `"company_id":null`) {
+			t.Fatalf("resposta do legado: %s", body)
+		}
+		if data := request(t, scoped, "GET", titles+"/"+legacy.String(), "owner-a", "", 200, ""); !strings.Contains(string(data), `"cost_center_name":null`) || !strings.Contains(string(data), `"cost_center_status":null`) {
+			t.Fatalf("projeção do legado: %s", data)
+		}
+
+		readOnly, err := auth.NewRolePolicy(map[string][]auth.Permission{"owner": {auth.PermissionFinanceRead}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader, err := auth.NewService(oidc, mfa, identities, identities, readOnly, logger)
+		if err != nil {
+			t.Fatal(err)
+		}
+		readerHTTP := httpserver.New(logger, httpserver.Options{Authenticator: reader, AuthenticatedRoutes: routes}).Handler()
+		request(t, readerHTTP, "GET", centers+"?company_id="+companyA2.String(), "owner-a", "", 200, "")
+		request(t, readerHTTP, "PATCH", titles+"/"+title+"/cost-center", "owner-a", "", 403, "PERMISSION_DENIED")
+
+		// Restringe finance:read à empresa ativa nas concessões persistidas.
+		rows, err := admin.Query(ctx, `UPDATE identity.group_permission SET company_id=$2
+          WHERE tenant_id=$1 AND module_code='finance' AND action='read' AND company_id IS NULL RETURNING id`, ownerA.TenantID, ownerA.CompanyID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var adjusted []uuid.UUID
+		for rows.Next() {
+			var id uuid.UUID
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				t.Fatal(err)
+			}
+			adjusted = append(adjusted, id)
+		}
+		rows.Close()
+		if err = rows.Err(); err != nil || len(adjusted) == 0 {
+			t.Fatalf("permissões da fixture: %v (%v)", adjusted, err)
+		}
+		t.Cleanup(func() {
+			if _, err := admin.Exec(context.Background(), `UPDATE identity.group_permission SET company_id=NULL WHERE tenant_id=$1 AND id=ANY($2)`, ownerA.TenantID, adjusted); err != nil {
+				t.Error(err)
+			}
+		})
+		request(t, readerHTTP, "GET", centers+"?company_id="+companyA2.String(), "owner-a", "", 403, "FINANCE_SCOPE_DENIED")
+		hiddenLabel := request(t, readerHTTP, "GET", titles+"/"+title, "owner-a", "", 200, "")
+		if !strings.Contains(string(hiddenLabel), `"cost_center_name":null`) || !strings.Contains(string(hiddenLabel), `"cost_center_status":null`) {
+			t.Fatalf("finance:read sem concessão em B revelou rótulo: %s", hiddenLabel)
+		}
+
+		patch("owner-a-company-2", makeTitle("cancelled"), "cc-cancelled", "null", 409, "TITLE_CANCELLED")
+		for range 2 {
+			patch("owner-a-company-2", title, "cc-success", "null", 200, `"cost_center_id":null`)
+		}
+		var count int
+		var auditCompany, actor uuid.UUID
+		if err := admin.QueryRow(ctx, `SELECT count(*),(array_agg(company_id))[1],(array_agg(actor_user_id))[1] FROM audit.log
+     WHERE tenant_id=$1 AND resource_id=$2 AND action='finance.title.cost_center_reclassified'`, ownerA.TenantID, title).Scan(&count, &auditCompany, &actor); err != nil || count != 1 || auditCompany != companyA2 || actor != ownerAUser {
+			t.Fatalf("auditoria: count=%d empresa=%s ator=%s erro=%v", count, auditCompany, actor, err)
+		}
+		// A configuração direta desta fixture permite provar escopo vazio sem mudar o RBAC.
+		if _, err := admin.Exec(ctx, `UPDATE identity.app_user SET finance_scope='restricted' WHERE tenant_id=$1 AND id=$2`, ownerA.TenantID, ownerAUser); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if _, err := admin.Exec(context.Background(), `UPDATE identity.app_user SET finance_scope='global' WHERE tenant_id=$1 AND id=$2`, ownerA.TenantID, ownerAUser); err != nil {
+				t.Error(err)
+			}
+		}()
+		request(t, scoped, "GET", centers+"?company_id="+companyA2.String(), "owner-a", "", 404, "FINANCE_REFERENCE_NOT_FOUND")
+		request(t, scoped, "GET", titles, "owner-a", "", 403, "FINANCE_SCOPE_DENIED")
+		patch("owner-a", title, "cc-scope-hidden", "null", 404, "FINANCE_REFERENCE_NOT_FOUND")
+		request(t, httpserver.New(logger, httpserver.Options{Authenticator: gate, AuthenticatedRoutes: finance.AuthenticatedRoutes(repo)}).Handler(),
+			"GET", centers+"?company_id="+companyA2.String(), "owner-a", "", 503, "FINANCE_SCOPE_UNAVAILABLE")
+	})
 
 	t.Run("rotas exigem autenticação, escopo e finance:read/write", func(t *testing.T) {
 		restricted, err := auth.NewRolePolicy(map[string][]auth.Permission{"owner": {auth.PermissionPartyWrite}})

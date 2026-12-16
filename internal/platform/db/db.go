@@ -113,11 +113,20 @@ func (db *DB) WithSystemTx(ctx context.Context, fn func(context.Context, pgx.Tx)
 }
 
 func (db *DB) WithTenantTx(ctx context.Context, fn func(context.Context, pgx.Tx) error) error {
+	return db.withTenantTx(ctx, pgx.TxOptions{}, fn)
+}
+
+// WithTenantReadTx abre a transação em modo somente leitura antes de configurar o escopo.
+func (db *DB) WithTenantReadTx(ctx context.Context, fn func(context.Context, pgx.Tx) error) error {
+	return db.withTenantTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly}, fn)
+}
+
+func (db *DB) withTenantTx(ctx context.Context, options pgx.TxOptions, fn func(context.Context, pgx.Tx) error) error {
 	tenantID, err := TenantFromContext(ctx)
 	if err != nil {
 		return err
 	}
-	tx, err := db.pool.Begin(ctx)
+	tx, err := db.pool.BeginTx(ctx, options)
 	if err != nil {
 		return fmt.Errorf("iniciar transação: %w", err)
 	}

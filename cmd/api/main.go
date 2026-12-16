@@ -201,7 +201,7 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 			closeAll()
 			return nil, func() {}, fmt.Errorf("criar repositório de outbox: %w", err)
 		}
-		financeRepository, err := finance.NewRepository(database, finance.WithCashSessionObservability(logger, metrics), finance.WithAppUserNameResolver(repository), finance.WithPartyNameResolver(partyRepository), finance.WithPartyExistenceResolver(partyRepository), finance.WithOutboxEvents(outboxRepository))
+		financeRepository, err := finance.NewRepository(database, finance.WithCashSessionObservability(logger, metrics), finance.WithAppUserNameResolver(repository), finance.WithCostCenterCompanyAccess(repository), finance.WithPartyNameResolver(partyRepository), finance.WithPartyExistenceResolver(partyRepository), finance.WithOutboxEvents(outboxRepository))
 		if err != nil {
 			closeAll()
 			return nil, func() {}, fmt.Errorf("criar repositório financeiro: %w", err)
@@ -330,7 +330,7 @@ func buildHandler(ctx context.Context, cfg config.Config, logger *slog.Logger, m
 			closeAll()
 			return nil, func() {}, fmt.Errorf("criar repositório de outbox: %w", err)
 		}
-		financeRepository, err := finance.NewRepository(database, finance.WithCashSessionObservability(logger, metrics), finance.WithAppUserNameResolver(repository), finance.WithPartyNameResolver(partyRepository), finance.WithPartyExistenceResolver(partyRepository), finance.WithOutboxEvents(outboxRepository))
+		financeRepository, err := finance.NewRepository(database, finance.WithCashSessionObservability(logger, metrics), finance.WithAppUserNameResolver(repository), finance.WithCostCenterCompanyAccess(repository), finance.WithPartyNameResolver(partyRepository), finance.WithPartyExistenceResolver(partyRepository), finance.WithOutboxEvents(outboxRepository))
 		if err != nil {
 			closeAll()
 			return nil, func() {}, fmt.Errorf("criar repositório financeiro: %w", err)
@@ -598,7 +598,12 @@ func financeScopeResolver(repo *identity.Repository) platformauth.FinanceScopeRe
 // todas as rotas do módulo (#261, FIN-UI-02), depois da autenticação/tenant.
 func withFinanceScope(resolver platformauth.FinanceScopeResolver, routes []httpserver.AuthenticatedRoute) []httpserver.AuthenticatedRoute {
 	for i := range routes {
-		routes[i].Handler = platformauth.RequireFinanceScope(resolver)(routes[i].Handler)
+		middleware := platformauth.RequireFinanceScope(resolver)
+		switch routes[i].Pattern {
+		case "GET /v1/finance/cost-centers", "PATCH /v1/finance/titles/{id}/cost-center":
+			middleware = platformauth.ResolveFinanceScopeForTarget(resolver)
+		}
+		routes[i].Handler = middleware(routes[i].Handler)
 	}
 	return routes
 }

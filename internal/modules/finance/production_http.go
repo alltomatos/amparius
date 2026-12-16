@@ -21,6 +21,7 @@ import (
 // FinanceOperationalService é o contrato autenticado do financeiro usado pela
 // jornada online da #76: título e baixa idempotente.
 type FinanceOperationalService interface {
+	ListCostCenters(context.Context, uuid.UUID, string, int, int) ([]CostCenterListItem, error)
 	ReclassifyTitleCategory(context.Context, string, uuid.UUID, uuid.UUID, int, string) (Title, error)
 	ListCategories(context.Context, *uuid.UUID, string, int, int) ([]Category, error)
 	CreateCategory(context.Context, categoryCreate) (Category, bool, error)
@@ -81,6 +82,7 @@ func AuthenticatedRoutes(service FinanceOperationalService, grants ...auth.Effec
 		h.thresholdGrants = grants[0]
 	}
 	return []httpserver.AuthenticatedRoute{
+		{Pattern: "GET /v1/finance/cost-centers", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listCostCenters)},
 		{Pattern: "GET /v1/finance/categories", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listCategories)},
 		{Pattern: "POST /v1/finance/categories", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.createCategory)},
 		{Pattern: "PATCH /v1/finance/categories/{id}", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.updateCategory)},
@@ -422,6 +424,14 @@ func cashFlowResponse(p CashFlowProjection) map[string]any {
 }
 
 func writeFinanceProductionServiceError(w http.ResponseWriter, r *http.Request, err error) {
+	var mismatch financeCompanyMismatch
+	if errors.As(err, &mismatch) {
+		writeFinanceProductionJSON(w, http.StatusConflict, map[string]any{
+			"code": "FINANCE_COMPANY_MISMATCH", "message": "troque para a empresa do título",
+			"details": map[string]any{"company_id": optionalID(mismatch.companyID)}, "traceId": observability.TraceIDFromContext(r.Context()),
+		})
+		return
+	}
 	switch {
 	case errors.Is(err, errCategoryInactive):
 		writeFinanceProductionError(w, r, http.StatusConflict, "CATEGORY_INACTIVE", "categoria inativa")

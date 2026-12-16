@@ -154,11 +154,14 @@ for (const [m, p] of installmentsClosed)
 const categoryId = "0123abcd-0123-4abc-8def-0123456789ab";
 const categoryOpen = [
   ["GET", "/v1/finance/categories"],
+  ["GET", "/v1/finance/cost-centers"],
   ["POST", "/v1/finance/categories"],
   ["PATCH", `/v1/finance/categories/${categoryId}`],
   ["PATCH", `/v1/finance/titles/${titleId}/category`],
 ];
 const categoryClosed = [
+  ["POST", "/v1/finance/cost-centers"],
+  ["GET", "/v1/finance/cost-centers/extra"],
   ["DELETE", `/v1/finance/categories/${categoryId}`],
   ["PUT", "/v1/finance/categories"],
   ["GET", `/v1/finance/categories/${categoryId}`],

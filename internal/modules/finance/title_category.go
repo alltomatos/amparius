@@ -23,7 +23,9 @@ const categoryTitleProjection = `t.id,t.tenant_id,COALESCE(t.company_id,'0000000
  COALESCE(t.party_id,'00000000-0000-0000-0000-000000000000'::uuid),
  COALESCE(t.cost_center_id,'00000000-0000-0000-0000-000000000000'::uuid),
  t.direction,t.amount::text,t.due_date,t.status,t.origin,COALESCE(t.description,''),COALESCE(t.idempotency_key,''),t.version,
- t.category_id,c.name,c.status FROM finance.title t LEFT JOIN finance.category c ON c.tenant_id=t.tenant_id AND c.id=t.category_id`
+ t.category_id,c.name,c.status,cc.name,cc.status FROM finance.title t
+ LEFT JOIN finance.category c ON c.tenant_id=t.tenant_id AND c.id=t.category_id
+ LEFT JOIN finance.cost_center cc ON cc.tenant_id=t.tenant_id AND cc.company_id=t.company_id AND cc.id=t.cost_center_id`
 
 func readCategorizedTitle(ctx context.Context, tx pgx.Tx, tenantID, titleID uuid.UUID) (Title, error) {
 	return scanTitle(tx.QueryRow(ctx, "SELECT "+categoryTitleProjection+" WHERE t.tenant_id=$1 AND t.id=$2", tenantID, titleID))

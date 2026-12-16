@@ -57,6 +57,16 @@ func FinanceScopeFromContext(ctx context.Context) (FinanceCompanyScope, bool) {
 // (403 FINANCE_SCOPE_DENIED) e disponibiliza o escopo ao Financeiro no
 // contexto. Deve rodar depois da autenticação/tenant e antes do handler.
 func RequireFinanceScope(resolver FinanceScopeResolver) func(http.Handler) http.Handler {
+	return financeScopeMiddleware(resolver, true)
+}
+
+// ResolveFinanceScopeForTarget resolve o escopo sem exigir que a empresa
+// ativa pertença a ele. A rota deve autorizar explicitamente o alvo.
+func ResolveFinanceScopeForTarget(resolver FinanceScopeResolver) func(http.Handler) http.Handler {
+	return financeScopeMiddleware(resolver, false)
+}
+
+func financeScopeMiddleware(resolver FinanceScopeResolver, requireActive bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			principal, err := PrincipalFromContext(r.Context())
@@ -73,7 +83,7 @@ func RequireFinanceScope(resolver FinanceScopeResolver) func(http.Handler) http.
 				writeAuthError(w, r, http.StatusServiceUnavailable, "FINANCE_SCOPE_UNAVAILABLE", "escopo financeiro indisponível")
 				return
 			}
-			if !scope.Global && !scope.Allows(principal.CompanyID) {
+			if requireActive && !scope.Allows(principal.CompanyID) {
 				writeAuthError(w, r, http.StatusForbidden, "FINANCE_SCOPE_DENIED",
 					"a empresa ativa da sessão está fora do escopo financeiro do usuário")
 				return

@@ -191,7 +191,7 @@ func TestTitleCostCenterReclassify(t *testing.T) {
 		t.Fatal("título sem centro deveria ficar com cost_center_id nulo")
 	}
 
-	title, err := repository.CreateTitle(ctxA, finance.Title{Direction: "receivable", CostCenterID: centerA1, AmountCents: 20000, DueDate: time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC), Status: "open", Origin: "manual"})
+	title, err := repository.CreateTitle(ctxA, finance.Title{Direction: "receivable", CompanyID: companyIDFromCtx(t, ctxA), CostCenterID: centerA1, AmountCents: 20000, DueDate: time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC), Status: "open", Origin: "manual"})
 	if err != nil {
 		t.Fatalf("criar título com centro próprio: %v", err)
 	}
@@ -201,9 +201,9 @@ func TestTitleCostCenterReclassify(t *testing.T) {
 
 	// Rejeição cross-company na criação (trigger da 0047, já coberto por
 	// TestCostCenterCompanyIsolation; aqui confirma-se que persiste).
-	if _, err := repository.CreateTitle(ctxB, finance.Title{Direction: "receivable", CostCenterID: centerA1, AmountCents: 100, DueDate: time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC), Status: "open", Origin: "manual"}); err == nil {
+	if _, err := repository.CreateTitle(ctxB, finance.Title{Direction: "receivable", CompanyID: companyIDFromCtx(t, ctxB), CostCenterID: centerA1, AmountCents: 100, DueDate: time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC), Status: "open", Origin: "manual"}); err == nil {
 		t.Fatal("criação de título com centro de outra empresa deveria falhar")
-	} else if !strings.Contains(err.Error(), "centro de custo de outra empresa ou tenant") {
+	} else if !errors.Is(err, finance.ErrNotFound) {
 		t.Fatalf("erro inesperado: %v", err)
 	}
 
@@ -264,7 +264,7 @@ func TestTitleCostCenterReclassify(t *testing.T) {
 	// Centro de outra empresa é rejeitado na reclassificação pelo mesmo trigger.
 	if _, err := repository.ReclassifyTitleCostCenter(ctxA, "reclass-key-3", title.ID, centerB, reclassified.Version, "correcao_centro_custo"); err == nil {
 		t.Fatal("reclassificar para centro de outra empresa deveria falhar")
-	} else if !strings.Contains(err.Error(), "centro de custo de outra empresa ou tenant") {
+	} else if !errors.Is(err, finance.ErrNotFound) {
 		t.Fatalf("erro inesperado na reclassificação cross-company: %v", err)
 	}
 

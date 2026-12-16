@@ -258,3 +258,12 @@ cross-company na criação e na reclassificação; reclassificação auditada co
 duplica auditoria; destino diferente é conflito); versão divergente é
 conflito; concorrência real com duas goroutines disputando a mesma versão
 (exatamente 1 sucesso, 1 conflito).
+
+## Ajuste da fronteira do título (#273)
+
+A migração 0081 compara o centro com `NEW.company_id` sob a RLS existente.
+A escrita exige empresa ativa igual à do título. Títulos legados sem empresa
+ficam com os rótulos nulos e o PATCH retorna `409 FINANCE_COMPANY_MISMATCH`
+para um título visível. O preflight em
+[scripts/finance](../../scripts/finance/cost_center_company_mismatch_preflight.sql)
+somente lista associações divergentes.

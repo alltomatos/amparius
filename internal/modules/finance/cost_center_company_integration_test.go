@@ -177,9 +177,9 @@ func TestCostCenterCompanyIsolation(t *testing.T) {
 	// (c) titulo com centro de outra empresa e recusado pelo trigger.
 	if err := database.WithTenantTx(ctxB, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx,
-			`INSERT INTO finance.title (tenant_id, direction, amount, due_date, status, origin, cost_center_id)
-			 VALUES ($1, 'receivable', 100.00, '2026-12-10', 'open', 'manual', $2)`,
-			tenantID, centerA)
+			`INSERT INTO finance.title (tenant_id, direction, amount, due_date, status, origin, cost_center_id, company_id)
+			 VALUES ($1, 'receivable', 100.00, '2026-12-10', 'open', 'manual', $2,$3)`,
+			tenantID, centerB, companyA)
 		return err
 	}); err == nil {
 		t.Fatal("titulo com centro de outra empresa deveria falhar")
@@ -198,9 +198,9 @@ func TestCostCenterCompanyIsolation(t *testing.T) {
 			return err
 		}
 		if err := tx.QueryRow(ctx,
-			`INSERT INTO finance.title (tenant_id, direction, amount, due_date, status, origin, cost_center_id)
-			 VALUES ($1, 'payable', 80.00, '2026-12-12', 'open', 'manual', $2) RETURNING id`,
-			tenantID, centerB).Scan(&titleWithCenter); err != nil {
+			`INSERT INTO finance.title (tenant_id, direction, amount, due_date, status, origin, cost_center_id, company_id)
+			 VALUES ($1, 'payable', 80.00, '2026-12-12', 'open', 'manual', $2,$3) RETURNING id`,
+			tenantID, centerB, companyB).Scan(&titleWithCenter); err != nil {
 			return err
 		}
 		var stored uuid.UUID
@@ -215,13 +215,13 @@ func TestCostCenterCompanyIsolation(t *testing.T) {
 	// Sem empresa no contexto, titulo com centro falha fechado.
 	if err := database.WithTenantTx(tenantScope, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx,
-			`INSERT INTO finance.title (tenant_id, direction, amount, due_date, status, origin, cost_center_id)
-			 VALUES ($1, 'receivable', 10.00, '2026-12-13', 'open', 'manual', $2)`,
-			tenantID, centerB)
+			`INSERT INTO finance.title (tenant_id, direction, amount, due_date, status, origin, cost_center_id, company_id)
+			 VALUES ($1, 'receivable', 10.00, '2026-12-13', 'open', 'manual', $2,$3)`,
+			tenantID, centerB, companyB)
 		return err
 	}); err == nil {
 		t.Fatal("titulo com centro sem app.company_id deveria falhar")
-	} else if !strings.Contains(err.Error(), "centro de custo exige empresa no contexto") {
+	} else if !strings.Contains(err.Error(), "centro de custo de outra empresa ou tenant") {
 		t.Fatalf("erro inesperado sem empresa no contexto: %v", err)
 	}
 }

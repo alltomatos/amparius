@@ -21,16 +21,10 @@ func (h productionHandler) listCategories(w http.ResponseWriter, r *http.Request
 		}
 		company = &id
 	}
-	limit, offset := 50, 0
-	for key, target := range map[string]*int{"limit": &limit, "offset": &offset} {
-		if raw := query.Get(key); raw != "" {
-			value, err := strconv.ParseInt(raw, 10, 32)
-			if err != nil || value < 0 || (key == "limit" && (value == 0 || value > 100)) {
-				writeFinanceProductionServiceError(w, r, ErrInvalidHTTPFinanceRequest)
-				return
-			}
-			*target = int(value)
-		}
+	limit, offset, err := categoryPage(r)
+	if err != nil {
+		writeFinanceProductionServiceError(w, r, err)
+		return
 	}
 	items, err := h.service.ListCategories(r.Context(), company, query.Get("status"), limit+1, offset)
 	if err != nil {
@@ -86,4 +80,18 @@ func (h productionHandler) updateCategory(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeFinanceProductionJSON(w, http.StatusOK, item)
+}
+
+func categoryPage(r *http.Request) (int, int, error) {
+	limit, offset := 50, 0
+	for key, target := range map[string]*int{"limit": &limit, "offset": &offset} {
+		if raw := r.URL.Query().Get(key); raw != "" {
+			value, err := strconv.ParseInt(raw, 10, 32)
+			if err != nil || value < 0 || (key == "limit" && (value == 0 || value > 100)) {
+				return 0, 0, ErrInvalidHTTPFinanceRequest
+			}
+			*target = int(value)
+		}
+	}
+	return limit, offset, nil
 }

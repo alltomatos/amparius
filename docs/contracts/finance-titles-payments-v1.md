@@ -1013,10 +1013,135 @@ Comportamento:
 Erros específicos: `400 VALIDATION_ERROR` (`Idempotency-Key`, `id`,
 `cost_center_id`, `expected_version` ou `reason_code` ausente/inválido),
 `404 FINANCE_REFERENCE_NOT_FOUND`, `409 VERSION_CONFLICT`,
-`409 IDEMPOTENCY_CONFLICT`.
+`409 IDEMPOTENCY_CONFLICT`, `409 FINANCE_COMPANY_MISMATCH` (ver adendo).
 
 Limite: sem tela nem cliente web nesta fatia; a UI de reclassificação é
 trabalho posterior.
+
+### Adendo — #273 v4, fatia A
+
+- **Regra de negócio (decisão de Ronaldo, 16/12/2026): reclassificação
+  cross-empresa não existe.** `PATCH` só é aceito quando a empresa ativa da
+  sessão (`app.company_id`) é a própria empresa do título
+  (`title.company_id`, gravada na criação e imutável). Divergente →
+  **`409 FINANCE_COMPANY_MISMATCH`**, checado no `Repository` antes de
+  qualquer escrita; título e `audit.log` permanecem intactos. A UI orienta
+  o usuário a trocar a empresa ativa (seletor já existente na navegação) em
+  vez de mostrar um erro genérico. Essa regra elimina pela raiz os três
+  problemas que a v3 tentava mitigar com uma função `SECURITY DEFINER`:
+  como a escrita só roda quando empresa ativa = empresa do título, (a) não
+  é preciso nenhuma visibilidade elevada para checar o centro de destino —
+  a RLS normal da empresa ativa já enxerga tudo que a operação precisa; (b)
+  não é preciso checar `finance:write` numa empresa-alvo diferente, porque
+  não existe empresa-alvo diferente; (c) `audit.normalizeEntry`
+  (`audit.go:192-199`) **não muda** — `principal.CompanyID` e a empresa do
+  recurso sempre coincidem por construção.
+- **Fronteira de empresa (defesa redundante, migration `0081`):** o gatilho
+  de `0047` passa a comparar contra `NEW.company_id` (em vez de depender
+  implicitamente de `current_setting`) só como segunda camada — nunca
+  precisa enxergar linha de empresa diferente da sessão, porque a regra
+  acima já bloqueia essa situação antes do `UPDATE`/`INSERT`. **Sem função
+  `SECURITY DEFINER`, sem bypass de RLS, sem `GRANT` novo.** Um preflight
+  somente leitura (sem correção automática, consulta comum) lista títulos
+  cujo centro atual já diverge da empresa do título, herdados de antes
+  desta correção.
+- **Leitura cross-empresa continua possível** (`cost_center_name` na
+  projeção do título e no histórico, ver seções abaixo) — usa
+  `AllowsEffectiveForCompany` (já existente, `effective_permission.go:138`)
+  para confirmar `finance:read` na empresa do título antes de abrir uma
+  transação só de leitura escopada (`db.WithCompany` + `SET TRANSACTION
+  READ ONLY`), sem privilégio elevado de banco.
+- **Janela de idempotência:** como só a última `Idempotency-Key` fica
+  gravada por título, o replay de uma chave deixa de funcionar assim que
+  outra reclassificação do mesmo título ocorrer depois dela. Limitação
+  aceita e documentada, sem mudança de código.
+- **Título cancelado:** a API bloqueia a reclassificação de centro
+  em título `cancelled`, com `409 TITLE_CANCELLED` (mesmo código já usado
+  para categoria em #272), espelhado na UI.
+
+O PATCH resolve o escopo e verifica a visibilidade do título antes da
+fronteira da empresa ativa. Um centro de destino inexistente ou invisível
+retorna o mesmo 404. Título visível sem empresa retorna 409
+`FINANCE_COMPANY_MISMATCH` com `details.company_id: null`. Em outros
+mismatches o campo traz o UUID da empresa do título.
+
+## `GET /v1/finance/cost-centers` (#273 v4)
+
+Desenho em
+[financeiro-273-centro-de-custo.md](../design/financeiro-273-centro-de-custo.md).
+Não depende de migração de RLS — `finance.cost_center` mantém a RLS atual
+(tenant + `app.company_id`, migration `0047`). Exige `finance:read`. Depende
+só da migration `0081` (correção de trigger, defesa redundante — ver adendo
+acima), sem função nova.
+
+Query: `company_id` (**obrigatório**, UUID — ausente/inválido:
+`400 VALIDATION_ERROR`), `status` (`active`/`inactive`, opcional),
+`limit`/`offset` (mesmo padrão de `/v1/finance/categories`).
+
+- Empresa fora do escopo financeiro do usuário (restrito sem aquele CNPJ,
+  ou CNPJ de outro tenant): **`404 FINANCE_REFERENCE_NOT_FOUND`** (opaco,
+  mesma convenção de `requireFinanceVisibility` — nunca `403` aqui; `403`
+  fica reservado para checagens de coerência entre referências, como a
+  reclassificação acima).
+- Empresa no escopo mas inexistente no tenant (escopo global aceita
+  qualquer UUID — por si só não garante este `404`): checada explicitamente
+  via o resolvedor público do Identity antes de consultar
+  `finance.cost_center`; não encontrada → mesmo `404
+  FINANCE_REFERENCE_NOT_FOUND`. Empresa existente e visível sem nenhum
+  centro cadastrado → `200` com lista vazia.
+- Empresa confirmada: aplica `db.WithCompany` e lista sob a RLS existente de
+  `finance.cost_center`, filtrada só por aquele CNPJ. Sem fan-out
+  cross-empresa — uma chamada sempre cobre uma única empresa.
+- Ordenação: `code, name, id` (estável).
+
+Resposta com `items` e `next_offset` (nulo ao fim). Cada item contém
+`id`, `company_id`, `code`, `name`, `status` e `version`.
+Sem `company_name` — quando necessário, a UI resolve o nome da empresa
+separadamente (contrato interno `CompanyNameResolver`, não exposto aqui).
+
+## `GET /v1/finance/titles/{id}/cost-center-history` (proposta — #273 v4, não implementado)
+
+Status: **proposta (revisão 4, 16/12/2026)**, mesmo desenho. Exige só
+`finance:read` (nunca `identity.user:read`); aplica `requireTitleScope`
+(título fora do escopo do usuário ou inexistente responde ambos
+`404 FINANCE_REFERENCE_NOT_FOUND`, indistinguíveis).
+
+Lê `audit.log` filtrado por `resource_type = finance.title`,
+`resource_id = {id}`, `action = finance.title.cost_center_reclassified`,
+`outcome = success`, ordenado por `occurred_at DESC, id DESC` (desempate
+explícito em caso de timestamps iguais), paginado (`limit`/`offset`).
+
+Resposta por item:
+`{"occurred_at","actor_user_id","actor_name","before_cost_center_id","before_cost_center_name","after_cost_center_id","after_cost_center_name","after_cost_center_status","reason_code"}`.
+`before_cost_center_id`/`before_cost_center_name` e seus equivalentes de
+`after_*` são `null` (nunca string vazia) quando o título ficou sem centro.
+`actor_name` é resolvido no servidor (padrão `appUserNamesOrEmpty` já usado
+em Caixa); os nomes de centro `before`/`after` são resolvidos via `LEFT
+JOIN` quando o título é da empresa ativa, ou, quando diverge (leitor global
+com `finance:read` efetivo na empresa do título, checado via
+`AllowsEffectiveForCompany`), numa transação só de leitura escopada por
+`db.WithCompany(ctx, título.company_id)` — nunca por função `SECURITY
+DEFINER` nem privilégio elevado. Sem essa permissão efetiva na empresa do
+título, os nomes vêm `null` (nunca o UUID, nunca erro). A UI nunca precisa
+chamar `GET /cost-centers` nem qualquer rota de Identity para montar esta
+tela, e falha de resolução vira nome vazio (fail-open), nunca erro 5xx.
+Centro desativado depois da reclassificação continua aparecendo com nome
+(não é filtrado pelo `status` atual).
+
+## `cost_center_name`/`cost_center_status` em título (#273 v4)
+
+`GET /v1/finance/titles` e `GET /v1/finance/titles/{id}` passam a incluir
+`cost_center_name` e `cost_center_status` ao lado do `cost_center_id` já
+existente, mesmo padrão de `category_name`/`category_status`. Para título
+da empresa ativa, `LEFT JOIN` direto (mesma RLS da sessão, sem gap). Para
+título de empresa diferente (leitor global), checa `finance:read` efetivo
+na empresa do título via `AllowsEffectiveForCompany`
+(`effective_permission.go:138`) e, só então, resolve nome/status numa
+transação só de leitura escopada por `db.WithCompany(ctx,
+título.company_id)`; sem essa permissão, os campos vêm `null` (nunca o
+UUID cru, nunca erro). Sem função `SECURITY DEFINER`, sem `GRANT`
+privilegiado, sem migração nova além da `0081` (defesa redundante do
+trigger, item independente desta leitura).
 
 ## Erros
 

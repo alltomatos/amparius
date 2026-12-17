@@ -2,7 +2,7 @@
 help_id: erp-financeiro-contas-bancarias
 title: Contas bancárias
 locale: pt-BR
-version: 1
+version: 2
 app: erp-web
 module: finance
 screen_id: erp.finance.bank-accounts
@@ -54,8 +54,9 @@ Como o saldo entra na projeção:
 - **Nova conta bancária**: abre o formulário, descrito em [Nova conta bancária](erp-financeiro-contas-bancarias-nova.md).
 - **Carregar mais**: traz a próxima página da lista.
 - **Tentar novamente**: repete a consulta após um erro.
-- **Conta na baixa de parcela**: o diálogo de baixa oferece o campo de conta bancária. Só aparecem contas ativas da mesma empresa do título. Escolha uma conta ou opte por baixar sem conta; havendo contas e nenhuma escolha, aparece "Selecione uma conta bancária ou escolha baixar sem conta."
-- **Baixa acima do teto**: precisa de aprovação e a **conta escolhida fica guardada na solicitação**. Ao retomar a baixa aprovada, mesmo após recarregar a tela, a conta volta selecionada. Se ela não estiver mais disponível, aparece "A conta escolhida na solicitação não está mais disponível; selecione novamente" e você precisa escolher de novo; a conta nunca é trocada em silêncio.
+- **Conta na baixa de parcela**: a baixa exige uma **escolha explícita** antes de confirmar: selecione uma conta ativa da mesma empresa do título ou marque **Baixar sem conta**. Nada vem marcado por padrão e o botão de confirmar fica desabilitado até a escolha; sem ela aparece "Selecione uma conta bancária ou escolha baixar sem conta." Vale para baixa nova e para retomada, e também para pagamento em dinheiro (nesse caso não há lista de contas: marque **Baixar sem conta**). Se a lista de contas não carregar, a escolha continua obrigatória: só **Baixar sem conta** libera a confirmação.
+- **Baixa acima do teto**: precisa de aprovação e a **conta escolhida fica guardada na solicitação**. Ao retomar a baixa aprovada, mesmo após recarregar a tela, a conta volta pré-selecionada se ainda estiver ativa. Se não estiver (ou se a lista não carregar), aparece "A conta escolhida na solicitação não está mais disponível; selecione novamente" e você precisa fazer uma nova escolha explícita; a conta nunca é trocada em silêncio. Se o envio falhar por indisponibilidade do serviço, tente novamente: o reenvio usa os mesmos dados e a mesma escolha.
+- **Detalhe do pedido de aprovação**: em [Aprovações](erp-financeiro-aprovacoes.md), o pedido de baixa mostra o campo **Conta bancária** com o nome da conta escolhida, ou "Conta indisponível" quando ela não está acessível a você. O identificador interno nunca é exibido.
 - **Histórico do título**: o pagamento mostra o nome da conta usada, ou "Conta indisponível" quando você não tem acesso a ela.
 
 ## Estados

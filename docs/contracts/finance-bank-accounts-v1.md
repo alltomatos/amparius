@@ -520,3 +520,17 @@ Nenhuma mensagem de erro inclui PII, número de conta ou saldo.
   sem regra de duplicidade; extrato/OFX/CNAB/conciliação/transferência/
   iniciação de pagamento (#99); tela de Fluxo projetado (F4); tradução es-419
   (débito congelado).
+
+## Adendo de 17/12/2026 — homologação f9f4a4f / correção d05c4ec
+
+- **Duplicidade:** normalização estritamente `trim` + vazio→nulo, comparação
+  textual. Pontuação, espaços internos e zeros à esquerda são significativos:
+  `27401-1` e `274011` são identificadores distintos (sem `409
+  BANK_ACCOUNT_DUPLICATE`). Nenhuma mudança de API, índice ou migration.
+- **Cliente web (informativo, sem mudança de contrato):** a baixa exige escolha
+  explícita (conta ativa ou "Baixar sem conta") para baixa nova, retomada e
+  dinheiro; o envio sem `bank_account_id` continua aceito pela API. O detalhe
+  do pedido de aprovação exibe o nome da conta de `approval.bank_account_id`
+  ou "Conta indisponível", sem UUID.
+- **Follow-ups (P3):** dedupe sem pontuação (exige análise de dados/migração);
+  `400 VALIDATION_ERROR` indicar o campo inválido.

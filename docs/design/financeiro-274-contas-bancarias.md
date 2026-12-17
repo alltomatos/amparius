@@ -1568,3 +1568,39 @@ Guia novo e atualizações do §7.2, manifesto de ajuda e índice; HELP_OK.
   pendente com conta desativada); manter dados de teste no ambiente (decisão
   10/12 nº 8).
 - Nenhum commit nesta entrega de desenho.
+
+## 13. Adendo v5 — homologação hml (f9f4a4f) e correção d05c4ec (17/12/2026)
+
+Registro do que a homologação encontrou e do comportamento **implementado** em
+`d05c4ec` (Frontend Web, aprovado pelo Analista). Este adendo prevalece sobre
+trechos anteriores do §5.2 que descrevam "Sem conta" como estado inicial.
+
+1. **Baixa com escolha explícita (achado ALTO).** O diálogo de baixa
+   (`SettlementDialog.jsx`) não tem padrão silencioso: antes de confirmar, o
+   usuário seleciona uma conta ativa (corrente/poupança) da empresa do título
+   **ou** marca "Baixar sem conta". Sem escolha, o botão de confirmar fica
+   desabilitado e a mensagem é "Selecione uma conta bancária ou escolha baixar
+   sem conta.". Vale para baixa nova e retomada, e para dinheiro (sem seletor
+   de conta: apenas "Baixar sem conta"). Retomada pré-seleciona a conta
+   persistida só se ela estiver ativa na lista; se indisponível ou se a lista
+   falhar, exige nova escolha explícita com o aviso "A conta escolhida na
+   solicitação não está mais disponível; selecione novamente". Falha 5xx/rede
+   reenvia o mesmo corpo e a mesma `Idempotency-Key`. O backend continua
+   aceitando ausência de `bank_account_id` (contrato inalterado).
+2. **Conta no detalhe do pedido de aprovação (achado MÉDIO).** O detalhe do
+   pedido de baixa (`ApprovalQueue.jsx`) mostra "Conta bancária" com o nome da
+   conta (carregada da empresa do pedido, incluindo inativas) ou "Conta
+   indisponível" se não houver acesso/lista; nunca o UUID. Durante o
+   carregamento exibe "Carregando…".
+3. **Duplicidade sem remover pontuação (decisão do Líder, 17/12/2026).** A
+   normalização continua sendo **somente** `trim` e vazio→nulo, comparação
+   textual. Pontuação, espaços internos e zeros à esquerda são significativos:
+   "27401-1" e "274011" são identificadores distintos e ambos são aceitos. Não
+   há reescrita de dados existentes.
+4. **Achados baixos.** (a) Orientação do botão desabilitado associada ao botão:
+   corrigida em `d05c4ec`. (b) UUID no filtro Empresa para quem não tem
+   `context:read`: já existia, tratado no cartão 0vjyQwd8. (c) `400` sem
+   apontar o campo: follow-up P3.
+5. **Follow-ups (Trello, lista Fila).** Avaliar dedupe sem pontuação com dados
+   reais/análise de migração (P3); `400` de conta bancária indicar o campo
+   com erro (P3).

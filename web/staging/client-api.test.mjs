@@ -1284,3 +1284,22 @@ test("#274 APPROVAL_REQUIRED preserva details.bank_account_id para a retomada", 
   assert.equal(error.approvalId, "a1");
   assert.equal(error.details.bank_account_id, bank);
 });
+
+test("#275: lista e altera pontos pelo contrato, sem empresa no corpo ou chave idempotente", async () => {
+  const point = { id: "p1", company_id: "company", code: "loja-01", name: "Loja", status: "active", version: 1 };
+  const updated = { ...point, status: "inactive", version: 2 };
+  const fetch = captureFetch([mockResponse(200, { items: [point] }), mockResponse(201, point),
+    mockResponse(200, updated), mockResponse(409, { code: "VERSION_CONFLICT" })]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  const { signal } = new AbortController();
+  assert.deepEqual(await api.listCashPoints({ signal }), [point]);
+  assert.equal(fetch.calls[0].init.signal, signal);
+  assert.deepEqual(await api.createCashPoint({ code: point.code, name: point.name, company_id: "ignored" }), point);
+  assert.deepEqual(await api.updateCashPointStatus("p1", { status: "inactive", expected_version: 1 }), updated);
+  assert.deepEqual(fetch.calls.slice(1).map(({ url, init }) => [url, init.method, JSON.parse(init.body), init.headers["Idempotency-Key"]]), [
+    ["http://api/v1/finance/cash-points", "POST", { code: point.code, name: point.name, status: "active" }, undefined],
+    ["http://api/v1/finance/cash-points/p1", "PATCH", { status: "inactive", expected_version: 1 }, undefined],
+  ]);
+  await assert.rejects(api.updateCashPointStatus("p1", { status: "active", expected_version: 1 }),
+    (error) => error.status === 409 && error.code === "VERSION_CONFLICT");
+});

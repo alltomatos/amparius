@@ -14,7 +14,7 @@ for (const [base, prefix] of [["login", "login."], ["shell", ""], ["finance", "f
       for (const key of Object.keys(fallback)) {
         // #273: centro de custo tem textos pt-BR nesta entrega.
         if (key.startsWith("finance.payments.") || key.startsWith("finance.costCenter.") ||
-            key.startsWith("finance.bankAccounts.")) delete fallback[key];
+            key.startsWith("finance.bankAccounts.") || key.startsWith("finance.cashPoints.")) delete fallback[key];
       }
     }
     for (const locale of ["es-419"]) {

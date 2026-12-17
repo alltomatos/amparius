@@ -18,9 +18,12 @@ import { getQueryClient } from "../../tenant/query.js";
 import { canWriteFinance } from "./cash.js";
 import { CashSessionsTable } from "./CashSessionsTable.jsx";
 import { CashSessionDetail } from "./CashSessionDetail.jsx";
+import { accessScope } from "../configuracoes/access-api.js";
+import { CashPointsPanel } from "./CashPointsPanel.jsx";
 import { CashDialogLoader } from "./CashDialogLoader.jsx";
 
 export function CaixaPanel({ ctx, detailId }) {
+  const [showPoints, setShowPoints] = useState(false);
   const t = useMessages(messages);
   const user = ctx.session.currentUser ? ctx.session.currentUser() : null;
   if (!user || !user.id || !user.companyId) {
@@ -31,14 +34,16 @@ export function CaixaPanel({ ctx, detailId }) {
       </div>
     );
   }
+  const scope = accessScope(ctx);
   return (
     <QueryClientProvider client={getQueryClient()}>
-      <CaixaView key={`${user.companyId}:${user.id}:${detailId || ""}`} detailId={detailId} user={user} api={ctx.clientAPI} />
+      <CaixaView key={`${scope?.tenantId}:${user.companyId}:${user.id}:${detailId || ""}`} detailId={detailId} user={user} api={ctx.clientAPI} ctx={ctx} scope={scope}
+        showPoints={showPoints} togglePoints={() => setShowPoints(!showPoints)} />
     </QueryClientProvider>
   );
 }
 
-function CaixaView({ user, api, detailId }) {
+function CaixaView({ user, api, detailId, ctx, scope, showPoints, togglePoints }) {
   const t = useMessages(messages);
   const client = useQueryClient();
   const [status, setStatus] = useState("all");
@@ -101,6 +106,14 @@ function CaixaView({ user, api, detailId }) {
           {t(notice)}
         </p>
       ) : null}
+
+      {scope && user.effectivePermissions?.includes("finance:read") && <div class="grid gap-3">
+        <div>
+          <Button type="button" variant="outline" aria-expanded={showPoints}
+            onClick={togglePoints}>{t("finance.cashPoints.title")}</Button>
+        </div>
+        {showPoints && <CashPointsPanel ctx={ctx} scope={scope} canWrite={canWrite} />}
+      </div>}
 
       <CashSessionsTable
         tenantId={user.companyId}

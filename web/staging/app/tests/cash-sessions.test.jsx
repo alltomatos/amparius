@@ -72,6 +72,8 @@ function fakeApi(overrides = {}) {
       { id: "p1", company_id: TENANT_ID, name: "Loja 1", code: "01", status: "active" },
       { id: "p2", company_id: TENANT_ID, name: "Loja 2", code: "02", status: "active" },
       { id: "legacy", company_id: null, name: "Legado", status: "active" },
+      { id: "p-other", company_id: "other-company", name: "Outra empresa", status: "active" },
+      { id: "p-inactive", company_id: TENANT_ID, name: "Ponto inativo", status: "inactive" },
     ]),
     openCashSession: vi.fn().mockResolvedValue(session({ id: "s-new" })),
     closeCashSession: vi.fn().mockResolvedValue(closedSession()),
@@ -263,6 +265,8 @@ describe("CaixaPanel — abrir sessão", () => {
     await user.click(screen.getByRole("button", { name: "Abrir caixa" }));
     expect(await within(await dialog()).findByRole("option", { name: /Loja 1.*caixa já aberto/ })).toBeDisabled();
     expect(within(await dialog()).queryByRole("option", { name: /Legado/ })).toBeNull();
+    expect(within(await dialog()).queryByRole("option", { name: /Outra empresa/ })).toBeNull();
+    expect(within(await dialog()).queryByRole("option", { name: /Ponto inativo/ })).toBeNull();
     expect(within(await dialog()).getByRole("button", { name: "Abrir sessão" })).toBeDisabled();
     await user.selectOptions(screen.getByLabelText("Ponto de caixa"), "p2");
     await user.type(screen.getByLabelText("Valor de abertura (R$)"), "0");

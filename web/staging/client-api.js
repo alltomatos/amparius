@@ -803,10 +803,19 @@
       return payload.items.map(cashMovementFrom);
     }
 
-    async function listCashPoints() {
-      const payload = await privateRead("/v1/finance/cash-points");
+    async function listCashPoints({ signal } = {}) {
+      const payload = await privateRead("/v1/finance/cash-points", undefined, undefined, signal);
       if (!Array.isArray(payload?.items)) throw invalidReadResponse();
       return payload.items;
+    }
+
+    function createCashPoint({ code, name }) {
+      return privateWrite("/v1/finance/cash-points", { code, name, status: "active" });
+    }
+
+    function updateCashPointStatus(id, { status, expected_version }) {
+      return privateWrite("/v1/finance/cash-points/" + requireId(id, "Ponto de caixa"),
+        { status, expected_version }, undefined, "PATCH");
     }
 
     async function openCashSession({ pointId, openingAmountCents, idempotencyKey } = {}) {
@@ -979,6 +988,8 @@
       getCashSession,
       listCashMovements,
       listCashPoints,
+      createCashPoint,
+      updateCashPointStatus,
       openCashSession,
       closeCashSession,
       recordCashMovement,

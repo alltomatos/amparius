@@ -2,83 +2,127 @@
 help_id: reclassificacao-centro-custo-titulo
 title: Reclassificar o centro de custo de um título
 locale: pt-BR
-version: 2
+version: 3
 app: erp-web
 module: finance
 screen_id: null
 kind: flow
 status: published
-updated_at: 2026-12-04
-keywords: [centro de custo, reclassificação, título, auditoria]
-related: [erp-financeiro-parcelas, caixa-sessoes-e-conciliacao]
+updated_at: 2026-12-16
+keywords: [centro de custo, reclassificação, título, auditoria, histórico, troca de empresa, sem centro, centro indisponível]
+related: [erp-financeiro-contas-a-pagar, erp-financeiro-contas-a-receber, erp-financeiro-parcelas, caixa-sessoes-e-conciliacao]
 ---
 
 ## Propósito
 
-Troca o centro de custo de um título financeiro que já existe. A mudança nunca é
-silenciosa: fica registrada na trilha de auditoria com o centro anterior, o novo
-centro e o motivo.
+Mostra e troca o centro de custo de um título financeiro que já existe, no
+detalhe do título (Contas a pagar ou Contas a receber). A mudança nunca é
+silenciosa: fica registrada na trilha de auditoria com o centro anterior, o
+novo centro, o motivo, quem fez e quando. Valor, saldo e histórico de baixas do
+título não mudam.
 
 ## Quando usar
 
 Quando a classificação de um título ficou errada ou a empresa passou a usar
-outro centro. A operação é da empresa ativa e exige um título já existente.
+outro centro. A operação vale para a **empresa do título**: a empresa ativa na
+tela precisa ser a mesma do título.
 
-Pré-requisitos: `finance:write`, título conhecido e a versão atual lida por
-consulta ou tela. **Ainda não existe tela para esta ação** (issue #147 /
-FIN-01D): o fluxo é feito pela API e este artigo orienta a tela futura e o
-assistente de IA.
+Pré-requisitos: `finance:read` para ver o centro, escolher o destino e abrir o
+histórico; `finance:write` para ver o botão **Alterar centro de custo**.
 
 ## Campos
 
+**No detalhe do título**
+
 | Campo | Obrigatório | Formato | Exemplo fictício |
 |---|---|---|---|
-| Título | sim | identificador do título na rota | 01996a1e-… |
-| Centro de custo | não | centro da empresa do contexto; vazio remove o centro | centro-administrativo |
-| Versão esperada | sim | inteiro lido antes da alteração | 7 |
-| Motivo | sim | código controlado: minúsculas, números e `_` | correcao_classificacao |
-| Chave de idempotência | sim | gerada pelo cliente, uma por tentativa | — |
+| Centro de custo (exibição) | não | nome do centro; "Sem centro" quando não há; "Nome (inativo)" quando o centro foi desativado; "Centro indisponível" quando o nome não pode ser exibido | Administrativo |
 
-Não use texto livre no motivo nem inclua dado pessoal.
+**Diálogo "Alterar centro de custo"**
+
+| Campo | Obrigatório | Formato | Exemplo fictício |
+|---|---|---|---|
+| Centro de custo | sim (escolha) | lista dos centros **ativos** da empresa do título; a primeira opção é "Sem centro de custo", que remove o centro; a lista carrega 100 por vez, com "Carregar mais" | Administrativo |
+| Motivo | sim | Correção de cadastro, Mudança de classificação, Centro de custo desativado ou Outro; o motivo gravado é um código, sem texto livre | Mudança de classificação |
+| De → Para | não (exibição) | resumo ao vivo: centro atual → centro escolhido | Sem centro → Administrativo |
+
+Não há campo de texto livre: não escreva dado pessoal em nenhum lugar deste
+fluxo.
+
+**Histórico de centro de custo**
+
+| Coluna | Formato | Exemplo fictício |
+|---|---|---|
+| Data e hora | horário de São Paulo, formato curto | 16/12/2026 10:30 |
+| Ator | nome de quem alterou; "Usuário indisponível" se não puder ser exibido | Usuária Exemplo |
+| Antes → Depois | centro anterior → centro novo; "Sem centro" quando vazio, "Centro indisponível" quando o nome não pode ser exibido | Sem centro → Administrativo |
+| Motivo | rótulo do motivo; "Motivo indisponível" se o código for desconhecido | Mudança de classificação |
 
 ## Ações
 
-- **Reclassificar** — envia a nova classificação com a versão esperada e a
-  chave de idempotência.
-- **Limpar o centro** — enviar o campo de centro vazio remove o centro do
-  título.
-- **Repetir após timeout** — reusa a mesma chave; não duplica a alteração nem
-  cria nova auditoria.
+- **Alterar centro de custo** — abre o diálogo. O botão **Salvar** só habilita
+  com um destino diferente do centro atual e um motivo escolhido. Ao salvar, o
+  detalhe se atualiza e o histórico é recarregado.
+- **Remover o centro** — escolha "Sem centro de custo" como destino.
+- **Histórico de centro de custo** — abre ou fecha a lista de alterações, mais
+  recentes primeiro, 50 por vez, com "Carregar mais".
+- **Tentar novamente / Carregar mais** — aparecem na lista de centros e no
+  histórico quando a carga falha ou há mais páginas.
+- **Repetir após falha de rede** — a tela reusa a mesma chave de idempotência
+  na nova tentativa; não duplica a alteração nem cria nova auditoria.
+
+Na criação de uma conta, o mesmo campo opcional **Centro de custo** existe em
+**Nova conta** de Contas a pagar e de Contas a receber (veja os guias dessas
+telas).
 
 ## Estados
 
-- `sucesso`: `200` com o título e a nova `version`.
-- `repetição idempotente`: `200` com o mesmo resultado, sem novo evento de
-  auditoria.
-- `versão vencida`: `409` e o título precisa ser relido.
-- `conflito de chave`: `409` quando a mesma chave é usada com outro título ou
-  destino.
+- `carregando`: "Carregando centros de custo…" e "Carregando histórico…".
+- `sem centro`: o título mostra "Sem centro".
+- `centro inativo`: o centro atual aparece como "Nome (inativo)"; ele continua
+  exibido, mas não pode ser escolhido como destino.
+- `centro indisponível`: o nome não pôde ser resolvido; a tela mostra "Centro
+  indisponível".
+- `título cancelado`: o botão fica indisponível com a mensagem "Título cancelado
+  não permite reclassificação."
+- `sem conexão`: o botão fica indisponível com "Alterar o centro de custo exige
+  conexão com a internet."
+- `sem empresa`: título sem empresa vinculada mostra "Este título está sem
+  empresa vinculada."
+- `histórico vazio`: "Nenhuma alteração de centro de custo registrada."
+- `sucesso`: o título mostra o novo centro e a alteração entra no histórico.
 
 ## Erros
 
-| Situação | Resposta | O que fazer |
-|---|---|---|
-| Título reclassificado | `200` com o título e a nova `version` | Nada. |
-| Repetição com a mesma chave e o mesmo destino | `200`, mesmo resultado, sem nova auditoria | Nada. |
-| Versão desatualizada | `409 VERSION_CONFLICT` | Recarregue o título e tente de novo. |
-| Mesma chave com outro título ou destino | `409 IDEMPOTENCY_CONFLICT` | Gere uma chave nova. |
-| Centro de outra empresa ou título de outro tenant | `404` ou erro de validação | Escolha um centro da empresa atual. |
-| Campo ausente ou motivo fora do padrão | `400 VALIDATION_ERROR` | Corrija o campo. |
+| Situação | Resposta | O que a tela diz | O que fazer |
+|---|---|---|---|
+| Empresa ativa diferente da empresa do título | `409 FINANCE_COMPANY_MISMATCH` | "Troque para a empresa do título no seletor de empresa e tente novamente." | Troque a empresa ativa e repita. Nada foi gravado. |
+| Título sem empresa vinculada | `409 FINANCE_COMPANY_MISMATCH` sem empresa informada | "Este título está sem empresa vinculada." | Procure o suporte. |
+| Título cancelado | `409 TITLE_CANCELLED` | "Título cancelado não permite reclassificação." | Nada a fazer; título cancelado não é reclassificado. |
+| Versão desatualizada | `409 VERSION_CONFLICT` | o diálogo é atualizado com os dados atuais | Confira o centro atual e repita. |
+| Mesma chave com outro destino | `409 IDEMPOTENCY_CONFLICT` | "A tentativa conflitou com outra alteração. Feche e reabra o diálogo para atualizar os dados." | Feche e reabra o diálogo. |
+| Centro oculto, de outra empresa ou inexistente | `404` | "Centro indisponível" | Escolha outro centro da lista. |
+| Campo ausente ou motivo fora do padrão | `400 VALIDATION_ERROR` | "Confira o centro de custo e o motivo informados." | Corrija o campo. |
+| Sem permissão ou fora do escopo | `403` (`FINANCE_SCOPE_DENIED` ou permissão) | "Você não tem permissão para consultar ou alterar o centro de custo." | Peça a permissão ao administrador. |
+| Histórico indisponível | `404` | "Histórico indisponível para este título." | Confira se o título é visível para você. |
+| Falha de carga | rede ou servidor | "Não foi possível carregar os dados do centro de custo." | Use "Tentar novamente". |
 
-Contrato: `finance-titles-payments-v1`.
-Decisão: `ADR 0054 §5`.
+Contrato: `finance-titles-payments-v1`. Decisões: `ADR 0054 §5` e
+`docs/design/financeiro-273-centro-de-custo.md`.
 
 ## Permissões
 
-Exige `finance:write`. A alteração é registrada com ator, motivo e os dois
-centros; sem a permissão, a API recusa e nada é gravado.
+- Ver o centro, abrir o histórico e escolher o destino: `finance:read`, efetiva
+  na empresa do título. Sem ela a tela mostra "Você não tem permissão para
+  consultar ou alterar o centro de custo.".
+- Alterar o centro: `finance:write` (o botão só aparece com ela) e empresa ativa
+  igual à empresa do título.
+- Um título oculto para o usuário responde como inexistente, para não revelar
+  que ele existe.
 
 ## Telas relacionadas
 
+- [erp-financeiro-contas-a-pagar](erp-financeiro-contas-a-pagar.md)
+- [erp-financeiro-contas-a-receber](erp-financeiro-contas-a-receber.md)
 - [erp-financeiro-parcelas](erp-financeiro-parcelas.md)
 - [caixa-sessoes-e-conciliacao](caixa-sessoes-e-conciliacao.md)

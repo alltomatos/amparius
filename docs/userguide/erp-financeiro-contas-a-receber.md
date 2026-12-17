@@ -2,15 +2,15 @@
 help_id: erp-financeiro-contas-a-receber
 title: Contas a receber
 locale: pt-BR
-version: 3
+version: 4
 app: erp-web
 module: finance
 screen_id: erp.finance.receivables
 kind: screen
 status: published
-updated_at: 2026-12-14
-keywords: [contas a receber, cliente, vencimento, baixa, saldo, estorno]
-related: [erp-financeiro, erp-financeiro-parcelas, erp-financeiro-pagamentos, erp-financeiro-estorno-baixa]
+updated_at: 2026-12-16
+keywords: [contas a receber, cliente, vencimento, baixa, saldo, estorno, centro de custo]
+related: [erp-financeiro, reclassificacao-centro-custo-titulo, erp-financeiro-parcelas, erp-financeiro-pagamentos, erp-financeiro-estorno-baixa]
 ---
 
 ## Propósito
@@ -27,7 +27,10 @@ saldo, parcelas e histórico de baixas, com juros, multa e desconto por linha.
 
 ## Campos
 
-Use situação e intervalo de vencimento para filtrar a lista.
+Use situação e intervalo de vencimento para filtrar a lista. Em **Nova conta a
+receber** há o campo opcional **Centro de custo**: lista os centros ativos da
+empresa e vem em "Sem centro de custo". No detalhe, a linha "Centro de custo"
+mostra o nome, "Sem centro", "Nome (inativo)" ou "Centro indisponível".
 
 ## Ações
 
@@ -61,9 +64,16 @@ não no histórico do título.
 
 ## Estados
 
+No detalhe, título cancelado não permite alterar o centro de custo ("Título
+cancelado não permite reclassificação.").
+
 A lista informa quando não há títulos para os filtros escolhidos.
 
 ## Erros
+
+Ao alterar o centro de custo com a empresa ativa diferente da empresa do título
+(`409 FINANCE_COMPANY_MISMATCH`), a tela orienta: "Troque para a empresa do
+título no seletor de empresa e tente novamente."; nada é gravado.
 
 Se o título estiver indisponível, volte à lista e confira a empresa ativa. O
 estorno integral segue os erros do guia próprio; em especial, o pagamento já
@@ -74,11 +84,15 @@ estornado não oferece nova ação e o caixa em lote ativo bloqueia o estorno.
 A consulta exige acesso de leitura ao Financeiro e respeita o escopo de CNPJs.
 Criar conta e baixar parcela exigem acesso de escrita no Financeiro. O estorno
 exige a permissão própria `finance:reverse_payment`, não implicada por
-`finance:write`.
+`finance:write`. O centro de custo do título exige acesso de leitura efetivo na
+empresa do título para ser consultado; alterá-lo exige acesso de escrita. O fluxo
+completo, com histórico, está em
+[reclassificacao-centro-custo-titulo](reclassificacao-centro-custo-titulo.md).
 
 ## Telas relacionadas
 
 - [erp-financeiro](erp-financeiro.md)
+- [reclassificacao-centro-custo-titulo](reclassificacao-centro-custo-titulo.md)
 - [erp-financeiro-parcelas](erp-financeiro-parcelas.md)
 - [erp-financeiro-pagamentos](erp-financeiro-pagamentos.md)
 - [erp-financeiro-estorno-baixa](erp-financeiro-estorno-baixa.md)

@@ -2,15 +2,15 @@
 help_id: erp-financeiro-contas-a-pagar
 title: Contas a pagar: lista, detalhe, nova conta e retomada
 locale: pt-BR
-version: 8
+version: 9
 app: erp-web
 module: finance
 screen_id: erp.finance.payables
 kind: screen
 status: published
-updated_at: 2026-12-14
-keywords: [contas a pagar, nova conta, contraparte, vencimento, parcelamento, duplicata, idempotência, escopo, CNPJ, aprovação, retomada, prévia]
-related: [erp-financeiro, erp-financeiro-parcelas, erp-financeiro-aprovacoes, erp-financeiro-pagamentos, erp-financeiro-estorno-baixa]
+updated_at: 2026-12-16
+keywords: [contas a pagar, nova conta, contraparte, vencimento, parcelamento, duplicata, idempotência, escopo, CNPJ, aprovação, retomada, centro de custo]
+related: [erp-financeiro, reclassificacao-centro-custo-titulo, erp-financeiro-parcelas, erp-financeiro-aprovacoes, erp-financeiro-pagamentos, erp-financeiro-estorno-baixa]
 ---
 
 ## Propósito
@@ -87,6 +87,7 @@ causa de fuso horário.
 | 1º vencimento | sim no modo parcelado | data civil; também é o vencimento gravado no título | 10/01/2027 |
 | Situação | não (fixa) | sempre "Em aberto" na criação; não é editável | Em aberto |
 | Origem | sim | Compra (padrão) ou Manual | Compra |
+| Centro de custo | não | lista dos centros ativos da empresa; a primeira opção é "Sem centro de custo" | Administrativo |
 | Descrição | não | texto de até 500 caracteres | Serviço de velório |
 | Parcelamento | sim | À vista (padrão) ou Parcelado | Parcelado |
 | Valor da parcela N | sim no parcelado | reais, uma linha por parcela | 600,00 |
@@ -96,6 +97,16 @@ No modo parcelado o topo do formulário passa a se chamar "Valor total (R$)" e
 "1º vencimento", e cada linha recebe "Valor da parcela N" e "Vencimento da
 parcela N", com o número da parcela no título do grupo. O campo de descrição
 aparece no detalhe do título quando foi preenchido.
+
+**Centro de custo (opcional).** Em **Nova conta**, o campo "Centro de custo"
+lista os centros ativos da empresa e vem em "Sem centro de custo". Se nenhum
+centro for escolhido, o título nasce sem centro. Sem `finance:read` na empresa, o
+campo fica desabilitado com "Você não tem permissão para consultar ou alterar o
+centro de custo.". No detalhe do título, a linha "Centro de custo" mostra o
+nome, "Sem centro", "Nome (inativo)" ou "Centro indisponível", e permite
+alterar o centro (diálogo com motivo e De → Para), abrir o histórico e, em
+título cancelado, informa que a reclassificação não é permitida. O fluxo
+completo está em [reclassificacao-centro-custo-titulo](reclassificacao-centro-custo-titulo.md).
 
 ## Ações
 
@@ -312,6 +323,8 @@ aparece no detalhe do título quando foi preenchido.
 
 Quando o estado já é conhecido na carga da tela, o botão **Retomar baixa** não aparece para outro usuário, para aprovação consumida ou para pedido pendente ou rejeitado. As mensagens de tela de `APPROVAL_REQUESTER_MISMATCH`, `APPROVAL_ALREADY_USED` e `APPROVAL_NOT_GRANTED` aparecem quando esse estado muda entre a carga e o envio, por exemplo se outra aba consumir a aprovação ou se o vínculo do usuário mudar antes de confirmar; nesse caso o servidor recusa sem gravar pagamento.
 | `FINANCE_SCOPE_DENIED` | empresa ativa fora do escopo financeiro do usuário (403) | no detalhe, "Você não tem permissão para ver este título"; na lista, a mensagem de erro com nova tentativa |
+| `FINANCE_COMPANY_MISMATCH` | alteração de centro com a empresa ativa diferente da empresa do título (409) | "Troque para a empresa do título no seletor de empresa e tente novamente."; nada é gravado |
+| `TITLE_CANCELLED` | alteração de centro em título cancelado (409) | "Título cancelado não permite reclassificação." |
 | `FINANCE_UNAVAILABLE` | criação com serviço ou validação de contraparte indisponível (503) | "O serviço está indisponível. Tente salvar novamente."; nada é gravado |
 | `UNAVAILABLE` | financeiro indisponível | "Não foi possível carregar os títulos." com nova tentativa |
 | `—` | envio sem resposta do servidor (falha de rede) | "Não foi possível confirmar o lançamento. Salve novamente para consultar o resultado do mesmo envio." |
@@ -333,11 +346,14 @@ precisa estar no escopo financeiro do usuário; fora do escopo a resposta é 403
 escopo: no `restrito`, só aparecem títulos dos CNPJs atribuídos; no `global`,
 todo o tenant. Um título fora do escopo responde como inexistente ("Título não
 encontrado"), para não revelar que ele existe. A tela não amplia o escopo por
-conta própria.
+conta própria. O centro de custo do título exige `finance:read` efetivo na empresa
+do título para ser consultado e `finance:write` para ser alterado; o histórico
+de centro de custo exige `finance:read`.
 
 ## Telas relacionadas
 
 - [erp-financeiro](erp-financeiro.md)
+- [reclassificacao-centro-custo-titulo](reclassificacao-centro-custo-titulo.md)
 - [erp-financeiro-parcelas](erp-financeiro-parcelas.md)
 - [erp-financeiro-aprovacoes](erp-financeiro-aprovacoes.md)
 - [erp-financeiro-pagamentos](erp-financeiro-pagamentos.md)

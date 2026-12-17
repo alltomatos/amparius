@@ -150,11 +150,12 @@ func (r *Repository) OpenCashSession(ctx context.Context, key string, item CashS
 		result, err = scanCashSession(tx.QueryRow(ctx, `SELECT `+cashSessionColumns+
 			` FROM finance.cash_session WHERE tenant_id=$1 AND idempotency_key=$2`, tenantID, key))
 		if err == nil {
+			// O replay respeita o escopo atual sem reavaliar guardas de abertura nova.
+			if _, err := requireCashPointScope(ctx, tx, tenantID, item.PointID); err != nil {
+				return err
+			}
 			if result.UserID != item.UserID || result.OpeningAmountCents != item.OpeningAmountCents ||
 				result.PointID != item.PointID {
-				if _, err := requireCashPointScope(ctx, tx, tenantID, item.PointID); err != nil {
-					return err
-				}
 				return ErrIdempotencyConflict
 			}
 			return nil

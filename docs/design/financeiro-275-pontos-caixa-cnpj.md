@@ -79,15 +79,13 @@ cria sempre na empresa ativa do principal, nunca do corpo.
 
 ### Posição na abertura de sessão (ajuste deste v3)
 
-Na abertura (`POST /v1/finance/cash-sessions`), `requireCashPointWriteScope`
-entra **depois** do reconhecimento de replay idêntico já autorizado (chave de
-idempotência batendo com requisição anterior idêntica, que deve retornar o
-mesmo resultado sem reexecutar guardas) e **antes** de qualquer criação de
-sessão nova. Ou seja: replay idêntico de uma abertura já bem-sucedida
-continua devolvendo a sessão original mesmo que, entre a criação original e o
-replay, o ponto tenha mudado de estado (inativado) — replay não é abertura
-nova. Só uma requisição que **não** é replay de sucesso passa pela guarda
-nova e pode ser rejeitada.
+Na abertura (`POST /v1/finance/cash-sessions`), a chave identifica um
+replay idêntico antes das guardas de abertura nova. O replay revalida a
+visibilidade do ponto no escopo financeiro atual. Ponto invisível retorna
+o mesmo `404 FINANCE_REFERENCE_NOT_FOUND` de uma referência ausente.
+Ponto visível devolve a sessão original, mesmo após inativação ou troca
+de empresa ativa, sem reaplicar as guardas de empresa ativa, status ou
+teto de uma abertura nova.
 
 ### Concorrência
 
@@ -206,8 +204,9 @@ multi-CNPJ e multi-tenant.
 - **AC-275-09b (replay após inativação)**: abrir sessão com sucesso
   (`Idempotency-Key` K) no ponto P ativo; inativar P; repetir `POST
   /cash-sessions` com a mesma chave K e o mesmo corpo → devolve a sessão
-  original (replay reconhecido antes da guarda de ativo/empresa), não
-  `409 CASH_POINT_INACTIVE`.
+  original se o ponto continuar visível, inclusive após trocar a empresa
+  ativa. Se o ponto saiu do escopo, replay retorna `404
+  FINANCE_REFERENCE_NOT_FOUND` sem revelar a sessão.
 - **AC-275-09c (corrida abertura×inativação)**: duas transações concorrentes,
   uma abrindo sessão nova em P (chave nova, não replay) e outra inativando P,
   committando em ordens alternadas — o resultado é determinístico pelo lock

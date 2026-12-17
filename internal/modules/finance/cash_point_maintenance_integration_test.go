@@ -21,7 +21,9 @@ func TestCashPointMaintenancePostgres(t *testing.T) {
 	principal := scopeHTTPPrincipal(tenant, company)
 	principal.UserID = actor
 	routes := finance.AuthenticatedRoutes(f.repo)
-	handler := func(scope platformauth.FinanceCompanyScope) http.Handler {
+	handler := func(active uuid.UUID, scope platformauth.FinanceCompanyScope) http.Handler {
+		principal := principal
+		principal.CompanyID = active
 		mux := http.NewServeMux()
 		for _, route := range routes {
 			scoped := platformauth.RequireFinanceScope(scopeHTTPResolver{scope: scope})(route.Handler)
@@ -29,8 +31,8 @@ func TestCashPointMaintenancePostgres(t *testing.T) {
 		}
 		return mux
 	}
-	global := handler(platformauth.FinanceCompanyScope{Global: true})
-	restricted := handler(platformauth.FinanceCompanyScope{CompanyIDs: []uuid.UUID{company}})
+	global := handler(company, platformauth.FinanceCompanyScope{Global: true})
+	restricted := handler(company, platformauth.FinanceCompanyScope{CompanyIDs: []uuid.UUID{company}})
 	const points = "/v1/finance/cash-points"
 	const sessions = "/v1/finance/cash-sessions"
 	call := func(ctx context.Context, h http.Handler, method, path, key, body string) *httptest.ResponseRecorder {
@@ -150,6 +152,21 @@ func TestCashPointMaintenancePostgres(t *testing.T) {
 	if replay := idOf(open(global, point, "replay275", 201, "")); replay != sessionID {
 		t.Fatalf("replay mudou ID: %s", replay)
 	}
+	visibleFromB := handler(f.companyB, platformauth.FinanceCompanyScope{CompanyIDs: []uuid.UUID{company, f.companyB}})
+	if replay := idOf(open(visibleFromB, point, "replay275", 201, "")); replay != sessionID {
+		t.Fatalf("replay visível trocou ID: %s", replay)
+	}
+	onlyB := handler(f.companyB, platformauth.FinanceCompanyScope{CompanyIDs: []uuid.UUID{f.companyB}})
+	hiddenReplay := open(onlyB, point, "replay275", 404, "FINANCE_REFERENCE_NOT_FOUND")
+	missing := open(onlyB, uuid.New(), "missing275", 404, "FINANCE_REFERENCE_NOT_FOUND")
+	if hiddenReplay.Body.String() != missing.Body.String() {
+		t.Fatalf("replay invisível não foi opaco: %s", hiddenReplay.Body)
+	}
+	var openingCount int
+	if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM finance.cash_session WHERE tenant_id=$1 AND point_id=$2`, tenant, point).Scan(&openingCount); err != nil || openingCount != 1 {
+		t.Fatalf("replays alteraram sessões: %d (%v)", openingCount, err)
+	}
+
 	open(global, point, "inactive275", 409, "CASH_POINT_INACTIVE")
 	target := sessions + "/" + sessionID.String()
 	check(call(f.ctx, global, "GET", target, "", ""), 200, "")

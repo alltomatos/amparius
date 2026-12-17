@@ -365,9 +365,11 @@ ou dar `PATCH` em ponto de B era aceito (`201`/`200`); com escopo `global`,
 passam a validar nesta ordem estrita:
 
 1. **Replay reconhecido primeiro (só na abertura).** `Idempotency-Key`
-   batendo com requisição idêntica já bem-sucedida → devolve a sessão
-   original sem reexecutar nenhuma guarda abaixo, mesmo que o ponto tenha
-   mudado de estado desde então.
+   batendo com requisição idêntica já bem-sucedida → revalida a visibilidade
+   do ponto no escopo financeiro atual. Ponto invisível retorna o mesmo
+   `404 FINANCE_REFERENCE_NOT_FOUND` da referência ausente. Ponto visível
+   devolve a sessão original sem reaplicar as guardas de empresa ativa,
+   status ou teto da abertura nova.
 2. **Visibilidade.** Ponto inexistente no tenant, de outro tenant, ou
    existente mas fora do escopo do usuário — **inclusive o ponto `legacy`
    quando o escopo é restrito** — devolvem **o mesmo** `404
@@ -414,8 +416,8 @@ mudança de frontend aqui, só teste de regressão.
 `PATCH status=inactive` bloqueia somente abertura de sessão **nova e que não
 é replay** nesse ponto (`409 CASH_POINT_INACTIVE`). Sessão já aberta
 continua operável (movimento, fechamento, consulta, lote) até ser fechada
-pelo fluxo normal; replay de abertura já autorizada devolve a sessão
-original mesmo após inativação (passo 1 acima). Reativar (`status=active`)
+pelo fluxo normal. Replay devolve a sessão original após inativação
+quando o ponto continua visível (passo 1 acima). Reativar (`status=active`)
 libera abertura nova novamente.
 
 **P3 — idempotência de criação adiada (aceito).** A unicidade `(tenant_id,

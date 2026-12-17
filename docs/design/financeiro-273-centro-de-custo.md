@@ -214,12 +214,14 @@ montar a troca de empresa sem nova chamada.
 UI (`TitleCostCenter.jsx`, §8.4): ao receber `409
 FINANCE_COMPANY_MISMATCH`, o diálogo de reclassificação não mostra erro
 genérico — mostra mensagem orientando trocar a empresa ativa para a empresa
-do título (usando o seletor de empresa já existente na navegação) e fecha
-o diálogo sem alterar nada; o botão "Reclassificar" fica habilitado sempre
-que o usuário tem `finance:write`, e só o `submit` revela o mismatch (não é
-viável nem necessário desabilitar o botão preventivamente, pois a UI não
-mantém um cache confiável de "empresa de cada título" fora da tela de
-detalhe, que já mostra a empresa do título ao lado do valor).
+do título (usando o seletor de empresa já existente na navegação) e mantém
+o diálogo aberto com a mensagem, sem alterar nada (não fecha sozinho); o
+botão "Reclassificar" fica habilitado sempre que o usuário tem
+`finance:write`, e só o `submit` revela o mismatch (não é viável nem
+necessário desabilitar o botão preventivamente, pois a UI não mantém um cache
+confiável de "empresa de cada título" fora da tela de detalhe). A exibição da
+empresa do título no detalhe e na lista é follow-up P2 de frontend: a tela
+atual ainda não a exibe (achado 1 da homologação de 16/12/2026).
 
 ### 1.3 Aceite
 

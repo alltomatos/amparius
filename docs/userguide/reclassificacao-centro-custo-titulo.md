@@ -2,7 +2,7 @@
 help_id: reclassificacao-centro-custo-titulo
 title: Reclassificar o centro de custo de um título
 locale: pt-BR
-version: 3
+version: 4
 app: erp-web
 module: finance
 screen_id: null
@@ -53,7 +53,7 @@ fluxo.
 
 | Coluna | Formato | Exemplo fictício |
 |---|---|---|
-| Data e hora | horário de São Paulo, formato curto | 16/12/2026 10:30 |
+| Data e hora | horário de São Paulo, formato curto `dd/mm/aaaa, hh:mm` | 16/12/2026, 10:30 |
 | Ator | nome de quem alterou; "Usuário indisponível" se não puder ser exibido | Usuária Exemplo |
 | Antes → Depois | centro anterior → centro novo; "Sem centro" quando vazio, "Centro indisponível" quando o nome não pode ser exibido | Sem centro → Administrativo |
 | Motivo | rótulo do motivo; "Motivo indisponível" se o código for desconhecido | Mudança de classificação |
@@ -96,10 +96,10 @@ telas).
 
 | Situação | Resposta | O que a tela diz | O que fazer |
 |---|---|---|---|
-| Empresa ativa diferente da empresa do título | `409 FINANCE_COMPANY_MISMATCH` | "Troque para a empresa do título no seletor de empresa e tente novamente." | Troque a empresa ativa e repita. Nada foi gravado. |
+| Empresa ativa diferente da empresa do título | `409 FINANCE_COMPANY_MISMATCH` | "Troque para a empresa do título no seletor de empresa e tente novamente." O diálogo permanece aberto com a mensagem, sem alterar nada. | Troque a empresa ativa pelo seletor e repita. O diálogo não fecha sozinho. Nada foi gravado. |
 | Título sem empresa vinculada | `409 FINANCE_COMPANY_MISMATCH` sem empresa informada | "Este título está sem empresa vinculada." | Procure o suporte. |
 | Título cancelado | `409 TITLE_CANCELLED` | "Título cancelado não permite reclassificação." | Nada a fazer; título cancelado não é reclassificado. |
-| Versão desatualizada | `409 VERSION_CONFLICT` | o diálogo é atualizado com os dados atuais | Confira o centro atual e repita. |
+| Versão desatualizada | `409 VERSION_CONFLICT` | "O registro foi alterado. Feche e abra novamente para usar a versão atual." O detalhe é atualizado, mas o diálogo mantém os dados antigos e **Salvar** fica desabilitado. | Feche e reabra o diálogo para carregar a versão atual e repita a alteração. |
 | Mesma chave com outro destino | `409 IDEMPOTENCY_CONFLICT` | "A tentativa conflitou com outra alteração. Feche e reabra o diálogo para atualizar os dados." | Feche e reabra o diálogo. |
 | Centro oculto, de outra empresa ou inexistente | `404` | "Centro indisponível" | Escolha outro centro da lista. |
 | Campo ausente ou motivo fora do padrão | `400 VALIDATION_ERROR` | "Confira o centro de custo e o motivo informados." | Corrija o campo. |

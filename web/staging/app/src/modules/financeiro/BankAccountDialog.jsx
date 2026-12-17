@@ -96,7 +96,7 @@ export default function BankAccountDialog({ ctx, companyId, trigger, close, onSa
     }}>
       <div class="flex items-center gap-2">
         <DialogTitle>{t("create")}</DialogTitle>
-        <HelpButton screen="erp.finance" />
+        <HelpButton screen="erp.finance.bank-accounts.create" />
       </div>
       <DialogDescription>{t("formDescription")}</DialogDescription>
       <form class="grid gap-3" onSubmit={submit}>

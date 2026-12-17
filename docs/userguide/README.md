@@ -52,6 +52,8 @@ Telas planejadas sem página: `cp.login`, `cp.ai`, `cp.users`.
 | [erp-financeiro-estorno-baixa](erp-financeiro-estorno-baixa.md) | `erp.finance.payments.reversal` | published |
 | [erp-financeiro-contas-a-receber](erp-financeiro-contas-a-receber.md) | `erp.finance.receivables` | published |
 | [erp-financeiro-contas-a-pagar](erp-financeiro-contas-a-pagar.md) | `erp.finance.payables` | published |
+| [erp-financeiro-contas-bancarias](erp-financeiro-contas-bancarias.md) | `erp.finance.bank-accounts` | published |
+| [erp-financeiro-contas-bancarias-nova](erp-financeiro-contas-bancarias-nova.md) | `erp.finance.bank-accounts.create` | published |
 | [erp-financeiro-aprovacoes](erp-financeiro-aprovacoes.md) | `erp.finance.approvals` | published |
 | [erp-funerario](erp-funerario.md) | `erp.funeral` | partial |
 | [erp-catalogo](erp-catalogo.md) | `erp.catalog` | partial |

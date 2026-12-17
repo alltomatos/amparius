@@ -28,6 +28,10 @@ var errBankAccountDuplicate = errors.New("identificador bancário duplicado")
 // fechada sem corpo parcial; reutilizado pela projeção e pela listagem.
 var ErrFinanceAmountLimitExceeded = errors.New("valor excede o limite monetário suportado")
 
+// Erros de escrita nova de baixa com conta bancária (contrato #274 §5.3).
+var ErrBankAccountInactive = errors.New("conta bancária inativa; escolha uma conta ativa ou baixe sem conta")
+var ErrBankAccountCompanyRequired = errors.New("título sem empresa vinculada não aceita conta bancária")
+
 type BankAccount struct {
 	ID                  uuid.UUID `json:"id"`
 	CompanyID           uuid.UUID `json:"company_id"`
@@ -106,7 +110,10 @@ func (item *BankAccount) scan(row pgx.Row) error {
 		&item.Status, &item.OpeningBalanceCents, &item.OpeningBalanceAt, &item.Version, &item.IdempotencyKey)
 }
 
-func (r *Repository) authorizeBankAccountCompany(ctx context.Context, company uuid.UUID, action string) (uuid.UUID, error) {
+// authorizeFinanceCompanyTarget aplica a fronteira comum de leitura/escrita
+// por empresa-alvo (#274): visibilidade no escopo (404 opaco), existência no
+// tenant (404) e permissão financeira efetiva na empresa-alvo (403).
+func (r *Repository) authorizeFinanceCompanyTarget(ctx context.Context, company uuid.UUID, action string) (uuid.UUID, error) {
 	if err := requireFinanceVisibility(ctx, company); err != nil {
 		return uuid.Nil, err
 	}
@@ -135,13 +142,13 @@ func (r *Repository) authorizeBankAccountCompany(ctx context.Context, company uu
 }
 
 func (r *Repository) CreateBankAccount(ctx context.Context, key string, input BankAccount) (BankAccount, bool, error) {
-	tenant, err := r.authorizeBankAccountCompany(ctx, input.CompanyID, "write")
+	tenant, err := r.authorizeFinanceCompanyTarget(ctx, input.CompanyID, "write")
 	if err != nil {
 		return BankAccount{}, false, err
 	}
 	active, err := db.CompanyFromContext(ctx)
 	if err != nil || active != input.CompanyID {
-		return BankAccount{}, false, financeCompanyMismatch{companyID: input.CompanyID}
+		return BankAccount{}, false, financeCompanyMismatch{companyID: input.CompanyID, message: "troque para a empresa ativa da sessão"}
 	}
 	var item BankAccount
 	created := false
@@ -251,7 +258,7 @@ func (r *Repository) ListBankAccounts(ctx context.Context, company uuid.UUID, st
 	if company == uuid.Nil || (status != "" && status != "active" && status != "inactive") || limit < 1 || limit > 101 || offset < 0 {
 		return nil, ErrInvalidHTTPFinanceRequest
 	}
-	tenant, err := r.authorizeBankAccountCompany(ctx, company, "read")
+	tenant, err := r.authorizeFinanceCompanyTarget(ctx, company, "read")
 	if err != nil {
 		return nil, err
 	}
@@ -336,6 +343,32 @@ func (h productionHandler) listBankAccounts(w http.ResponseWriter, r *http.Reque
 		items = items[:limit]
 	}
 	writeFinanceProductionJSON(w, http.StatusOK, map[string]any{"items": items, "next_offset": next})
+}
+
+// requireActiveBankAccountForNewWrite aplica as guardas novas de conta em
+// escrita nova (§5.3/§5.4): depois da visibilidade/coerência feita por
+// requirePaymentReferencesScope, exige conta ativa (409 BANK_ACCOUNT_INACTIVE)
+// e título com empresa (409 BANK_ACCOUNT_COMPANY_REQUIRED). Replay idempotente
+// não passa por aqui.
+func requireActiveBankAccountForNewWrite(ctx context.Context, tx pgx.Tx, tenantID, bankAccountID uuid.UUID, titleCompany *uuid.UUID) error {
+	if bankAccountID == uuid.Nil {
+		return nil
+	}
+	var status string
+	err := tx.QueryRow(ctx, `SELECT status FROM finance.bank_account WHERE tenant_id=$1 AND id=$2`, tenantID, bankAccountID).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if status != "active" {
+		return ErrBankAccountInactive
+	}
+	if titleCompany == nil {
+		return ErrBankAccountCompanyRequired
+	}
+	return nil
 }
 
 // As permissões do alvo são conferidas na mesma fonte usada pelos centros de custo.

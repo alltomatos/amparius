@@ -15,7 +15,7 @@ import (
 // ApprovalOperationalService é o contrato autenticado de aprovação de baixa a
 // pagar (ADR 0058 §3/§8, FIN-03C).
 type ApprovalOperationalService interface {
-	RequestPaymentApproval(ctx context.Context, idempotencyKey string, installmentID, companyID, requestedBy uuid.UUID, amountCents int64) (ApprovalWithDecision, error)
+	RequestPaymentApproval(ctx context.Context, idempotencyKey string, installmentID, companyID, requestedBy uuid.UUID, amountCents int64, bankAccountID uuid.UUID) (ApprovalWithDecision, error)
 	RequestCashCloseApproval(ctx context.Context, idempotencyKey string, sessionID, requestedBy uuid.UUID) (ApprovalWithDecision, error)
 	DecideApproval(ctx context.Context, approvalID, decidedBy, decidedByCompanyID uuid.UUID, decision, note string) (Approval, ApprovalDecision, error)
 	ListApprovals(ctx context.Context, status, kind string, subjectID uuid.UUID) ([]ApprovalWithDecision, error)
@@ -99,6 +99,7 @@ type approvalRequestPayload struct {
 	CashSessionID *string `json:"cash_session_id"`
 	CompanyID     *string `json:"company_id"`
 	AmountCents   *int64  `json:"amount_cents"`
+	BankAccountID *string `json:"bank_account_id"`
 }
 
 func (h approvalHandler) requestApproval(w http.ResponseWriter, r *http.Request) {
@@ -127,6 +128,11 @@ func (h approvalHandler) requestApproval(w http.ResponseWriter, r *http.Request)
 		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "cash_session_id inválido")
 		return
 	}
+	bankAccountID, err := optionalFinanceUUID("bank_account_id", payload.BankAccountID)
+	if err != nil || (payload.BankAccountID != nil && bankAccountID == uuid.Nil) {
+		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "bank_account_id inválido")
+		return
+	}
 	if (installmentID == uuid.Nil) == (sessionID == uuid.Nil) {
 		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "informe installment_id ou cash_session_id (exatamente um)")
 		return
@@ -134,9 +140,10 @@ func (h approvalHandler) requestApproval(w http.ResponseWriter, r *http.Request)
 	if sessionID != uuid.Nil {
 		// Sessão sincronizada pelo relay: expected/counted/difference e a
 		// empresa vêm do estado persistido da sessão/ponto, nunca do corpo
-		// (ADR 0058 §6.1, B3 da CAIXA-02).
-		if payload.CompanyID != nil || payload.AmountCents != nil {
-			writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "company_id e amount_cents não se aplicam a cash_session_id")
+		// (ADR 0058 §6.1, B3 da CAIXA-02). #274: bank_account_id também não
+		// se aplica a pedido de fechamento de caixa.
+		if payload.CompanyID != nil || payload.AmountCents != nil || payload.BankAccountID != nil {
+			writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "company_id, amount_cents e bank_account_id não se aplicam a cash_session_id")
 			return
 		}
 		approval, err := h.service.RequestCashCloseApproval(r.Context(), key, sessionID, principal.UserID)
@@ -159,7 +166,7 @@ func (h approvalHandler) requestApproval(w http.ResponseWriter, r *http.Request)
 		writeFinanceProductionError(w, r, http.StatusBadRequest, "VALIDATION_ERROR", "amount_cents é obrigatório")
 		return
 	}
-	approval, err := h.service.RequestPaymentApproval(r.Context(), key, installmentID, companyID, principal.UserID, *payload.AmountCents)
+	approval, err := h.service.RequestPaymentApproval(r.Context(), key, installmentID, companyID, principal.UserID, *payload.AmountCents, bankAccountID)
 	if err != nil {
 		writeApprovalServiceError(w, r, err)
 		return
@@ -249,15 +256,16 @@ func (h approvalHandler) listApprovals(w http.ResponseWriter, r *http.Request) {
 func approvalResponse(item Approval, decision *ApprovalDecision) map[string]any {
 	status := "pending"
 	response := map[string]any{
-		"approval_id":  item.ID,
-		"company_id":   item.CompanyID,
-		"kind":         item.Kind,
-		"subject_type": item.SubjectType,
-		"subject_id":   item.SubjectID,
-		"amount_cents": item.AmountCents,
-		"reason_code":  item.ReasonCode,
-		"requested_by": item.RequestedBy,
-		"requested_at": item.RequestedAt.UTC().Format(time.RFC3339Nano),
+		"approval_id":     item.ID,
+		"company_id":      item.CompanyID,
+		"bank_account_id": optionalID(item.BankAccountID),
+		"kind":            item.Kind,
+		"subject_type":    item.SubjectType,
+		"subject_id":      item.SubjectID,
+		"amount_cents":    item.AmountCents,
+		"reason_code":     item.ReasonCode,
+		"requested_by":    item.RequestedBy,
+		"requested_at":    item.RequestedAt.UTC().Format(time.RFC3339Nano),
 	}
 	// requested_by_name/decided_by_name são opcionais: só aparecem quando o
 	// nome resolve no tenant. Ausência não é erro (fail-open de exibição); a

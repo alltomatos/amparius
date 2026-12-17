@@ -75,8 +75,11 @@ type PaymentThreshold struct {
 // seguintes.
 type Approval struct {
 	ID, TenantID, CompanyID, SubjectID, RequestedBy uuid.UUID
-	Kind, SubjectType, ReasonCode, IdempotencyKey   string
-	AmountCents                                     int64
+	// BankAccountID é a conta escolhida no pedido de liberação de pagamento
+	// AP (#274 §3.4); uuid.Nil quando ausente/legado/pedido de caixa.
+	BankAccountID                                 uuid.UUID
+	Kind, SubjectType, ReasonCode, IdempotencyKey string
+	AmountCents                                   int64
 	// Expected/Counted/Difference são o snapshot com sinal do fechamento de
 	// caixa ou de lote (ADR 0058 §3); nulos em payment_release.
 	ExpectedAmountCents, CountedAmountCents, DifferenceAmountCents *int64
@@ -117,19 +120,21 @@ type ApprovalDecision struct {
 
 const approvalColumns = `id,tenant_id,company_id,kind,subject_type,subject_id,(amount*100)::bigint,
 	(expected_amount*100)::bigint,(counted_amount*100)::bigint,(difference_amount*100)::bigint,
-	reason_code,requested_by,requested_at,idempotency_key`
+	reason_code,requested_by,requested_at,idempotency_key,
+	COALESCE(bank_account_id,'00000000-0000-0000-0000-000000000000'::uuid)`
 
 // approvalQualifiedColumns é o mesmo conjunto qualificado para consultas com
 // LEFT JOIN em finance.approval_decision (id/tenant_id colidiriam sem alias).
 const approvalQualifiedColumns = `a.id,a.tenant_id,a.company_id,a.kind,a.subject_type,a.subject_id,(a.amount*100)::bigint,
 	(a.expected_amount*100)::bigint,(a.counted_amount*100)::bigint,(a.difference_amount*100)::bigint,
-	a.reason_code,a.requested_by,a.requested_at,a.idempotency_key`
+	a.reason_code,a.requested_by,a.requested_at,a.idempotency_key,
+	COALESCE(a.bank_account_id,'00000000-0000-0000-0000-000000000000'::uuid)`
 
 func scanApproval(row pgx.Row) (Approval, error) {
 	var item Approval
 	err := row.Scan(&item.ID, &item.TenantID, &item.CompanyID, &item.Kind, &item.SubjectType, &item.SubjectID,
 		&item.AmountCents, &item.ExpectedAmountCents, &item.CountedAmountCents, &item.DifferenceAmountCents,
-		&item.ReasonCode, &item.RequestedBy, &item.RequestedAt, &item.IdempotencyKey)
+		&item.ReasonCode, &item.RequestedBy, &item.RequestedAt, &item.IdempotencyKey, &item.BankAccountID)
 	return item, err
 }
 
@@ -143,7 +148,7 @@ func scanApprovalWithDecision(row pgx.Row, tenantID uuid.UUID) (ApprovalWithDeci
 	var decidedAt *time.Time
 	err := row.Scan(&item.ID, &item.TenantID, &item.CompanyID, &item.Kind, &item.SubjectType, &item.SubjectID,
 		&item.AmountCents, &item.ExpectedAmountCents, &item.CountedAmountCents, &item.DifferenceAmountCents,
-		&item.ReasonCode, &item.RequestedBy, &item.RequestedAt, &item.IdempotencyKey,
+		&item.ReasonCode, &item.RequestedBy, &item.RequestedAt, &item.IdempotencyKey, &item.BankAccountID,
 		&decisionID, &decision, &decidedBy, &decidedAt, &note)
 	if err != nil {
 		return ApprovalWithDecision{}, err
@@ -168,7 +173,7 @@ func scanApprovalWithDecisionAndActionability(row pgx.Row, tenantID uuid.UUID) (
 	var blockedReason *string
 	if err := row.Scan(&item.ID, &item.TenantID, &item.CompanyID, &item.Kind, &item.SubjectType, &item.SubjectID,
 		&item.AmountCents, &item.ExpectedAmountCents, &item.CountedAmountCents, &item.DifferenceAmountCents,
-		&item.ReasonCode, &item.RequestedBy, &item.RequestedAt, &item.IdempotencyKey,
+		&item.ReasonCode, &item.RequestedBy, &item.RequestedAt, &item.IdempotencyKey, &item.BankAccountID,
 		&decisionID, &decision, &decidedBy, &decidedAt, &note,
 		&blockedReason, &item.Consumed); err != nil {
 		return ApprovalWithDecision{}, err
@@ -309,9 +314,11 @@ func resolvePaymentThresholdCents(ctx context.Context, tx pgx.Tx, tenantID, comp
 // aprovação de uma baixa a pagar acima do teto (ADR 0058 §3, AC-07/AC-32).
 // A chave de idempotência enviada na baixa original é gravada em
 // approval.idempotency_key — domínio separado de payment.idempotency_key —
-// e repetir a mesma chave com o mesmo installment_id/valor devolve o mesmo
-// pedido sem duplicar; corpo diferente é ErrIdempotencyConflict.
-func (r *Repository) RequestPaymentApproval(ctx context.Context, idempotencyKeyValue string, installmentID, companyID, requestedBy uuid.UUID, amountCents int64) (ApprovalWithDecision, error) {
+// e repetir a mesma chave com o mesmo installment_id/valor/empresa/conta
+// devolve o mesmo pedido sem duplicar; corpo diferente é ErrIdempotencyConflict.
+// #274: usa o lock canônico payment-release e a mesma fronteira transacional
+// da baixa AP; a chave já pertencente a um payment é conflito cross-route.
+func (r *Repository) RequestPaymentApproval(ctx context.Context, idempotencyKeyValue string, installmentID, companyID, requestedBy uuid.UUID, amountCents int64, bankAccountID uuid.UUID) (ApprovalWithDecision, error) {
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {
 		return ApprovalWithDecision{}, err
@@ -329,63 +336,12 @@ func (r *Repository) RequestPaymentApproval(ctx context.Context, idempotencyKeyV
 
 	var result ApprovalWithDecision
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if err := lockFinanceKey(ctx, tx, tenantID, "payment-approval", key); err != nil {
+		if err := lockFinanceKey(ctx, tx, tenantID, financePaymentReleaseLock, key); err != nil {
 			return err
 		}
-		// Resolve parcela → título → empresa e autoriza a visibilidade antes
-		// da coerência (#261-A2, parecer 88af8d8 P2): parcela inexistente ou
-		// existente fora do escopo responde igual — 404 ErrNotFound — e só a
-		// referência visível é então checada quanto à coerência com a
-		// empresa pedida no corpo (403 ErrFinanceScopeDenied). Título legado
-		// sem CNPJ só é visível sob escopo global (mesma regra de
-		// requireTitleScope).
-		titleCompanyID, err := installmentCompanyID(ctx, tx, tenantID, installmentID)
-		if err != nil {
-			return err
-		}
-		if titleCompanyID == nil {
-			if err := requireFinanceVisibility(ctx, uuid.Nil); err != nil {
-				return err
-			}
-		} else {
-			if err := requireFinanceVisibility(ctx, *titleCompanyID); err != nil {
-				return err
-			}
-			if *titleCompanyID != companyID {
-				return ErrFinanceScopeDenied
-			}
-		}
-		existing, err := approvalByKey(ctx, tx, tenantID, key)
-		if err == nil {
-			if existing.SubjectType != "installment" || existing.SubjectID != installmentID ||
-				existing.AmountCents != amountCents || existing.CompanyID != companyID {
-				return ErrIdempotencyConflict
-			}
-			result = existing
-			return nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		approval, err := scanApproval(tx.QueryRow(ctx, `
-			INSERT INTO finance.approval (tenant_id,company_id,kind,subject_type,subject_id,amount,reason_code,requested_by,idempotency_key)
-			VALUES ($1,$2,'payment_release','installment',$3,$4::numeric,'above_threshold',$5,$6)
-			RETURNING `+approvalColumns, tenantID, companyID, installmentID, centsToNumericMust(amountCents), requestedBy, key))
-		if err != nil {
-			return fmt.Errorf("gravar pedido de aprovação: %w", err)
-		}
-		if _, auditErr := audit.AppendTx(ctx, tx, audit.Entry{
-			Action:         "finance.payment.approval_requested",
-			ResourceType:   "finance.approval",
-			ResourceID:     approval.ID,
-			Outcome:        audit.OutcomeSuccess,
-			Detail:         []byte(fmt.Sprintf(`{"installment_id":%q,"amount_cents":%d}`, installmentID, amountCents)),
-			RetentionUntil: time.Now().UTC().Add(financeAuditRetention),
-		}); auditErr != nil {
-			return auditErr
-		}
-		result = ApprovalWithDecision{Approval: approval}
-		return nil
+		var txErr error
+		result, txErr = requestPaymentApprovalTx(ctx, tx, tenantID, key, installmentID, companyID, requestedBy, amountCents, bankAccountID)
+		return txErr
 	})
 	if err != nil {
 		return ApprovalWithDecision{}, err
@@ -393,6 +349,81 @@ func (r *Repository) RequestPaymentApproval(ctx context.Context, idempotencyKeyV
 	items := []ApprovalWithDecision{result}
 	r.enrichApprovalNames(ctx, tenantID, items)
 	return items[0], nil
+}
+
+// requestPaymentApprovalTx é o corpo transacional do pedido de aprovação de
+// parcela, sem abrir transação nem adquirir lock (o chamador detém o lock
+// canônico payment-release no mesmo tx).
+func requestPaymentApprovalTx(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, key string, installmentID, companyID, requestedBy uuid.UUID, amountCents int64, bankAccountID uuid.UUID) (ApprovalWithDecision, error) {
+	if installmentID == uuid.Nil || companyID == uuid.Nil || requestedBy == uuid.Nil {
+		return ApprovalWithDecision{}, ErrNotFound
+	}
+	if err := validateAmount(amountCents, true); err != nil {
+		return ApprovalWithDecision{}, err
+	}
+	// Resolve parcela → título → empresa e autoriza a visibilidade antes
+	// da coerência (#261-A2): parcela inexistente ou fora do escopo → 404;
+	// título visível de outra empresa que a declarada → 403.
+	titleCompanyID, err := installmentCompanyID(ctx, tx, tenantID, installmentID)
+	if err != nil {
+		return ApprovalWithDecision{}, err
+	}
+	if titleCompanyID == nil {
+		if err := requireFinanceVisibility(ctx, uuid.Nil); err != nil {
+			return ApprovalWithDecision{}, err
+		}
+	} else {
+		if err := requireFinanceVisibility(ctx, *titleCompanyID); err != nil {
+			return ApprovalWithDecision{}, err
+		}
+		if *titleCompanyID != companyID {
+			return ApprovalWithDecision{}, ErrFinanceScopeDenied
+		}
+	}
+	// Cross-route replay (AC-35 estendida): se a chave já é de um pagamento,
+	// POST /approvals conflita em vez de criar/repetir pedido.
+	if _, paymentErr := paymentByKey(ctx, tx, tenantID, key); paymentErr == nil {
+		return ApprovalWithDecision{}, ErrIdempotencyConflict
+	} else if !errors.Is(paymentErr, pgx.ErrNoRows) {
+		return ApprovalWithDecision{}, paymentErr
+	}
+	existing, err := approvalByKey(ctx, tx, tenantID, key)
+	if err == nil {
+		if existing.Kind != "payment_release" || existing.SubjectType != "installment" || existing.SubjectID != installmentID ||
+			existing.AmountCents != amountCents || existing.CompanyID != companyID || existing.BankAccountID != bankAccountID {
+			return ApprovalWithDecision{}, ErrIdempotencyConflict
+		}
+		return existing, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return ApprovalWithDecision{}, err
+	}
+	if bankAccountID != uuid.Nil {
+		if err := requirePaymentReferencesScope(ctx, tx, tenantID, uuid.Nil, bankAccountID, titleCompanyID); err != nil {
+			return ApprovalWithDecision{}, err
+		}
+		if err := requireActiveBankAccountForNewWrite(ctx, tx, tenantID, bankAccountID, titleCompanyID); err != nil {
+			return ApprovalWithDecision{}, err
+		}
+	}
+	approval, err := scanApproval(tx.QueryRow(ctx, `
+		INSERT INTO finance.approval (tenant_id,company_id,kind,subject_type,subject_id,amount,reason_code,requested_by,idempotency_key,bank_account_id)
+		VALUES ($1,$2,'payment_release','installment',$3,$4::numeric,'above_threshold',$5,$6,$7)
+		RETURNING `+approvalColumns, tenantID, companyID, installmentID, centsToNumericMust(amountCents), requestedBy, key, optionalUUID(bankAccountID)))
+	if err != nil {
+		return ApprovalWithDecision{}, fmt.Errorf("gravar pedido de aprovação: %w", err)
+	}
+	if _, auditErr := audit.AppendTx(ctx, tx, audit.Entry{
+		Action:         "finance.payment.approval_requested",
+		ResourceType:   "finance.approval",
+		ResourceID:     approval.ID,
+		Outcome:        audit.OutcomeSuccess,
+		Detail:         []byte(fmt.Sprintf(`{"installment_id":%q,"amount_cents":%d}`, installmentID, amountCents)),
+		RetentionUntil: time.Now().UTC().Add(financeAuditRetention),
+	}); auditErr != nil {
+		return ApprovalWithDecision{}, auditErr
+	}
+	return ApprovalWithDecision{Approval: approval}, nil
 }
 
 // approvalByKey devolve o pedido da chave de idempotência já com a decisão,
@@ -870,6 +901,7 @@ func (r *Repository) ListApprovals(ctx context.Context, status, kind string, sub
 			SELECT a.id,a.tenant_id,a.company_id,a.kind,a.subject_type,a.subject_id,(a.amount*100)::bigint,
 				(a.expected_amount*100)::bigint,(a.counted_amount*100)::bigint,(a.difference_amount*100)::bigint,
 				a.reason_code,a.requested_by,a.requested_at,a.idempotency_key,
+				COALESCE(a.bank_account_id,'00000000-0000-0000-0000-000000000000'::uuid),
 				d.id, d.decision, d.decided_by, d.decided_at, COALESCE(d.note,''),
 				`+approvalCashActionabilityColumns+`,
 				EXISTS(SELECT 1 FROM finance.payment p WHERE p.tenant_id = a.tenant_id AND p.approval_id = a.id)
@@ -990,22 +1022,37 @@ func (r *Repository) SettlePayableInstallment(ctx context.Context, idempotencyKe
 	if err != nil {
 		return Payment{}, Settlement{}, Approval{}, err
 	}
+	if installmentID == uuid.Nil {
+		return Payment{}, Settlement{}, Approval{}, ErrNotFound
+	}
+	if err := validateAmount(paymentAmountCents, true); err != nil {
+		return Payment{}, Settlement{}, Approval{}, err
+	}
+	key, err := idempotencyKey(idempotencyKeyValue)
+	if err != nil {
+		return Payment{}, Settlement{}, Approval{}, err
+	}
 	// paidAtExplicit: só compara paid_at no replay quando o cliente enviou um
 	// valor; quando omitido (zero), o servidor usa "agora" a cada chamada e
-	// não deve ser comparado (decisão do Líder, rework #4). O instante
-	// resolvido (effectivePaidAt) serve só para resolver o teto vigente; o
-	// paidAt original (zero quando omitido) é preservado ao delegar para
-	// SettleInstallment, que assim mantém paidAtExplicit=false também no
-	// replay concorrente dentro da transação de gravação (rework #6: antes a
-	// retomada preenchia paid_at aqui e SettleInstallment comparava dois
-	// time.Now() diferentes como se fossem data explícita divergente).
+	// não deve ser comparado (rework #4). effectivePaidAt serve só para o teto;
+	// o paidAt original (zero quando omitido) é preservado na baixa.
 	paidAtExplicit := !paidAt.IsZero()
 	effectivePaidAt := paidAt
 	if effectivePaidAt.IsZero() {
 		effectivePaidAt = time.Now()
 	}
 
+	var payment Payment
+	var settlement Settlement
+	var approval Approval
+	var approvalRequired bool
+	// #274 §§5.4/5.5: uma única transação e um único lock canônico por
+	// tenant+chave (payment-release) cobrem replay de pagamento, replay/criação
+	// de pedido, guardas de pedido novo, decisão de teto, escrita e auditoria.
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := lockFinanceKey(ctx, tx, tenantID, financePaymentReleaseLock, key); err != nil {
+			return err
+		}
 		if err := requireInstallmentScope(ctx, tx, tenantID, installmentID); err != nil {
 			return err
 		}
@@ -1020,9 +1067,6 @@ func (r *Repository) SettlePayableInstallment(ctx context.Context, idempotencyKe
 		} else if *titleCompany != companyID {
 			return ErrFinanceScopeDenied
 		}
-		if err := requirePaymentReferencesScope(ctx, tx, tenantID, cashSessionID, bankAccountID, titleCompany); err != nil {
-			return err
-		}
 		var direction string
 		row := tx.QueryRow(ctx, `SELECT t.direction FROM finance.installment i JOIN finance.title t ON t.tenant_id=i.tenant_id AND t.id=i.title_id WHERE i.tenant_id=$1 AND i.id=$2`, tenantID, installmentID)
 		if scanErr := row.Scan(&direction); scanErr != nil {
@@ -1034,71 +1078,29 @@ func (r *Repository) SettlePayableInstallment(ctx context.Context, idempotencyKe
 		if direction != "payable" {
 			return ErrInvalidApprovalDecision
 		}
-		return nil
-	})
-	if err != nil {
-		return Payment{}, Settlement{}, Approval{}, err
-	}
 
-	if approvalID == uuid.Nil {
-		var thresholdCents *int64
-		err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-			thresholdCents, err = resolvePaymentThresholdCents(ctx, tx, tenantID, companyID, effectivePaidAt)
-			return err
-		})
-		if err != nil {
-			return Payment{}, Settlement{}, Approval{}, err
-		}
-		if thresholdCents == nil || paymentAmountCents > *thresholdCents {
-			approval, err := r.RequestPaymentApproval(ctx, idempotencyKeyValue, installmentID, companyID, requestedBy, paymentAmountCents)
-			if err != nil {
-				return Payment{}, Settlement{}, Approval{}, err
-			}
-			return Payment{}, Settlement{}, approval.Approval, ErrApprovalRequired
-		}
-		payment, settlement, err := r.SettleInstallment(ctx, idempotencyKeyValue, installmentID, paymentAmountCents, paidAt, method, reference, bankAccountID, cashSessionID)
-		return payment, settlement, Approval{}, err
-	}
-
-	key, err := idempotencyKey(idempotencyKeyValue)
-	if err != nil {
-		return Payment{}, Settlement{}, Approval{}, err
-	}
-
-	var approval Approval
-	var replayPayment Payment
-	var replaySettlement Settlement
-	var replayed bool
-	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		// AC-06: o replay de uma baixa aprovada precisa ser resolvido antes da
-		// checagem de "aprovação já usada". A mesma (tenant, Idempotency-Key)
-		// que SettleInstallment usa é consultada aqui: se o pagamento já
-		// existe, devolve-se o mesmo payment/settlement sem gravar nada; corpo
-		// divergente (parcela, valor ou aprovação) é conflito. Só quando não há
-		// pagamento com a chave o fluxo segue para validar a aprovação.
-		if err := lockFinanceKey(ctx, tx, tenantID, "settlement", key); err != nil {
-			return err
-		}
+		// (1) Pagamento existente pela Idempotency-Key: replay/compare antes de
+		// qualquer guarda nova, teto ou criação de pedido. Replay válido admite
+		// conta depois desativada; corpo divergente é conflito.
 		existing, lookupErr := paymentByKey(ctx, tx, tenantID, key)
 		if lookupErr == nil {
-			titleCompany, titleErr := installmentCompanyID(ctx, tx, tenantID, installmentID)
-			if titleErr != nil {
-				return titleErr
-			}
 			if err := requirePaymentReferencesScope(ctx, tx, tenantID, existing.CashSessionID, existing.BankAccountID, titleCompany); err != nil {
 				return err
 			}
-			loadedApproval, approvalErr := scanApproval(tx.QueryRow(ctx, `SELECT `+approvalColumns+` FROM finance.approval WHERE tenant_id=$1 AND id=$2`, tenantID, approvalID))
-			if approvalErr != nil {
-				if errors.Is(approvalErr, pgx.ErrNoRows) {
-					return ErrNotFound
+			if approvalID != uuid.Nil {
+				loadedApproval, approvalErr := scanApproval(tx.QueryRow(ctx, `SELECT `+approvalColumns+` FROM finance.approval WHERE tenant_id=$1 AND id=$2`, tenantID, approvalID))
+				if approvalErr != nil {
+					if errors.Is(approvalErr, pgx.ErrNoRows) {
+						return ErrNotFound
+					}
+					return approvalErr
 				}
-				return approvalErr
-			}
-			// AP-1 também vale no replay: a Idempotency-Key usada por outro
-			// solicitante não devolve o pagamento de quem a gerou de verdade.
-			if loadedApproval.RequestedBy != requestedBy {
-				return ErrApprovalRequesterMismatch
+				// AP-1 também vale no replay: a chave usada por outro
+				// solicitante não devolve o pagamento de quem a gerou.
+				if loadedApproval.RequestedBy != requestedBy {
+					return ErrApprovalRequesterMismatch
+				}
+				approval = loadedApproval
 			}
 			if existing.InstallmentID != installmentID || existing.AmountCents != paymentAmountCents || existing.ApprovalID != approvalID ||
 				existing.CashSessionID != cashSessionID || existing.BankAccountID != bankAccountID ||
@@ -1111,35 +1113,90 @@ func (r *Repository) SettlePayableInstallment(ctx context.Context, idempotencyKe
 			if settlementErr != nil {
 				return settlementErr
 			}
-			replayPayment = existing
-			replaySettlement = settlementRow
-			approval = loadedApproval
-			replayed = true
+			payment = existing
+			settlement = settlementRow
 			return nil
 		}
 		if !errors.Is(lookupErr, pgx.ErrNoRows) {
 			return lookupErr
 		}
 
-		approval, err = scanApproval(tx.QueryRow(ctx, `SELECT `+approvalColumns+` FROM finance.approval WHERE tenant_id=$1 AND id=$2`, tenantID, approvalID))
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+		if approvalID == uuid.Nil {
+			// (2) Pedido de aprovação existente pela mesma chave: idêntico
+			// devolve 409 APPROVAL_REQUIRED com o approval_id original, sem
+			// linha nova, sem revalidar conta ativa e sem consultar teto.
+			existingApproval, approvalErr := approvalByKey(ctx, tx, tenantID, key)
+			if approvalErr == nil {
+				if existingApproval.Kind != "payment_release" || existingApproval.SubjectType != "installment" ||
+					existingApproval.SubjectID != installmentID || existingApproval.AmountCents != paymentAmountCents ||
+					existingApproval.CompanyID != companyID || existingApproval.BankAccountID != bankAccountID {
+					return ErrIdempotencyConflict
+				}
+				approval = existingApproval.Approval
+				approvalRequired = true
+				return nil
+			}
+			if !errors.Is(approvalErr, pgx.ErrNoRows) {
+				return approvalErr
+			}
+
+			// (3) Sem pagamento nem pedido: guardas de pedido novo, teto e
+			// escrita na mesma transação.
+			if err := requirePaymentReferencesScope(ctx, tx, tenantID, cashSessionID, bankAccountID, titleCompany); err != nil {
+				return err
+			}
+			if err := requireActiveBankAccountForNewWrite(ctx, tx, tenantID, bankAccountID, titleCompany); err != nil {
+				return err
+			}
+			if cashSessionID != uuid.Nil {
+				if err := requireOpenCashSession(ctx, tx, tenantID, cashSessionID); err != nil {
+					return err
+				}
+			}
+			thresholdCents, thresholdErr := resolvePaymentThresholdCents(ctx, tx, tenantID, companyID, effectivePaidAt)
+			if thresholdErr != nil {
+				return thresholdErr
+			}
+			if thresholdCents == nil || paymentAmountCents > *thresholdCents {
+				createdApproval, createErr := requestPaymentApprovalTx(ctx, tx, tenantID, key, installmentID, companyID, requestedBy, paymentAmountCents, bankAccountID)
+				if createErr != nil {
+					return createErr
+				}
+				approval = createdApproval.Approval
+				approvalRequired = true
+				return nil
+			}
+			paid, settled, settleErr := settleInstallmentTx(ctx, tx, tenantID, key, installmentID, paymentAmountCents, paidAt, paidAtExplicit, method, reference, bankAccountID, cashSessionID, uuid.Nil)
+			if settleErr != nil {
+				return settleErr
+			}
+			payment, settlement = paid, settled
+			return nil
+		}
+
+		// (5) Retomada com approval_id: mesma transação/lock; pagamento
+		// existente já foi resolvido acima; sem pagamento, valida o pedido e
+		// aplica as guardas de escrita nova à conta escolhida no corpo.
+		loadedApproval, approvalErr := scanApproval(tx.QueryRow(ctx, `SELECT `+approvalColumns+` FROM finance.approval WHERE tenant_id=$1 AND id=$2`, tenantID, approvalID))
+		if approvalErr != nil {
+			if errors.Is(approvalErr, pgx.ErrNoRows) {
 				return ErrNotFound
 			}
-			return err
+			return approvalErr
 		}
-		if approval.SubjectID != installmentID || approval.AmountCents != paymentAmountCents {
+		if loadedApproval.Kind != "payment_release" || loadedApproval.SubjectType != "installment" ||
+			loadedApproval.SubjectID != installmentID || loadedApproval.AmountCents != paymentAmountCents {
 			return ErrApprovalNotGranted
 		}
-		if approval.RequestedBy != requestedBy {
+		if loadedApproval.RequestedBy != requestedBy {
 			return ErrApprovalRequesterMismatch
 		}
-		decision, err := approvalDecisionByApprovalID(ctx, tx, tenantID, approvalID)
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+		decision, decisionErr := approvalDecisionByApprovalID(ctx, tx, tenantID, approvalID)
+		if decisionErr != nil {
+			if errors.Is(decisionErr, pgx.ErrNoRows) {
 				return ErrApprovalNotGranted
 			}
-			return err
+			return decisionErr
 		}
 		if decision.Decision != "approved" {
 			return ErrApprovalNotGranted
@@ -1151,15 +1208,29 @@ func (r *Repository) SettlePayableInstallment(ctx context.Context, idempotencyKe
 		if used {
 			return ErrApprovalAlreadyUsed
 		}
+		if err := requirePaymentReferencesScope(ctx, tx, tenantID, cashSessionID, bankAccountID, titleCompany); err != nil {
+			return err
+		}
+		if err := requireActiveBankAccountForNewWrite(ctx, tx, tenantID, bankAccountID, titleCompany); err != nil {
+			return err
+		}
+		if cashSessionID != uuid.Nil {
+			if err := requireOpenCashSession(ctx, tx, tenantID, cashSessionID); err != nil {
+				return err
+			}
+		}
+		paid, settled, settleErr := settleInstallmentTx(ctx, tx, tenantID, key, installmentID, paymentAmountCents, paidAt, paidAtExplicit, method, reference, bankAccountID, cashSessionID, approvalID)
+		if settleErr != nil {
+			return settleErr
+		}
+		payment, settlement, approval = paid, settled, loadedApproval
 		return nil
 	})
 	if err != nil {
 		return Payment{}, Settlement{}, Approval{}, err
 	}
-	if replayed {
-		return replayPayment, replaySettlement, approval, nil
+	if approvalRequired {
+		return Payment{}, Settlement{}, approval, ErrApprovalRequired
 	}
-
-	payment, settlement, err := r.SettleInstallment(ctx, idempotencyKeyValue, installmentID, paymentAmountCents, paidAt, method, reference, bankAccountID, cashSessionID, approvalID)
-	return payment, settlement, approval, err
+	return payment, settlement, approval, nil
 }

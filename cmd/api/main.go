@@ -601,7 +601,7 @@ func withFinanceScope(resolver platformauth.FinanceScopeResolver, routes []https
 		middleware := platformauth.RequireFinanceScope(resolver)
 		switch routes[i].Pattern {
 		case "GET /v1/finance/cost-centers", "PATCH /v1/finance/titles/{id}/cost-center",
-			"GET /v1/finance/bank-accounts", "POST /v1/finance/bank-accounts":
+			"GET /v1/finance/bank-accounts", "POST /v1/finance/bank-accounts", "GET /v1/finance/cash-flow":
 			middleware = platformauth.ResolveFinanceScopeForTarget(resolver)
 		}
 		routes[i].Handler = middleware(routes[i].Handler)

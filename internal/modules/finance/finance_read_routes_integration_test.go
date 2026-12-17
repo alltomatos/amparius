@@ -269,8 +269,8 @@ func TestFinanceReadRoutes_FINReads(t *testing.T) {
 	var bankAccountID uuid.UUID
 	if err := database.WithTenantTx(ctxA, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
-			INSERT INTO finance.bank_account (tenant_id, name, kind, status)
-			VALUES ($1, $2, $3, $4) RETURNING id`, tenantA, "Conta FINREAD", "checking", "active").Scan(&bankAccountID)
+			INSERT INTO finance.bank_account (tenant_id, company_id, name, kind, status)
+			VALUES ($1, $2, $3, $4, $5) RETURNING id`, tenantA, companyA, "Conta FINREAD", "checking", "active").Scan(&bankAccountID)
 	}); err != nil {
 		t.Fatalf("criar conta bancária: %v", err)
 	}
@@ -289,7 +289,14 @@ func TestFinanceReadRoutes_FINReads(t *testing.T) {
 		t.Fatalf("abrir sessão de caixa: %v", err)
 	}
 
-	fieldsTitle := newTitle(200000)
+	// #274: título com empresa + conta bancária da mesma empresa (título
+	// legado sem empresa não vincula conta em escrita nova).
+	fieldsTitle, err := repository.CreateTitle(ctxA, finance.Title{
+		Direction: "receivable", AmountCents: 200000,
+		DueDate: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC), Status: "open", Origin: "manual", CompanyID: companyA})
+	if err != nil {
+		t.Fatalf("criar título com empresa: %v", err)
+	}
 	electronicInstallment := newInstallment(fieldsTitle.ID, 1, 100000)
 	cashInstallment := newInstallment(fieldsTitle.ID, 2, 100000)
 

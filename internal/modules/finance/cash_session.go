@@ -105,6 +105,11 @@ func scanCashSession(row pgx.Row) (CashSession, error) {
 	return item, err
 }
 
+// financePaymentReleaseLock é o lock canônico único por tenant+Idempotency-Key
+// do fluxo de baixa/aprovação de parcela (#274 §§5.4/5.5): serializa
+// POST /payments e POST /approvals entre si e retries concorrentes.
+const financePaymentReleaseLock = "payment-release"
+
 // Serialize submissions of the same key before any validation that depends on
 // mutable state. Unique indexes also enforce the identity at rest.
 func lockFinanceKey(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, operation, key string) error {

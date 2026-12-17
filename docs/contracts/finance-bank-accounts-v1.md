@@ -1,14 +1,18 @@
 # Contrato HTTP financeiro v1 — contas bancárias (#274)
 
-Status: **proposta de contrato v4 (desenho #274), 16/12/2026 — não
-implementado.** Revisão v4 aplica os 2 P2 de AP do parecer do Analista e as
+Status: **contrato v4 aprovado e implementado no backend (Go A + Go B),
+16/12/2026.** A fatia Go A (`721c456`) entregou `POST/GET /v1/finance/bank-accounts`,
+migration `0082` e preflight; a fatia Go B entregou projeção autorizada/
+filtrada/limitada, migration `0083`, baixa/AP com `bank_account_id`, replay
+cross-route e lock canônico `payment-release`. A UI/client web segue em fatia
+própria. Revisão v4 aplica os 2 P2 de AP do parecer do Analista e as
 decisões do Analista/Líder de 16/12/2026: ordem AP pagamento existente →
 pedido de aprovação existente → guardas de pedido novo → teto/escrita, fronteira
 transacional única com lock canônico `payment-release`, adendo à ADR 0058
 "Adendo de 16/12/2026 — #274: contas bancárias e aprovação AP" (referenciando
-§§1, 3, 7, 8 e 10), migration `0083` aceita com FK provada via API e
-remediação manual de saldos legados como follow-up (preflight read-only antes
-da HML). Desenho em
+§§1, 3, 7, 8 e 10), migration `0083` com FK composta provada via API e em
+insert direto, e remediação manual de saldos legados como follow-up (preflight
+read-only antes da HML). Desenho em
 [financeiro-274-contas-bancarias.md](../design/financeiro-274-contas-bancarias.md).
 Base `/v1`. Todas as rotas exigem `Authorization: Bearer <token>`; tenant e
 empresa vêm do principal autenticado, nunca de cabeçalho. O tenant é aplicado

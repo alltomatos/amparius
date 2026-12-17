@@ -14,7 +14,10 @@ import (
 
 var ErrFinanceCompanyMismatch = errors.New("empresa ativa diverge da empresa do título")
 
-type financeCompanyMismatch struct{ companyID uuid.UUID }
+type financeCompanyMismatch struct {
+	companyID uuid.UUID
+	message   string
+}
 
 func (e financeCompanyMismatch) Error() string { return ErrFinanceCompanyMismatch.Error() }
 func (e financeCompanyMismatch) Unwrap() error { return ErrFinanceCompanyMismatch }

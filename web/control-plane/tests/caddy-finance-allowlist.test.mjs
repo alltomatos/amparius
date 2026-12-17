@@ -221,3 +221,11 @@ test("POST de contas bancárias usa o limite de 4 KB do @finance_create", () => 
   assert.ok(!blocks.find((b) => b.name === "finance_list")?.paths.includes(bankAccounts + "/extra"));
   assert.match(caddy, /handle @finance_create \{\s*request_body \{\s*max_size 4KB/);
 });
+test("projeção de fluxo projetado continua em GET exato na allowlist", () => {
+  assert.ok(financeList.paths.includes("/v1/finance/cash-flow"));
+  assert.ok(allows("GET", "/v1/finance/cash-flow"));
+  assert.ok(!allows("POST", "/v1/finance/cash-flow"));
+  for (const path of ["/v1/finance/cash-flow/", "/v1/finance/cash-flow/extra", "/v1/finance/cash-flowX"]) {
+    assert.ok(!allows("GET", path), `GET ${path} não deveria casar allowlist`);
+  }
+});

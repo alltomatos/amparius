@@ -343,6 +343,13 @@ func (h productionHandler) createPayment(w http.ResponseWriter, r *http.Request)
 		if err != nil {
 			if errors.Is(err, ErrApprovalRequired) {
 				response := approvalResponse(approval, nil)
+				if loader, ok := h.service.(interface {
+					GetApproval(context.Context, uuid.UUID) (ApprovalWithDecision, error)
+				}); ok && approval.ID != uuid.Nil {
+					if current, loadErr := loader.GetApproval(r.Context(), approval.ID); loadErr == nil {
+						response = approvalResponse(current.Approval, current.Decision)
+					}
+				}
 				writeFinanceProductionJSON(w, http.StatusConflict, map[string]any{
 					"code":        "APPROVAL_REQUIRED",
 					"message":     "baixa acima do teto exige aprovação",
@@ -417,23 +424,41 @@ func cashFlowResponse(p CashFlowProjection) map[string]any {
 			"balance_cents": d.BalanceCents,
 		})
 	}
+	excluded := make([]map[string]any, 0, len(p.BankOpeningBalanceExcluded))
+	for _, item := range p.BankOpeningBalanceExcluded {
+		var openingAt any
+		if item.OpeningBalanceAt != nil {
+			openingAt = *item.OpeningBalanceAt
+		}
+		excluded = append(excluded, map[string]any{
+			"bank_account_id":       item.BankAccountID.String(),
+			"reason":                item.Reason,
+			"opening_balance_cents": item.OpeningBalanceCents,
+			"opening_balance_at":    openingAt,
+		})
+	}
 	return map[string]any{
-		"company_id":             p.CompanyID.String(),
-		"horizon_days":           p.HorizonDays,
-		"start_date":             p.StartDate.Format("2006-01-02"),
-		"opening_balance_cents":  p.OpeningBalanceCents,
-		"bank_balance_available": p.BankBalanceAvailable,
-		"entries":                entries,
-		"daily_balance":          daily,
-		"closing_balance_cents":  p.ClosingBalanceCents,
+		"company_id":                    p.CompanyID.String(),
+		"horizon_days":                  p.HorizonDays,
+		"start_date":                    p.StartDate.Format("2006-01-02"),
+		"opening_balance_cents":         p.OpeningBalanceCents,
+		"bank_balance_available":        p.BankBalanceAvailable,
+		"entries":                       entries,
+		"daily_balance":                 daily,
+		"closing_balance_cents":         p.ClosingBalanceCents,
+		"bank_opening_balance_excluded": excluded,
 	}
 }
 
 func writeFinanceProductionServiceError(w http.ResponseWriter, r *http.Request, err error) {
 	var mismatch financeCompanyMismatch
 	if errors.As(err, &mismatch) {
+		message := mismatch.message
+		if message == "" {
+			message = "troque para a empresa do título"
+		}
 		writeFinanceProductionJSON(w, http.StatusConflict, map[string]any{
-			"code": "FINANCE_COMPANY_MISMATCH", "message": "troque para a empresa do título",
+			"code": "FINANCE_COMPANY_MISMATCH", "message": message,
 			"details": map[string]any{"company_id": optionalID(mismatch.companyID)}, "traceId": observability.TraceIDFromContext(r.Context()),
 		})
 		return
@@ -445,6 +470,10 @@ func writeFinanceProductionServiceError(w http.ResponseWriter, r *http.Request, 
 		writeFinanceProductionError(w, r, http.StatusConflict, "TITLE_CANCELLED", "titulo cancelado")
 	case errors.Is(err, errBankAccountDuplicate):
 		writeFinanceProductionError(w, r, http.StatusConflict, "BANK_ACCOUNT_DUPLICATE", "já existe conta bancária com o mesmo banco, agência e número nesta empresa")
+	case errors.Is(err, ErrBankAccountInactive):
+		writeFinanceProductionError(w, r, http.StatusConflict, "BANK_ACCOUNT_INACTIVE", "conta bancária inativa; escolha uma conta ativa ou baixe sem conta")
+	case errors.Is(err, ErrBankAccountCompanyRequired):
+		writeFinanceProductionError(w, r, http.StatusConflict, "BANK_ACCOUNT_COMPANY_REQUIRED", "título sem empresa vinculada não aceita conta bancária")
 	case errors.Is(err, ErrFinanceAmountLimitExceeded):
 		writeFinanceProductionError(w, r, http.StatusConflict, "FINANCE_AMOUNT_LIMIT_EXCEEDED", "valor excede o limite monetário suportado")
 	case errors.Is(err, ErrFinanceScopeDenied):

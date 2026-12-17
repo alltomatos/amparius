@@ -130,7 +130,7 @@ func TestCashFlowProjectionHTTP(t *testing.T) {
 		}
 	})
 
-	repo, err := finance.NewRepository(database)
+	repo, err := finance.NewRepository(database, finance.WithCostCenterCompanyAccess(identities))
 	if err != nil {
 		t.Fatal(err)
 	}

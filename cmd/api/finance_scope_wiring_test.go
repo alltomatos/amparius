@@ -156,13 +156,20 @@ func TestFinanceScopeWiringBothHandlerMounts(t *testing.T) {
 				t.Fatalf("montagem %s: GET %s = %d %s; esperava 200 com escopo resolvido", name, path, rec.Code, rec.Body.String())
 			}
 		}
-		// #274: contas bancárias monta nas duas composições e resolve o escopo.
-		rec = httptest.NewRecorder()
-		req = httptest.NewRequest(http.MethodGet, "/v1/finance/bank-accounts?company_id="+provisioned.CompanyID.String(), nil)
-		req.Header.Set("Authorization", "Bearer "+token)
-		handler.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"items":[]`) {
-			t.Fatalf("montagem %s: GET /v1/finance/bank-accounts = %d %s; esperava 200 com escopo resolvido", name, rec.Code, rec.Body.String())
+		// #274: contas bancárias e projeção montam nas duas composições e resolvem o escopo.
+		for _, tc := range []struct {
+			path, wantBody string
+		}{
+			{"/v1/finance/bank-accounts?company_id=" + provisioned.CompanyID.String(), `"items":[]`},
+			{"/v1/finance/cash-flow?company_id=" + provisioned.CompanyID.String(), `"bank_opening_balance_excluded":[]`},
+		} {
+			rec = httptest.NewRecorder()
+			req = httptest.NewRequest(http.MethodGet, tc.path, nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), tc.wantBody) {
+				t.Fatalf("montagem %s: GET %s = %d %s; esperava 200 com escopo resolvido", name, tc.path, rec.Code, rec.Body.String())
+			}
 		}
 	}
 
@@ -294,5 +301,13 @@ func TestFinanceScopeWiringBothHandlerMounts(t *testing.T) {
 		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"code":"FINANCE_REFERENCE_NOT_FOUND"`) {
 			t.Fatalf("montagem dev restrita: %s %s = %d %s; esperava 404 FINANCE_REFERENCE_NOT_FOUND", method, path, rec.Code, rec.Body.String())
 		}
+	}
+	// #274 §6.1: projeção também usa ResolveFinanceScopeForTarget.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/v1/finance/cash-flow?company_id="+provisioned.CompanyID.String(), nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	dev.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"code":"FINANCE_REFERENCE_NOT_FOUND"`) {
+		t.Fatalf("montagem dev restrita: GET cash-flow = %d %s; esperava 404 FINANCE_REFERENCE_NOT_FOUND", rec.Code, rec.Body.String())
 	}
 }

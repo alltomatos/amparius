@@ -440,21 +440,32 @@ func (r *Repository) SettleInstallment(ctx context.Context, idempotencyKeyValue 
 	if err != nil {
 		return Payment{}, Settlement{}, err
 	}
-	// paidAtExplicit: só compara paid_at no replay quando o cliente enviou um
-	// valor; quando omitido (zero), o servidor usa "agora" a cada chamada e
-	// não deve ser comparado (mesma regra de SettlePayableInstallment,
-	// rework #4).
 	paidAtExplicit := !paidAt.IsZero()
 	if paidAt.IsZero() {
 		paidAt = time.Now()
 	}
-
 	var resultPayment Payment
 	var resultSettlement Settlement
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if err := lockFinanceKey(ctx, tx, tenantID, "settlement", key); err != nil {
+		if err := lockFinanceKey(ctx, tx, tenantID, financePaymentReleaseLock, key); err != nil {
 			return err
 		}
+		var txErr error
+		resultPayment, resultSettlement, txErr = settleInstallmentTx(ctx, tx, tenantID, key, installmentID, paymentAmountCents, paidAt, paidAtExplicit, method, reference, bankAccountID, cashSessionID, approval)
+		return txErr
+	})
+	if err != nil {
+		return Payment{}, Settlement{}, err
+	}
+	return resultPayment, resultSettlement, nil
+}
+
+// settleInstallmentTx é o corpo transacional da baixa, sem abrir transação
+// nem adquirir o lock canônico (o chamador já o detém no mesmo tx).
+func settleInstallmentTx(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, key string, installmentID uuid.UUID, paymentAmountCents int64, paidAt time.Time, paidAtExplicit bool, method, reference string, bankAccountID, cashSessionID, approval uuid.UUID) (Payment, Settlement, error) {
+	var resultPayment Payment
+	var resultSettlement Settlement
+	err := func() error {
 		if err := requireInstallmentScope(ctx, tx, tenantID, installmentID); err != nil {
 			return err
 		}
@@ -493,6 +504,9 @@ func (r *Repository) SettleInstallment(ctx context.Context, idempotencyKeyValue 
 		}
 
 		if err := requirePaymentReferencesScope(ctx, tx, tenantID, cashSessionID, bankAccountID, titleCompany); err != nil {
+			return err
+		}
+		if err := requireActiveBankAccountForNewWrite(ctx, tx, tenantID, bankAccountID, titleCompany); err != nil {
 			return err
 		}
 		if cashSessionID != uuid.Nil {
@@ -683,7 +697,7 @@ func (r *Repository) SettleInstallment(ctx context.Context, idempotencyKeyValue 
 		resultPayment = payment
 		resultSettlement = settlementRow
 		return nil
-	})
+	}()
 	if err != nil {
 		return Payment{}, Settlement{}, err
 	}

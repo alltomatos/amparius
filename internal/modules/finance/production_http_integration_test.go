@@ -275,7 +275,10 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 		post("owner-a", "", base, 400, "VALIDATION_ERROR")
 		post("owner-a", "too-large", payload(ownerA.CompanyID, "Grande", "checking", "", "", "", "1000000000000000"), 400, "VALIDATION_ERROR")
 		post("owner-a", "legacy-kind", payload(ownerA.CompanyID, "Caixa", "cash", "", "", "", "0"), 400, "VALIDATION_ERROR")
-		post("owner-a", "wrong-company", payload(companyA2, "B", "savings", "", "", "", "0"), 409, "FINANCE_COMPANY_MISMATCH")
+		mismatch := post("owner-a", "wrong-company", payload(companyA2, "B", "savings", "", "", "", "0"), 409, "FINANCE_COMPANY_MISMATCH")
+		if !strings.Contains(mismatch.Body.String(), "empresa ativa") || !strings.Contains(mismatch.Body.String(), `"company_id":"`+companyA2.String()+`"`) {
+			t.Fatalf("FINANCE_COMPANY_MISMATCH deveria orientar empresa ativa e trazer details.company_id: %s", mismatch.Body)
+		}
 		post("owner-a", "another-tenant", payload(ownerB.CompanyID, "Externo", "checking", "", "", "", "0"), 404, "FINANCE_REFERENCE_NOT_FOUND")
 		if after := counts(ownerA.TenantID); after != before {
 			t.Fatalf("negativas alteraram registros: %v → %v", before, after)

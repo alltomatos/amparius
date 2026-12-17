@@ -9,9 +9,9 @@ const account = {
   status: "active", opening_balance_cents: 250000n, opening_balance_at: "2026-12-16", version: 1,
 };
 
-function fixture({ listBankAccounts, createBankAccount, permissions = ["finance:read", "finance:write"] } = {}) {
+function fixture({ listBankAccounts, createBankAccount, companyIds = [], permissions = ["finance:read", "finance:write"] } = {}) {
   const user = {
-    id: "user", companyId: "a", effectivePermissions: permissions,
+    id: "user", companyId: "a", financeCompanyIds: companyIds, effectivePermissions: permissions,
   };
   return {
     session: {
@@ -131,4 +131,40 @@ it("valida saldo/limite e nome antes de chamar a API e devolve foco ao fechar co
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await waitFor(() => expect(trigger).toHaveFocus());
+});
+
+it("consulta a empresa selecionada e orienta a troca da empresa ativa para cadastrar", async () => {
+  const listBankAccounts = vi.fn().mockImplementation(async ({ company_id }) => ({
+    items: [{ ...account, company_id, name: "Conta " + company_id }], next_offset: null,
+  }));
+  render(<BankAccountsPanel ctx={fixture({ listBankAccounts, companyIds: ["a", "b"] })} active />);
+  await screen.findByText("Conta a");
+  fireEvent.change(screen.getByLabelText("Empresa"), { target: { value: "b" } });
+  expect(await screen.findByText("Conta b")).toBeVisible();
+  expect(screen.queryByText("Conta a")).toBeNull();
+  expect(screen.getByRole("button", { name: "Nova conta bancária" })).toBeDisabled();
+  expect(screen.getByText(/Troque a empresa ativa/)).toBeVisible();
+  expect(listBankAccounts.mock.calls.map(([params]) => params)).toEqual([
+    { company_id: "a", limit: 50, offset: 0 }, { company_id: "b", limit: 50, offset: 0 },
+  ]);
+});
+
+it("oculta toda a tabela quando a segunda página retorna erro de limite", async () => {
+  const listBankAccounts = vi.fn()
+    .mockResolvedValueOnce({ items: [account], next_offset: 50 })
+    .mockRejectedValue({ status: 409, code: "FINANCE_AMOUNT_LIMIT_EXCEEDED" });
+  render(<BankAccountsPanel ctx={fixture({ listBankAccounts })} active />);
+  expect(await screen.findByText(account.name)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /Carregar mais/ }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("saldo legado acima do limite");
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(listBankAccounts.mock.calls[1][0].offset).toBe(50);
+});
+
+it.each([
+  [{ status: 403, code: "FINANCE_SCOPE_DENIED" }, /Seu escopo financeiro/],
+  [{ status: 503 }, /temporariamente indisponível/],
+])("distingue erros de listagem %j", async (error, message) => {
+  render(<BankAccountsPanel ctx={fixture({ listBankAccounts: vi.fn().mockRejectedValue(error) })} active />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
 });

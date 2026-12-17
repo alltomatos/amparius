@@ -5,6 +5,7 @@ import { accessScope } from "../configuracoes/access-api.js";
 import { Badge } from "../../components/ui/badge.jsx";
 import { Button } from "../../components/ui/button.jsx";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table.jsx";
+import { useCompanyLabel } from "./company-labels.js";
 import BankAccountDialog from "./BankAccountDialog.jsx";
 import { formatCents, formatDueDate } from "./format.js";
 import { bankAccountKindLabel, useBankAccountOnline, useBankAccountText } from "./bank-accounts.js";
@@ -24,17 +25,22 @@ function BankAccountsList({ ctx, scope, user, active }) {
   const client = useQueryClient();
   const api = ctx.clientAPI;
   const canWrite = user.effectivePermissions.includes("finance:write") && typeof api.createBankAccount === "function";
+  const companies = [...new Set([scope.companyId, ...(user.financeCompanyIds ?? [])])];
+  const [selectedCompany, setSelectedCompany] = useState(scope.companyId);
+  const companyId = companies.includes(selectedCompany) ? selectedCompany : scope.companyId;
+  const companyLabels = useCompanyLabel(ctx, { active: active && online && companies.length > 1 });
+  const isActiveCompany = companyId === scope.companyId;
   const [dialog, setDialog] = useState(null);
   const [feedback, setFeedback] = useState("");
   const sectionRef = useRef(null);
   const titleId = useId();
   const key = [scope.tenantId, scope.userId, scope.companyId];
   const query = useInfiniteQuery({
-    queryKey: ["finance", "bank-accounts", ...key, "list"],
+    queryKey: ["finance", "bank-accounts", ...key, companyId, "list"],
     enabled: online && active,
     initialPageParam: 0,
     queryFn: ({ pageParam, signal }) => api.listBankAccounts({
-      company_id: scope.companyId, limit: 50, offset: pageParam,
+      company_id: companyId, limit: 50, offset: pageParam,
     }, signal),
     getNextPageParam: (page) => page.next_offset ?? undefined,
     retry: false,
@@ -42,8 +48,12 @@ function BankAccountsList({ ctx, scope, user, active }) {
   const rows = query.data?.pages.flatMap((page) => page.items) || [];
   const error = query.error;
   const errorCode = error?.code?.split(".").at(-1);
+  const limitExceeded = errorCode === "FINANCE_AMOUNT_LIMIT_EXCEEDED";
   const errorMessage = query.isError
-    ? errorCode === "FINANCE_AMOUNT_LIMIT_EXCEEDED" ? t("limitExceeded")
+    ? limitExceeded ? t("limitExceeded")
+      : errorCode === "FINANCE_SCOPE_DENIED" ? t("scopeDenied")
+      : error.status === 401 ? t("sessionExpired")
+      : error.status === 503 ? t("listUnavailable")
       : error.status === 403 ? t("denied")
         : error.status === 404 ? t("missingCompany")
           : t(query.isFetchNextPageError ? "loadMoreError" : "loadError")
@@ -53,8 +63,14 @@ function BankAccountsList({ ctx, scope, user, active }) {
       <h2 id={titleId} class="font-semibold">{t("title")}</h2>
       {!online ? <p role="status">{t("offline")}</p> : <>
         <div class="flex flex-wrap items-center gap-3">
-          <p class="text-sm text-muted-foreground">{t("companyHint")}</p>
-          {canWrite && <Button type="button" onClick={(event) => { setFeedback(""); setDialog({ trigger: event.currentTarget }); }}>
+          <label class="grid gap-1">{t("company")}
+            <select class="rounded-md border bg-background p-2" value={companyId} disabled={Boolean(dialog)}
+              onChange={(event) => { setSelectedCompany(event.currentTarget.value); setFeedback(""); }}>
+              {companies.map((id) => <option key={id} value={id}>{companyLabels.label(id)}</option>)}
+            </select>
+          </label>
+          <p class="text-sm text-muted-foreground">{t(!canWrite ? "readOnly" : isActiveCompany ? "companyHint" : "switchActive")}</p>
+          {canWrite && <Button type="button" disabled={!isActiveCompany} onClick={(event) => { setFeedback(""); setDialog({ trigger: event.currentTarget }); }}>
             {t("create")}
           </Button>}
         </div>
@@ -65,7 +81,7 @@ function BankAccountsList({ ctx, scope, user, active }) {
           </Button>
         </p>}
         {query.isSuccess && !rows.length && <p role="status">{t("empty")}</p>}
-        {(query.isPending || (!query.isError && rows.length > 0) || (query.isError && rows.length > 0)) &&
+        {(!limitExceeded && (query.isPending || rows.length > 0)) &&
           <Table aria-label={t("title")} aria-busy={query.isPending}>
             <TableHeader><TableRow>{["name", "kind", "bankInfo", "openingBalance", "openingBalanceAt", "status"].map((label) =>
               <TableHead key={label} scope="col">{t(label)}</TableHead>)}</TableRow></TableHeader>
@@ -103,6 +119,6 @@ export default function BankAccountsPanel({ ctx, active }) {
   if (!user?.effectivePermissions?.includes("finance:read")) return <p role="alert">{t("denied")}</p>;
   if (!scope) return <p role="status">{t("loading")}</p>;
   return <QueryClientProvider client={getQueryClient()}>
-    <BankAccountsList key={JSON.stringify(scope)} ctx={ctx} scope={scope} user={user} active={active} />
+    <BankAccountsList key={JSON.stringify([scope, user.financeCompanyIds])} ctx={ctx} scope={scope} user={user} active={active} />
   </QueryClientProvider>;
 }

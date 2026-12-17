@@ -31,7 +31,7 @@ function mount({ permissions = [read, write], tenantId = "tenant", title = {}, i
   const view = render(<QueryClientProvider client={client}>
     <TitleDetail titleId="title" user={user} ctx={{ clientAPI: api, session }} expectedDirection={expectedDirection} />
   </QueryClientProvider>);
-  return { ...api, unmount: view.unmount };
+  return { ...api, client, unmount: view.unmount };
 }
 
 beforeAll(async () => { await import("@/modules/financeiro/SettlementDialog.jsx"); });
@@ -551,6 +551,10 @@ it("#274 retomada pré-seleciona a conta persistida e o retry preserva conta e c
   expect(select.value).toBe("bank-a");
   submit(dialog);
   expect(await dialog.findByRole("alert")).toHaveTextContent("repetir a mesma solicitação");
+  api.listBankAccounts.mockResolvedValue({ items: [bankB], next_offset: null });
+  await api.client.invalidateQueries({ queryKey: ["finance", "bank-accounts"] });
+  await waitFor(() => expect(select.value).toBe("__choose__"));
+  expect(dialog.getByRole("button", { name: "Confirmar baixa" })).toBeEnabled();
   submit(dialog);
   await screen.findByText("Baixa registrada");
   expect(settleInstallment.mock.calls[0]).toEqual([{
@@ -595,14 +599,14 @@ it.each([
   else expect(sent.bank_account_id).toBe(expected);
 });
 
-it("#274 falha ao listar contas com conta persistida exige 'Baixar sem conta' explícito", async () => {
+it.each(["pix", "cash"])("#274 exige confirmação para omitir conta após erro de recarga (%s)", async (method) => {
   const approval = { ...payableApproval, bank_account_id: "bank-a" };
   const settleInstallment = vi.fn().mockResolvedValue({ id: "payment" });
-  mount({
+  const api = mount({
     title: { company_id: "company" }, expectedDirection: "payable",
     overrides: {
       listApprovals: vi.fn().mockResolvedValue([approval]),
-      listBankAccounts: vi.fn().mockRejectedValue({ status: 503 }),
+      listBankAccounts: vi.fn().mockResolvedValueOnce({ items: [bankA], next_offset: null }).mockRejectedValue({ status: 503 }),
       settleInstallment,
     },
   });
@@ -610,13 +614,23 @@ it("#274 falha ao listar contas com conta persistida exige 'Baixar sem conta' ex
   const dialog = within(await screen.findByRole("dialog"));
   fireEvent.change(dialog.getByLabelText("Forma de pagamento"), { target: { value: "pix" } });
   const select = await dialog.findByLabelText("Conta bancária");
+  await within(select).findByRole("option", { name: /Conta A/ });
+  await api.client.invalidateQueries({ queryKey: ["finance", "bank-accounts"] });
   expect(await dialog.findByText("Não foi possível carregar as contas bancárias.")).toBeVisible();
   expect(dialog.getByText("A conta escolhida na solicitação não está mais disponível; selecione novamente")).toBeVisible();
   expect(within(select).queryByRole("option", { name: /Conta / })).toBeNull();
   const confirm = dialog.getByRole("button", { name: "Confirmar baixa" });
   expect(confirm).toBeDisabled();
-  fireEvent.change(select, { target: { value: "" } });
-  expect(confirm).toBeEnabled();
+  if (method === "cash") {
+    fireEvent.change(dialog.getByLabelText("Forma de pagamento"), { target: { value: method } });
+    expect(confirm).toBeDisabled();
+    submit(dialog);
+    expect(settleInstallment).not.toHaveBeenCalled();
+    fireEvent.click(dialog.getByRole("checkbox", { name: "Baixar sem conta" }));
+  } else {
+    fireEvent.change(select, { target: { value: "" } });
+  }
+  await waitFor(() => expect(confirm).toBeEnabled());
   submit(dialog);
   await screen.findByText("Baixa registrada");
   expect(settleInstallment.mock.calls[0][0].approval_id).toBe("payable-approval");

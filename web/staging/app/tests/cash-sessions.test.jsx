@@ -310,6 +310,47 @@ describe("CaixaPanel — abrir sessão", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Abrir caixa" })).toHaveFocus());
   });
 
+  it.each([true, false])("#275 recarrega os pontos após 409 de ponto inativo (alternativa: %s)", async (alternative) => {
+    const user = userEvent.setup();
+    const first = { id: "p1", company_id: TENANT_ID, name: "Loja 1", code: "01", status: "active" };
+    const next = { ...first, id: "p2", name: "Loja 2", code: "02" };
+    const api = fakeApi({
+      listCashPoints: vi.fn().mockResolvedValueOnce([first, next])
+        .mockResolvedValueOnce([{ ...first, status: "inactive" }, ...(alternative ? [next] : [])]),
+      openCashSession: vi.fn().mockRejectedValueOnce({ status: 409, code: "CASH_POINT_INACTIVE" })
+        .mockResolvedValueOnce(session()),
+    });
+    render(<CaixaPanel ctx={ctxFor(api)} />);
+    await user.click(screen.getByRole("button", { name: "Abrir caixa" }));
+    const form = within(await dialog());
+    await form.findByRole("option", { name: "Loja 1 (01)" });
+    const select = form.getByLabelText("Ponto de caixa");
+    const amount = form.getByLabelText("Valor de abertura (R$)");
+    const submit = form.getByRole("button", { name: "Abrir sessão" });
+    await user.selectOptions(select, "p1");
+    await user.type(amount, "780,50");
+    await user.click(submit);
+
+    expect(await form.findByRole("alert")).toHaveTextContent("O ponto selecionado está inativo.");
+    await waitFor(() => expect(select).toHaveValue(""));
+    expect(api.listCashPoints).toHaveBeenCalledTimes(2);
+    expect(form.queryByRole("option", { name: "Loja 1 (01)" })).toBeNull();
+    expect(amount).toHaveValue("780,50");
+    expect(submit).toBeDisabled();
+    fireEvent.submit(submit.closest("form"));
+    expect(api.openCashSession).toHaveBeenCalledTimes(1);
+    if (alternative) {
+      await user.selectOptions(select, "p2");
+      expect(submit).toBeEnabled();
+      await user.click(submit);
+      expect(api.openCashSession.mock.calls[1][0]).toMatchObject({ pointId: "p2", openingAmountCents: 78050n });
+      expect(api.openCashSession.mock.calls[1][0].idempotencyKey).not.toBe(api.openCashSession.mock.calls[0][0].idempotencyKey);
+    } else {
+      expect(await form.findByText(/Ative ou cadastre um ponto/)).toBeVisible();
+      expect(select).toBeDisabled();
+    }
+  });
+
   it("409 CASH_SESSION_ALREADY_OPEN: mostra mensagem honesta e oferece ver as sessões abertas", async () => {
     const user = userEvent.setup();
     const conflict = Object.assign(new Error("já existe caixa aberto"), {

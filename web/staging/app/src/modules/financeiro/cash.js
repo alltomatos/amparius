@@ -164,6 +164,10 @@ export function writeErrorMessage(err, t = defaultText) {
   switch (code) {
     case "CASH_SESSION_ALREADY_OPEN":
       return t("finance.cash.already_open_at_point");
+    case "CASH_POINT_INACTIVE":
+      return t("finance.cash.point_inactive");
+    case "FINANCE_COMPANY_MISMATCH":
+      return t("finance.cash.point_company_mismatch");
     case "CASH_POINT_COMPANY_REQUIRED":
       return t("finance.cash.point_company_required");
     case "CASH_SESSION_ALREADY_CLOSED":

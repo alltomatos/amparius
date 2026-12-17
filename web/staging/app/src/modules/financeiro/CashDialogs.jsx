@@ -63,7 +63,7 @@ export function OpenCashDialog({ open, onOpenChange, api, user, onOpened, onView
     enabled: open,
     staleTime: 0,
     queryFn: async ({ signal }) => {
-      const points = await api.listCashPoints();
+      const points = await api.listCashPoints({ signal });
       const occupied = new Set();
       let cursor = null;
       do {
@@ -121,6 +121,12 @@ export function OpenCashDialog({ open, onOpenChange, api, user, onOpened, onView
       const code = errorCode(err);
       setError({ code, message: writeErrorMessage(err, t) });
       if (code === "IDEMPOTENCY_CONFLICT") setIdempotencyKey(newIdempotencyKey());
+      if (["CASH_POINT_INACTIVE", "CASH_POINT_COMPANY_REQUIRED", "FINANCE_COMPANY_MISMATCH",
+        "FINANCE_REFERENCE_NOT_FOUND"].includes(code)) {
+        setPointId("");
+        setIdempotencyKey(newIdempotencyKey());
+        await availability.refetch();
+      }
     } finally {
       submitting.current = false;
       setSaving(false);
@@ -150,6 +156,7 @@ export function OpenCashDialog({ open, onOpenChange, api, user, onOpened, onView
               id="cash-opening-point"
               class="border-input bg-background min-h-9 rounded-md border px-3 text-sm"
               value={pointId}
+              aria-describedby={error?.code === "CASH_POINT_INACTIVE" ? "cash-open-error" : undefined}
               disabled={saving || !points.length || availability.isFetching || availability.isError}
               onChange={(event) => {
                 setPointId(event.currentTarget.value);
@@ -178,8 +185,8 @@ export function OpenCashDialog({ open, onOpenChange, api, user, onOpened, onView
               autoComplete="off"
               placeholder="0,00"
               value={amount}
-              aria-invalid={error ? "true" : undefined}
-              aria-describedby={error ? "cash-open-error" : undefined}
+              aria-invalid={error && error.code !== "CASH_POINT_INACTIVE" ? "true" : undefined}
+              aria-describedby={error && error.code !== "CASH_POINT_INACTIVE" ? "cash-open-error" : undefined}
               onInput={(event) => setAmount(event.currentTarget.value)}
             />
           </div>

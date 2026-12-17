@@ -513,10 +513,11 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 		}
 
 		var status string
-		var openedBy, pointID uuid.UUID
-		lockErr := tx.QueryRow(ctx, `SELECT status, COALESCE(user_id, '00000000-0000-0000-0000-000000000000'::uuid), point_id
+		var openedBy, pointID, linkedApproval uuid.UUID
+		lockErr := tx.QueryRow(ctx, `SELECT status, COALESCE(user_id, '00000000-0000-0000-0000-000000000000'::uuid), point_id,
+				COALESCE(approval_id, '00000000-0000-0000-0000-000000000000'::uuid)
 			FROM finance.cash_session WHERE tenant_id=$1 AND id=$2 FOR NO KEY UPDATE`, tenantID, id).
-			Scan(&status, &openedBy, &pointID)
+			Scan(&status, &openedBy, &pointID, &linkedApproval)
 		if errors.Is(lockErr, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -566,11 +567,13 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 					return ErrCashPointCompanyRequired
 				}
 				// Repetir o fechamento com a mesma diferença não pode criar um
-				// segundo pedido: reusa o pedido existente (pendente, aprovado
-				// ou rejeitado) e deixa a tela mostrar o desfecho. Só uma
-				// contagem diferente gera pedido novo.
+				// segundo pedido: reusa o pedido existente e deixa a tela
+				// mostrar o desfecho. A escolha prioriza um pedido aprovado
+				// (mesmo que um rejeitado mais novo exista no mesmo snapshot,
+				// estado deixado pelo bug antigo em hml), depois pendente e só
+				// então rejeitado. Só uma contagem diferente gera pedido novo.
 				existingApproval, _, err := findCashCloseApprovalForSnapshot(ctx, tx, tenantID, id,
-					expectedCents, closure.CountedCents, differenceCents)
+					linkedApproval, pointCompany, expectedCents, closure.CountedCents, differenceCents)
 				if err != nil {
 					return err
 				}
@@ -582,9 +585,12 @@ func (r *Repository) CloseCashSession(ctx context.Context, id uuid.UUID, key str
 					if err != nil {
 						return err
 					}
-					if err := recordCashSessionCounts(ctx, tx, tenantID, id, closure.UserID, counts); err != nil {
-						return err
-					}
+				}
+				// A decomposição por forma de pagamento também vale no reuso:
+				// repetir com o mesmo total e outra decomposição não pode
+				// manter em silêncio a contagem antiga.
+				if err := recordCashSessionCounts(ctx, tx, tenantID, id, closure.UserID, counts); err != nil {
+					return err
 				}
 				if _, err := tx.Exec(ctx, `UPDATE finance.cash_session
 					SET requires_approval=true, approval_id=$3, version=version+1, updated_at=statement_timestamp()
@@ -776,24 +782,36 @@ func requestCashCloseApproval(ctx context.Context, tx pgx.Tx, tenantID, companyI
 		requestedBy, key))
 }
 
-// findCashCloseApprovalForSnapshot devolve o pedido cash_close mais recente da
-// sessão com o mesmo snapshot (expected/counted/difference) ainda existente.
+// findCashCloseApprovalForSnapshot devolve o pedido cash_close da sessão com
+// o mesmo snapshot (expected/counted/difference) e a mesma empresa do ponto.
 // É a rede de segurança contra ciclo: repetir o fechamento com a mesma
 // diferença e uma Idempotency-Key nova reusa o pedido em vez de criar outro.
-// Pedido rejeitado também é devolvido: a tela mostra o desfecho e o operador
-// corrige a contagem; só uma contagem diferente gera pedido novo.
-func findCashCloseApprovalForSnapshot(ctx context.Context, tx pgx.Tx, tenantID, sessionID uuid.UUID, expectedCents, countedCents, differenceCents int64) (Approval, *ApprovalDecision, error) {
+// A ordem é por desfecho — aprovado, pendente, rejeitado — e, dentro do
+// desfecho, o pedido já vinculado à sessão antes do mais recente. Assim um
+// rejeitado mais novo não esconde um aprovado do mesmo snapshot (dados que o
+// bug antigo deixou em hml) nem o vínculo atual é trocado sem necessidade.
+// Pedido rejeitado só é devolvido quando não há aprovado/pendente: a tela
+// mostra o desfecho e o operador corrige a contagem.
+func findCashCloseApprovalForSnapshot(ctx context.Context, tx pgx.Tx, tenantID, sessionID, linkedApproval, companyID uuid.UUID, expectedCents, countedCents, differenceCents int64) (Approval, *ApprovalDecision, error) {
 	item, err := scanApprovalWithDecision(tx.QueryRow(ctx, `
 		SELECT `+approvalQualifiedColumns+`,
 			d.id, d.decision, d.decided_by, d.decided_at, COALESCE(d.note,'')
 		FROM finance.approval a
 		LEFT JOIN finance.approval_decision d ON d.tenant_id = a.tenant_id AND d.approval_id = a.id
-		WHERE a.tenant_id=$1 AND a.kind='cash_close' AND a.subject_id=$2
+		WHERE a.tenant_id=$1 AND a.kind='cash_close' AND a.subject_type='cash_session'
+		  AND a.subject_id=$2 AND a.company_id=$7
 		  AND (a.expected_amount*100)::bigint=$3
 		  AND (a.counted_amount*100)::bigint=$4
 		  AND (a.difference_amount*100)::bigint=$5
-		ORDER BY a.requested_at DESC, a.id DESC
-		LIMIT 1`, tenantID, sessionID, expectedCents, countedCents, differenceCents), tenantID)
+		ORDER BY
+			CASE
+				WHEN d.decision = 'approved' THEN 0
+				WHEN d.id IS NULL THEN 1
+				ELSE 2
+			END,
+			CASE WHEN a.id = $6 THEN 0 ELSE 1 END,
+			a.requested_at DESC, a.id DESC
+		LIMIT 1`, tenantID, sessionID, expectedCents, countedCents, differenceCents, linkedApproval, companyID), tenantID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Approval{}, nil, nil
 	}

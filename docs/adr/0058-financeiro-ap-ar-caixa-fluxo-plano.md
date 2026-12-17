@@ -602,6 +602,7 @@ decididas em L4: `finance:approve_payment`, `finance:approve_cash` e
 | `POST /v1/finance/approvals` | `finance:write` | `Idempotency-Key` | Cria pedido (`payment_release`/`cash_close`/`cash_batch`) |
 | `POST /v1/finance/approvals/{id}/decision` | `finance:approve_payment` / `finance:approve_cash` / `finance:approve_cash_batch` (pelo `kind` do pedido) | decisão única; sem replay | Aprova/rejeita, com segregação |
 | `GET /v1/finance/approvals` | `finance:read` | — | Fila por status/kind; expõe `requested_by` |
+| `GET /v1/finance/approvals/{id}` | `finance:read` | — | Um pedido pelo id, mesma visibilidade da fila; o Caixa lê o desfecho do fechamento vinculado |
 | `GET /v1/finance/payment-thresholds` | `finance:read` | — | Tetos vigentes na data civil; empresa antes de tenant (a primeira é a efetiva) |
 | `POST /v1/finance/plan-contracts` | `finance:write` | `Idempotency-Key` | Cadastro do plano (single/subscription) |
 | `POST /v1/finance/plan-contracts/{id}/cycles` | `finance:write` | `Idempotency-Key` + unique competência | Gera ciclo/título idempotente (manual ou job) |

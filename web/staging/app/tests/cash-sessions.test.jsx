@@ -142,7 +142,7 @@ describe("CashSessionsTable", () => {
     expect(api.listCashSessions).toHaveBeenCalledWith(expect.objectContaining({ cursor: null, limit: 10 }));
   });
 
-  it("sessão com pedido de fechamento mostra o selo 'Com aprovação'", async () => {
+  it("sessão com pedido de fechamento mostra o selo 'Com pedido de aprovação'", async () => {
     const api = fakeApi({
       listCashSessions: vi.fn().mockResolvedValue(page([
         session({ requiresApproval: true, approvalId: "a-1" }),
@@ -152,7 +152,7 @@ describe("CashSessionsTable", () => {
       <CashSessionsTable tenantId={TENANT_ID} userId={USER_ID} api={api} onSelect={() => {}} />,
     );
 
-    expect(await screen.findByText("Com aprovação")).toBeInTheDocument();
+    expect(await screen.findByText("Com pedido de aprovação")).toBeInTheDocument();
     expect(screen.getByText("Aberta")).toBeInTheDocument();
   });
 

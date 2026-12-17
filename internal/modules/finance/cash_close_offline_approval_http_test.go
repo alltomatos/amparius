@@ -418,6 +418,76 @@ func TestCashCloseOfflineApprovalHTTP_CAIXA02(t *testing.T) {
 	if closedBody.Status != "closed" || closedBody.Counted != 1800 || closedBody.Difference != -200 {
 		t.Fatalf("sessão não concluiu com o snapshot aprovado: %s", closed.Body)
 	}
+
+	// 8. Sessão com pedidos duplicados no mesmo snapshot (estado deixado pelo
+	// bug antigo em hml): um rejeitado mais novo não pode esconder o aprovado.
+	// Repetir o fechamento reusa o aprovado, religa a sessão e permite concluir.
+	legacyOpen := request(http.MethodPost, cashSessions, "owner", "legacy-open-"+uuid.NewString(),
+		`{"opening_amount_cents":1500,"point_id":"`+pointID.String()+`"}`, http.StatusCreated, "")
+	var legacy struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(legacyOpen.Body.Bytes(), &legacy); err != nil || legacy.ID == "" {
+		t.Fatalf("abertura da sessão legada inválida: %s", legacyOpen.Body)
+	}
+	legacyID := uuid.MustParse(legacy.ID)
+	legacyFirst := request(http.MethodPost, cashSessions+"/"+legacyID.String()+"/close", "owner",
+		"legacy-close-1-"+uuid.NewString(), `{"counted_amount_cents":1400}`, http.StatusConflict, "CASH_TOLERANCE_EXCEEDED")
+	var legacyApproval struct {
+		ApprovalID string `json:"approval_id"`
+	}
+	if err := json.Unmarshal(legacyFirst.Body.Bytes(), &legacyApproval); err != nil || legacyApproval.ApprovalID == "" {
+		t.Fatalf("409 da sessão legada sem approval_id: %s", legacyFirst.Body)
+	}
+	request(http.MethodPost, "/v1/finance/approvals/"+legacyApproval.ApprovalID+"/decision", "approver", "",
+		`{"decision":"approved"}`, http.StatusOK, "")
+
+	var latestRejected uuid.UUID
+	for i := 0; i < 2; i++ {
+		var rejectedID uuid.UUID
+		if err := admin.QueryRow(ctx, `
+			INSERT INTO finance.approval
+				(tenant_id, company_id, kind, subject_type, subject_id, amount,
+				 expected_amount, counted_amount, difference_amount, reason_code, requested_by, idempotency_key)
+			VALUES ($1,$2,'cash_close','cash_session',$3,100,1500,1400,-100,'cash_difference',$4,$5)
+			RETURNING id`,
+			tenantID, companyID, legacyID, ownerID, "legacy-rejected-"+uuid.NewString()).Scan(&rejectedID); err != nil {
+			t.Fatalf("inserir pedido rejeitado legado: %v", err)
+		}
+		if _, err := admin.Exec(ctx, `
+			INSERT INTO finance.approval_decision (tenant_id, approval_id, decision, decided_by, note)
+			VALUES ($1,$2,'rejected',$3,'limpeza do teste')`, tenantID, rejectedID, approverID); err != nil {
+			t.Fatalf("inserir decisão rejeitada legada: %v", err)
+		}
+		latestRejected = rejectedID
+	}
+	if _, err := admin.Exec(ctx, `UPDATE finance.cash_session SET approval_id=$3 WHERE tenant_id=$1 AND id=$2`,
+		tenantID, legacyID, latestRejected); err != nil {
+		t.Fatalf("vincular sessão ao rejeitado legado: %v", err)
+	}
+
+	legacyRetry := request(http.MethodPost, cashSessions+"/"+legacyID.String()+"/close", "owner",
+		"legacy-close-2-"+uuid.NewString(), `{"counted_amount_cents":1400}`, http.StatusConflict, "CASH_TOLERANCE_EXCEEDED")
+	if !strings.Contains(legacyRetry.Body.String(), legacyApproval.ApprovalID) {
+		t.Fatalf("reuso deveria preferir o pedido aprovado %s: %s", legacyApproval.ApprovalID, legacyRetry.Body)
+	}
+	var linkedAfter string
+	if err := database.WithTenantTx(ctxA, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT approval_id::text FROM finance.cash_session WHERE tenant_id=$1 AND id=$2`,
+			tenantID, legacyID).Scan(&linkedAfter)
+	}); err != nil {
+		t.Fatalf("ler vínculo da sessão legada: %v", err)
+	}
+	if linkedAfter != legacyApproval.ApprovalID {
+		t.Fatalf("sessão deveria ser religada ao aprovado %s, está em %s", legacyApproval.ApprovalID, linkedAfter)
+	}
+	request(http.MethodPost, cashSessions+"/"+legacyID.String()+"/close", "owner",
+		"legacy-close-3-"+uuid.NewString(),
+		`{"counted_amount_cents":1400,"approval_id":"`+legacyApproval.ApprovalID+`"}`, http.StatusOK, "")
+	legacyClosed := request(http.MethodGet, cashSessions+"/"+legacyID.String(), "owner", "", "", http.StatusOK, "")
+	if !strings.Contains(legacyClosed.Body.String(), `"status":"closed"`) {
+		t.Fatalf("sessão legada deveria concluir com o pedido aprovado: %s", legacyClosed.Body)
+	}
 }
 
 func itoa(value int64) string {

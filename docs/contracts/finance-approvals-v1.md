@@ -84,7 +84,9 @@ Exige `finance:read`. Lista os pedidos **visíveis pelo escopo financeiro** do
 ator (global = todo o tenant; restrito = a lista; restrito vazio = nenhum),
 mais recentes primeiro, com `status` opcional (`pending`/`approved`/`rejected`;
 omitido lista todos). Não usa a empresa ativa como filtro de segurança; a
-coluna `company_id` continua em cada item para a UI.
+coluna `company_id` continua em cada item para a UI. Nos pedidos já decididos,
+`note` é opcional e só aparece quando a decisão registrou uma nota — vale para
+a lista, a criação/replay, a decisão e o detalhe (`GET .../{id}`).
 
 **Filtros aditivos `kind`/`subject_id` (F2 fatia QHQ6ucNT/#265, decisão do
 Líder/Ronaldo 14/12/2026, AP-2):** ambos opcionais e combináveis com `status`;

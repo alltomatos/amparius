@@ -2,13 +2,13 @@
 help_id: erp-financeiro-caixa-fechar
 title: Fechar caixa com valor contado
 locale: pt-BR
-version: 6
+version: 7
 app: erp-web
 module: finance
 screen_id: erp.finance.cash.close
 kind: modal
 status: published
-updated_at: 2026-12-12
+updated_at: 2026-12-17
 keywords: [fechar caixa, valor contado, diferença, conferência, observação, aprovação]
 related: [caixa-sessoes-e-conciliacao, erp-financeiro-caixa-movimento, erp-financeiro-caixa-abrir]
 ---
@@ -42,7 +42,7 @@ pode ter mudado.
 | Observação | não | texto curto, sem dado pessoal | conferência com o gerente |
 | Esperado | não (exibição) | calculado pelo servidor | R$ 1.500,00 |
 | Diferença prevista | não (exibição) | contado − esperado, com sinal e palavra | −R$ 20,00 · faltou |
-| Nota da decisão | não (exibição) | motivo gravado pelo aprovador, quando houver | valor confere com o comprovante |
+| Nota da decisão | não (exibição) | motivo gravado pelo aprovador, quando houver; aparece no passo de aprovação do modal (409) e no detalhe do Caixa, não no passo de concluir | valor confere com o comprovante |
 
 ## Ações
 
@@ -76,8 +76,9 @@ close definitivo é nova, como o pedido de aprovação exige.
 - `approval`: o servidor respondeu 409 `CASH_TOLERANCE_EXCEEDED`; o modal mostra
   o pedido, o desfecho (pendente, aprovado ou rejeitado) e a diferença. A sessão
   continua Aberta.
-- `conclude`: pedido aprovado; o valor contado vem preenchido e desabilitado, e
-  o botão Concluir fechamento envia o close com `approval_id`.
+- modo concluir (não é um passo do formulário): pedido aprovado; o valor contado
+  vem preenchido e desabilitado, e o botão Concluir fechamento envia o close
+  com `approval_id`.
 - `success`: a lista e o detalhe são atualizados e a sessão aparece como
   Fechada, com o valor contado e a diferença registrada. Se a diferença
   registrada corresponder à confirmada, o modal fecha automaticamente.

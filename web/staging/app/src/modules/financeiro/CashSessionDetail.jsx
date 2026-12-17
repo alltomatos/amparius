@@ -261,7 +261,10 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
                   size="sm"
                   variant="outline"
                   disabled={!canAct || awaitingDecision || approvalUnknown}
-                  aria-describedby={blockReason ? "cash-action-block" : undefined}
+                  aria-describedby={[
+                    blockReason ? "cash-action-block" : null,
+                    awaitingDecision ? "cash-approval-block" : null,
+                  ].filter(Boolean).join(" ") || undefined}
                   onClick={() => setMovementOpen(true)}
                 >
                   {t("finance.detail.register")}
@@ -285,7 +288,9 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
                 </p>
               ) : null}
               {awaitingDecision ? (
-                <p class="text-xs text-muted-foreground">{t("finance.detail.approval_blocks_movement")}</p>
+                <p id="cash-approval-block" class="text-xs text-muted-foreground">
+                  {t("finance.detail.approval_blocks_movement")}
+                </p>
               ) : null}
             </div>
           ) : null}

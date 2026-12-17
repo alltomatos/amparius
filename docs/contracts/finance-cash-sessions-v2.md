@@ -131,8 +131,9 @@ close com `approval_id` e chave nova e recebe 200; se a contagem mudar em
 relação ao snapshot, o close responde `409 APPROVAL_NOT_GRANTED`.
 Enquanto o pedido está pendente, a interface bloqueia movimentos. O servidor
 permite movimentos para preservar a sincronização offline do relay e revalida
-o snapshot no fechamento. O reuso com o mesmo total mantém a decomposição da
-contagem (`counts`) do pedido original.
+o snapshot no fechamento. O reuso com o mesmo total grava uma nova versão da
+contagem (`counts`) enviada e marca a anterior como `superseded_at`; a
+decomposição usada no lote passa a ser a do envio mais recente.
 
 Repetir o close com a **mesma** contagem e uma chave nova não cria outro
 pedido: o servidor reusa o `cash_close` de mesmo snapshot (pendente, aprovado

@@ -631,7 +631,11 @@ describe("CashSessionDetail", () => {
       .toHaveAttribute("href", "#/m/financeiro/aprovacoes?id=a-1");
     expect(screen.queryByRole("button", { name: "Fechar caixa" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Concluir fechamento" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Registrar movimento" })).toBeDisabled();
+    const movement = screen.getByRole("button", { name: "Registrar movimento" });
+    expect(movement).toBeDisabled();
+    expect(movement).toHaveAttribute("aria-describedby", "cash-approval-block");
+    expect(screen.getByText(/conclua ou aguarde a decisão antes de registrar movimento/))
+      .toHaveAttribute("id", "cash-approval-block");
   });
 
   it("409 com aprovação antiga libera nova contagem sem reenviar o approval_id", async () => {

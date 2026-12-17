@@ -2,15 +2,15 @@
 help_id: caixa-sessoes-e-conciliacao
 title: Caixa, sessões e conferência
 locale: pt-BR
-version: 1
+version: 2
 app: erp-web
 module: finance
 screen_id: erp.finance.cash
 kind: screen
 status: published
-updated_at: 2026-12-04
-keywords: [caixa, sessão, abertura, fechamento, diferença, sangria, suprimento]
-related: [erp-financeiro, erp-financeiro-caixa-abrir, erp-financeiro-caixa-movimento, erp-financeiro-caixa-fechar]
+updated_at: 2026-12-17
+keywords: [caixa, sessão, abertura, fechamento, diferença, sangria, suprimento, ponto de caixa]
+related: [erp-financeiro, erp-financeiro-caixa-abrir, erp-financeiro-caixa-movimento, erp-financeiro-caixa-fechar, erp-financeiro-pontos-caixa]
 ---
 
 ## Propósito
@@ -52,6 +52,7 @@ palavra "sobrou" ou "faltou", não apenas cor.
   aberta e para quem a abriu.
 - **Fechar caixa** — abre o modal de fechamento, com a mesma restrição.
 - **Anterior / Próxima** — paginação por cursor, dez sessões por página.
+- **Pontos de caixa** — abre ou fecha a manutenção de pontos de caixa da empresa ativa (cadastro, ativação e inativação), descrita em [Pontos de caixa](erp-financeiro-pontos-caixa.md). O botão só aparece para quem tem `finance:read`.
 
 A lista é somente leitura; não há edição nem exclusão de sessão.
 
@@ -95,3 +96,4 @@ tela mostra o erro real.
 - [erp-financeiro-caixa-abrir](erp-financeiro-caixa-abrir.md)
 - [erp-financeiro-caixa-movimento](erp-financeiro-caixa-movimento.md)
 - [erp-financeiro-caixa-fechar](erp-financeiro-caixa-fechar.md)
+- [Pontos de caixa](erp-financeiro-pontos-caixa.md)

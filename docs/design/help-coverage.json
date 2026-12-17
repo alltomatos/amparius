@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedBy": "HELP-01A/02 (ADR 0057)",
-  "updatedAt": "2026-12-14",
+  "updatedAt": "2026-12-17",
   "deadlineDefault": "2027-01-31",
   "apps": ["control-plane", "erp-web", "desktop"],
   "legacyDebt": [
@@ -144,6 +144,15 @@
       "status": "published",
       "specRef": "CW-03",
       "note": "Modal de abertura de sessão de caixa."
+    },
+    {
+      "app": "erp-web",
+      "screenId": "erp.finance.cash.points",
+      "helpId": "erp-financeiro-pontos-caixa",
+      "kind": "screen",
+      "status": "published",
+      "specRef": "#275",
+      "note": "Secao Pontos de caixa da aba Caixa/sessoes: lista por CNPJ na empresa ativa, cadastro inline de ponto e ativacao/inativacao; legado sem CNPJ apenas leitura."
     },
     {
       "app": "erp-web",

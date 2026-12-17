@@ -7,6 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 import { useMessages } from "../../i18n.js";
 import messages from "../../locales/finance.pt-BR.json";
 import { accessScope } from "../configuracoes/access-api.js";
+import { HelpButton } from "../../help.js";
 import { canWriteFinance } from "./cash.js";
 
 const codePattern = String.raw`[a-z0-9][a-z0-9\-]{0,63}`;
@@ -121,7 +122,10 @@ export function CashPointsPanel({ ctx, scope, canWrite }) {
   const point = target?.point;
   const action = point?.status === "active" ? "deactivate" : "activate";
   return <section ref={section} tabIndex={-1} aria-labelledby={headingId} class="grid gap-3 rounded-md border p-4">
-    <h3 id={headingId} class="font-semibold">{t("title")}</h3>
+    <div class="flex items-center gap-2">
+      <h3 id={headingId} class="font-semibold">{t("title")}</h3>
+      <HelpButton screen="erp.finance.cash.points" />
+    </div>
     {canWrite && <div><Button type="button" disabled={!writesEnabled} onClick={(event) => open(event, null)}>
       {t("create")}
     </Button></div>}

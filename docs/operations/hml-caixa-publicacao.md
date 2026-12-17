@@ -2604,3 +2604,54 @@ Registro de fechamento. Tudo abaixo foi **informado pelo CI/CD e pelo Testador**
 - **Follow-ups na Fila do Trello:** dedupe sem pontuação (WhR5SZsl, P3); `400` sem campo (lf7FGNul, P3); UUID no filtro Empresa (0vjyQwd8, existente); rotação de credenciais hml (CRcpzlX0, existente); e os três achados baixos acima mais o guia sobre dinheiro (cartões criados no fechamento).
 - **Commits da #274 (main local):** `721c456` (Go A), `13f27c9` (Go B), `b45829b` (P1 `paid_at`), `f6a8b4e` → `57d978d` (frontend), `f9f4a4f` (guias v1), `d05c4ec` (correção), `d758bfa` (docs v2).
 - **Pendência de ajuda:** o "?" do modal "Nova conta bancária" abre o guia do modal (screenId `erp.finance.bank-accounts.create`): provado na rodada final (p02, painel "Nova conta bancária" com a nota de duplicidade v2). es-419 segue adiado.
+
+## §7.33 Pontos de caixa por CNPJ (#275, FIN-UI-16) - API `1607877`, web `UA5ELILD`, ajuda índice 57 (17/12/2026)
+
+Registro de fechamento. Tudo abaixo foi informado pelo Líder/CI-CD e pelo Testador; a Documentação não reverificou o servidor — conferiu o parecer e os 12 prints (sem PII real) e registrou a entrega documental.
+
+### Escopo
+
+- Manutenção de pontos de caixa por CNPJ em **Financeiro → Caixa → Pontos de caixa** (#275, desdobramento de #163/#162/ADR 0058 §6.2): lista por empresa ativa, cadastro inline de ponto ativo (código imutável `^[a-z0-9][a-z0-9-]{0,63}$`, nome), ativar/inativar com `expected_version`, legado sem CNPJ visível só no escopo global e somente leitura, controles só com `finance:write`.
+- **Escrita só na empresa ativa:** `POST /v1/finance/cash-points` cria na empresa ativa; `PATCH /v1/finance/cash-points/{id}` e `POST /v1/finance/cash-sessions` validam visibilidade → legado global (`409 CASH_POINT_COMPANY_REQUIRED`) → empresa divergente (`409 FINANCE_COMPANY_MISMATCH`, `details.company_id`) → empresa ativa; invisível/inexistente/outro tenant = `404 FINANCE_REFERENCE_NOT_FOUND` opaco. Conflito de versão: `409 VERSION_CONFLICT`. Código duplicado na empresa: `409 CASH_POINT_CODE_CONFLICT`.
+- **Auditoria:** `finance.cash_point.created` e `finance.cash_point.status_changed` na mesma transação do `POST`/`PATCH`, com rollback da operação se a auditoria falhar; sem evento em `VERSION_CONFLICT` nem em status igual (no-op).
+- **Replay revalidando escopo:** replay de abertura idempotente revalida a visibilidade do ponto no escopo financeiro atual — ponto fora do escopo → `404 FINANCE_REFERENCE_NOT_FOUND`; ponto visível → sessão original mesmo após inativação ou troca de empresa ativa, sem nova gravação.
+- **Inativação:** `409 CASH_POINT_INACTIVE` bloqueia somente abertura nova; sessões já abertas continuam aceitando movimento, fechamento e consulta; reativar libera nova abertura.
+- **Sem migration nova e sem ADR novo:** reaproveita `finance.cash_point`/RLS da 0062 e a ADR 0058 §6.2.
+
+### Commits da #275 (main local)
+
+- `f202b2e` — Go: escrita de ponto restrita à empresa ativa, ordem de validação, auditoria com rollback, contrato/desenho v3 e DER (`CASH_POINT`).
+- `a96e3a3` — Go: P1 do replay revalidando o escopo financeiro atual; adendo v3 e desenho alinhados.
+- `4aa34a1` — frontend: tela Financeiro → Caixa → Pontos de caixa (`CaixaPanel.jsx`, `CashPointsPanel.jsx`, `client-api.js`).
+- `86865aa` — frontend: P2 do `409 CASH_POINT_INACTIVE` na abertura (motivo, recarga de lista/sessões, limpeza de seleção, saldo preservado, envio bloqueado até escolher ponto ativo).
+- `1607877` — documentação/guia/ajuda: `erp-financeiro-pontos-caixa` v1, `erp-financeiro-caixa-abrir` v3, `caixa-sessoes-e-conciliacao` v2, índice 57.
+- Pareceres do Analista e decisões: P1 de escopo (visibilidade antes dos erros específicos), auditoria com rollback, P2 do `VERSION_CONFLICT` (`details.company_id`, literal `VERSION_CONFLICT`), inativação aprovada, **idempotência de criação adiada (P3 aceita)** — a unicidade `(tenant_id, company_id, code)` impede duplicação e a tela recarrega/orienta conferir após incerteza ou conflito de código; **legado sem CNPJ só visível ao escopo global** e nunca aceita escrita; `PATCH` conflitante devolve `409 VERSION_CONFLICT`; Go `a96e3a3` e frontend `86865aa` aprovados (único P3 editorial no topo de `CashDialogs.jsx`).
+
+### Publicação em hml (informada pelo Líder/CI-CD; não reverificada pela Documentação)
+
+- **API:** `amparius-api:staging-1607877`, porta 18114, `/version` = `1607877`.
+- **Web:** entry `app-UA5ELILD.js`, CSS `app-7592d58e95d5.css`.
+- **Ajuda:** índice 57 com 41 páginas (`erp-financeiro-pontos-caixa` v1, `erp-financeiro-caixa-abrir` v3, `caixa-sessoes-e-conciliacao` v2); `npm run help:check` local = `HELP_OK: 41 páginas, índice 5334 bytes gzip`.
+- **Banco:** goose 83, sem migration nova.
+- **Caddy:** cobre `cash-points` GET/POST/PATCH e `cash-sessions`.
+- **Dados sintéticos na tenant Amparius Homologação (mantidos; não apagar):** "275 Matriz A" ativo na empresa A, "275 Filial B" ativo na empresa B, "275 Inativo A" inativo na empresa A e o legado global "Caixa legado" (sem CNPJ). O Testador criou ainda pontos/sessões QA (`qa-275-caixa`, `qa-275-shared` A/B e duas sessões fechadas; ver parecer §9), mantidos em hml.
+- **Rollback (documentado pelo CI/CD; não executado):** sem migration nova (goose 83), o banco não muda; o retorno é de API/web/ajuda/Caddy para a release anterior, conforme registro de publicação do CI/CD. A Documentação não recebeu os comandos literais do CI/CD e não os reproduz aqui.
+
+### Homologação (informada pelo Testador; parecer e prints)
+
+- **Veredito:** APROVADO COM RESSALVAS — nenhum achado crítico, alto ou médio; 3 achados baixos, nenhum bloqueante. Parecer: [hml #275 1607877](../qa/hml-275-pontos-caixa-1607877-2026-12-17.md); prints p01–p12 em `docs/qa/evidencias/275-1607877/` (conferidos pela Documentação: e-mails do cabeçalho sintéticos `@example.com`, nomes de operador fictícios "Operador QA"/"Nome não informado", sem senha, token, DSN ou CNPJ).
+- **Provado na UI/API:** lista acompanha a empresa ativa e isola tenant/escopo (global vê legado sem CNPJ; restrito vê só a Filial; tenant B vazio); cadastro inline com validação de código/nome, trim, duplicidade `409 CASH_POINT_CODE_CONFLICT` e recarga; ativar/inativar com confirmação e `VERSION_CONFLICT` na UI recarregando a lista; somente leitura sem botões/coluna Ações; legado global só consulta; API `403` para restrito sem write, `409 FINANCE_COMPANY_MISMATCH`, `409 CASH_POINT_COMPANY_REQUIRED`, `404` opaco para outro tenant, `200` no no-op de status; abertura só lista pontos ativos da empresa ativa; `409 CASH_POINT_INACTIVE` na abertura exibe motivo, recarrega lista/sessões, limpa seleção, preserva o saldo, bloqueia envio até ponto ativo; sessão de ponto inativado aceitou movimento e fechamento; replay após inativação/troca de empresa devolveu a mesma sessão; ajuda v1/v3/v2 abre pelo `?` e volta o foco; abas do Financeiro sem erro JS/CSP/5xx/429.
+- **3 achados baixos (novos):**
+  1. Lista da seção Pontos de caixa atrás do modal fica desatualizada após `409 CASH_POINT_INACTIVE` até outra ação recarregar (o modal atualiza corretamente; ao fechar, a lista ainda mostra o ponto como Ativo/Versão antiga); também há comentário de idempotência desatualizado no topo de `CashDialogs.jsx`.
+  2. Mensagem crua do backend no `PATCH` de ponto com `VERSION_CONFLICT` cita "versão do título divergente" (a UI já exibe a mensagem correta do ponto; defeito para consumidores de API/logs).
+  3. `400 VALIDATION_ERROR` sem detalhe de campo no cadastro de ponto — já coberto pelo cartão existente `lf7FGNul` (P3); referenciar, sem duplicar.
+  - Observação de operação (não defeito): dois pontos "Caixa legado" na empresa A (legado global sem CNPJ e um da própria empresa editável) por fixture; rótulos iguais podem confundir.
+- **Não provado em hml (coberto por testes locais Go/PostgreSQL do Analista, não em hml):** HEAD/versão da API 1607877, porta 18114, goose 83 e índice 57/41 páginas (não visíveis pela UI; `GET /version` na origem retorna 404 — NEEDS EVIDENCE do Líder/CI/CD na época do parecer, confirmado depois no despacho de publicação); escrita com usuário restrito a CNPJ + `finance:write` (404 opaco fora do escopo); auditoria/rollback por falha forçada; corrida abertura × inativação e descarte de resposta atrasada; estados de falha/offline (Tentar novamente, Salvando, incerteza/timeout/503, sem conexão, sessão expirada, erros de lista 400/401/403/404); largura 320–375 px, leitor de tela, zoom 200%, duas abas reais; correlação com lotes/tesouraria/relatórios/aprovações.
+- **Follow-ups na Fila do Trello:** achados 1 e 2 como P3 novos; achado 3 referenciando `lf7FGNul` (existente); follow-ups já existentes de desempenho (`bDGDAYES`, Parcelas/`/v1/companies`) e demais não duplicados.
+
+### Follow-ups
+
+- Criados no fechamento (Fila, P3): (a) lista da seção Pontos de caixa desatualizada atrás do modal após `409 CASH_POINT_INACTIVE` (e comentário de idempotência desatualizado em `CashDialogs.jsx`); (b) texto cru de `VERSION_CONFLICT` no `PATCH` de ponto citando "título" (corrigir no backend; UI já correta).
+- Existente referenciado, sem duplicar: `lf7FGNul` — `400 VALIDATION_ERROR` sem detalhe de campo.
+- Existente já na Fila: `bDGDAYES` (latência da 1ª carga/`/installments`); demais achados de desempenho não duplicados.
+- Lacuna documental opcional (baixa, não bloqueante; sem cartão criado): os pontos sintéticos da #275 não constam do inventário `docs/operations/hml-dados-simulados.md`.

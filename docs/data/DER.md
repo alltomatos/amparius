@@ -455,7 +455,9 @@ erDiagram
   TITLE ||--o{ INSTALLMENT : split_into
   INSTALLMENT ||--o{ PAYMENT : settled_by
   BANK_ACCOUNT ||--o{ PAYMENT : receives
-  TENANT ||--o{ CASH_SESSION : opens
+  TENANT ||--o{ CASH_POINT : registers
+  COMPANY |o--o{ CASH_POINT : has
+  CASH_POINT ||--o{ CASH_SESSION : opens
   CASH_SESSION ||--o{ CASH_MOVEMENT : records
   PAYMENT ||--o{ LEDGER_ENTRY : posts
   PAYMENT ||--o| PAYMENT_REVERSAL : reversed_by
@@ -531,8 +533,16 @@ erDiagram
                      uuid reversed_by FK
                      timestamptz reversed_at
                      timestamptz created_at }
+  CASH_POINT { uuid id PK
+               uuid tenant_id FK
+               uuid company_id FK nullable
+               text code
+               text name
+               text status
+               int version }
   CASH_SESSION { uuid id PK
                  uuid tenant_id FK
+                 uuid point_id FK
                  uuid user_id FK
                  timestamptz opened_at
                  timestamptz closed_at

@@ -139,11 +139,11 @@ func (r *Repository) OpenCashSession(ctx context.Context, key string, item CashS
 	if err != nil {
 		return CashSession{}, err
 	}
+	if _, err := resolvedFinanceScope(ctx); err != nil {
+		return CashSession{}, err
+	}
 	var result CashSession
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := requireCashPointScope(ctx, tx, tenantID, item.PointID); err != nil {
-			return err
-		}
 		if err := lockFinanceKey(ctx, tx, tenantID, "cash-open", key); err != nil {
 			return err
 		}
@@ -152,6 +152,9 @@ func (r *Repository) OpenCashSession(ctx context.Context, key string, item CashS
 		if err == nil {
 			if result.UserID != item.UserID || result.OpeningAmountCents != item.OpeningAmountCents ||
 				result.PointID != item.PointID {
+				if _, err := requireCashPointScope(ctx, tx, tenantID, item.PointID); err != nil {
+					return err
+				}
 				return ErrIdempotencyConflict
 			}
 			return nil
@@ -159,7 +162,7 @@ func (r *Repository) OpenCashSession(ctx context.Context, key string, item CashS
 		if !errors.Is(err, ErrNotFound) {
 			return err
 		}
-		if _, err := requireActiveCashPoint(ctx, tx, tenantID, item.PointID); err != nil {
+		if err := lockActiveCashPointForOpening(ctx, tx, tenantID, item.PointID); err != nil {
 			return err
 		}
 

@@ -2,14 +2,22 @@ package finance
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
+	"github.com/alltomatos/amparius/internal/platform/audit"
+	"github.com/alltomatos/amparius/internal/platform/auth"
 	"github.com/alltomatos/amparius/internal/platform/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+)
+
+const (
+	cashPointCreatedAction       = "finance.cash_point.created"
+	cashPointStatusChangedAction = "finance.cash_point.status_changed"
 )
 
 var (
@@ -39,6 +47,13 @@ func (r *Repository) CreateCashPoint(ctx context.Context, point CashPoint) (Cash
 	if err := requireFinanceCompany(ctx, point.CompanyID); err != nil {
 		return CashPoint{}, err
 	}
+	active, _ := db.CompanyFromContext(ctx)
+	if point.CompanyID == uuid.Nil {
+		return CashPoint{}, ErrCashPointCompanyRequired
+	}
+	if active != point.CompanyID {
+		return CashPoint{}, financeCompanyMismatch{companyID: point.CompanyID}
+	}
 	point.TenantID = tenantID
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `
@@ -54,7 +69,7 @@ func (r *Repository) CreateCashPoint(ctx context.Context, point CashPoint) (Cash
 			}
 			return err
 		}
-		return nil
+		return appendCashPointAudit(ctx, tx, point, cashPointCreatedAction, map[string]any{"status": point.Status})
 	})
 	if err != nil {
 		if errors.Is(err, ErrCashPointCodeConflict) {
@@ -112,8 +127,24 @@ func (r *Repository) UpdateCashPointStatus(ctx context.Context, id uuid.UUID, st
 	}
 	var point CashPoint
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := requireCashPointScope(ctx, tx, tenantID, id); err != nil {
+		if err := requireCashPointWriteScope(ctx, tx, tenantID, id); err != nil {
 			return err
+		}
+		err := tx.QueryRow(ctx, `SELECT id,tenant_id,company_id,code,name,status,version
+          FROM finance.cash_point WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenantID, id).
+			Scan(&point.ID, &point.TenantID, &point.CompanyID, &point.Code, &point.Name, &point.Status, &point.Version)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if point.Version != expectedVersion {
+			return ErrVersionConflict
+		}
+		previousStatus := point.Status
+		if previousStatus == status {
+			return nil
 		}
 		scanErr := tx.QueryRow(ctx, `
 			UPDATE finance.cash_point SET status=$3, version=version+1, updated_at=statement_timestamp()
@@ -122,17 +153,12 @@ func (r *Repository) UpdateCashPointStatus(ctx context.Context, id uuid.UUID, st
 			tenantID, id, status, expectedVersion).
 			Scan(&point.ID, &point.TenantID, &point.CompanyID, &point.Code, &point.Name, &point.Status, &point.Version)
 		if errors.Is(scanErr, pgx.ErrNoRows) {
-			var current int
-			lookupErr := tx.QueryRow(ctx, `SELECT version FROM finance.cash_point WHERE tenant_id=$1 AND id=$2`, tenantID, id).Scan(&current)
-			if errors.Is(lookupErr, pgx.ErrNoRows) {
-				return ErrNotFound
-			}
-			if lookupErr != nil {
-				return lookupErr
-			}
 			return ErrVersionConflict
 		}
-		return scanErr
+		if scanErr != nil {
+			return scanErr
+		}
+		return appendCashPointAudit(ctx, tx, point, cashPointStatusChangedAction, map[string]any{"from_status": previousStatus, "to_status": point.Status})
 	})
 	if err != nil {
 		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrVersionConflict) {
@@ -143,30 +169,40 @@ func (r *Repository) UpdateCashPointStatus(ctx context.Context, id uuid.UUID, st
 	return point, nil
 }
 
-// requireActiveCashPoint valida, sob o tenant/empresa do contexto, que o ponto
-// existe, está ativo e tem CNPJ. Devolve a empresa do ponto (fonte confiável
-// para a aprovação de fechamento).
-func requireActiveCashPoint(ctx context.Context, tx pgx.Tx, tenantID, pointID uuid.UUID) (uuid.UUID, error) {
-	if _, err := requireCashPointScope(ctx, tx, tenantID, pointID); err != nil {
-		return uuid.Nil, err
+func appendCashPointAudit(ctx context.Context, tx pgx.Tx, point CashPoint, action string, fields map[string]any) error {
+	fields["tenant_id"] = point.TenantID
+	fields["cash_point_id"] = point.ID
+	fields["company_id"] = point.CompanyID
+	// A API fornece o principal. Chamadores internos sem principal são auditados como sistema.
+	if principal, err := auth.PrincipalFromContext(ctx); err == nil {
+		fields["actor_user_id"] = principal.UserID
 	}
-	var companyID *uuid.UUID
+	detail, err := json.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	_, err = audit.AppendTx(ctx, tx, audit.Entry{Action: action, ResourceType: "finance.cash_point", ResourceID: point.ID,
+		CompanyID: point.CompanyID, Outcome: audit.OutcomeSuccess, Detail: detail, RetentionUntil: time.Now().UTC().Add(financeAuditRetention)})
+	return err
+}
+
+// Bloqueia a linha até o commit da abertura. O PATCH toma lock exclusivo.
+func lockActiveCashPointForOpening(ctx context.Context, tx pgx.Tx, tenantID, pointID uuid.UUID) error {
+	if err := requireCashPointWriteScope(ctx, tx, tenantID, pointID); err != nil {
+		return err
+	}
 	var status string
-	err := tx.QueryRow(ctx, `SELECT company_id, status FROM finance.cash_point WHERE tenant_id=$1 AND id=$2`,
-		tenantID, pointID).Scan(&companyID, &status)
+	err := tx.QueryRow(ctx, `SELECT status FROM finance.cash_point WHERE tenant_id=$1 AND id=$2 FOR SHARE`, tenantID, pointID).Scan(&status)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, ErrNotFound
+		return ErrNotFound
 	}
 	if err != nil {
-		return uuid.Nil, err
+		return err
 	}
 	if status != "active" {
-		return uuid.Nil, ErrCashPointInactive
+		return ErrCashPointInactive
 	}
-	if companyID == nil || *companyID == uuid.Nil {
-		return uuid.Nil, ErrCashPointCompanyRequired
-	}
-	return *companyID, nil
+	return nil
 }
 
 // resolveCashToleranceCents devolve a tolerância vigente em centavos para o

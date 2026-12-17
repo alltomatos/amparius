@@ -344,3 +344,86 @@ aprovação de fechamento pendente entre no lote.
 
 OFX/CNAB, papéis específicos de caixa, restrição de operador por ponto e
 ledger ficam em fatias próprias.
+
+## Adendo de 17/12/2026 — #275 v3: manutenção de pontos por CNPJ
+(substitui os adendos de #275 v1/v2 do mesmo dia — Go liberado pelo Analista
+condicionado a este ajuste de ordem de validação e literais)
+
+Desenho completo em `docs/design/financeiro-275-pontos-caixa-cnpj.md`. Modelo
+de dados, endpoints e tabela de erros do ponto de caixa já existiam desde a
+#162/ADR 0058 §6.2; este adendo corrige a ordem de validação de escopo em
+escrita, fecha a lacuna de auditoria e documenta o efeito de inativação.
+
+**P1 — escopo de escrita confundido com visibilidade (corrigido, ordem
+ajustada).** `requireCashPointScope` só checa se a empresa do ponto está
+**visível** no escopo do usuário (pode abranger mais de um CNPJ), nunca se é
+a **empresa ativa**. Confirmado: com escopo `{A,B}` e ativa `A`, abrir sessão
+ou dar `PATCH` em ponto de B era aceito (`201`/`200`); com escopo `global`,
+`PATCH` no ponto `legacy` (sem CNPJ) também era aceito.
+
+`POST /v1/finance/cash-sessions` e `PATCH /v1/finance/cash-points/{id}`
+passam a validar nesta ordem estrita:
+
+1. **Replay reconhecido primeiro (só na abertura).** `Idempotency-Key`
+   batendo com requisição idêntica já bem-sucedida → devolve a sessão
+   original sem reexecutar nenhuma guarda abaixo, mesmo que o ponto tenha
+   mudado de estado desde então.
+2. **Visibilidade.** Ponto inexistente no tenant, de outro tenant, ou
+   existente mas fora do escopo do usuário — **inclusive o ponto `legacy`
+   quando o escopo é restrito** — devolvem **o mesmo** `404
+   FINANCE_REFERENCE_NOT_FOUND`, sem distinguir os três casos.
+3. **Legado visível ao escopo global.** Visível e `company_id IS NULL` →
+   `409 CASH_POINT_COMPANY_REQUIRED`.
+4. **Visível, de empresa divergente da ativa.** → `409
+   FINANCE_COMPANY_MISMATCH` com **um único campo**,
+   `details.company_id` = empresa do ponto (reusa `ErrFinanceCompanyMismatch`
+   de #273, mesmo formato — sem `active_company_id`/`resource_company_id`).
+5. **Empresa do ponto == empresa ativa** → prossegue (`201`/`200`).
+
+A comparação de `status` (passo 3) e a leitura de `version` para
+`expected_version` (`PATCH`) ocorrem dentro da mesma `WithTenantTx` que faz o
+`UPDATE`/lock de linha, nunca em leitura solta antes da transação —
+resolve corrida entre duas escritas concorrentes pelo controle de versão
+otimista do banco.
+
+`GET /v1/finance/cash-points` **não muda** (escopo completo, leitura).
+`POST /v1/finance/cash-points` **não muda** (sempre na empresa ativa, nunca
+do corpo). O seletor de abertura de sessão (`CashDialogs.jsx:79`) **já**
+filtra por `company_id === empresa ativa && status === 'active'` — não há
+mudança de frontend aqui, só teste de regressão.
+
+**P1 — auditoria ausente (fechado).**
+
+- `POST /v1/finance/cash-points` grava, no mesmo `WithTenantTx` do insert,
+  `audit.Entry{Action: "finance.cash_point.created", ResourceType:
+  "finance.cash_point", ResourceID: <id>}` com `Detail`:
+  `{"tenant_id","actor_user_id","cash_point_id","company_id","status"}` —
+  sem `code` nem `name`. Falha da auditoria reverte a criação.
+- `PATCH /v1/finance/cash-points/{id}` grava
+  `audit.Entry{Action: "finance.cash_point.status_changed", ...}` com
+  `Detail`: `{"tenant_id","actor_user_id","cash_point_id","company_id",
+  "from_status","to_status"}`, só quando o `UPDATE` muda o status de fato.
+  Falha da auditoria reverte a troca de status.
+- **`expected_version` divergente → `409 VERSION_CONFLICT`** (literal
+  confirmado no código — `repository.go`/`production_http.go` — não
+  `FINANCE_VERSION_CONFLICT`), sem evento de auditoria.
+- `status` pedido igual ao atual com versão correta → `200` sem incrementar
+  `version` e sem evento novo (decisão do Analista — não é mudança real).
+
+**Efeito de inativação (sem mudança de comportamento, aprovado por sonda).**
+`PATCH status=inactive` bloqueia somente abertura de sessão **nova e que não
+é replay** nesse ponto (`409 CASH_POINT_INACTIVE`). Sessão já aberta
+continua operável (movimento, fechamento, consulta, lote) até ser fechada
+pelo fluxo normal; replay de abertura já autorizada devolve a sessão
+original mesmo após inativação (passo 1 acima). Reativar (`status=active`)
+libera abertura nova novamente.
+
+**P3 — idempotência de criação adiada (aceito).** A unicidade `(tenant_id,
+company_id, code)` já impede duplicação de `POST /cash-points`; após
+resposta incerta ou `409 CASH_POINT_CODE_CONFLICT`, a tela recarrega a lista
+e orienta conferir antes de tentar de novo. Sem `Idempotency-Key` própria
+nesta fatia (a abertura de sessão já tem a sua própria, usada no passo 1).
+
+Nenhuma migration nova: tabela, índices, `CHECK` de código e RLS de
+`finance.cash_point` já existem (`migrations/0062`). Nenhum ADR novo — reusa
+integralmente ADR 0058 §6.2.

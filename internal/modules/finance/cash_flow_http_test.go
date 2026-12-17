@@ -79,6 +79,7 @@ func TestCashFlowProjectionHTTP(t *testing.T) {
 		cleanupCtx, stop := context.WithTimeout(context.Background(), 15*time.Second)
 		defer stop()
 		disable := []string{
+			"ALTER TABLE audit.log DISABLE TRIGGER audit_log_append_only",
 			"ALTER TABLE finance.title DISABLE TRIGGER title_history_preserve",
 			"ALTER TABLE finance.installment DISABLE TRIGGER installment_history_preserve",
 			"ALTER TABLE finance.cash_session DISABLE TRIGGER cash_session_history_preserve",
@@ -91,6 +92,7 @@ func TestCashFlowProjectionHTTP(t *testing.T) {
 			"ALTER TABLE finance.cash_session ENABLE TRIGGER cash_session_history_preserve",
 			"ALTER TABLE finance.installment ENABLE TRIGGER installment_history_preserve",
 			"ALTER TABLE finance.title ENABLE TRIGGER title_history_preserve",
+			"ALTER TABLE audit.log ENABLE TRIGGER audit_log_append_only",
 		}
 		for _, statement := range disable {
 			if _, err := admin.Exec(cleanupCtx, statement); err != nil {
@@ -107,6 +109,7 @@ func TestCashFlowProjectionHTTP(t *testing.T) {
 			"DELETE FROM finance.title WHERE tenant_id = $1",
 			"DELETE FROM finance.cash_flow_setting WHERE tenant_id = $1",
 			"DELETE FROM finance.bank_account WHERE tenant_id = $1",
+			"DELETE FROM audit.log WHERE tenant_id = $1",
 			"DELETE FROM identity.user_company WHERE tenant_id = $1",
 			"DELETE FROM identity.user_role WHERE tenant_id = $1",
 			"DELETE FROM identity.role WHERE tenant_id = $1",

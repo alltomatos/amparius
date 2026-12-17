@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/alltomatos/amparius/internal/platform/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -55,6 +56,34 @@ func requireCashPointScope(ctx context.Context, tx pgx.Tx, tenantID, pointID uui
 		return nil, requireFinanceVisibility(ctx, uuid.Nil)
 	}
 	return companyID, requireFinanceVisibility(ctx, *companyID)
+}
+
+// requireCashPointWriteScope aplica a ordem exigida pelo desenho #275 v3 para
+// qualquer escrita nova envolvendo um ponto de caixa (abertura de sessão nova
+// e PATCH de status): (1) visibilidade — ponto inexistente, de outro tenant
+// (RLS já barra o SELECT) ou fora do escopo do usuário (inclusive o legado
+// sob escopo restrito) respondem o MESMO 404 FINANCE_REFERENCE_NOT_FOUND,
+// sem distinguir os três casos; (2) legado visível ao escopo global nunca
+// aceita escrita nova (409 CASH_POINT_COMPANY_REQUIRED); (3) ponto visível
+// com empresa diferente da empresa ativa da sessão (409
+// FINANCE_COMPANY_MISMATCH, details.company_id = empresa do ponto,
+// reaproveitando financeCompanyMismatch do #273); (4) empresa do ponto ==
+// empresa ativa prossegue. Replay idempotente reconhecido não passa por
+// aqui (chamador decide a ordem).
+func requireCashPointWriteScope(ctx context.Context, tx pgx.Tx, tenantID, pointID uuid.UUID) error {
+	companyID, err := requireCashPointScope(ctx, tx, tenantID, pointID)
+	if err != nil {
+		return err
+	}
+	if companyID == nil {
+		return ErrCashPointCompanyRequired
+	}
+
+	active, err := db.CompanyFromContext(ctx)
+	if err != nil || active != *companyID {
+		return financeCompanyMismatch{companyID: *companyID, message: "troque para a empresa do ponto de caixa"}
+	}
+	return nil
 }
 
 // cashSessionCompanyID resolve sessão → ponto → empresa. O ponteiro nil é o

@@ -1,4 +1,6 @@
 {
+  "finance.approvals.field_bank_account": "Cuenta bancaria",
+  "finance.approvals.account_unavailable": "Cuenta no disponible",
   "finance.tabs.categorias": "Categorías",
   "finance.tabs.load_error": "No se pudo cargar esta pestaña.",
   "finance.cash.point_company_required": "Este punto de caja no está vinculado a una empresa. Seleccione un punto de la empresa activa.",

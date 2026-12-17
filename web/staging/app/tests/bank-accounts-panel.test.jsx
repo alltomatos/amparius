@@ -143,6 +143,7 @@ it("consulta a empresa selecionada e orienta a troca da empresa ativa para cadas
   expect(await screen.findByText("Conta b")).toBeVisible();
   expect(screen.queryByText("Conta a")).toBeNull();
   expect(screen.getByRole("button", { name: "Nova conta bancária" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Nova conta bancária" })).toHaveAccessibleDescription(/Troque a empresa ativa/);
   expect(screen.getByText(/Troque a empresa ativa/)).toBeVisible();
   expect(listBankAccounts.mock.calls.map(([params]) => params)).toEqual([
     { company_id: "a", limit: 50, offset: 0 }, { company_id: "b", limit: 50, offset: 0 },

@@ -70,11 +70,16 @@ it.each([
     { cost_center_id: null, expected_version: 3, reason_code: "outro" }, expect.any(String));
 });
 
-async function open(method = "pix") {
+async function open(method = "pix", { withoutAccount = true } = {}) {
   fireEvent.click(await screen.findByRole("button", { name: "Baixar parcela" }));
   const dialog = await screen.findByRole("dialog");
   fireEvent.change(within(dialog).getByLabelText("Forma de pagamento"), { target: { value: method } });
+  if (withoutAccount) confirmWithoutAccount(within(dialog));
   return within(dialog);
+}
+
+function confirmWithoutAccount(dialog) {
+  fireEvent.click(dialog.getByRole("checkbox", { name: "Baixar sem conta" }));
 }
 
 function submit(dialog) {
@@ -97,6 +102,7 @@ it("retoma a aprovação da parcela consultada no servidor e repete o mesmo corp
   expect(dialog.queryByLabelText(/Valor a baixar/)).toBeNull();
   expect(dialog.getByLabelText(/Data do pagamento/)).toHaveValue("");
   fireEvent.change(dialog.getByLabelText("Forma de pagamento"), { target: { value: "pix" } });
+  confirmWithoutAccount(dialog);
   submit(dialog);
   await dialog.findByRole("alert");
   submit(dialog);
@@ -136,6 +142,7 @@ it.each([
   fireEvent.click(await screen.findByRole("button", { name: "Retomar baixa" }));
   const dialog = within(await screen.findByRole("dialog"));
   fireEvent.change(dialog.getByLabelText("Forma de pagamento"), { target: { value: "pix" } });
+  confirmWithoutAccount(dialog);
   submit(dialog);
   expect(await dialog.findByRole("alert")).toHaveTextContent(message);
   expect(dialog.getByRole("button", { name: "Confirmar baixa" })).toBeDisabled();
@@ -249,7 +256,7 @@ it.each([true, false])("10: a sessão do usuário vem marcada e pode ser desmarc
     .mockResolvedValueOnce({ items: [{ id: "mine", userId: "operator" }] });
   const api = mount({ overrides: { listCashSessions } });
   const dialog = await open("cash");
-  const checkbox = await dialog.findByRole("checkbox");
+  const checkbox = await dialog.findByRole("checkbox", { name: /caixa/i });
   expect(checkbox).toBeChecked();
   if (!link) fireEvent.click(checkbox);
   submit(dialog);
@@ -264,7 +271,7 @@ it("11: forma não monetária em espécie não consulta sessões; caixa alheio n
   expect(api.listCashSessions).not.toHaveBeenCalled();
   fireEvent.change(dialog.getByLabelText("Forma de pagamento"), { target: { value: "cash" } });
   await waitFor(() => expect(api.listCashSessions).toHaveBeenCalled());
-  expect(dialog.queryByRole("checkbox")).toBeNull();
+  expect(dialog.queryByRole("checkbox", { name: /caixa/i })).toBeNull();
 });
 
 it.each([[404, "Título não encontrado"], [403, "Você não tem permissão para ver este título"]])(
@@ -338,6 +345,7 @@ it.each([false, true])("exige nova prévia ao editar a data da retomada (conflit
   fireEvent.click(await screen.findByRole("button", { name: "Retomar baixa" }));
   const dialog = within(await screen.findByRole("dialog"));
   fireEvent.change(dialog.getByLabelText("Forma de pagamento"), { target: { value: "pix" } });
+  confirmWithoutAccount(dialog);
   const date = dialog.getByLabelText(/Data do pagamento/);
   fireEvent.input(date, { target: { value: firstDate } });
   const confirm = dialog.getByRole("button", { name: "Confirmar baixa" });
@@ -507,7 +515,7 @@ it("#274 mostra seletor de contas ativas em métodos eletrônicos e envia bank_a
   const dialog = await open("pix");
   const select = await dialog.findByLabelText("Conta bancária");
   await within(select).findByRole("option", { name: /Conta A/ });
-  expect(select.value).toBe("");
+  expect(select.value).toBe("__choose__");
   expect(within(select).queryByRole("option", { name: /Conta Inativa/ })).toBeNull();
   expect(within(select).queryByRole("option", { name: /Caixa legado/ })).toBeNull();
   fireEvent.change(select, { target: { value: "bank-a" } });
@@ -589,7 +597,8 @@ it.each([
   submit(dialog);
   expect(settleInstallment).not.toHaveBeenCalled();
   expect(dialog.getByText("Selecione uma conta bancária ou escolha baixar sem conta.")).toBeVisible();
-  fireEvent.change(select, { target: { value: choice } });
+  if (choice) fireEvent.change(select, { target: { value: choice } });
+  else confirmWithoutAccount(dialog);
   expect(confirm).toBeEnabled();
   submit(dialog);
   await screen.findByText("Baixa registrada");
@@ -628,7 +637,7 @@ it.each(["pix", "cash"])("#274 exige confirmação para omitir conta após erro 
     expect(settleInstallment).not.toHaveBeenCalled();
     fireEvent.click(dialog.getByRole("checkbox", { name: "Baixar sem conta" }));
   } else {
-    fireEvent.change(select, { target: { value: "" } });
+    confirmWithoutAccount(dialog);
   }
   await waitFor(() => expect(confirm).toBeEnabled());
   submit(dialog);
@@ -637,7 +646,7 @@ it.each(["pix", "cash"])("#274 exige confirmação para omitir conta após erro 
   expect("bank_account_id" in settleInstallment.mock.calls[0][0]).toBe(false);
 });
 
-it("#274 falha ao listar contas sem conta persistida oculta o seletor e avisa sem bloquear", async () => {
+it("#274 falha ao listar contas exige confirmação explícita", async () => {
   const api = mount({
     title: { company_id: "company" },
     overrides: {
@@ -645,9 +654,13 @@ it("#274 falha ao listar contas sem conta persistida oculta o seletor e avisa se
       settleInstallment: vi.fn().mockResolvedValue({ id: "payment" }),
     },
   });
-  const dialog = await open("pix");
-  expect(await dialog.findByText("Não foi possível carregar as contas bancárias; a baixa será registrada sem conta.")).toBeVisible();
+  const dialog = await open("pix", { withoutAccount: false });
+  expect(await dialog.findByText("Não foi possível carregar as contas bancárias.")).toBeVisible();
   expect(dialog.queryByLabelText("Conta bancária")).toBeNull();
+  expect(dialog.getByRole("button", { name: "Confirmar baixa" })).toBeDisabled();
+  submit(dialog);
+  expect(api.settleInstallment).not.toHaveBeenCalled();
+  confirmWithoutAccount(dialog);
   submit(dialog);
   await screen.findByText("Baixa registrada");
   expect(api.settleInstallment.mock.calls[0][0].bank_account_id).toBeUndefined();
@@ -706,4 +719,26 @@ it("#274 histórico usa o nome da conta e nunca exibe UUID cru", async () => {
   });
   expect(await screen.findByText("Conta A · Banco 001 · Ag. 1234 · Conta 56789-0")).toBeVisible();
   expect(screen.queryByText(/bank-a/)).toBeNull();
+});
+
+it.each(["pix", "cash"])("#274 baixa nova (%s) exige confirmar explicitamente a omissão", async (method) => {
+  const api = mount({ title: { company_id: "company" }, overrides: {
+    listBankAccounts: vi.fn().mockResolvedValue({ items: [bankA], next_offset: null }),
+  } });
+  const dialog = await open(method, { withoutAccount: false });
+  const confirm = dialog.getByRole("button", { name: "Confirmar baixa" });
+  if (method === "pix") {
+    const select = dialog.getByLabelText("Conta bancária");
+    await within(select).findByRole("option", { name: /Conta A/ });
+    expect(select).toHaveValue("__choose__");
+  }
+  expect(dialog.getByRole("checkbox", { name: "Baixar sem conta" })).not.toBeChecked();
+  expect(confirm).toBeDisabled();
+  submit(dialog);
+  expect(api.settleInstallment).not.toHaveBeenCalled();
+  confirmWithoutAccount(dialog);
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
+  await screen.findByText("Baixa registrada");
+  expect(api.settleInstallment.mock.calls[0][0]).not.toHaveProperty("bank_account_id");
 });

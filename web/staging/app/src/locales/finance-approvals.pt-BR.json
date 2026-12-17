@@ -1,4 +1,6 @@
 {
+  "finance.approvals.field_bank_account": "Conta bancária",
+  "finance.approvals.account_unavailable": "Conta indisponível",
   "finance.approvals.denied": "Você não tem permissão para ver aprovações financeiras.",
   "finance.approvals.offline": "Você está offline. Os pedidos exibidos podem estar desatualizados.",
   "finance.approvals.limited": "Muitas tentativas. Aguarde um momento e tente de novo.",

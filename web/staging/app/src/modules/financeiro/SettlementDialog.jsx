@@ -15,7 +15,7 @@ export function SettlementDialog({ api, user, tenantId, companyId, installment, 
   const resuming = Boolean(approval && !approval.body);
   const persistedAccountId = approval?.bank_account_id || approval?.bankAccountId || approval?.body?.bank_account_id || null;
   const [accountChoice, setAccountChoice] = useState({});
-  const [cashOmissionAt, setCashOmissionAt] = useState(null);
+  const [omissionConfirmedAt, setOmissionConfirmedAt] = useState(null);
   const [paidAt, setPaidAt] = useState(() => resuming ? "" : paymentDateInput());
   const [linkCash, setLinkCash] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -44,12 +44,12 @@ export function SettlementDialog({ api, user, tenantId, companyId, installment, 
   const choiceIsCurrent = accountChoice.errorAt === accounts.errorUpdatedAt;
   const chosenId = choiceIsCurrent ? accountChoice.id : persistedAccountId;
   const mustChooseAgain = Boolean(persistedAccountId && accounts.errorUpdatedAt && !choiceIsCurrent);
-  const selectValue = mustChooseAgain || (chosenId && !activeAccounts.some((item) => item.id === chosenId))
-    ? "__choose__" : chosenId || "";
-  const omitWithCash = method === "cash" && Boolean(persistedAccountId);
-  const accountBlocked = !retryBody && ((omitWithCash && cashOmissionAt !== accounts.errorUpdatedAt) ||
-    (electronic && (selectValue === "__choose__" || (Boolean(persistedAccountId) && accounts.isFetching))));
-  const selectedAccountId = electronic && selectValue !== "__choose__" ? selectValue || undefined : undefined;
+  const withoutAccount = omissionConfirmedAt === accounts.errorUpdatedAt;
+  const selectedAccountId = electronic && !withoutAccount && !mustChooseAgain &&
+    activeAccounts.some((item) => item.id === chosenId) ? chosenId : undefined;
+  const selectValue = selectedAccountId || "__choose__";
+  const accountBlocked = !retryBody && !approval?.body && (!withoutAccount &&
+    (!selectedAccountId || (Boolean(persistedAccountId) && accounts.isFetching)));
   const showAccountSelector = electronic && (canListAccounts || persistedAccountId) && !(listFailed && !persistedAccountId);
   const previewDate = (retryBody || approval?.body)?.paid_at ?? paymentDateUTC(paidAt);
   const previewAmount = resuming ? approval.amount_cents
@@ -213,35 +213,35 @@ export function SettlementDialog({ api, user, tenantId, companyId, installment, 
               <Input required inputMode="decimal" value={amount} onInput={(event) => { invalidatePreview(); setAmount(event.currentTarget.value); }} />
             </label>}
             <label class="grid gap-1">{t("method")}
-              <select required class="rounded-md border bg-background p-2" value={method} onChange={(event) => setMethod(event.currentTarget.value)}>
+              <select required class="rounded-md border bg-background p-2" value={method} onChange={(event) => { setMethod(event.currentTarget.value); setOmissionConfirmedAt(null); }}>
                 <option value="">{t("choose")}</option>
                 {METHODS.map((value) => <option key={value} value={value}>{t(value)}</option>)}
               </select>
             </label>
-            {omitWithCash && <label class="flex items-center gap-2">
-              <input type="checkbox" checked={cashOmissionAt === accounts.errorUpdatedAt}
-                onChange={(event) => setCashOmissionAt(event.currentTarget.checked ? accounts.errorUpdatedAt : null)} />
-              {t("settleWithoutAccount")}
-            </label>}
             {showAccountSelector && <div class="grid gap-1">
               <label class="grid gap-1">{t("account")}
                 <select name="bankAccount" class="rounded-md border bg-background p-2" value={selectValue}
                   disabled={listPending}
                   onChange={(event) => {
+                    setOmissionConfirmedAt(null);
                     setAccountChoice({ id: event.currentTarget.value, errorAt: accounts.errorUpdatedAt });
                   }}>
-                  {selectValue === "__choose__" && <option value="__choose__" disabled>
+                  <option value="__choose__" disabled>
                     {listPending ? t("accountsLoading") : t("chooseAccount")}
-                  </option>}
+                  </option>
                   {activeAccounts.map((item) => <option key={item.id} value={item.id}>{bankAccountLabel(item)}</option>)}
-                  <option value="">{persistedAccountId ? t("settleWithoutAccount") : t("noAccount")}</option>
                 </select>
               </label>
               {listPending && <p role="status">{t("accountsLoading")}</p>}
               {!listPending && listFailed && <p role="status">{t("bankAccountListFailed")}</p>}
               {!listPending && persistedAccountId && !persistedAvailable && <p role="alert">{t("bankAccountUnavailable")}</p>}
             </div>}
-            {electronic && listFailed && !persistedAccountId && <p role="status">{t("bankAccountListFailedNoAccount")}</p>}
+            {electronic && listFailed && !persistedAccountId && <p role="status">{t("bankAccountListFailed")}</p>}
+            <label class="flex items-center gap-2">
+              <input type="checkbox" checked={withoutAccount}
+                onChange={(event) => setOmissionConfirmedAt(event.currentTarget.checked ? accounts.errorUpdatedAt : null)} />
+              {t("settleWithoutAccount")}
+            </label>
             <label class="grid gap-1">{t("reference")}
               <Input maxLength={200} value={reference} onInput={(event) => setReference(event.currentTarget.value)} />
             </label>

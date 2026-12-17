@@ -34,6 +34,7 @@ function BankAccountsList({ ctx, scope, user, active }) {
   const [feedback, setFeedback] = useState("");
   const sectionRef = useRef(null);
   const titleId = useId();
+  const companyHintId = useId();
   const key = [scope.tenantId, scope.userId, scope.companyId];
   const query = useInfiniteQuery({
     queryKey: ["finance", "bank-accounts", ...key, companyId, "list"],
@@ -69,8 +70,8 @@ function BankAccountsList({ ctx, scope, user, active }) {
               {companies.map((id) => <option key={id} value={id}>{companyLabels.label(id)}</option>)}
             </select>
           </label>
-          <p class="text-sm text-muted-foreground">{t(!canWrite ? "readOnly" : isActiveCompany ? "companyHint" : "switchActive")}</p>
-          {canWrite && <Button type="button" disabled={!isActiveCompany} onClick={(event) => { setFeedback(""); setDialog({ trigger: event.currentTarget }); }}>
+          <p id={companyHintId} class="text-sm text-muted-foreground">{t(!canWrite ? "readOnly" : isActiveCompany ? "companyHint" : "switchActive")}</p>
+          {canWrite && <Button type="button" disabled={!isActiveCompany} aria-describedby={!isActiveCompany ? companyHintId : undefined} onClick={(event) => { setFeedback(""); setDialog({ trigger: event.currentTarget }); }}>
             {t("create")}
           </Button>}
         </div>

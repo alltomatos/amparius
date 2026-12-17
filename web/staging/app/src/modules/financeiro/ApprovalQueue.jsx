@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table.jsx";
 import { useMessages } from "../../i18n.js";
 import messages from "../../locales/finance-approvals.pt-BR.json";
+import { bankAccountLabel, bankAccountsKey, loadBankAccounts } from "./bank-accounts.js";
 import { formatCents } from "./format.js";
 import { formatPaymentDate, TITLE_LIST } from "./title-settlement.js";
 
@@ -165,8 +166,20 @@ function Queue({ ctx, user, scope, detailId, titleId, fromPayable, t }) {
     }
   }
 
-  if (list.error?.status === 403) return <p role="alert">{t("denied")}</p>;
   const row = detailId && rows.find((item) => item.approval_id === detailId);
+  const accountId = row?.kind === "payment_release" ? row.bank_account_id : null;
+  const accountCompany = row?.company_id;
+  const canLoadAccount = Boolean(accountId && accountCompany && api.listBankAccounts);
+  const accounts = useQuery({
+    queryKey: bankAccountsKey(scope.tenantId, scope.userId, scope.companyId, accountCompany, "all"),
+    queryFn: ({ signal }) => loadBankAccounts(api, accountCompany, { status: null }, signal),
+    enabled: online && canLoadAccount && !list.isError,
+    retry: false,
+  });
+  const account = accounts.isError ? null : accounts.data?.find((item) => item.id === accountId);
+  const accountName = account ? bankAccountLabel(account) : online && canLoadAccount && accounts.isPending
+    ? t("loading") : t("account_unavailable");
+  if (list.error?.status === 403) return <p role="alert">{t("denied")}</p>;
   const filtered = rows.filter((item) => (!status || item.status === status) &&
     (!kind || item.kind === kind) && (!activeOnly || item.company_id === scope.companyId));
   if (status === "pending") filtered.sort((a, b) => (a.actionable === false) - (b.actionable === false));
@@ -198,6 +211,7 @@ function Queue({ ctx, user, scope, detailId, titleId, fromPayable, t }) {
       <dl class="grid gap-2 sm:grid-cols-2">
         {[
           ["field_type", typeLabel(row, t)], ["field_amount", formatCents(row.amount_cents)],
+          ...(accountId ? [["field_bank_account", accountName]] : []),
           ["field_company", companyName(row.company_id)], ["field_reference", row.subject_id],
           ["field_requested_by", row.requested_by_name || abbreviated(row.requested_by)], ["field_requested_at", formatPaymentDate(row.requested_at)],
           ...(row.decided_by ? [["field_decided_by", row.decided_by_name || abbreviated(row.decided_by)], ["field_decided_at", formatPaymentDate(row.decided_at)]] : []),

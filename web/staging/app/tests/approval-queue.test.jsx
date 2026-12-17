@@ -12,11 +12,11 @@ const pending = {
   requested_at: "2026-12-06T00:00:00Z",
 };
 
-function mount({ permissions = [read, approve], rows = [pending], detailId, decide } = {}) {
+function mount({ permissions = [read, approve], rows = [pending], detailId, decide, listBankAccounts } = {}) {
   const user = { id: "operator", companyId: "company", effectivePermissions: permissions };
   const claims = btoa(JSON.stringify({ tenant_id: "tenant", sub: user.id, company_id: user.companyId }));
   const session = { currentUser: () => user, getAccessToken: () => "header." + claims + ".signature" };
-  const api = { listApprovals: vi.fn().mockResolvedValue(rows), decideApproval: decide || vi.fn() };
+  const api = { listApprovals: vi.fn().mockResolvedValue(rows), decideApproval: decide || vi.fn(), listBankAccounts };
   const { unmount } = render(<QueryClientProvider client={new QueryClient()}>
     <ApprovalQueue ctx={{ session, clientAPI: api }} detailId={detailId} />
   </QueryClientProvider>);
@@ -219,4 +219,16 @@ it("orienta a conclusão do caixa depois da aprovação", async () => {
     "A sessão continua aberta. Após a aprovação, quem abriu a sessão conclui o fechamento no Caixa.",
   );
   expect(screen.getByRole("dialog")).not.toHaveTextContent("A baixa deverá ser repetida manualmente.");
+});
+
+it.each([
+  [[{ id: "raw-bank-account-id", name: "Conta operacional", status: "inactive" }], "Conta operacional"],
+  [[], "Conta indisponível"],
+])("#274 mostra a conta do pedido no detalhe com nome ou fallback", async (items, label) => {
+  const listBankAccounts = vi.fn().mockResolvedValue({ items, next_offset: null });
+  mount({ rows: [{ ...pending, bank_account_id: "raw-bank-account-id" }], detailId: "a1", listBankAccounts });
+  expect(await screen.findByText(label)).toBeVisible();
+  expect(screen.getByText("Conta bancária")).toBeVisible();
+  expect(screen.queryByText("raw-bank-account-id")).toBeNull();
+  expect(listBankAccounts).toHaveBeenCalledWith({ company_id: pending.company_id, limit: 100, offset: 0 }, expect.anything());
 });

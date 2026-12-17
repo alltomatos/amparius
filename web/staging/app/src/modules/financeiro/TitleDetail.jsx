@@ -8,6 +8,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/preact-que
 import { Badge } from "../../components/ui/badge.jsx";
 import { Button } from "../../components/ui/button.jsx";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table.jsx";
+import { bankAccountLabel, bankAccountsKey, loadBankAccounts } from "./bank-accounts.js";
 import { formatCents, formatDueDate } from "./format.js";
 import { TITLE_LIST, METHODS, formatPaymentDate } from "./title-settlement.js";
 import messages from "./title-detail.pt-BR.json";
@@ -116,6 +117,20 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
     retry: false,
   });
   const settlements = history.data?.pages.flat() || [];
+  const hasSettlementAccount = settlements.some((entry) => entry.bank_account_id);
+  const bankAccounts = useQuery({
+    queryKey: bankAccountsKey(tenantId, user.id, user.companyId, title.data?.company_id, "all"),
+    enabled: Boolean(hasSettlementAccount && title.data?.company_id && user.effectivePermissions.includes("finance:read") &&
+      typeof api.listBankAccounts === "function"),
+    queryFn: ({ signal }) => loadBankAccounts(api, title.data.company_id, { status: "" }, signal),
+    retry: false,
+  });
+  const accountLabel = (id) => {
+    if (!id) return "—";
+    if (bankAccounts.isPending) return t("loading");
+    const entry = bankAccounts.data?.find((item) => item.id === id);
+    return entry ? bankAccountLabel(entry) : t("accountUnavailable");
+  };
   const canWrite = user.effectivePermissions.includes("finance:write");
   const status = previewDenied ? 403 : title.error?.status;
   const unauthorized = [title, installments, history, linkedApprovals].some((query) => query.error?.status === 401);
@@ -305,7 +320,7 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
               <TableCell>{formatCents(entry.discount_total_cents)}</TableCell>
               <TableCell>{METHODS.includes(entry.method) ? t(entry.method) : "—"}</TableCell>
               <TableCell>{entry.reference || "—"}</TableCell>
-              <TableCell>{entry.bank_account_id?.slice(0, 8) || "—"}</TableCell>
+              <TableCell>{accountLabel(entry.bank_account_id)}</TableCell>
               <TableCell>{entry.cash_session_id ? <a class="underline" href={`#/m/financeiro/caixa?id=${encodeURIComponent(entry.cash_session_id)}`}>{entry.cash_session_id.slice(0, 8)}</a> : "—"}</TableCell>
             </TableRow>)}</TableBody>
           </Table>}
@@ -315,6 +330,7 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
       </section>
       {dialogLoadFailed && <p role="alert">{t("dialogLoadFailed")}</p>}
       {selected && SettlementDialog && <SettlementDialog key={selected.id} api={api}
+        tenantId={tenantId} companyId={title.data?.company_id}
         previewTitleId={payable || title.data?.direction === "receivable" ? titleId : undefined}
         onPreviewDenied={() => { close(); setPreviewDenied(true); }} user={user} installment={selected}
         approval={payable ? resumeApproval : approvals[selected.id]}

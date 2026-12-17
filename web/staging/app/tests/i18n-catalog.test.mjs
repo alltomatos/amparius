@@ -13,7 +13,8 @@ for (const [base, prefix] of [["login", "login."], ["shell", ""], ["finance", "f
       // #269: o fallback de Pagamentos tem cobertura própria em payments-panel.test.jsx.
       for (const key of Object.keys(fallback)) {
         // #273: centro de custo tem textos pt-BR nesta entrega.
-        if (key.startsWith("finance.payments.") || key.startsWith("finance.costCenter.")) delete fallback[key];
+        if (key.startsWith("finance.payments.") || key.startsWith("finance.costCenter.") ||
+            key.startsWith("finance.bankAccounts.")) delete fallback[key];
       }
     }
     for (const locale of ["es-419"]) {

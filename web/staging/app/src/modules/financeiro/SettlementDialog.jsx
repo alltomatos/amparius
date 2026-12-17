@@ -4,14 +4,18 @@ import { Button } from "../../components/ui/button.jsx";
 import { Input } from "../../components/ui/input.jsx";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../components/ui/dialog.jsx";
 import { formatCents } from "./format.js";
+import { bankAccountLabel, bankAccountsKey, isElectronicMethod, loadBankAccounts } from "./bank-accounts.js";
 import { formatPaymentDate, METHODS, findOpenSession, parseSettlementAmount, paymentDateInput, paymentDateUTC, settlementAmountInput } from "./title-settlement.js";
 
-export function SettlementDialog({ api, user, installment, approval, previewTitleId, onPreviewDenied, online, sameSession, t, onClose, onSuccess, onApproval, onConflict, onExpired }) {
+export function SettlementDialog({ api, user, tenantId, companyId, installment, approval, previewTitleId, onPreviewDenied, online, sameSession, t, onClose, onSuccess, onApproval, onConflict, onExpired }) {
   const [key] = useState(() => crypto.randomUUID());
   const [amount, setAmount] = useState(() => settlementAmountInput(installment.balance_cents));
   const [method, setMethod] = useState("");
   const [reference, setReference] = useState("");
   const resuming = Boolean(approval && !approval.body);
+  const persistedAccountId = approval?.bank_account_id || approval?.bankAccountId || approval?.body?.bank_account_id || null;
+  const [accountChoice, setAccountChoice] = useState(() => persistedAccountId || "");
+  const [accountTouched, setAccountTouched] = useState(false);
   const [paidAt, setPaidAt] = useState(() => resuming ? "" : paymentDateInput());
   const [linkCash, setLinkCash] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -23,6 +27,32 @@ export function SettlementDialog({ api, user, installment, approval, previewTitl
   const [full, setFull] = useState(true);
   const [preview, setPreview] = useState(null);
   const [revision, setRevision] = useState(0);
+  const canListAccounts = Boolean(companyId && typeof api.listBankAccounts === "function" &&
+    user.effectivePermissions?.includes("finance:read"));
+  const accounts = useQuery({
+    queryKey: bankAccountsKey(tenantId, user.id, user.companyId, companyId, "active"),
+    queryFn: ({ signal }) => loadBankAccounts(api, companyId, { status: "active" }, signal),
+    enabled: online && canListAccounts,
+    retry: false,
+  });
+  const activeAccounts = (accounts.data || []).filter((item) =>
+    item.status === "active" && (item.kind === "checking" || item.kind === "savings"));
+  const persistedAvailable = Boolean(persistedAccountId && activeAccounts.some((item) => item.id === persistedAccountId));
+  const listPending = online && canListAccounts && accounts.isPending;
+  const listFailed = online && canListAccounts && accounts.isError;
+  const activeIds = new Set(activeAccounts.map((item) => item.id));
+  let selectValue;
+  if (!accountTouched) {
+    if (persistedAccountId) selectValue = persistedAvailable ? persistedAccountId : "__choose__";
+    else selectValue = accountChoice;
+  } else {
+    selectValue = accountChoice && !activeIds.has(accountChoice) && accountChoice !== "__choose__"
+      ? "__choose__" : accountChoice;
+  }
+  const electronic = isElectronicMethod(method);
+  const accountBlocked = electronic && (selectValue === "__choose__" || (Boolean(persistedAccountId) && listPending));
+  const selectedAccountId = !electronic || selectValue === "__choose__" ? undefined : (selectValue || undefined);
+  const showAccountSelector = electronic && (canListAccounts || persistedAccountId) && !(listFailed && !persistedAccountId);
   const previewDate = (retryBody || approval?.body)?.paid_at ?? paymentDateUTC(paidAt);
   const previewAmount = resuming ? approval.amount_cents
     : (retryBody || approval?.body)?.amount_cents ?? (full ? undefined : parseSettlementAmount(amount));
@@ -86,6 +116,10 @@ export function SettlementDialog({ api, user, installment, approval, previewTitl
     event.preventDefault();
     if (sending.current || blocked || !online || !sameSession() || navigator.onLine === false) return;
     if (needsPreview && (!canPreview || !previewReady)) return;
+    if (accountBlocked) {
+      setError(t("bankAccountChoose"));
+      return;
+    }
     const cents = resuming ? approval.amount_cents : needsPreview
       ? (full ? composition.total_due_cents : composition.payment_amount_cents)
       : parseSettlementAmount(amount);
@@ -97,6 +131,7 @@ export function SettlementDialog({ api, user, installment, approval, previewTitl
       reference: reference.trim() || undefined,
       ...(!resuming || date !== undefined ? { paid_at: date } : {}),
       cash_session_id: method === "cash" && linkCash ? openSession?.id : undefined,
+      ...(selectedAccountId ? { bank_account_id: selectedAccountId } : {}),
     };
     if (!body.amount_cents || !METHODS.includes(body.method) || body.paid_at === null) {
       setError(t("invalid"));
@@ -120,7 +155,10 @@ export function SettlementDialog({ api, user, installment, approval, previewTitl
       if (failure.status === 401) {
         onExpired();
       } else if (failure.code === "APPROVAL_REQUIRED" && failure.approvalId) {
-        onApproval({ id: failure.approvalId, body });
+        onApproval({
+          id: failure.approvalId, body,
+          bankAccountId: failure.details?.bank_account_id || body.bank_account_id || null,
+        });
       } else if (failure.code === "APPROVAL_NOT_GRANTED") {
         setError(t("approvalPending"));
       } else if (failure.code === "FINANCE_CONFLICT") {
@@ -128,9 +166,18 @@ export function SettlementDialog({ api, user, installment, approval, previewTitl
         if (resuming) setBlocked(true);
         invalidatePreview();
         setError(await onConflict(installment.id));
-      } else if (resuming && ["APPROVAL_REQUESTER_MISMATCH", "APPROVAL_ALREADY_USED", "IDEMPOTENCY_CONFLICT"].includes(failure.code)) {
-        setBlocked(true);
+      } else if (["APPROVAL_REQUESTER_MISMATCH", "APPROVAL_ALREADY_USED"].includes(failure.code)) {
+        if (resuming) setBlocked(true);
         setError(t(failure.code));
+      } else if (failure.code === "IDEMPOTENCY_CONFLICT") {
+        setRetryBody(null);
+        if (resuming) setBlocked(true);
+        setError(t(failure.code));
+      } else if (["BANK_ACCOUNT_INACTIVE", "BANK_ACCOUNT_COMPANY_REQUIRED", "FINANCE_COMPANY_MISMATCH",
+        "FINANCE_AMOUNT_LIMIT_EXCEEDED", "FINANCE_SCOPE_DENIED", "FINANCE_REFERENCE_NOT_FOUND"].includes(failure.code)) {
+        setRetryBody(null);
+        setError(t(failure.code));
+        if (["BANK_ACCOUNT_INACTIVE", "FINANCE_REFERENCE_NOT_FOUND"].includes(failure.code)) void accounts.refetch?.();
       } else if (failure.status === 0 || !failure.status || failure.status >= 500) {
         setRetryBody(body);
         setError(t("uncertain"));
@@ -173,6 +220,26 @@ export function SettlementDialog({ api, user, installment, approval, previewTitl
                 {METHODS.map((value) => <option key={value} value={value}>{t(value)}</option>)}
               </select>
             </label>
+            {showAccountSelector && <div class="grid gap-1">
+              <label class="grid gap-1">{t("account")}
+                <select name="bankAccount" class="rounded-md border bg-background p-2" value={selectValue}
+                  disabled={listPending}
+                  onChange={(event) => {
+                    setAccountTouched(true);
+                    setAccountChoice(event.currentTarget.value);
+                  }}>
+                  {selectValue === "__choose__" && <option value="__choose__" disabled>
+                    {listPending ? t("accountsLoading") : t("chooseAccount")}
+                  </option>}
+                  {activeAccounts.map((item) => <option key={item.id} value={item.id}>{bankAccountLabel(item)}</option>)}
+                  <option value="">{persistedAccountId ? t("settleWithoutAccount") : t("noAccount")}</option>
+                </select>
+              </label>
+              {listPending && <p role="status">{t("accountsLoading")}</p>}
+              {!listPending && listFailed && <p role="status">{t("bankAccountListFailed")}</p>}
+              {!listPending && persistedAccountId && !persistedAvailable && <p role="alert">{t("bankAccountUnavailable")}</p>}
+            </div>}
+            {electronic && listFailed && !persistedAccountId && <p role="status">{t("bankAccountListFailedNoAccount")}</p>}
             <label class="grid gap-1">{t("reference")}
               <Input maxLength={200} value={reference} onInput={(event) => setReference(event.currentTarget.value)} />
             </label>
@@ -211,7 +278,7 @@ export function SettlementDialog({ api, user, installment, approval, previewTitl
           {error && <p role="alert">{error}</p>}
           <div class="flex flex-wrap justify-end gap-2">
             <Button type="button" variant="outline" disabled={busy} onClick={onClose}>{t("cancel")}</Button>
-            <Button type="submit" disabled={busy || blocked || !online || (needsPreview && (!canPreview || !previewReady)) || (method === "cash" && cash.isFetching && !retryBody)}>
+            <Button type="submit" disabled={busy || blocked || !online || accountBlocked || (needsPreview && (!canPreview || !previewReady)) || (method === "cash" && cash.isFetching && !retryBody)}>
               {t(busy ? "sending" : "confirm")}
             </Button>
           </div>

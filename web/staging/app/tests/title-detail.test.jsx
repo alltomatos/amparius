@@ -487,3 +487,209 @@ it("preserva a baixa original no histórico com o motivo e a data do estorno", a
   expect(original.getByText(/Conta incorreta/)).toBeVisible();
   expect(original.getByText("14/12/2026, 23:00")).toBeVisible();
 });
+
+const bankA = {
+  id: "bank-a", company_id: "company", name: "Conta A", kind: "checking",
+  bank_code: "001", branch: "1234", account_number: "56789-0", status: "active",
+  opening_balance_cents: 1000n, opening_balance_at: "2026-12-16",
+};
+const bankB = {
+  id: "bank-b", company_id: "company", name: "Conta B", kind: "savings",
+  bank_code: null, branch: null, account_number: null, status: "active",
+  opening_balance_cents: 0n, opening_balance_at: "2026-12-16",
+};
+const bankInactive = { ...bankA, id: "bank-inactive", name: "Conta Inativa", status: "inactive" };
+const bankLegacy = { ...bankA, id: "bank-legacy", name: "Caixa legado", kind: "cash" };
+
+it("#274 mostra seletor de contas ativas em métodos eletrônicos e envia bank_account_id", async () => {
+  const listBankAccounts = vi.fn().mockResolvedValue({ items: [bankA, bankB, bankInactive, bankLegacy], next_offset: null });
+  const api = mount({ title: { company_id: "company" }, overrides: { listBankAccounts } });
+  const dialog = await open("pix");
+  const select = await dialog.findByLabelText("Conta bancária");
+  await within(select).findByRole("option", { name: /Conta A/ });
+  expect(select.value).toBe("");
+  expect(within(select).queryByRole("option", { name: /Conta Inativa/ })).toBeNull();
+  expect(within(select).queryByRole("option", { name: /Caixa legado/ })).toBeNull();
+  fireEvent.change(select, { target: { value: "bank-a" } });
+  submit(dialog);
+  await screen.findByText("Baixa registrada");
+  expect(api.settleInstallment).toHaveBeenCalledWith(expect.objectContaining({
+    method: "pix", bank_account_id: "bank-a",
+  }), expect.any(String));
+  expect(listBankAccounts).toHaveBeenCalledWith({
+    company_id: "company", status: "active", limit: 100, offset: 0,
+  }, expect.anything());
+});
+
+it("#274 não mostra conta bancária em pagamento em dinheiro e não envia o campo", async () => {
+  const listBankAccounts = vi.fn().mockResolvedValue({ items: [bankA], next_offset: null });
+  const api = mount({ title: { company_id: "company" }, overrides: { listBankAccounts } });
+  const dialog = await open("cash");
+  await waitFor(() => expect(dialog.getByRole("button", { name: "Confirmar baixa" })).toBeEnabled());
+  expect(dialog.queryByLabelText("Conta bancária")).toBeNull();
+  submit(dialog);
+  await screen.findByText("Baixa registrada");
+  expect(api.settleInstallment.mock.calls[0][0].bank_account_id).toBeUndefined();
+});
+
+it("#274 retomada pré-seleciona a conta persistida e o retry preserva conta e chave", async () => {
+  const approval = { ...payableApproval, bank_account_id: "bank-a" };
+  const settleInstallment = vi.fn().mockRejectedValueOnce({ status: 503 }).mockResolvedValue({ id: "payment" });
+  const api = mount({
+    title: { company_id: "company" }, expectedDirection: "payable",
+    overrides: {
+      listApprovals: vi.fn().mockResolvedValue([approval]),
+      listBankAccounts: vi.fn().mockResolvedValue({ items: [bankA, bankB], next_offset: null }),
+      settleInstallment,
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Retomar baixa" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText("Forma de pagamento"), { target: { value: "pix" } });
+  const select = await dialog.findByLabelText("Conta bancária");
+  await within(select).findByRole("option", { name: /Conta A/ });
+  expect(select.value).toBe("bank-a");
+  submit(dialog);
+  expect(await dialog.findByRole("alert")).toHaveTextContent("repetir a mesma solicitação");
+  submit(dialog);
+  await screen.findByText("Baixa registrada");
+  expect(settleInstallment.mock.calls[0]).toEqual([{
+    installment_id: "i1", approval_id: "payable-approval", amount_cents: 45000n,
+    method: "pix", bank_account_id: "bank-a",
+  }, expect.any(String)]);
+  expect(settleInstallment.mock.calls[1]).toEqual(settleInstallment.mock.calls[0]);
+});
+
+it.each([
+  ["conta ativa substituta", "bank-b", "bank-b"],
+  ["baixar sem conta explícito", "", null],
+])("274 retomada com conta persistida indisponível exige escolha explícita (%s)", async (_label, choice, expected) => {
+  const approval = { ...payableApproval, bank_account_id: "bank-a" };
+  const settleInstallment = vi.fn().mockResolvedValue({ id: "payment" });
+  mount({
+    title: { company_id: "company" }, expectedDirection: "payable",
+    overrides: {
+      listApprovals: vi.fn().mockResolvedValue([approval]),
+      listBankAccounts: vi.fn().mockResolvedValue({ items: [bankB], next_offset: null }),
+      settleInstallment,
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Retomar baixa" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText("Forma de pagamento"), { target: { value: "pix" } });
+  const select = await dialog.findByLabelText("Conta bancária");
+  expect(await dialog.findByText("A conta escolhida na solicitação não está mais disponível; selecione novamente")).toBeVisible();
+  expect(select.value).toBe("__choose__");
+  const confirm = dialog.getByRole("button", { name: "Confirmar baixa" });
+  expect(confirm).toBeDisabled();
+  submit(dialog);
+  expect(settleInstallment).not.toHaveBeenCalled();
+  expect(dialog.getByText("Selecione uma conta bancária ou escolha baixar sem conta.")).toBeVisible();
+  fireEvent.change(select, { target: { value: choice } });
+  expect(confirm).toBeEnabled();
+  submit(dialog);
+  await screen.findByText("Baixa registrada");
+  const sent = settleInstallment.mock.calls[0][0];
+  expect(sent.approval_id).toBe("payable-approval");
+  if (expected === null) expect("bank_account_id" in sent).toBe(false);
+  else expect(sent.bank_account_id).toBe(expected);
+});
+
+it("#274 falha ao listar contas com conta persistida exige 'Baixar sem conta' explícito", async () => {
+  const approval = { ...payableApproval, bank_account_id: "bank-a" };
+  const settleInstallment = vi.fn().mockResolvedValue({ id: "payment" });
+  mount({
+    title: { company_id: "company" }, expectedDirection: "payable",
+    overrides: {
+      listApprovals: vi.fn().mockResolvedValue([approval]),
+      listBankAccounts: vi.fn().mockRejectedValue({ status: 503 }),
+      settleInstallment,
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Retomar baixa" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText("Forma de pagamento"), { target: { value: "pix" } });
+  const select = await dialog.findByLabelText("Conta bancária");
+  expect(await dialog.findByText("Não foi possível carregar as contas bancárias.")).toBeVisible();
+  expect(dialog.getByText("A conta escolhida na solicitação não está mais disponível; selecione novamente")).toBeVisible();
+  expect(within(select).queryByRole("option", { name: /Conta / })).toBeNull();
+  const confirm = dialog.getByRole("button", { name: "Confirmar baixa" });
+  expect(confirm).toBeDisabled();
+  fireEvent.change(select, { target: { value: "" } });
+  expect(confirm).toBeEnabled();
+  submit(dialog);
+  await screen.findByText("Baixa registrada");
+  expect(settleInstallment.mock.calls[0][0].approval_id).toBe("payable-approval");
+  expect("bank_account_id" in settleInstallment.mock.calls[0][0]).toBe(false);
+});
+
+it("#274 falha ao listar contas sem conta persistida oculta o seletor e avisa sem bloquear", async () => {
+  const api = mount({
+    title: { company_id: "company" },
+    overrides: {
+      listBankAccounts: vi.fn().mockRejectedValue({ status: 403 }),
+      settleInstallment: vi.fn().mockResolvedValue({ id: "payment" }),
+    },
+  });
+  const dialog = await open("pix");
+  expect(await dialog.findByText("Não foi possível carregar as contas bancárias; a baixa será registrada sem conta.")).toBeVisible();
+  expect(dialog.queryByLabelText("Conta bancária")).toBeNull();
+  submit(dialog);
+  await screen.findByText("Baixa registrada");
+  expect(api.settleInstallment.mock.calls[0][0].bank_account_id).toBeUndefined();
+});
+
+it("#274 APPROVAL_REQUIRED preserva a conta escolhida no corpo e no retry", async () => {
+  const settleInstallment = vi.fn()
+    .mockRejectedValueOnce({ status: 409, code: "APPROVAL_REQUIRED", approvalId: "approval-bank", details: { bank_account_id: "bank-a" } })
+    .mockResolvedValue({ id: "payment" });
+  mount({
+    title: { company_id: "company" },
+    overrides: {
+      listBankAccounts: vi.fn().mockResolvedValue({ items: [bankA], next_offset: null }),
+      settleInstallment,
+    },
+  });
+  const dialog = await open("pix");
+  const select = await dialog.findByLabelText("Conta bancária");
+  await within(select).findByRole("option", { name: /Conta A/ });
+  fireEvent.change(select, { target: { value: "bank-a" } });
+  submit(dialog);
+  expect(await screen.findByText("approval-bank")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Repetir baixa" }));
+  const resumed = within(await screen.findByRole("dialog"));
+  submit(resumed);
+  await screen.findByText("Baixa registrada");
+  const [first, second] = settleInstallment.mock.calls;
+  expect(first[0]).toMatchObject({ bank_account_id: "bank-a", method: "pix" });
+  expect(second[0]).toMatchObject({ approval_id: "approval-bank", bank_account_id: "bank-a", method: "pix" });
+});
+
+it.each([
+  [{ status: 409, code: "BANK_ACCOUNT_INACTIVE" }, /Conta bancária inativa; escolha uma conta ativa/],
+  [{ status: 409, code: "BANK_ACCOUNT_COMPANY_REQUIRED" }, /Título sem empresa vinculada não aceita conta bancária/],
+  [{ status: 409, code: "FINANCE_COMPANY_MISMATCH", details: { company_id: "company" } }, /Troque para a empresa do título/],
+  [{ status: 409, code: "FINANCE_AMOUNT_LIMIT_EXCEEDED" }, /excede o limite monetário/],
+  [{ status: 403, code: "FINANCE_SCOPE_DENIED" }, /Conta bancária de outra empresa/],
+  [{ status: 404, code: "FINANCE_REFERENCE_NOT_FOUND" }, /Conta bancária não encontrada ou fora do escopo/],
+])("#274 traduz erro da baixa %j", async (error, message) => {
+  mount({ title: { company_id: "company" }, overrides: { settleInstallment: vi.fn().mockRejectedValue(error) } });
+  const dialog = await open("pix");
+  submit(dialog);
+  expect(await dialog.findByRole("alert")).toHaveTextContent(message);
+});
+
+it("#274 histórico usa o nome da conta e nunca exibe UUID cru", async () => {
+  mount({
+    title: { company_id: "company" },
+    overrides: {
+      listBankAccounts: vi.fn().mockResolvedValue({ items: [bankA], next_offset: null }),
+      listTitleSettlements: vi.fn().mockResolvedValue([{
+        id: "settlement-bank", installment_id: "i1", paid_at: "2026-12-13T12:00:00Z",
+        payment_amount_cents: 7250n, method: "pix", bank_account_id: "bank-a",
+      }]),
+    },
+  });
+  expect(await screen.findByText("Conta A · Banco 001 · Ag. 1234 · Conta 56789-0")).toBeVisible();
+  expect(screen.queryByText(/bank-a/)).toBeNull();
+});

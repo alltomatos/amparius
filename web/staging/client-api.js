@@ -474,10 +474,13 @@
 
     function settleInstallment(fields, key) {
       const { installment_id, amount_cents, method, reference, cash_session_id, paid_at, approval_id } = fields;
-      return privateWrite("/v1/finance/payments", {
+      const body = {
         installment_id, amount_cents: wireCents(amount_cents, "amount_cents", { positive: true }),
         method, reference, cash_session_id, paid_at, approval_id,
-      }, idempotencyHeaders(key));
+      };
+      const bankAccountId = optionalUuid(fields.bank_account_id, "bank_account_id");
+      if (bankAccountId) body.bank_account_id = bankAccountId;
+      return privateWrite("/v1/finance/payments", body, idempotencyHeaders(key));
     }
 
     async function listTitles({ status, direction, dueFrom, dueTo, cursor, limit } = {}) {
@@ -525,6 +528,69 @@
 
     function updateCategory(id, body) {
       return privateWrite("/v1/finance/categories/" + requireId(id, "Categoria"), body, undefined, "PATCH");
+    }
+
+    const MAX_FINANCE_AMOUNT_CENTS = 999999999999999;
+    const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+    function requireUuid(value, label) {
+      const id = String(value || "").trim();
+      if (!UUID_PATTERN.test(id)) throw invalidAmountError(label);
+      return id;
+    }
+
+    function optionalUuid(value, label) {
+      if (value === undefined || value === null || value === "") return undefined;
+      return requireUuid(value, label);
+    }
+
+    function bankAccountFrom(raw) {
+      if (!raw || typeof raw !== "object" || typeof raw.id !== "string" ||
+          typeof raw.company_id !== "string" || typeof raw.name !== "string" ||
+          !["checking", "savings", "cash"].includes(raw.kind) ||
+          !["active", "inactive"].includes(raw.status)) throw invalidReadResponse();
+      const openingBalanceCents = requireCents(raw.opening_balance_cents, "opening_balance_cents");
+      if (openingBalanceCents < 0n) throw invalidReadResponse();
+      return { ...raw, opening_balance_cents: openingBalanceCents };
+    }
+
+    async function listBankAccounts(filters, signal) {
+      const company_id = requireUuid(filters?.company_id, "Empresa");
+      const offset = filters.offset ?? 0;
+      const query = { company_id, limit: filters.limit, offset: filters.offset };
+      if (filters.status) query.status = filters.status;
+      const payload = await privateRead("/v1/finance/bank-accounts", query,
+        readCentsJSON, signal);
+      if (!Array.isArray(payload?.items) ||
+          (payload.next_offset != null && (!Number.isSafeInteger(payload.next_offset) ||
+            payload.next_offset <= offset))) throw invalidReadResponse();
+      return {
+        items: payload.items.map(bankAccountFrom),
+        next_offset: payload.next_offset ?? null,
+      };
+    }
+
+    async function createBankAccount(body, key) {
+      const fields = body || {};
+      const payload = {
+        company_id: requireUuid(fields.company_id, "company_id"),
+        name: String(fields.name ?? ""),
+        kind: fields.kind,
+        opening_balance_cents: wireCents(fields.opening_balance_cents, "opening_balance_cents", {
+          max: MAX_FINANCE_AMOUNT_CENTS,
+        }),
+        opening_balance_at: fields.opening_balance_at,
+      };
+      for (const field of ["bank_code", "branch", "account_number"]) {
+        const value = fields[field];
+        if (value !== undefined && value !== null && String(value).trim() !== "") {
+          payload[field] = String(value).trim();
+        }
+      }
+      const result = await privateWrite("/v1/finance/bank-accounts", payload,
+        idempotencyHeaders(key), "POST", readCentsJSON);
+      if (!result?.id) throw invalidReadResponse();
+      return result;
     }
 
     function reclassifyTitle(id, body, key) {
@@ -661,12 +727,13 @@
       };
     }
 
-    function wireCents(value, field, { positive = false } = {}) {
+    function wireCents(value, field, { positive = false, max = Number.MAX_SAFE_INTEGER } = {}) {
       let cents;
       if (typeof value === "bigint") {
-        if (value > BigInt(Number.MAX_SAFE_INTEGER)) throw invalidAmountError(field);
+        if (value > BigInt(max) || value > BigInt(Number.MAX_SAFE_INTEGER)) throw invalidAmountError(field);
         cents = Number(value);
-      } else if (typeof value === "number" && Number.isInteger(value)) {
+      } else if (typeof value === "number" && Number.isSafeInteger(value)) {
+        if (value > max) throw invalidAmountError(field);
         cents = value;
       } else {
         throw invalidAmountError(field);
@@ -893,6 +960,8 @@
       listCostCenters,
       getTitleCostCenterHistory,
       reclassifyTitleCostCenter,
+      listBankAccounts,
+      createBankAccount,
       listPayments,
       exportPayments,
       getPayment,

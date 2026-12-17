@@ -1205,3 +1205,82 @@ test("exporta CSV autenticado sem paginação e rejeita falha após os headers",
   await assert.rejects(api.exportPayments({}), { code: "DOWNLOAD_INTERRUPTED" });
   await assert.rejects(api.exportPayments({}), { status: 503 });
 });
+
+test("#274 contas bancárias: lista com empresa obrigatória, centavos exatos e paginação", async () => {
+  const company = "11111111-1111-4111-8111-111111111111";
+  const fetch = captureFetch([
+    new Response('{"items":[{"id":"a1","company_id":"11111111-1111-4111-8111-111111111111","name":"Matriz","kind":"checking","bank_code":"001","branch":"1234","account_number":"56789-0","status":"active","opening_balance_cents":999999999999999,"opening_balance_at":"2026-12-16","version":1}],"next_offset":null}'),
+    mockResponse(409, { code: "FINANCE_AMOUNT_LIMIT_EXCEEDED", message: "valor excede o limite monetário suportado" }),
+  ]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  await assert.rejects(() => api.listBankAccounts({}), { status: 400, code: "VALIDATION_ERROR" });
+  await assert.rejects(() => api.listBankAccounts({ company_id: "x" }), { status: 400, code: "VALIDATION_ERROR" });
+  const signal = new AbortController().signal;
+  const page = await api.listBankAccounts({ company_id: company, status: "active", limit: 50, offset: 0 }, signal);
+  const target = new URL(fetch.calls[0].url);
+  assert.equal(target.pathname, "/v1/finance/bank-accounts");
+  assert.deepEqual(Object.fromEntries(target.searchParams), { company_id: company, status: "active", limit: "50", offset: "0" });
+  assert.equal(fetch.calls[0].init.method, "GET");
+  assert.equal(fetch.calls[0].init.headers.Authorization, "Bearer tok");
+  assert.equal(fetch.calls[0].init.signal, signal);
+  assert.equal(page.next_offset, null);
+  assert.equal(page.items[0].opening_balance_cents, 999999999999999n);
+  await assert.rejects(() => api.listBankAccounts({ company_id: company }), { status: 409, code: "FINANCE_AMOUNT_LIMIT_EXCEEDED" });
+});
+
+test("#274 contas bancárias: cria com idempotência, centavos e limites seguros", async () => {
+  const company = "11111111-1111-4111-8111-111111111111";
+  const fetch = captureFetch([
+    mockResponse(201, { id: "a1", company_id: company, name: "Nova", kind: "checking", opening_balance_cents: 250000, opening_balance_at: "2026-12-16" }),
+    mockResponse(200, { id: "a1", company_id: company, name: "Nova", kind: "checking", opening_balance_cents: 250000, opening_balance_at: "2026-12-16" }),
+  ]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  const body = {
+    company_id: company, name: "Nova", kind: "checking", bank_code: " 001 ", branch: " ", account_number: "0001",
+    opening_balance_cents: 250000n, opening_balance_at: "2026-12-16",
+  };
+  await api.createBankAccount(body, "key-1");
+  await api.createBankAccount(body, "key-1");
+  assert.equal(fetch.calls[0].url, "http://api/v1/finance/bank-accounts");
+  assert.equal(fetch.calls[0].init.method, "POST");
+  assert.equal(fetch.calls[0].init.headers["Idempotency-Key"], "key-1");
+  assert.deepEqual(JSON.parse(fetch.calls[0].init.body), {
+    company_id: company, name: "Nova", kind: "checking", bank_code: "001", account_number: "0001",
+    opening_balance_cents: 250000, opening_balance_at: "2026-12-16",
+  });
+  assert.equal(fetch.calls[1].init.headers["Idempotency-Key"], "key-1");
+  assert.deepEqual(fetch.calls[1].init.body, fetch.calls[0].init.body);
+  await assert.rejects(() => api.createBankAccount({ ...body, opening_balance_cents: 1000000000000000n }, "k"), { code: "VALIDATION_ERROR" });
+  await assert.rejects(() => api.createBankAccount({ ...body, opening_balance_cents: 9007199254740992 }, "k"), { code: "VALIDATION_ERROR" });
+  await assert.rejects(() => api.createBankAccount({ ...body, company_id: "x" }, "k"), { code: "VALIDATION_ERROR" });
+  await assert.rejects(() => api.createBankAccount(body, " "), { code: "VALIDATION_ERROR" });
+});
+
+test("#274 baixa propaga bank_account_id apenas quando informado e valida UUID", async () => {
+  const bank = "22222222-2222-4222-8222-222222222222";
+  const fetch = captureFetch([mockResponse(201, { id: "payment" }), mockResponse(201, { id: "payment" })]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  const base = { installment_id: "i1", amount_cents: 1500n, method: "pix" };
+  await api.settleInstallment({ ...base, bank_account_id: bank }, "key-1");
+  await api.settleInstallment(base, "key-2");
+  assert.deepEqual(JSON.parse(fetch.calls[0].init.body), { ...base, amount_cents: 1500, bank_account_id: bank });
+  assert.deepEqual(JSON.parse(fetch.calls[1].init.body), { ...base, amount_cents: 1500 });
+  assert.throws(() => api.settleInstallment({ ...base, bank_account_id: "not-a-uuid" }, "key-3"), { code: "VALIDATION_ERROR" });
+});
+
+test("#274 APPROVAL_REQUIRED preserva details.bank_account_id para a retomada", async () => {
+  const bank = "22222222-2222-4222-8222-222222222222";
+  const fetch = captureFetch([
+    mockResponse(409, { code: "APPROVAL_REQUIRED", approval_id: "a1", details: { bank_account_id: bank } }),
+  ]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  let error;
+  try {
+    await api.settleInstallment({ installment_id: "i1", amount_cents: 1500n, method: "pix", bank_account_id: bank }, "key-1");
+  } catch (failure) {
+    error = failure;
+  }
+  assert.equal(error.code, "APPROVAL_REQUIRED");
+  assert.equal(error.approvalId, "a1");
+  assert.equal(error.details.bank_account_id, bank);
+});

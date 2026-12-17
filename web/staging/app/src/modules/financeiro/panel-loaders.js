@@ -1,4 +1,5 @@
 export const loaders = {
+  "contas-bancarias": () => import("./BankAccountsPanel.jsx"),
   categorias: () => import("./CategoriesPanel.jsx"),
   pagamentos: () => import("./PaymentsPanel.jsx"),
   aprovacoes: () => import("./ApprovalQueue.jsx"),

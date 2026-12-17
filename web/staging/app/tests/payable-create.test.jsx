@@ -65,6 +65,26 @@ function save(form) {
   fireEvent.click(form.getByRole("button", { name: "Salvar" }));
 }
 
+it("envia centro da empresa ativa e preserva o corpo e a chave no retry", async () => {
+  const { ctx, open, posts } = setup([503, 201]);
+  ctx.clientAPI.listCostCenters = vi.fn(async () => ({
+    items: [{ id: "center", name: "Atendimento", company_id: "A", status: "active" }], next_offset: null,
+  }));
+  const form = await open();
+  await fillSupplier(form);
+  await form.findByRole("option", { name: "Atendimento" });
+  fireEvent.change(form.getByLabelText("Centro de custo"), { target: { value: "center" } });
+  save(form);
+  await form.findByRole("alert");
+  save(form);
+  await waitFor(() => expect(posts).toHaveLength(2));
+  expect(JSON.parse(posts[0].body).cost_center_id).toBe("center");
+  expect(posts[1].body).toBe(posts[0].body);
+  expect(posts[1].headers["Idempotency-Key"]).toBe(posts[0].headers["Idempotency-Key"]);
+  expect(ctx.clientAPI.listCostCenters).toHaveBeenCalledWith(
+    { company_id: "A", status: "active", limit: 100, offset: 0 }, expect.any(AbortSignal));
+});
+
 it("avisa sobre duplicatas, cria à vista e reutiliza a chave no retry", async () => {
   const { open, posts, ctx } = setup([503, 201]);
   const form = await open();

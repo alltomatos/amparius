@@ -492,6 +492,29 @@
       return { items: payload.items, nextCursor: payload.next_cursor || null };
     }
 
+    async function costCenterPage(path, filters, signal) {
+      const page = await privateRead(path, filters, undefined, signal);
+      if (!Array.isArray(page?.items) ||
+          (page.next_offset != null && (!Number.isSafeInteger(page.next_offset) ||
+            page.next_offset <= (filters.offset ?? 0)))) throw invalidReadResponse();
+      return page;
+    }
+
+    function listCostCenters(filters, signal) {
+      const company_id = requireId(filters?.company_id, "Empresa");
+      return costCenterPage("/v1/finance/cost-centers", { ...filters, company_id }, signal);
+    }
+
+    function getTitleCostCenterHistory(id, filters = {}, signal) {
+      return costCenterPage("/v1/finance/titles/" + requireId(id, "Título") +
+        "/cost-center-history", filters, signal);
+    }
+
+    function reclassifyTitleCostCenter(id, body, key) {
+      return privateWrite("/v1/finance/titles/" + requireId(id, "Título") + "/cost-center",
+        body, idempotencyHeaders(key), "PATCH", readCentsJSON);
+    }
+
     function listCategories(filters, signal) {
       return privateRead("/v1/finance/categories", filters, undefined, signal);
     }
@@ -867,6 +890,9 @@
       createCategory,
       updateCategory,
       reclassifyTitle,
+      listCostCenters,
+      getTitleCostCenterHistory,
+      reclassifyTitleCostCenter,
       listPayments,
       exportPayments,
       getPayment,

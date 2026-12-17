@@ -1,3 +1,4 @@
+import TitleCostCenter from "./TitleCostCenter.jsx";
 import TitleCategory from "./TitleCategory.jsx";
 import { ReversalMark } from "./ReversalMark.jsx";
 import { accessScope } from "../configuracoes/access-api.js";
@@ -215,7 +216,13 @@ function TitleDetailView({ titleId, user, ctx, tenantId, storageKey, listHref = 
           {title.data.description && <p>{title.data.description}</p>}
           <p>{title.data.party_name ? `${t(title.data.direction === "receivable" ? "customer" : "supplier")}: ${title.data.party_name}` : t("noParty")}</p>
           <p>{t("due")}: {formatDueDate(title.data.due_date)}</p>
-          {title.data.cost_center_name && <p>{t("costCenter")}: {title.data.cost_center_name}</p>}
+          <TitleCostCenter ctx={ctx} title={title.data} user={user} scope={scope}
+            canWrite={canWrite} online={online} refresh={title.refetch}
+            update={(data) => {
+              if (!sameSession()) return;
+              client.setQueryData([...scope, "title"], (previous) => ({ ...previous, ...data }));
+              void title.refetch();
+            }} />
           <TitleCategory ctx={ctx} title={title.data} canWrite={canWrite && Boolean(api.reclassifyTitle)}
             online={online} update={(data) => {
               client.setQueryData([...scope, "title"], (previous) => ({ ...previous, ...data }));

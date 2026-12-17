@@ -6,7 +6,7 @@ import { CategoryDialog } from "./CategoryDialog.jsx";
 import { CategoryFields } from "./CategoryFields.jsx";
 import { useCategoryText } from "./categories.js";
 
-const reasons = ["correcao_cadastro", "mudanca_classificacao", "categoria_desativada", "outro"];
+export const reasons = ["correcao_cadastro", "mudanca_classificacao", "categoria_desativada", "outro"];
 
 function Reclassify({ ctx, title, close, trigger, update, refresh, disabled }) {
   const t = useCategoryText();

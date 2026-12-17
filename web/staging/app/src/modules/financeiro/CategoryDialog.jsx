@@ -4,19 +4,20 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../com
 import { HelpButton } from "../../help.js";
 import { categoryError, useCategoryText } from "./categories.js";
 
-export function CategoryDialog({ title, description, close, trigger, fallbackFocus, preferFallback, save, children, disabled, onConflict }) {
+export function CategoryDialog({ title, description, close, trigger, fallbackFocus, preferFallback, save, children, disabled, onConflict, errorKey = categoryError, errorText, helpScreen = "erp.finance.categories", getData, lockOnUncertain }) {
   const t = useCategoryText();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [locked, setLocked] = useState(false);
   const sending = useRef(false);
   const request = useRef(null);
   const fields = useRef(null);
   async function submit(event) {
     event.preventDefault();
     if (sending.current || disabled) return;
-    const data = Object.fromEntries(new FormData(event.currentTarget));
+    const data = locked ? request.current.data : getData?.() ?? Object.fromEntries(new FormData(event.currentTarget));
     const fingerprint = JSON.stringify(data);
-    if (request.current?.fingerprint !== fingerprint) request.current = { fingerprint, key: crypto.randomUUID() };
+    if (request.current?.fingerprint !== fingerprint) request.current = { data, fingerprint, key: crypto.randomUUID() };
     sending.current = true;
     setBusy(true);
     setError("");
@@ -24,8 +25,9 @@ export function CategoryDialog({ title, description, close, trigger, fallbackFoc
       await save(data, request.current.key);
       close();
     } catch (error) {
-      const message = categoryError(error);
+      const message = errorKey(error);
       setError(message);
+      if (lockOnUncertain) setLocked(!error.status || error.status >= 500);
       if (message === "version" || message === "inactiveError") onConflict?.();
     } finally {
       sending.current = false;
@@ -48,12 +50,12 @@ export function CategoryDialog({ title, description, close, trigger, fallbackFoc
     }}>
       <div class="flex items-center gap-2">
         <DialogTitle>{title}</DialogTitle>
-        <HelpButton screen="erp.finance.categories" />
+        {helpScreen && <HelpButton screen={helpScreen} />}
       </div>
       <DialogDescription>{description}</DialogDescription>
       <form class="grid gap-3" onSubmit={submit}>
-        <fieldset ref={fields} class="grid gap-3" disabled={busy}>{children}</fieldset>
-        {error && <p role="alert">{t(error)}</p>}
+        <fieldset ref={fields} class="grid gap-3" disabled={busy || locked}>{children}</fieldset>
+        {error && <p role="alert">{(errorText || t)(error)}</p>}
         <div class="flex flex-wrap justify-end gap-2">
           <Button type="button" variant="outline" disabled={busy} onClick={close}>{t("cancel")}</Button>
           <Button type="submit" disabled={busy || disabled || error === "version"}>{t("save")}</Button>

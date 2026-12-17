@@ -36,6 +36,40 @@ function mount({ permissions = [read, write], tenantId = "tenant", title = {}, i
 
 beforeAll(async () => { await import("@/modules/financeiro/SettlementDialog.jsx"); });
 
+it("carrega histórico sob demanda e esconde IDs sem rótulo", async () => {
+  const getTitleCostCenterHistory = vi.fn().mockResolvedValue({
+    items: [{ occurred_at: "2026-12-16T23:40:00Z", actor_user_id: "raw-actor",
+      before_cost_center_id: "raw-center", after_cost_center_id: null, reason_code: "outro" }],
+    next_offset: null,
+  });
+  mount({ permissions: [read], overrides: { getTitleCostCenterHistory } });
+  const button = await screen.findByRole("button", { name: "Histórico de centro de custo" });
+  expect(getTitleCostCenterHistory).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  expect(await screen.findByText(/Centro indisponível → Sem centro/)).toBeVisible();
+  expect(screen.queryByText(/raw-actor|raw-center/)).toBeNull();
+});
+
+it.each([
+  [{ status: 404 }, "Centro indisponível"],
+  [{ status: 409, code: "FINANCE_COMPANY_MISMATCH", details: { company_id: "company" } }, /Troque para a empresa/],
+  [{ status: 409, code: "FINANCE_COMPANY_MISMATCH", details: { company_id: null } }, /sem empresa vinculada/],
+])("distingue erros da reclassificação (%j)", async (error, message) => {
+  const reclassifyTitleCostCenter = vi.fn().mockRejectedValue(error);
+  mount({ title: { company_id: "company", cost_center_id: "old", cost_center_name: "Antigo", version: 3 },
+    overrides: { reclassifyTitleCostCenter, listCostCenters: vi.fn().mockResolvedValue({ items: [] }) } });
+  fireEvent.click(await screen.findByRole("button", { name: "Alterar centro de custo" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const field = dialog.getByLabelText("Centro de custo");
+  await waitFor(() => expect(field).toBeEnabled());
+  fireEvent.change(field, { target: { value: "" } });
+  fireEvent.change(dialog.getByLabelText("Motivo"), { target: { value: "outro" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Salvar" }));
+  expect(await dialog.findByRole("alert")).toHaveTextContent(message);
+  expect(reclassifyTitleCostCenter).toHaveBeenCalledWith("title",
+    { cost_center_id: null, expected_version: 3, reason_code: "outro" }, expect.any(String));
+});
+
 async function open(method = "pix") {
   fireEvent.click(await screen.findByRole("button", { name: "Baixar parcela" }));
   const dialog = await screen.findByRole("dialog");

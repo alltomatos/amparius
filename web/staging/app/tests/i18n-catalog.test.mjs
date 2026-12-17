@@ -12,7 +12,8 @@ for (const [base, prefix] of [["login", "login."], ["shell", ""], ["finance", "f
       Object.assign(fallback, catalog("finance-approvals.pt-BR"));
       // #269: o fallback de Pagamentos tem cobertura própria em payments-panel.test.jsx.
       for (const key of Object.keys(fallback)) {
-        if (key.startsWith("finance.payments.")) delete fallback[key];
+        // #273: centro de custo tem textos pt-BR nesta entrega.
+        if (key.startsWith("finance.payments.") || key.startsWith("finance.costCenter.")) delete fallback[key];
       }
     }
     for (const locale of ["es-419"]) {

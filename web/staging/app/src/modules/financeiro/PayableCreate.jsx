@@ -1,4 +1,5 @@
 import { getQueryClient } from "../../tenant/query.js";
+import { CostCenterFields } from "./CostCenterFields.jsx";
 import { CategoryFields } from "./CategoryFields.jsx";
 import { useCategoryOnline, useCategoryText } from "./categories.js";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -21,6 +22,9 @@ export default function PayableCreate({ ctx, href, sameScope, onClose, onSuccess
   const [search, setSearch] = useState({});
   const online = useCategoryOnline();
   const categoryText = useCategoryText();
+  const companyId = ctx.session.currentUser?.()?.companyId;
+  const [center, setCenter] = useState(null);
+  const centerId = center?.companyId === companyId ? center?.id : "";
   const [category, setCategory] = useState("");
   const [warning, setWarning] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -85,6 +89,7 @@ export default function PayableCreate({ ctx, href, sameScope, onClose, onSuccess
     if (!attempt.current) {
       const { body, error: validation } = payableBody(draft, direction);
       if (validation) return setError(validation);
+      if (centerId) body.cost_center_id = centerId;
       if (category) body.category_id = category;
       attempt.current = { body: JSON.stringify(body), key: crypto.randomUUID() };
     }
@@ -182,6 +187,8 @@ export default function PayableCreate({ ctx, href, sameScope, onClose, onSuccess
             {!online ? <p>{categoryText("offlineAssignment")}</p> : ctx.clientAPI.listCategories &&
               <CategoryFields ctx={ctx} companyId={ctx.session.currentUser?.()?.companyId}
                 value={category} onChange={setCategory} />}
+            {companyId && ctx.clientAPI.listCostCenters && <CostCenterFields ctx={ctx} companyId={companyId}
+              value={centerId || ""} onChange={(id) => setCenter({ companyId, id })} />}
             {field("description", draft.description, (description) => update({ description }), { maxLength: 500 })}
             <label class="grid gap-1">{t("payment")}
               <select class={selectClass} value={rows ? "split" : "single"} onChange={(event) => update({

@@ -25,6 +25,26 @@ function captureFetch(replies) {
   return fn;
 }
 
+test("centro de custo preserva paginação, remoção explícita e conflito de empresa", async () => {
+  const fetch = captureFetch([
+    mockResponse(200, { items: [], next_offset: 100 }),
+    mockResponse(200, { items: [], next_offset: null }),
+    mockResponse(409, { code: "FINANCE_COMPANY_MISMATCH", details: { company_id: "company" } }),
+  ]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  assert.throws(() => api.listCostCenters({}), /Empresa/);
+  assert.equal((await api.listCostCenters({ company_id: "company", status: "active", offset: 0 })).next_offset, 100);
+  assert.equal((await api.getTitleCostCenterHistory("title", { limit: 50, offset: 0 })).next_offset, null);
+  const body = { cost_center_id: null, expected_version: 3, reason_code: "outro" };
+  await assert.rejects(api.reclassifyTitleCostCenter("title", body, "retry-key"),
+    { status: 409, code: "FINANCE_COMPANY_MISMATCH", details: { company_id: "company" } });
+  assert.equal(new URL(fetch.calls[0].url).searchParams.get("company_id"), "company");
+  assert.equal(new URL(fetch.calls[1].url).pathname, "/v1/finance/titles/title/cost-center-history");
+  assert.equal(fetch.calls[2].init.method, "PATCH");
+  assert.equal(fetch.calls[2].init.headers["Idempotency-Key"], "retry-key");
+  assert.deepEqual(JSON.parse(fetch.calls[2].init.body), body);
+});
+
 test("mode bearer quando há accessToken", () => {
   const api = createClientAPI({ apiBase: "http://api", accessToken: "t1", fetch: () => {} });
   assert.equal(api.configured, true);

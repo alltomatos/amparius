@@ -2566,3 +2566,41 @@ Scripts de produção commitados e publicados em `main` (`6983951`: `scripts/fin
   - Rotação de credenciais hml segue no cartão existente `CRcpzlX0` (não duplicada).
 - **Correção documental pós-homologação (16/12/2026, Documentação):** guia `reclassificacao-centro-custo-titulo` v4 (índice de ajuda 54 local; `npm run help:check` = `HELP_OK: 38 páginas, índice 4935 bytes gzip`) com o `VERSION_CONFLICT` real (detalhe atualiza; diálogo mantém os dados antigos, **Salvar** desabilitado, fechar/reabrir), data/hora com vírgula e 409 `FINANCE_COMPANY_MISMATCH` mantendo o diálogo aberto; desenho `docs/design/financeiro-273-centro-de-custo.md` §1.2 alinhado (diálogo não fecha sozinho; empresa do título no detalhe/lista registrada como follow-up P2). A imagem publicada em hml permanece em `fdc0d9c` com o guia v3/índice 53 até nova publicação.
 - **Pareceres e evidências:** [hml #273](../qa/hml-273-centro-custo-fdc0d9c-2026-12-16.md); prints p01–p16 em `docs/qa/evidencias/273-fdc0d9c/` (sanitizados).
+
+## §7.32 Contas bancárias (#274, FIN-UI-15) - API `f9f4a4f`/`d758bfa`, web `RAUTJTP6`/`FRE7OL7Z`, migrations 0082/0083 (17/12/2026)
+
+Registro de fechamento. Tudo abaixo foi **informado pelo CI/CD e pelo Testador**; a Documentação não reverificou o servidor, apenas conferiu os pareceres e prints (sem PII) e rodou `help:check` local.
+
+### Publicação 1 (`f9f4a4f`)
+
+- **Preflight read-only** `scripts/finance/bank_account_legacy_preflight.sql` na base real: 0 linhas / 0 duplicidades; `finance.bank_account` tinha 0 registros antes.
+- **Backup** `/opt/amparius-staging-backups/pre-0082-f9f4a4f-20261217T042140Z`: `amparius.dump` 3.257.575 B (sha256 `e5c93f7c…`), `amparius_control.dump` 38.839 B (`ea7d063e…`), `pg_restore --list` OK.
+- **Migrations** 0082 (59,9 ms) e 0083 (30,2 ms), forward-only, goose 81→83; `amparius_app` super=false, bypassrls=false.
+- **API** `amparius-api:staging-f9f4a4f` (sha256 `148434ad…931a`), contêiner `amparius-staging-api-live-f9f4a4f`, porta 18112; `/version` f9f4a4f, `/readyz` ok; anterior `fdc0d9c`/18111 preservado.
+- **Caddy:** `/v1/finance/bank-accounts` em `@finance_list` (GET) e `@finance_create` (POST 4 KB); `/v1/finance/cash-flow` em `@finance_list`; Caddyfile anterior em `pub-f9f4a4f/Caddyfile.previous`; 16 proxies 18111→18112. Borda: healthz/readyz 200, rotas privadas 404, bank-accounts/cash-flow sem token 401, métodos errados/paths malformados 404, POST >4 KB 413.
+- **Web** `app-RAUTJTP6.js` (sha256 `b3d09ddb2a4a…`), CSS `app-7592d58e95d5.css` (`7592d58e…991f`), 1.565 arquivos conferidos, gate de bundle OK; ajuda índice 55 (40 páginas), guias v1.
+- **Dados sintéticos** (tenant Amparius Homologação): "Conta 274 Matriz" (A, Banco 001, Ag. 0274, Conta 27401-1, R$ 5.000,00) e "Conta 274 Filial" (B, Conta 27402-2, R$ 2.500,00). O Testador criou depois contas/títulos de teste, mantidos em hml (permitido, sem apagar).
+- **Rollback:** restaurar `pub-f9f4a4f/Caddyfile.previous`, `docker start amparius-staging-api-live-fdc0d9c` (18111) e reiniciar o Caddy; web anterior `app-JM3I773B` (`web.tar.prev-JM3I773B`, `web-cutover.sh rollback`, `web-classicos.sh rollback f9f4a4f …`). Banco sem `goose down` (colunas/índices aditivos); dump pre-0082 só para emergência.
+
+### Publicação 2 / final (`d758bfa`)
+
+- **Commits entre as publicações:** `d05c4ec` (correção do frontend: escolha explícita da conta na baixa, conta no pedido de aprovação, a11y do botão) e `d758bfa` (desenho/contrato/guias v2, índice de ajuda 55→56).
+- **Sem migration nem SQL de dados;** goose segue 83; dados sintéticos intactos.
+- **API** `amparius-api:staging-d758bfa` (sha256 `5cf3605a…8fa4f`), contêiner `amparius-staging-api-live-d758bfa`, porta 18113; `/version` d758bfa, `/readyz` ok; anterior `f9f4a4f`/18112 preservado (restart=no).
+- **Caddy:** diff apenas porta 18112→18113 (16 linhas, 0 diferenças fora da porta), validate OK; anterior em `pub-d758bfa/Caddyfile.previous`.
+- **Web** `app-FRE7OL7Z.js` (sha256 `ef5ba759548e…`), CSS `app-7592d58e95d5.css`; `web.tar` sha256 `5a7d68c1dff1ebfd…`; 1.618 arquivos conferidos, gate OK; ajuda `indexVersion` 56, guias `erp-financeiro-contas-bancarias` e `-nova` v2. Borda sem regressão (healthz/readyz 200, privadas 404, sem token 401, métodos/paths 404, POST >4 KB 413).
+- **Rollback:** restaurar `pub-d758bfa/Caddyfile.previous`, `docker stop amparius-staging-api-live-d758bfa`, `docker start amparius-staging-api-live-f9f4a4f` (18112), reiniciar o Caddy; web anterior `app-RAUTJTP6` (`web.tar.prev-RAUTJTP6`, `web-cutover.sh rollback`, `web-classicos.sh rollback d758bfa …`); banco sem mudança.
+
+### Homologação
+
+- **1ª rodada (`f9f4a4f`): aprovado com ressalvas** (alto: baixa abre em "Sem conta"; médios: conta ausente no pedido de aprovação e duplicidade com pontuação; baixos). Parecer [hml-274 f9f4a4f](../qa/hml-274-contas-bancarias-f9f4a4f-2026-12-17.md); prints p01–p14 em `docs/qa/evidencias/274-f9f4a4f/`.
+- **Rodada final (`d758bfa`): aprovado com ressalvas baixas.** Parecer [hml-274 d758bfa](../qa/hml-274-contas-bancarias-d758bfa-2026-12-17.md); prints p01–p06 em `docs/qa/evidencias/274-d758bfa/` (PII mascarada; conferido pela Documentação). Provado: baixa com escolha explícita (conta ativa ou "Baixar sem conta"; confirmar bloqueado até a escolha; dinheiro idem); conta no detalhe do pedido sem UUID; a11y do botão; fluxo título R$ 480 Pix → `409 APPROVAL_REQUIRED` → aprovação por segundo usuário → retomada com conta pré-selecionada → 201 → histórico com o nome da conta; ajuda v2; permissões; regressões sem erro JS/CSP/5xx; tempos (Parcelas 3,06 s; Aprovações ~3 s na 1ª abertura; demais 0,8–1,0 s).
+- **Achados novos (baixos, não bloqueiam):** (a) pedido de dinheiro sem conta omite o campo "Conta bancária" em vez de mostrar "Sem conta"; (b) "Referência" mostra o UUID cru da parcela; (c) tabelas do painel de ajuda cortadas na borda com rolagem horizontal sem indício. Regra vigente por ora: pagamento em dinheiro sempre exige aprovação, mesmo em valor baixo.
+- **Não provados na rodada final:** conta inativa/"Conta indisponível"/falha de lista, "Baixar sem conta" na retomada, AR com conta, reflexo em Caixa/Pagamentos, 320–375 px, leitor de tela, duas abas, offline.
+
+### Decisões e follow-ups
+
+- **Duplicidade:** decisão do Líder: `trim` + vazio→nulo, sem remover pontuação; "27401-1" e "274011" são contas distintas (desenho §13, contrato, guia `-nova` v2).
+- **Follow-ups na Fila do Trello:** dedupe sem pontuação (WhR5SZsl, P3); `400` sem campo (lf7FGNul, P3); UUID no filtro Empresa (0vjyQwd8, existente); rotação de credenciais hml (CRcpzlX0, existente); e os três achados baixos acima mais o guia sobre dinheiro (cartões criados no fechamento).
+- **Commits da #274 (main local):** `721c456` (Go A), `13f27c9` (Go B), `b45829b` (P1 `paid_at`), `f6a8b4e` → `57d978d` (frontend), `f9f4a4f` (guias v1), `d05c4ec` (correção), `d758bfa` (docs v2).
+- **Pendência de ajuda:** o "?" do modal "Nova conta bancária" abre o guia do modal (screenId `erp.finance.bank-accounts.create`): provado na rodada final (p02, painel "Nova conta bancária" com a nota de duplicidade v2). es-419 segue adiado.

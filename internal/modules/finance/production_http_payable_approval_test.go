@@ -297,6 +297,7 @@ func TestFinancePaymentsHTTP_PayableApprovalGate(t *testing.T) {
 	}
 
 	// Abaixo do teto: liquida direto via HTTP, sem aprovação.
+	belowThresholdBefore := time.Now().Add(-time.Minute)
 	belowThreshold := newPayable(50000)
 	code, body = post("http-below", `{"installment_id":"`+belowThreshold.String()+`","amount_cents":50000,"method":"pix"}`)
 	if code != 201 {
@@ -304,6 +305,25 @@ func TestFinancePaymentsHTTP_PayableApprovalGate(t *testing.T) {
 	}
 	if approvalID, ok := body["approval_id"]; ok && approvalID != nil && approvalID != "00000000-0000-0000-0000-000000000000" {
 		t.Fatalf("abaixo do teto não deveria consumir aprovação: %v", body)
+	}
+	// P1 (rework #7): baixa direta sem paid_at explícito não pode gravar a
+	// data zero (0001-01-01); settlement.paid_at deve usar o mesmo instante
+	// do payment.
+	belowPaymentID, _ := body["id"].(string)
+	var belowPaymentPaidAt, belowSettlementPaidAt time.Time
+	if err := database.WithTenantTx(db.WithTenant(ctx, tenantA), func(ctx context.Context, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT paid_at FROM finance.payment WHERE tenant_id=$1 AND id=$2`, tenantA, belowPaymentID).Scan(&belowPaymentPaidAt); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT paid_at FROM finance.settlement WHERE tenant_id=$1 AND payment_id=$2`, tenantA, belowPaymentID).Scan(&belowSettlementPaidAt)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if belowPaymentPaidAt.Before(belowThresholdBefore) {
+		t.Fatalf("payment.paid_at não deveria ser ano 0001 nem anterior ao teste: %v", belowPaymentPaidAt)
+	}
+	if !belowSettlementPaidAt.Equal(belowPaymentPaidAt) {
+		t.Fatalf("settlement.paid_at deveria usar a mesma data do payment: payment=%v settlement=%v", belowPaymentPaidAt, belowSettlementPaidAt)
 	}
 
 	// Acima do teto, sem approval_id no corpo: 409 com approval_id criado, sem

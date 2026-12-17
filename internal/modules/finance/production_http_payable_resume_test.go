@@ -832,5 +832,55 @@ func TestFinancePaymentsHTTP_PayableResumeApproval(t *testing.T) {
 		}
 	})
 
+	// P1 (rework #7): retomada aprovada sem paid_at explícito preenchia o
+	// payment/settlement com a data zero (0001-01-01) porque
+	// settleInstallmentTx recebia o paidAt original (zero), não o
+	// effectivePaidAt já calculado para o teto. Confere que payment e
+	// settlement gravam "agora" e que o replay devolve o mesmo pagamento.
+	t.Run("retomada aprovada sem paid_at grava paid_at próximo de agora", func(t *testing.T) {
+		installmentID := newPayableWithoutCompany(200000)
+		requestKey := "ap1-key-paidat-p1-request"
+		before := time.Now().Add(-time.Minute)
+		code, body := post("requester", requestKey, `{"installment_id":"`+installmentID.String()+`","amount_cents":200000,"method":"pix"}`)
+		if code != 409 || body["code"] != "APPROVAL_REQUIRED" {
+			t.Fatalf("acima do teto deveria exigir aprovação: status=%d body=%v", code, body)
+		}
+		approvalID, err := uuid.Parse(body["approval_id"].(string))
+		if err != nil {
+			t.Fatalf("approval_id inválido: %v", body)
+		}
+		assertCashHTTP(t, cashHTTPRequest(ctx, handler, "POST", "/v1/finance/approvals/"+approvalID.String()+"/decision",
+			"decider", "", `{"decision":"approved"}`), 200, "")
+
+		resumeKey := "ap1-key-paidat-p1-resume"
+		resumeBody := `{"installment_id":"` + installmentID.String() + `","amount_cents":200000,"method":"pix","approval_id":"` + approvalID.String() + `"}`
+		code, body = post("requester", resumeKey, resumeBody)
+		if code != 201 {
+			t.Fatalf("retomada aprovada sem paid_at deveria liquidar: status=%d body=%v", code, body)
+		}
+		paymentID := body["id"].(string)
+
+		var paymentPaidAt, settlementPaidAt time.Time
+		if err := adminPool.QueryRow(ctx, `SELECT paid_at FROM finance.payment WHERE tenant_id=$1 AND id=$2`, tenantA, paymentID).Scan(&paymentPaidAt); err != nil {
+			t.Fatal(err)
+		}
+		if err := adminPool.QueryRow(ctx, `SELECT paid_at FROM finance.settlement WHERE tenant_id=$1 AND payment_id=$2`, tenantA, paymentID).Scan(&settlementPaidAt); err != nil {
+			t.Fatal(err)
+		}
+		if paymentPaidAt.Before(before) {
+			t.Fatalf("payment.paid_at não deveria ser ano 0001 nem anterior ao teste: %v", paymentPaidAt)
+		}
+		if !settlementPaidAt.Equal(paymentPaidAt) {
+			t.Fatalf("settlement.paid_at deveria usar a mesma data do payment: payment=%v settlement=%v", paymentPaidAt, settlementPaidAt)
+		}
+
+		// Replay com a mesma chave e o mesmo corpo (sem paid_at): devolve o
+		// mesmo pagamento, sem comparar paid_at (não explícito).
+		code, body = post("requester", resumeKey, resumeBody)
+		if code != 201 || body["id"] != paymentID {
+			t.Fatalf("replay sem paid_at deveria devolver o mesmo pagamento: status=%d body=%v (want id=%s)", code, body, paymentID)
+		}
+	})
+
 	_ = strings.TrimSpace
 }

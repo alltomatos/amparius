@@ -1166,7 +1166,7 @@ func (r *Repository) SettlePayableInstallment(ctx context.Context, idempotencyKe
 				approvalRequired = true
 				return nil
 			}
-			paid, settled, settleErr := settleInstallmentTx(ctx, tx, tenantID, key, installmentID, paymentAmountCents, paidAt, paidAtExplicit, method, reference, bankAccountID, cashSessionID, uuid.Nil)
+			paid, settled, settleErr := settleInstallmentTx(ctx, tx, tenantID, key, installmentID, paymentAmountCents, effectivePaidAt, paidAtExplicit, method, reference, bankAccountID, cashSessionID, uuid.Nil)
 			if settleErr != nil {
 				return settleErr
 			}
@@ -1219,7 +1219,7 @@ func (r *Repository) SettlePayableInstallment(ctx context.Context, idempotencyKe
 				return err
 			}
 		}
-		paid, settled, settleErr := settleInstallmentTx(ctx, tx, tenantID, key, installmentID, paymentAmountCents, paidAt, paidAtExplicit, method, reference, bankAccountID, cashSessionID, approvalID)
+		paid, settled, settleErr := settleInstallmentTx(ctx, tx, tenantID, key, installmentID, paymentAmountCents, effectivePaidAt, paidAtExplicit, method, reference, bankAccountID, cashSessionID, approvalID)
 		if settleErr != nil {
 			return settleErr
 		}

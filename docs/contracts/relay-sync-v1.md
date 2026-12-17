@@ -97,6 +97,15 @@ enviar o envelope; o relay desta fatia continua sem abrir sockets.
   `seq` começa em `1`.
 - Campos novos só podem ser opcionais dentro da mesma versão. Remover ou mudar o
   significado de um campo exige nova `event_version`.
+- **Pendência registrada (#276, ADR 0068 D4.2, 17/12/2026):** `actor_subject_id`
+  e `occurred_at` estão presentes no envelope, mas hoje **sem vínculo
+  verificado** contra o usuário interno, a sessão/tenant ou um snapshot de
+  política vigente no dispositivo no instante do evento — o receptor valida
+  `event_id`/`content_hash` (acima), não a identidade do ator declarado.
+  Qualquer garantia de segregação offline que dependa de confiar em
+  `actor_subject_id` (ex.: #276, autoria de fechamento de caixa) exige essa
+  verificação antes de ser considerada provada ponta a ponta; fica como
+  dependência de relay, fora desta fatia documental.
 
 ### Ordem, duplicidade e reaplicação
 

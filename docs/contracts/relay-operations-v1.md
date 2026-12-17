@@ -71,6 +71,15 @@ persistido pelo relay. O cliente não deve assumir que `seq`, `operation_id` ou
 | `funeral_service_order_complete` | `status: completed`; `expected_version` | versão-base opcional para compatibilidade com CL-02 |
 | `fiscal_emission` | `document_ref` opaco | não contém XML, tributos ou PII; a transmissão ocorre no sincronizador |
 
+> **Pendência registrada (#276, ADR 0068 D4.2, 17/12/2026):** o payload de
+> `cash_close` acima **não carrega** nenhum campo de identidade (quem
+> fechou, além do `x-amparius-subject` da requisição) nem de política de
+> tolerância aplicada localmente (nível/valor resolvido no dispositivo,
+> ou "sem regra confiável, encaminhar para revisão"). A aplicação offline
+> completa da tolerância por ponto/empresa/tenant (ADR 0068) depende de
+> estender este payload — trabalho de relay ainda não especificado, fora
+> do escopo desta fatia documental.
+
 Todo dinheiro é inteiro em centavos. Float, valor negativo fora da regra, moeda
 desconhecida e payload não-objeto são recusados com `400`.
 

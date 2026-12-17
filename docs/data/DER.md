@@ -459,6 +459,9 @@ erDiagram
   COMPANY |o--o{ CASH_POINT : has
   CASH_POINT ||--o{ CASH_SESSION : opens
   CASH_SESSION ||--o{ CASH_MOVEMENT : records
+  TENANT ||--o{ CASH_TOLERANCE : configures
+  COMPANY |o--o{ CASH_TOLERANCE : scopes
+  CASH_POINT |o--o{ CASH_TOLERANCE : scopes
   PAYMENT ||--o{ LEDGER_ENTRY : posts
   PAYMENT ||--o| PAYMENT_REVERSAL : reversed_by
   TITLE ||--o{ LEDGER_ENTRY : posts
@@ -552,6 +555,48 @@ erDiagram
                   text kind
                   numeric amount
                   text reason }
+  CASH_TOLERANCE { uuid id PK
+                    uuid tenant_id FK
+                    uuid company_id FK nullable
+                    uuid point_id FK nullable
+                    text scope
+                    numeric amount
+                    date valid_from
+                    date valid_to nullable
+                    int version }
+  %% CASH_TOLERANCE invariantes (ADR 0068 D2-D4.3): FK composta
+  %% (tenant_id, company_id) -> COMPANY(tenant_id, id); FK composta
+  %% (tenant_id, point_id) -> CASH_POINT(tenant_id, id); CHECK point_id
+  %% NOT NULL implica company_id NOT NULL AND scope = 'session'; CHECK
+  %% amount >= 0; empresa do ponto imutável enquanto houver linha
+  %% vinculada; UPDATE restrito a valid_to/version/timestamp; EXCLUDE por
+  %% (tenant_id, scope, COALESCE(company_id, zero), COALESCE(point_id,
+  %% zero), daterange(valid_from, COALESCE(valid_to, infinity), '[]'));
+  %% RLS filtra só por tenant_id, nunca por company_id (escopo financeiro
+  %% é filtrado em Go, não em RLS). Grant de UPDATE restrito exige REVOKE
+  %% do grant amplo de 0062 antes do GRANT por coluna (ADR 0068 D4.3).
+  %% finance.approval (não modelada neste DER) ganha performed_by uuid
+  %% nullable para a segregação offline do #276 (origem por jornada: online/
+  %% lote = requested_by, mesmo ator comprovado; offline/sincronizado pelo
+  %% relay **nunca** lê cash_session.closed_by como fonte de performed_by,
+  %% presente ou ausente — sem procedência comprovada, a criação e a
+  %% decisão do pedido offline bloqueiam como autoria indeterminada,
+  %% suspensão temporária por decisão do Líder — ver ADR 0068 D5.1 para a
+  %% guarda unificada online-aberto/fechado-ou-indeterminado: carrega o
+  %% pedido de finance.approval pelo tenant + approval_id da decisão, trava a
+  %% sessão por FOR UPDATE e resolve a empresa pelo ponto; approval_decision
+  %% só tem id, tenant_id, approval_id, decision, decided_by, decided_at,
+  %% note) e, sempre
+  %% gravados no instante da
+  %% criação do pedido (nunca condicional; NULL só em pedido anterior a esta
+  %% mudança), tolerance_applied_cents/tolerance_applied_level como
+  %% snapshot da política aplicada (ADR 0068 D4.1) — replicados também em
+  %% cash_session/cash_batch no fechamento definitivo, direto ou pós-
+  %% decisão, igualmente NULL só para fechamento legado. CASH_TOLERANCE,
+  %% approval, cash_session e cash_batch recebem todo o schema da fase 2 na
+  %% fase 1 aditiva do rollout; a publicação/resolução de regras granulares
+  %% fica ativa só depois que não há binário antigo, cujo resolvedor ignora
+  %% company_id/point_id.
   LEDGER_ENTRY { uuid id PK
                  uuid tenant_id FK
                  uuid account_id FK

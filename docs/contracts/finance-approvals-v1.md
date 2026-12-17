@@ -61,14 +61,68 @@ Para `cash_session_id`, o **pedido novo** exige a sessão `closed`, com
 contado e diferença persistidos. Sessão fora desse estado responde
 `409 CASH_SESSION_APPROVAL_NOT_PENDING` ("sessão de caixa não está pendente de
 aprovação") e nenhum pedido é criado; inexistência e escopo mantêm as respostas
-descritas acima. O **replay** da mesma `Idempotency-Key` com o mesmo corpo
-devolve o pedido existente (mesmo `approval_id`) após revalidar
+descritas acima.
+
+**Segregação na criação (#276, ADR 0068 D5.1, revisado 17/12/2026 pela decisão
+do Líder):** o pedido grava `performed_by` — para sessão online/lote, igual a
+`requested_by` (comprovado: é o próprio ator autenticado da chamada). Para
+sessão sincronizada pelo relay (fechada por `cash_session.closed_by` antes da
+criação do pedido), `closed_by` **nunca** é aceito como fonte de `performed_by`
+hoje, esteja presente ou ausente — a coluna não tem procedência verificada
+(sem a proteção descrita no ADR 0068 D5.1, qualquer UPDATE futuro pode
+reescrevê-la). Os dois casos (ausente ou presente sem procedência) respondem
+`403 CASH_CLOSE_AUTHOR_INDETERMINATE` ("autoria do fechamento offline não
+pode ser comprovada") e nenhum pedido é criado; **`409
+CASH_CLOSE_PERFORMER_UNKNOWN` fica retirado** por esta revisão — era usado só
+para o caso ausente e deixava passar o caso presente, que é a mesma lacuna
+indevida. Efeito prático: a criação do pedido offline fica bloqueada até a
+fatia de proteção de `closed_by`/relay existir; o Go da #276 cria e decide
+apenas pedidos de sessão online/lote, onde `performed_by = requested_by` já é
+comprovado.
+
+O **replay** da mesma `Idempotency-Key` com o mesmo corpo
+devolve `200` com o pedido existente (mesmo `approval_id`) após revalidar
 tenant/empresa/escopo, qualquer que seja o estado atual da sessão — inclusive
 sessão já vinculada, reaberta ou com valores diferentes. A resposta mostra o
 status real do pedido e, se ainda pendente, os campos de estado (`actionable` e,
 quando aplicável, `blocked_reason`) descrevem se a decisão ainda pode ser
-aplicada e o motivo quando não pode. O replay não reabre,
-redecide nem altera o pedido.
+aplicada e o motivo quando não pode — para pedido cuja decisão está bloqueada
+por autoria indeterminada, `actionable=false` e `blocked_reason` usa o mesmo
+código `CASH_CLOSE_AUTHOR_INDETERMINATE` da tabela de erros da decisão (abaixo),
+nunca um código próprio do replay. No caminho offline/indeterminado, esses
+campos são `actionable=false`/`blocked_reason=CASH_CLOSE_AUTHOR_INDETERMINATE`
+**independentemente de quem seria o decisor** (inclusive se `closed_by`
+coincide com ele): não há `blocked_reason=SELF_APPROVAL_NOT_ALLOWED` nem
+`actionable=true` em replay/lista/detalhe para estado indeterminado. Se o
+pedido já tem decisão, o replay devolve a representação com
+`status`/`decided_by`/`decided_at` e sem `actionable`/`blocked_reason`. O
+replay não reabre, redecide nem altera o pedido.
+
+**Equivalência do replay de caixa por `POST /v1/finance/approvals` (fixada
+após sexta revisão — separado do close online):** o corpo é só a referência
+`cash_session_id`; o replay compara `kind='cash_close'` e `subject_id` =
+sessão (**referência divergente → `409 IDEMPOTENCY_CONFLICT`**) e
+empresa/escopo (`403 FINANCE_SCOPE_DENIED` se a empresa do pedido diverge do
+escopo autorizado da sessão). **Não recompara os três totais nem exige que a
+sessão continue `closed`/`requires_approval`/não vinculada no estado atual**
+— devolve o pedido histórico tal como está, preservando seu snapshot (inclusive
+sessão legada cujos valores atuais mudaram), com `200`; pendente calcula os
+campos de estado (`actionable=false`/`blocked_reason=CASH_CLOSE_AUTHOR_INDETERMINATE`
+quando a autoria é indeterminada). A equivalência pelos três totais pertence
+apenas ao caminho do close online (ADR 0068 D4.1).
+
+**Frase normativa (fixada após quinta revisão) — separação criação/decisão ×
+replay:** a criação (`POST /v1/finance/approvals` com `cash_session_id`) e a
+decisão (`POST /v1/finance/approvals/{id}/decision`) de `cash_close` com
+autoria indeterminada (offline legado ou novo, ou vínculo/empresa/sujeito
+divergente) são **bloqueadas com `403 CASH_CLOSE_AUTHOR_INDETERMINATE`**; o
+**replay** de pedido pendente não retorna erro por isso — devolve `200` com a
+representação do pedido existente e o motivo de estado (`actionable=false`,
+`blocked_reason=CASH_CLOSE_AUTHOR_INDETERMINATE`). `SELF_APPROVAL_NOT_ALLOWED`
+(`403`, `actionable=true`) é recusa individual do decisor igual a
+`requested_by`/`performed_by` **somente no caminho online** (sessão `open`,
+`requires_approval`, vinculada ao pedido, empresa do ponto igual à do pedido),
+onde outro aprovador decide.
 
 **Replay idempotente:** vale para os dois caminhos (`installment_id` e
 `cash_session_id`). Repetir a mesma `Idempotency-Key` com o mesmo corpo devolve
@@ -158,7 +212,26 @@ Valores de `blocked_reason` para `cash_close` (subject `finance.cash_session`):
   `closed` sem `requires_approval`);
 - `cash_session_already_linked`: a sessão já tem `approval_id` vinculado;
 - `amount_snapshot_changed`: a sessão está `closed` com `requires_approval`,
-  mas esperado/contado/diferença persistidos divergem do snapshot do pedido.
+  mas esperado/contado/diferença persistidos divergem do snapshot do pedido;
+- `CASH_CLOSE_AUTHOR_INDETERMINATE` (adicionado nesta revisão; revisado
+  após quinta revisão): a decisão dependeria de `closed_by`/`performed_by`
+  sem procedência comprovada — sessão ausente, aberta mas desvinculada
+  deste pedido (ou `approval_id`/sujeito/empresa divergentes), ou fechada
+  (com `closed_by` ausente, presente, igual ou diferente do decisor) —
+  mesmo valor usado na tabela de erros da decisão (abaixo), nunca um enum
+  próprio do replay/lista. No offline/indeterminado `actionable=false` vale
+  **para todo decisor**.
+
+`SELF_APPROVAL_NOT_ALLOWED` nunca aparece em `blocked_reason`: no caminho
+**online** (sessão `open`, `requires_approval=true`, vinculada a este pedido
+e empresa do ponto = empresa do pedido), quando `requested_by`/`performed_by`
+é idêntico ao decisor em potencial, a decisão **ainda é `actionable=true`**
+para qualquer outro decisor elegível — o bloqueio é por pessoa, não por
+estado do subject, e só se manifesta no momento em que *aquele* decisor
+específico tenta decidir (resposta `403` da decisão, não da listagem/replay).
+Fora desse caminho (offline/indeterminado), `closed_by` igual ao decisor
+**não** vira `SELF_APPROVAL_NOT_ALLOWED` nem `actionable=true`: permanece
+`CASH_CLOSE_AUTHOR_INDETERMINATE`/`actionable=false`.
 
 Para `cash_batch` (subject `finance.cash_batch`):
 
@@ -177,10 +250,14 @@ Regras:
   JOIN` em `finance.cash_session` e `finance.cash_batch` (mesmo schema).
 - **Só estado, nunca bloqueio novo.** Os campos não autorizam nem recusam
   nada: a decisão continua revalidando escopo, empresa, autoaprovação e o
-  estado do subject e responde `409 APPROVAL_NOT_GRANTED`/`409
-  CASH_BATCH_INVALID_STATE` quando ele já não permite aplicar. O servidor não
-  passa a recusar com base em `actionable`, e `actionable=false` é indicação de
-  exibição, não garantia de que a decisão retornará `409`.
+  estado do subject. Para `cash_close`, estado/vínculo/empresa inválidos
+  respondem **sempre `403 CASH_CLOSE_AUTHOR_INDETERMINATE`** (ou `403
+  SELF_APPROVAL_NOT_ALLOWED` na autoaprovação online), nunca `409
+  APPROVAL_NOT_GRANTED`; para `cash_batch`, lote fora de `pending_approval`
+  responde `409 CASH_BATCH_INVALID_STATE`. O servidor não passa a recusar com
+  base em `actionable`, e `actionable=false` é indicação de exibição, não
+  garantia de que a decisão retornará `403`/`409` (pode ter sido decidida ou
+  mudado de estado até a chamada).
 
 ### Campo aditivo `consumed`
 
@@ -249,24 +326,35 @@ Erros:
 | --- | --- | --- |
 | `400` | `VALIDATION_ERROR` | `decision` ausente ou fora do domínio. |
 | `403` | `COMPANY_NOT_ALLOWED` | Pedido visível pelo escopo financeiro cuja `company_id` diverge da empresa ativa do decisor. |
-| `403` | `SELF_APPROVAL_NOT_ALLOWED` | `requested_by` do pedido é o próprio decisor. |
+| `403` | `SELF_APPROVAL_NOT_ALLOWED` | `requested_by` **ou** `performed_by` do pedido é o próprio decisor (ADR 0068 D5.1), **comprovado no caminho online**: sessão `open`, `requires_approval=true`, vinculada exatamente a este pedido (`cash_session.approval_id` = pedido em decisão; tenant, empresa do ponto = empresa do pedido, `subject_type`/id conferidos) — a guarda roda antes do INSERT da decisão, para aprovação e rejeição, e vale igual para pedido online/lote com ou sem `performed_by`. Recusa individual: outro aprovador elegível decide normalmente. Fora desse estado (offline/fechado/desvinculado/empresa divergente), `closed_by` igual ao decisor **não** gera este código: é `CASH_CLOSE_AUTHOR_INDETERMINATE`. |
+| `403` | `CASH_CLOSE_AUTHOR_INDETERMINATE` | Revisado 17/12/2026 (decisão do Líder; quinta revisão): `cash_close` cuja autoria não dá para provar nem afastar porque depende de `closed_by`/`performed_by` sem procedência verificada — sessão inexistente; sessão `open` cujo pedido não é o vinculado atual (`cash_session.approval_id` diferente ou nulo: pedido histórico duplicado ou desvinculado); empresa do ponto divergente da empresa do pedido; sujeito divergente; sessão `closed` com `closed_by` ausente **ou presente (igual ou diferente do decisor) sem procedência comprovada**. A guarda roda antes do INSERT da decisão para aprovação e rejeição; decisão alguma é gravada e nada muda. Vale na criação e na decisão (403); no replay de pedido pendente a representação vem em `200` com `actionable=false`/`blocked_reason=CASH_CLOSE_AUTHOR_INDETERMINATE` independentemente do decisor. Distinto de `SELF_APPROVAL_NOT_ALLOWED` — não significa que o decisor é quem fechou, só que isso não pode ser verificado; `actionable=false`, nenhum outro aprovador resolve sozinho — fica bloqueado até a fatia de proteção de `closed_by`/relay (ADR 0068 D5.1). |
 | `404` | `FINANCE_REFERENCE_NOT_FOUND` | Pedido inexistente, de outro tenant (RLS) ou fora do escopo financeiro do ator (inclusive escopo restrito vazio). |
 | `409` | `APPROVAL_ALREADY_DECIDED` | Já existe uma decisão para este pedido. |
-| `409` | `APPROVAL_NOT_GRANTED` | `cash_close` cuja sessão não está mais no estado que originou o pedido: já vinculada a outro pedido, sem `requires_approval`, com esperado/contado/diferença divergentes do snapshot aprovado, com ponto de outra empresa, ou em estado que não seja `open` vinculada a este pedido nem `closed` aguardando vínculo. A decisão não é gravada e nada muda. |
+| `409` | `APPROVAL_NOT_GRANTED` | **Somente na conclusão do close** (`POST .../cash-sessions/{id}/close` com `approval_id`): pedido aprovado cujo snapshot esperado/contado/diferença diverge do da sessão no instante da conclusão, ou cujo uso é recusado (pedido não é o `cash_close` aprovado da mesma sessão/empresa, está pendente/rejeitado; já usado por outro fechamento tem o mapeamento próprio). O close devolve este 409 **sem concluir a sessão nem criar novo pedido nessa chamada**; nova tentativa é explícita do chamador. Não é resposta da **decisão** de `cash_close`: estado/vínculo/empresa inválidos na decisão são `403 CASH_CLOSE_AUTHOR_INDETERMINATE`. |
 | `409` | `CASH_BATCH_INVALID_STATE` | `cash_batch` cujo lote não está em `pending_approval` (por exemplo, já fechado ou devolvido a rascunho). A decisão não é gravada e nada muda. |
 
-O `409 APPROVAL_NOT_GRANTED` é o erro de negócio devolvido pela decisão de um
-`cash_close` obsoleto; `CASH_SESSION_APPROVAL_NOT_PENDING` pertence ao **pedido
-novo** da rota de criação (`POST /v1/finance/approvals`), não à decisão nem ao
-replay. Hoje o client web não distingue os dois: qualquer 409 fora de
+O `409 APPROVAL_NOT_GRANTED` é o erro de negócio devolvido pela **conclusão
+do close** de `cash_close` aprovado obsoleto (snapshot divergente ou uso
+recusado), não pela decisão — a decisão de `cash_close` com estado/vínculo
+inválido responde `403 CASH_CLOSE_AUTHOR_INDETERMINATE` antes do INSERT.
+`CASH_SESSION_APPROVAL_NOT_PENDING` pertence ao **pedido novo** da rota de
+criação (`POST /v1/finance/approvals`), não à decisão nem ao replay. Hoje o
+client web não distingue os dois: qualquer 409 fora de
 `APPROVAL_ALREADY_DECIDED` mostra a mensagem genérica "Não foi possível
 registrar a decisão. Tente de novo."
 
 
 A ordem de checagem no servidor é: existência/visibilidade pelo escopo (404) →
 empresa ativa (`COMPANY_NOT_ALLOWED`, só para pedido visível) →
-autoaprovação (`SELF_APPROVAL_NOT_ALLOWED`) → decisão já registrada
-(`APPROVAL_ALREADY_DECIDED`).
+decisão já registrada (`APPROVAL_ALREADY_DECIDED`) → **para `cash_close`, a
+precondição única de estado/vínculo/empresa (sessão `open`+`requires_approval`
+vinculada a este pedido, empresa do ponto = empresa do pedido) avaliada antes
+do INSERT de `approval_decision`, para aprovação e rejeição**, resultando em
+`SELF_APPROVAL_NOT_ALLOWED` (identidade igual no online) ou
+`CASH_CLOSE_AUTHOR_INDETERMINATE` (qualquer outro estado/vínculo); só passada
+a guarda o INSERT acontece e a transição é aplicada na mesma transação. A
+trigger do banco repete a guarda como defesa final. A autoaprovação de
+`payment_release`/`cash_batch` segue a checagem de identidade existente.
 
 Resposta `200 OK` com o pedido e a decisão (mesmo formato de
 `GET /v1/finance/approvals`, acrescido de `decided_by`, `decided_at` e

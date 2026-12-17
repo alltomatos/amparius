@@ -403,6 +403,24 @@ O ADR 0047 deixou "política de tolerância" para outra fatia. Esta é a fatia.
 
 - `finance.cash_tolerance` com `scope = 'session'` define o limite vigente por
   tenant; sem linha vigente, tolerância = 0.
+- **Vigência futura (#276, aditivo, ainda sem Go):** `docs/adr/0068-tolerancia-caixa-por-ponto-empresa-tenant.md`
+  estende esta regra com granularidade por empresa e por ponto de caixa
+  (precedência ponto → empresa → tenant → zero), sem alterar o §6.1 aqui
+  descrito — o limite "por tenant" continua a base/fallback quando não há
+  linha mais específica. Ver também `docs/adr/0068-...md` D5.1 para a
+  segregação de quem decide uma aprovação de `cash_close` sincronizada pelo
+  relay (identidade de quem fechou, distinta de quem solicita o pedido
+  depois do sync). **Ressalva acrescentada nesta revisão: enquanto essa
+  identidade (`closed_by`) não tiver procedência comprovada (sem a
+  proteção de imutabilidade e sem a prova do relay descritas no ADR
+  0068 D5.1), a aprovação de `cash_close` sincronizada offline fica
+  suspensa por decisão do Líder — bloqueada por autoria indeterminada,
+  nunca liberada por um UUID sem prova.** A fatia #276 decide apenas
+  pedidos de sessão/lote online, onde quem solicita e quem realiza o
+  fechamento já são o mesmo ator autenticado da chamada, sem depender de
+  `closed_by`. Essa suspensão é temporária: o caminho offline volta a
+  decidir normalmente quando a fatia de proteção/relay (fora de #276)
+  existir.
 - `|difference_amount| <= tolerância`: o fechamento conclui como hoje, registra
   a diferença e **não** gera ajuste financeiro.
 - `|difference_amount| > tolerância`, **online**: `POST .../close` responde

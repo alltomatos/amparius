@@ -179,3 +179,45 @@ test("bloqueia PATCH do histórico de centro de custo", () => assert.ok(!allows(
 test("bloqueia DELETE do histórico de centro de custo", () => assert.ok(!allows("DELETE", costCenterHistory)));
 test("bloqueia histórico com UUID inválido", () => assert.ok(!allows("GET", "/v1/finance/titles/invalido/cost-center-history")));
 test("bloqueia segmento adicional no histórico", () => assert.ok(!allows("GET", costCenterHistory + "/extra")));
+
+// #274 (FIN-UI-15): contas bancárias — GET/POST exatos, sem detalhe/PATCH.
+const bankAccounts = "/v1/finance/bank-accounts";
+const financeCreate = blocks.find((b) => b.name === "finance_create");
+test("libera GET e POST exatos de contas bancárias", () => {
+  assert.ok(financeList.paths.includes(bankAccounts));
+  assert.ok(financeCreate?.paths.includes(bankAccounts));
+  assert.ok(allows("GET", bankAccounts));
+  assert.ok(allows("POST", bankAccounts));
+});
+test("não libera contas bancárias em método trocado nem em finance_detail", () => {
+  assert.ok(!financeList.paths.includes(bankAccounts + "/x"));
+  assert.ok(!financeCreate?.paths.includes(bankAccounts + "/x"));
+  assert.ok(!allows("POST", bankAccounts + "/x"));
+  assert.ok(!allows("GET", bankAccounts + "/extra"));
+  const financeDetail = blocks.find((b) => b.name === "finance_detail");
+  assert.ok(!new RegExp(financeDetail.regex).test(bankAccounts));
+  assert.ok(!new RegExp(financeDetail.regex).test(bankAccounts + "/" + "0123abcd-0123-4abc-8def-0123456789ab"));
+});
+test("bloqueia métodos e caminhos malformados para contas bancárias", () => {
+  for (const method of ["PATCH", "PUT", "DELETE", "HEAD", "OPTIONS"]) {
+    assert.ok(!allows(method, bankAccounts));
+  }
+  for (const method of ["GET", "POST"]) {
+    for (const path of [
+      bankAccounts + "/",
+      bankAccounts + "/extra",
+      bankAccounts + "X",
+      bankAccounts + "/0123abcd-0123-4abc-8def-0123456789ab",
+      "/v1/finance/bank-account",
+      "/v1/finance/BANK-ACCOUNTS",
+      "/v1//finance/bank-accounts",
+    ]) {
+      assert.ok(!allows(method, path), `${method} ${path} não deveria casar allowlist`);
+    }
+  }
+});
+test("POST de contas bancárias usa o limite de 4 KB do @finance_create", () => {
+  assert.ok(financeCreate?.paths.includes(bankAccounts));
+  assert.ok(!blocks.find((b) => b.name === "finance_list")?.paths.includes(bankAccounts + "/extra"));
+  assert.match(caddy, /handle @finance_create \{\s*request_body \{\s*max_size 4KB/);
+});

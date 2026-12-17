@@ -188,6 +188,7 @@ func WithCashSessionObservability(logger *slog.Logger, metrics *observability.Me
 			metrics.AddCounter(categoryMutationCounter, map[string]string{"action": action}, 0)
 		}
 		metrics.AddCounter(titleCategoryReclassificationCounter, nil, 0)
+		metrics.AddCounter(bankAccountMutationCounter, map[string]string{"action": "created"}, 0)
 	}
 }
 

@@ -1195,3 +1195,74 @@ da #79](../design/mvp-store-dashboard-read-evidence.md).
   `finance.charge_rule`), com `valid_from` e `valid_to` inclusivos: o
   teto vale o dia inteiro de `valid_to` e deixa de valer no dia
   seguinte.
+
+## Adendo #274 — conta bancária na baixa (proposta, 16/12/2026)
+
+O campo `bank_account_id` continua opcional e comparado no replay da mesma
+`Idempotency-Key`. A v2 (decisão do Líder, 16/12/2026) acrescenta regras
+restritas à **escrita nova**:
+
+- **Conta inativa:** escrita nova com `bank_account_id` de conta `inactive`
+  → `409 BANK_ACCOUNT_INACTIVE`, sem pagamento/settlement/auditoria (vale para
+  AR e AP, inclusive retomada de aprovação). Replay idempotente válido de
+  pagamento já gravado cuja conta foi depois desativada continua `201`; corpo
+  divergente → `409 IDEMPOTENCY_CONFLICT`.
+- **Título legado sem empresa:** escrita nova com `bank_account_id` em título
+  `company_id NULL` → `409 BANK_ACCOUNT_COMPANY_REQUIRED`, sem gravação.
+  Conta legada sem empresa em título com empresa continua `403
+  FINANCE_SCOPE_DENIED` (contrato existente de `cash_scope.go`). Título legado
+  sem conta segue baixando como hoje; replay antigo permanece válido.
+- `requirePaymentReferencesScope` (`404` invisível/fora do escopo, `403`
+  coerência) continua rodando antes das guardas novas.
+
+**v3/v4 (decisões do Líder/Analista, 16/12/2026):**
+
+- **AP — ordem obrigatória e fronteira transacional única:** em
+  `SettlePayableInstallment` (com/sem `approval_id`), dentro de **uma única
+  transação** `WithTenantTx` e de **um único lock canônico** por
+  tenant+`Idempotency-Key` (`payment-release`), na ordem:
+  1. pagamento existente pela chave (`paymentByKey`): replay idêntico devolve
+     o pagamento original (`201`) sem consultar teto, sem criar aprovação e
+     sem `APPROVAL_REQUIRED`; divergente → `409 IDEMPOTENCY_CONFLICT`;
+  2. pedido de aprovação existente pela mesma chave (`approvalByKey`):
+     idêntico devolve `409 APPROVAL_REQUIRED` com o **`approval_id` original**,
+     sem linha nova, **sem revalidar conta ativa e sem consultar teto**
+     (mesmo com a conta desativada depois); divergente → `409
+     IDEMPOTENCY_CONFLICT`;
+  3. só quando não há pagamento nem pedido aplicam-se as guardas de pedido
+     novo (conta ativa → `409 BANK_ACCOUNT_INACTIVE`; título com empresa →
+     `409 BANK_ACCOUNT_COMPANY_REQUIRED`), a decisão de teto
+     (`resolvePaymentThresholdCents` no mesmo `tx`) e a escrita (aprovação via
+     `requestPaymentApprovalTx` **ou** pagamento/settlement via
+     `settleInstallmentTx`, com auditoria atômica) na mesma transação.
+  `POST /payments` e `POST /approvals` (`installment_id`) usam o mesmo lock
+  canônico; retries concorrentes com a mesma chave, mesmo com mudança de teto
+  entre tentativas, produzem um único desfecho (um `payment` ou um `approval`,
+  nunca ambos); existindo pagamento, o retry devolve-o sem criar aprovação.
+- **Conta persistida na aprovação:** o pedido de aprovação AP guarda
+  `bank_account_id` quando disponível (migration `0083`, campo nullable em
+  `finance.approval`, FK composta, append-only preservado); o `409
+  APPROVAL_REQUIRED` devolve `details.bank_account_id` e
+  `GET /v1/finance/approvals` devolve o campo. Via API, conta de outro tenant
+  → `404 FINANCE_REFERENCE_NOT_FOUND`; conta do mesmo tenant em empresa errada
+  → `403 FINANCE_SCOPE_DENIED`. Na retomada, o client pré-seleciona a conta
+  persistida se estiver disponível; se não estiver (ou a lista falhar), exige
+  seleção explícita (conta ativa substituta ou "Baixar sem conta" explícito) e
+  nunca descarta a conta silenciosamente; retomar com conta inativa no corpo →
+  `409 BANK_ACCOUNT_INACTIVE`. Detalhes no adendo de
+  [finance-approvals-v1.md](finance-approvals-v1.md) e em
+  [finance-bank-accounts-v1.md](finance-bank-accounts-v1.md). Adendo à ADR
+  0058: "Adendo de 16/12/2026 — #274: contas bancárias e aprovação AP"
+  (referenciando §§1, 3, 7, 8 e 10).
+
+No client web, `web/staging/client-api.js` (`settleInstallment`) deve passar a
+ler e enviar `bank_account_id` (hoje o campo é descartado), e o diálogo de
+baixa oferece select de contas ativas `checking`/`savings` da empresa do
+título para métodos eletrônicos (`pix`, `bank_transfer`, `card`, `boleto` —
+`cash` não exibe; sem conta persistida, "Sem conta" mantém o comportamento
+atual), com o vínculo sobrevivendo a retry e retomada (conta indisponível
+exige nova seleção explícita). Códigos novos desta fatia, todos `409`:
+`BANK_ACCOUNT_DUPLICATE`, `BANK_ACCOUNT_INACTIVE`,
+`BANK_ACCOUNT_COMPANY_REQUIRED`, `FINANCE_AMOUNT_LIMIT_EXCEEDED` (este último
+também em leitura legada/overflow; `422` não é usado). Contrato completo em
+[finance-bank-accounts-v1.md](finance-bank-accounts-v1.md).

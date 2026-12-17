@@ -21,6 +21,8 @@ import (
 // FinanceOperationalService é o contrato autenticado do financeiro usado pela
 // jornada online da #76: título e baixa idempotente.
 type FinanceOperationalService interface {
+	CreateBankAccount(context.Context, string, BankAccount) (BankAccount, bool, error)
+	ListBankAccounts(context.Context, uuid.UUID, string, int, int) ([]BankAccount, error)
 	ListTitleCostCenterHistory(context.Context, uuid.UUID, int, int) ([]CostCenterHistoryItem, *int, error)
 	ListCostCenters(context.Context, uuid.UUID, string, int, int) ([]CostCenterListItem, error)
 	ReclassifyTitleCategory(context.Context, string, uuid.UUID, uuid.UUID, int, string) (Title, error)
@@ -84,6 +86,8 @@ func AuthenticatedRoutes(service FinanceOperationalService, grants ...auth.Effec
 	}
 	return []httpserver.AuthenticatedRoute{
 		{Pattern: "GET /v1/finance/titles/{id}/cost-center-history", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listTitleCostCenterHistory)},
+		{Pattern: "GET /v1/finance/bank-accounts", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listBankAccounts)},
+		{Pattern: "POST /v1/finance/bank-accounts", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.createBankAccount)},
 		{Pattern: "GET /v1/finance/cost-centers", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listCostCenters)},
 		{Pattern: "GET /v1/finance/categories", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listCategories)},
 		{Pattern: "POST /v1/finance/categories", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.createCategory)},
@@ -439,6 +443,10 @@ func writeFinanceProductionServiceError(w http.ResponseWriter, r *http.Request, 
 		writeFinanceProductionError(w, r, http.StatusConflict, "CATEGORY_INACTIVE", "categoria inativa")
 	case errors.Is(err, errTitleCancelled):
 		writeFinanceProductionError(w, r, http.StatusConflict, "TITLE_CANCELLED", "titulo cancelado")
+	case errors.Is(err, errBankAccountDuplicate):
+		writeFinanceProductionError(w, r, http.StatusConflict, "BANK_ACCOUNT_DUPLICATE", "já existe conta bancária com o mesmo banco, agência e número nesta empresa")
+	case errors.Is(err, ErrFinanceAmountLimitExceeded):
+		writeFinanceProductionError(w, r, http.StatusConflict, "FINANCE_AMOUNT_LIMIT_EXCEEDED", "valor excede o limite monetário suportado")
 	case errors.Is(err, ErrFinanceScopeDenied):
 		writeFinanceProductionError(w, r, http.StatusForbidden, "FINANCE_SCOPE_DENIED", "empresa fora do escopo financeiro do usuário")
 	case errors.Is(err, ErrFinanceScopeUnavailable):

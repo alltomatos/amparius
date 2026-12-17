@@ -80,6 +80,7 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 			"DELETE FROM finance.installment WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM finance.title WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM finance.cost_center WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.bank_account WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.user_company WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.user_role WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM identity.role WHERE tenant_id = ANY($1::uuid[])",
@@ -221,6 +222,204 @@ func TestFinanceProductionHTTPPostgres(t *testing.T) {
 		}
 		return rec.Body.Bytes()
 	}
+
+	t.Run("contas bancárias: escopo, idempotência, limites e auditoria", func(t *testing.T) {
+		const accounts = "/v1/finance/bank-accounts"
+		routes := finance.AuthenticatedRoutes(repo)
+		for i := range routes {
+			if routes[i].Pattern == "POST "+accounts || routes[i].Pattern == "GET "+accounts {
+				routes[i].Handler = auth.ResolveFinanceScopeForTarget(identities)(routes[i].Handler)
+			}
+		}
+		bankHTTP := httpserver.New(logger, httpserver.Options{Authenticator: gate, AuthenticatedRoutes: routes}).Handler()
+		payload := func(company uuid.UUID, name, kind, bank, branch, acct, balance string) string {
+			return fmt.Sprintf(`{"company_id":%q,"name":%q,"kind":%q,"bank_code":%q,"branch":%q,"account_number":%q,"opening_balance_cents":%s,"opening_balance_at":"2090-01-02"}`,
+				company, name, kind, bank, branch, acct, balance)
+		}
+		invoke := func(token, key, body string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest("POST", accounts, strings.NewReader(body)).WithContext(ctx)
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Idempotency-Key", key)
+			rec := httptest.NewRecorder()
+			bankHTTP.ServeHTTP(rec, req)
+			return rec
+		}
+		post := func(token, key, body string, want int, code string) *httptest.ResponseRecorder {
+			t.Helper()
+			rec := invoke(token, key, body)
+			if rec.Code != want || !strings.Contains(rec.Body.String(), code) {
+				t.Fatalf("POST conta: %d %s, esperado %d %s", rec.Code, rec.Body.String(), want, code)
+			}
+			return rec
+		}
+		id := func(rec *httptest.ResponseRecorder) uuid.UUID {
+			t.Helper()
+			var item finance.BankAccount
+			if err := json.Unmarshal(rec.Body.Bytes(), &item); err != nil || item.ID == uuid.Nil {
+				t.Fatalf("conta inválida: %s (%v)", rec.Body, err)
+			}
+			return item.ID
+		}
+		counts := func(tenant uuid.UUID) [2]int {
+			t.Helper()
+			var counts [2]int
+			if err := admin.QueryRow(ctx, `SELECT
+    (SELECT count(*) FROM finance.bank_account WHERE tenant_id=$1),
+    (SELECT count(*) FROM audit.log WHERE tenant_id=$1 AND action='finance.bank_account.created')`, tenant).Scan(&counts[0], &counts[1]); err != nil {
+				t.Fatal(err)
+			}
+			return counts
+		}
+		base := payload(ownerA.CompanyID, "Banco A", "checking", " 001 ", " 012 ", " 0099-0 ", "0")
+		before := counts(ownerA.TenantID)
+		post("owner-a", "", base, 400, "VALIDATION_ERROR")
+		post("owner-a", "too-large", payload(ownerA.CompanyID, "Grande", "checking", "", "", "", "1000000000000000"), 400, "VALIDATION_ERROR")
+		post("owner-a", "legacy-kind", payload(ownerA.CompanyID, "Caixa", "cash", "", "", "", "0"), 400, "VALIDATION_ERROR")
+		post("owner-a", "wrong-company", payload(companyA2, "B", "savings", "", "", "", "0"), 409, "FINANCE_COMPANY_MISMATCH")
+		post("owner-a", "another-tenant", payload(ownerB.CompanyID, "Externo", "checking", "", "", "", "0"), 404, "FINANCE_REFERENCE_NOT_FOUND")
+		if after := counts(ownerA.TenantID); after != before {
+			t.Fatalf("negativas alteraram registros: %v → %v", before, after)
+		}
+		created := post("owner-a", "bank-a", base, 201, `"bank_code":"001"`)
+		bankID := id(created)
+		if got := id(post("owner-a", "bank-a", payload(ownerA.CompanyID, "Banco A", "checking", "001", "012", "0099-0", "0"), 200, `"opening_balance_at":"2090-01-02"`)); got != bankID {
+			t.Fatalf("replay trocou ID: %s", got)
+		}
+		post("owner-a", "bank-a", payload(ownerA.CompanyID, "Outro", "checking", "001", "012", "0099-0", "0"), 409, "IDEMPOTENCY_CONFLICT")
+		post("owner-a-company-2", "bank-a", payload(companyA2, "Banco B", "checking", "001", "012", "0099-0", "0"), 409, "IDEMPOTENCY_CONFLICT")
+		post("owner-a", "another-key", base, 409, "BANK_ACCOUNT_DUPLICATE")
+		post("owner-a", "left-zeros", payload(ownerA.CompanyID, "Zeros", "checking", "001", "012", "099-0", "999999999999999"), 201, `"opening_balance_cents":999999999999999`)
+		post("owner-b", "bank-a", payload(ownerB.CompanyID, "Tenant B", "checking", "001", "012", "0099-0", "0"), 201, "")
+
+		var detail []byte
+		var actor, auditCompany uuid.UUID
+		if err := admin.QueryRow(ctx, `SELECT detail,actor_user_id,company_id FROM audit.log WHERE tenant_id=$1 AND resource_id=$2 AND action='finance.bank_account.created'`,
+			ownerA.TenantID, bankID).Scan(&detail, &actor, &auditCompany); err != nil {
+			t.Fatal(err)
+		}
+		var event map[string]any
+		if err := json.Unmarshal(detail, &event); err != nil {
+			t.Fatal(err)
+		}
+		if len(event) != 8 || event["tenant_id"] != ownerA.TenantID.String() || event["bank_account_id"] != bankID.String() ||
+			event["company_id"] != ownerA.CompanyID.String() || event["status"] != "active" || event["kind"] != "checking" ||
+			event["opening_balance_cents"] != float64(0) || event["opening_balance_at"] != "2090-01-02" || event["bank_identifier_complete"] != true ||
+			actor != ownerAUser || auditCompany != ownerA.CompanyID {
+			t.Fatalf("auditoria inesperada: %s, %s, %s", detail, actor, auditCompany)
+		}
+
+		concurrent := func(tokens, keys, bodies [2]string) [2]*httptest.ResponseRecorder {
+			start := make(chan struct{})
+			done := make(chan int, 2)
+			var responses [2]*httptest.ResponseRecorder
+			for j := range keys {
+				go func() { <-start; responses[j] = invoke(tokens[j], keys[j], bodies[j]); done <- j }()
+			}
+			close(start)
+			<-done
+			<-done
+			return responses
+		}
+		assertPair := func(responses [2]*httptest.ResponseRecorder, want [2]int, code string) {
+			t.Helper()
+			x, y := responses[0].Code, responses[1].Code
+			if !((x == want[0] && y == want[1]) || (x == want[1] && y == want[0])) {
+				t.Fatalf("concorrência: %d %s / %d %s", x, responses[0].Body, y, responses[1].Body)
+			}
+			if code != "" {
+				for _, rec := range responses {
+					if rec.Code == 409 && !strings.Contains(rec.Body.String(), code) {
+						t.Fatalf("conflito inesperado: %s", rec.Body)
+					}
+				}
+			}
+		}
+		before = counts(ownerA.TenantID)
+		same := payload(ownerA.CompanyID, "Replay", "checking", "", "", "", "0")
+		responses := concurrent([2]string{"owner-a", "owner-a"}, [2]string{"same", "same"}, [2]string{same, same})
+		assertPair(responses, [2]int{201, 200}, "")
+		if id(responses[0]) != id(responses[1]) {
+			t.Fatal("replay concorrente gerou IDs diferentes")
+		}
+		cross := concurrent([2]string{"owner-a", "owner-a-company-2"}, [2]string{"cross", "cross"},
+			[2]string{same, payload(companyA2, "Filial", "savings", "", "", "", "0")})
+		assertPair(cross, [2]int{201, 409}, "IDEMPOTENCY_CONFLICT")
+		duplicate := payload(ownerA.CompanyID, "Tupla", "checking", "010", "012", "999", "0")
+		assertPair(concurrent([2]string{"owner-a", "owner-a"}, [2]string{"dup1", "dup2"}, [2]string{duplicate, duplicate}), [2]int{201, 409}, "BANK_ACCOUNT_DUPLICATE")
+		if after := counts(ownerA.TenantID); after != ([2]int{before[0] + 3, before[1] + 3}) {
+			t.Fatalf("concorrência: contagens %v → %v", before, after)
+		}
+		beforeA, beforeB := counts(ownerA.TenantID), counts(ownerB.TenantID)
+		assertPair(concurrent([2]string{"owner-a", "owner-b"}, [2]string{"tenant-concurrent", "tenant-concurrent"}, [2]string{
+			payload(ownerA.CompanyID, "No tenant A", "checking", "", "", "", "0"),
+			payload(ownerB.CompanyID, "No tenant B", "checking", "", "", "", "0")}), [2]int{201, 201}, "")
+		if a, b := counts(ownerA.TenantID), counts(ownerB.TenantID); a != ([2]int{beforeA[0] + 1, beforeA[1] + 1}) || b != ([2]int{beforeB[0] + 1, beforeB[1] + 1}) {
+			t.Fatalf("chave independente por tenant: A=%v, B=%v", a, b)
+		}
+
+		if _, err := admin.Exec(ctx, `INSERT INTO finance.bank_account(tenant_id,company_id,name,kind,status,bank_code,branch,account_number)
+   VALUES($1,$2,'Legado','cash','inactive',' 002 ',' 010 ',' 009 ') `, ownerA.TenantID, ownerA.CompanyID); err != nil {
+			t.Fatal(err)
+		}
+		post("owner-a", "legacy-normalized", payload(ownerA.CompanyID, "Legado duplicado", "checking", "002", "010", "009", "0"), 409, "BANK_ACCOUNT_DUPLICATE")
+		listPath := accounts + "?company_id=" + ownerA.CompanyID.String()
+		filtered := request(t, bankHTTP, "GET", listPath+"&status=inactive", "owner-a", "", 200, "")
+		if !strings.Contains(string(filtered), `"kind":"cash"`) || !strings.Contains(string(filtered), `"opening_balance_at":null`) || strings.Contains(string(filtered), "idempotency_key") {
+			t.Fatalf("lista de legado: %s", filtered)
+		}
+		page := request(t, bankHTTP, "GET", listPath+"&limit=1", "owner-a", "", 200, "")
+		if !strings.Contains(string(page), `"next_offset":1`) || !strings.Contains(string(page), `"name":"Banco A"`) {
+			t.Fatalf("paginação: %s", page)
+		}
+		request(t, bankHTTP, "GET", accounts+"?company_id="+ownerB.CompanyID.String(), "owner-a", "", 404, "FINANCE_REFERENCE_NOT_FOUND")
+		request(t, bankHTTP, "GET", accounts+"?company_id="+uuid.NewString(), "owner-a", "", 404, "FINANCE_REFERENCE_NOT_FOUND")
+		if _, err := admin.Exec(ctx, `INSERT INTO finance.bank_account(tenant_id,company_id,name,kind,status,opening_balance)
+   VALUES($1,$2,'Acima do limite','cash','inactive',10000000000000.00)`, ownerA.TenantID, ownerA.CompanyID); err != nil {
+			t.Fatal(err)
+		}
+		overflow := request(t, bankHTTP, "GET", listPath+"&limit=1&status=active", "owner-a", "", 409, "FINANCE_AMOUNT_LIMIT_EXCEEDED")
+		if strings.Contains(string(overflow), "items") || strings.Contains(string(overflow), "next_offset") {
+			t.Fatalf("resposta parcial: %s", overflow)
+		}
+
+		// Uma falha no INSERT da trilha deve reverter a conta e liberar a chave para retry.
+		if _, err := admin.Exec(ctx, `CREATE FUNCTION audit.force_bank_account_failure_test() RETURNS trigger LANGUAGE plpgsql AS
+   $$ BEGIN RAISE EXCEPTION 'failed audit fixture' USING ERRCODE='23514'; END $$;
+   CREATE TRIGGER force_bank_account_failure_test BEFORE INSERT ON audit.log FOR EACH ROW
+   WHEN (NEW.action='finance.bank_account.created' AND NEW.tenant_id='`+ownerA.TenantID.String()+`'::uuid)
+   EXECUTE FUNCTION audit.force_bank_account_failure_test()`); err != nil {
+			t.Fatal(err)
+		}
+		removeFailure := func() {
+			t.Helper()
+			if _, err := admin.Exec(context.Background(), `DROP TRIGGER IF EXISTS force_bank_account_failure_test ON audit.log; DROP FUNCTION IF EXISTS audit.force_bank_account_failure_test()`); err != nil {
+				t.Error(err)
+			}
+		}
+		defer removeFailure()
+		before = counts(ownerA.TenantID)
+		rollbackBody := payload(ownerA.CompanyID, "Rollback", "checking", "", "", "", "0")
+		rejected := invoke("owner-a", "bank-rollback", rollbackBody)
+		if rejected.Code < 400 {
+			t.Fatalf("falha de auditoria retornou sucesso: %s", rejected.Body)
+		}
+		if after := counts(ownerA.TenantID); after != before {
+			t.Fatalf("rollback incompleto: %v → %v", before, after)
+		}
+		removeFailure()
+		post("owner-a", "bank-rollback", rollbackBody, 201, "")
+
+		if _, err := admin.Exec(ctx, `UPDATE identity.app_user SET finance_scope='restricted' WHERE tenant_id=$1 AND id=$2`, ownerA.TenantID, ownerAUser); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if _, err := admin.Exec(context.Background(), `UPDATE identity.app_user SET finance_scope='global' WHERE tenant_id=$1 AND id=$2`, ownerA.TenantID, ownerAUser); err != nil {
+				t.Error(err)
+			}
+		}()
+		request(t, bankHTTP, "GET", listPath, "owner-a", "", 404, "FINANCE_REFERENCE_NOT_FOUND")
+		post("owner-a", "outside-scope", base, 404, "FINANCE_REFERENCE_NOT_FOUND")
+	})
 
 	t.Run("centros: escopo efetivo, paginação e fronteira de escrita", func(t *testing.T) {
 		const centers = "/v1/finance/cost-centers"

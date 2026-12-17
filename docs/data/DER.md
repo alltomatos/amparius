@@ -449,6 +449,7 @@ erDiagram
   ACCOUNT ||--o{ ACCOUNT : parent_of
   COMPANY ||--o{ COST_CENTER : owns
   TENANT ||--o{ BANK_ACCOUNT : holds
+  COMPANY |o--o{ BANK_ACCOUNT : owns
   TENANT ||--o{ TITLE : has
   COST_CENTER ||--o{ TITLE : classifies
   TITLE ||--o{ INSTALLMENT : split_into
@@ -471,6 +472,18 @@ erDiagram
   FISCAL_ITEM ||--o{ TAX_CALC : calculated
   FISCAL_DOCUMENT ||--o{ EMISSION_ATTEMPT : attempted
 
+  BANK_ACCOUNT { uuid id PK
+                 uuid tenant_id FK
+                 uuid company_id FK nullable
+                 text name
+                 text kind
+                 text bank_code nullable
+                 text branch nullable
+                 text account_number nullable
+                 text status
+                 numeric opening_balance
+                 date opening_balance_at nullable
+                 text idempotency_key nullable }
   TITLE { uuid id PK
           uuid tenant_id FK
           text direction

@@ -269,3 +269,76 @@ autoaprovação (`SELF_APPROVAL_NOT_ALLOWED`) → decisão já registrada
 Resposta `200 OK` com o pedido e a decisão (mesmo formato de
 `GET /v1/finance/approvals`, acrescido de `decided_by`, `decided_at` e
 `status`).
+
+## Adendo #274 — conta bancária no pedido de aprovação (v4, 16/12/2026)
+
+Mudança estrutural da fatia [#274](https://github.com/alltomatos/amparius/issues/274),
+proposta de desenho em
+[financeiro-274-contas-bancarias.md](../design/financeiro-274-contas-bancarias.md)
+§3.4/§5.2/§5.4/§5.5. Adendo datado suficiente (sem ADR próprio); a ADR 0058
+recebe o adendo com o título exato "Adendo de 16/12/2026 — #274: contas
+bancárias e aprovação AP" (referenciando §§1, 3, 7, 8 e 10).
+
+- **Modelo (migration `0083`, aceita pelo Analista/Líder):**
+  `finance.approval` ganha `bank_account_id uuid` nullable com FK composta
+  `(tenant_id, bank_account_id) → finance.bank_account (tenant_id, id)`.
+  A tabela continua append-only, sem `UPDATE` e sem grant novo; pedidos
+  antigos e de caixa ficam com `NULL`. Via API, conta de outro tenant →
+  `404 FINANCE_REFERENCE_NOT_FOUND` e conta do mesmo tenant em empresa errada
+  → `403 FINANCE_SCOPE_DENIED` (nada gravado/auditado); insert direto
+  cross-tenant em `finance.approval` é rejeitado pela FK composta (`23503`).
+- **`POST /v1/finance/approvals` (pedido `installment_id`):** aceita
+  `bank_account_id` opcional (UUID, `null`/ausente permitido). Com
+  `cash_session_id`, o campo é recusado com `400 VALIDATION_ERROR`.
+  - Pedido **novo** (`Idempotency-Key` sem pedido existente): valida a conta
+    pelas mesmas regras da escrita nova de baixa — visibilidade no escopo
+    (`404 FINANCE_REFERENCE_NOT_FOUND`), coerência de empresa com o título
+    (`403 FINANCE_SCOPE_DENIED`), conta ativa (`409 BANK_ACCOUNT_INACTIVE`) e
+    título com empresa (`409 BANK_ACCOUNT_COMPANY_REQUIRED`). Nada é criado
+    em recusa.
+  - **Replay** da mesma `Idempotency-Key`: compara também `bank_account_id`
+    com o pedido gravado; mesmo corpo devolve o mesmo `approval_id` sem
+    revalidar o status atual da conta (replay válido preservado, mesmo que a
+    conta tenha sido desativada depois); corpo divergente (inclusive conta
+    diferente) → `409 IDEMPOTENCY_CONFLICT`.
+- **Pedido automático da baixa AP:** `POST /v1/finance/payments` acima do
+  teto passa o `bank_account_id` recebido no corpo para a criação do pedido,
+  que o persiste no mesmo ato. O `409 APPROVAL_REQUIRED` passa a devolver
+  `details.bank_account_id` (UUID ou `null`) e `GET
+  /v1/finance/approvals`, `GET /v1/finance/approvals/{id}` e a decisão
+  devolvem o campo `bank_account_id` (UUID ou `null`; omitido ou `null` em
+  pedidos de caixa/antigos).
+- **Ordem de replay da baixa AP (v4):** em `SettlePayableInstallment` sem
+  `approval_id`, dentro de uma única transação e do lock canônico
+  `payment-release` por tenant+chave, resolve-se primeiro pagamento existente
+  (replay comparando corpo; idêntico devolve o pagamento original), depois
+  pedido de aprovação existente pela mesma `Idempotency-Key` (compara
+  `installment_id`, `amount_cents`, `company_id`, `bank_account_id`; idêntico
+  devolve `409 APPROVAL_REQUIRED` com o `approval_id` original, sem nova linha
+  e sem revalidar conta ativa/teto; divergente → `409 IDEMPOTENCY_CONFLICT`)
+  e só então, sem pagamento nem pedido, aplicam-se as guardas de pedido novo
+  (conta ativa → `409 BANK_ACCOUNT_INACTIVE`; título com empresa → `409
+  BANK_ACCOUNT_COMPANY_REQUIRED`), a decisão de teto e a escrita
+  (pagamento/settlement ou novo pedido) na mesma transação, com auditoria
+  atômica. `POST /payments` e `POST /approvals` (`installment_id`) usam o
+  mesmo lock canônico; retries concorrentes com mudança de teto entre
+  tentativas produzem um único desfecho (um `payment` ou um `approval`, nunca
+  ambos). Se a conta persistida no pedido estiver desativada, a retomada
+  aprovada exige conta ativa substituta ou escolha explícita de prosseguir
+  sem conta (conta inativa no corpo → `409 BANK_ACCOUNT_INACTIVE`).
+- **Respostas:** todas as respostas que devolvem um pedido (lista, criação/
+  replay, `GET /{id}`, decisão) incluem `bank_account_id` quando o pedido é
+  `payment_release` (pode ser `null`); campos existentes não mudam.
+- **Retomada (client web):** `TitleDetail`/`SettlementDialog` usam
+  `approval.bank_account_id` como preferência persistida após reload. Se a
+  conta estiver ativa e presente na lista de contas da empresa do título, é
+  pré-selecionada; se não estiver disponível (inativa, ausente, fora do
+  escopo) ou a lista falhar, a UI mostra aviso e exige **seleção explícita**
+  (conta ativa nova ou "Baixar sem conta" explícito), nunca descartando a
+  conta silenciosamente. O corpo da baixa na retomada continua sendo a fonte
+  da verdade (pode escolher outra conta ou, após seleção explícita, nenhuma)
+  e passa pelas guardas de escrita nova; o retry final preserva a escolha
+  confirmada. Em AP, a ordem completa de replay/teto/escrita está no adendo
+  #274 em
+  [finance-titles-payments-v1.md](finance-titles-payments-v1.md) e em
+  [finance-bank-accounts-v1.md](finance-bank-accounts-v1.md).

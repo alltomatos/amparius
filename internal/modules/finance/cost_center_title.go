@@ -38,20 +38,7 @@ type CostCenterListItem struct {
 }
 
 func (r *Repository) canReadCostCenterCompany(ctx context.Context, tenantID, companyID uuid.UUID) (bool, error) {
-	principal, err := auth.PrincipalFromContext(ctx)
-	if err != nil || principal.TenantID != tenantID || r.costCenterAccess == nil {
-		return false, nil
-	}
-	grants, err := r.costCenterAccess.ListEffectivePermissions(ctx, tenantID, principal.UserID, companyID)
-	if err != nil {
-		return false, err
-	}
-	for _, grant := range grants {
-		if grant.ModuleCode == "finance" && grant.Action == "read" && grant.RecordScope == auth.RecordScopeAll {
-			return true, nil
-		}
-	}
-	return false, nil
+	return r.hasEffectiveFinanceCompanyPermission(ctx, tenantID, companyID, "read")
 }
 
 func (r *Repository) ListCostCenters(ctx context.Context, companyID uuid.UUID, status string, limit, offset int) ([]CostCenterListItem, error) {

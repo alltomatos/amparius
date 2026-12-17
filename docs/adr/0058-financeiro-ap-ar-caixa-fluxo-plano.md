@@ -1178,3 +1178,63 @@ contrato feito agora é o fixture do evento (abaixo), que não muda o contrato.
   medi bundle nem latência (só os tetos atuais); não confirmei o consumo real
   do evento em produção, apenas o produtor no código; não editei o PRD nem os
   contratos de títulos/caixa, por escopo (ficam como pendência em §17).
+
+## Adendo de 16/12/2026 — #274: contas bancárias e aprovação AP
+
+Referência: §§1, 3, 7, 8 e 10 desta ADR 0058. Contrato em
+[docs/contracts/finance-bank-accounts-v1.md](../contracts/finance-bank-accounts-v1.md)
+e desenho em
+[docs/design/financeiro-274-contas-bancarias.md](../design/financeiro-274-contas-bancarias.md)
+(v4 aprovada pelo Analista em 16/12/2026).
+
+- **§1 — Modelo de dados.** `finance.bank_account` ganha `idempotency_key`
+  (nullable, única por tenant por índice parcial), índice único parcial do
+  identificador completo `(bank_code, branch, account_number)` para linhas
+  criadas pela API com a mesma semântica `trim`/vazio→null na busca de legado,
+  no lock e no índice (zeros à esquerda preservados), e `CHECK` condicional de
+  empresa em linhas com chave; o legado sem CNPJ permanece intacto. Nenhuma
+  RLS nova, nenhum `SECURITY DEFINER`, nenhuma mudança em `audit.normalizeEntry`.
+  `finance.approval` ganha `bank_account_id` nullable (FK composta por tenant,
+  append-only preservado) para persistir a escolha da conta na aprovação AP
+  (migration `0083`, fatia Go B).
+- **§3 — Aprovação de contas a pagar e segregação.** Em AP, a mesma
+  transação e o lock canônico por tenant+chave resolvem, na ordem, pagamento
+  existente pela `Idempotency-Key` (replay idempotente devolve o original sem
+  consultar o teto), pedido de aprovação existente pela mesma chave (idêntico
+  devolve `409 APPROVAL_REQUIRED` com o `approval_id` original, sem revalidar
+  conta ativa nem teto) e só então as guardas de pedido novo, o teto e a
+  escrita. Escrita nova com conta inativa é rejeitada com
+  `409 BANK_ACCOUNT_INACTIVE`; título legado sem empresa com conta é rejeitado
+  com `409 BANK_ACCOUNT_COMPANY_REQUIRED`; replay válido preserva pagamento e
+  pedido pendente mesmo após desativação da conta.
+- **§7 — Fluxo de caixa projetado.** O saldo inicial bancário é manual; a
+  projeção soma apenas contas ativas `checking`/`savings` com
+  `opening_balance_at <= start_date`, ignorando `kind='cash'` legado, e expõe
+  `bank_opening_balance_excluded` para contas ativas com saldo > 0 fora da
+  soma por data futura/ausente. Acesso à projeção passa pela mesma fronteira
+  da listagem (empresa fora do escopo/inexistente/outro tenant → `404` opaco;
+  sem `finance:read` efetivo na empresa-alvo → `403 FINANCE_SCOPE_DENIED`).
+- **§8 — Endpoints.** `POST/GET /v1/finance/bank-accounts` criam/listam contas
+  por CNPJ: escrita somente na empresa ativa (`409 FINANCE_COMPANY_MISMATCH` na
+  divergência), `Idempotency-Key` obrigatório com replay `200` e conflito
+  `409 IDEMPOTENCY_CONFLICT`, identificador completo duplicado no mesmo CNPJ
+  (`409 BANK_ACCOUNT_DUPLICATE`, inclusive legado) e auditoria atômica
+  `finance.bank_account.created` sem nome/dados bancários no detalhe. O saldo
+  inicial é manual, não negativo, limitado a
+  `MAX_FINANCE_AMOUNT_CENTS = 999999999999999` centavos; qualquer resposta
+  (lista, projeção ou `bank_opening_balance_excluded`) que contenha/considere
+  saldo legado acima do limite seguro ou agregado acima dele falha fechada com
+  `409 FINANCE_AMOUNT_LIMIT_EXCEEDED`, sem corpo parcial nem arredondamento.
+  `POST /v1/finance/payments` mantém `bank_account_id` opcional e aplica as
+  guardas de escrita nova/replay acima; a retomada usa a conta persistida no
+  pedido e exige seleção explícita se indisponível.
+- **§10 — Idempotência, concorrência e isolamento.** A chave de criação de
+  conta é única por tenant (a mesma chave cria conta independente em outro
+  tenant; no mesmo tenant com corpo divergente ou outra empresa →
+  `409 IDEMPOTENCY_CONFLICT`). Lock de idempotência antes do lock do
+  identificador; duas criações concorrentes com o mesmo identificador produzem
+  exatamente uma conta e uma linha de auditoria. A criação, a duplicidade
+  legada e a listagem respeitam o tenant via RLS existente e filtram empresa
+  explicitamente. O legado acima do limite é remediado manualmente após
+  preflight somente-leitura; nenhum valor armazenado é alterado sem
+  autorização expressa.

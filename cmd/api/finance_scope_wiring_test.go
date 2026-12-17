@@ -156,6 +156,14 @@ func TestFinanceScopeWiringBothHandlerMounts(t *testing.T) {
 				t.Fatalf("montagem %s: GET %s = %d %s; esperava 200 com escopo resolvido", name, path, rec.Code, rec.Body.String())
 			}
 		}
+		// #274: contas bancárias monta nas duas composições e resolve o escopo.
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodGet, "/v1/finance/bank-accounts?company_id="+provisioned.CompanyID.String(), nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"items":[]`) {
+			t.Fatalf("montagem %s: GET /v1/finance/bank-accounts = %d %s; esperava 200 com escopo resolvido", name, rec.Code, rec.Body.String())
+		}
 	}
 
 	// Sem o Bearer o middleware de autenticação responde antes; a rota existe
@@ -265,5 +273,26 @@ func TestFinanceScopeWiringBothHandlerMounts(t *testing.T) {
 	}
 	if rec := devRequest(dev, http.MethodGet, "/_dev/finance/titles", ""); rec.Code != http.StatusOK {
 		t.Fatalf("dev deixou de funcionar após restringir /v1/finance: %d %s", rec.Code, rec.Body.String())
+	}
+	// #274: as duas rotas de contas bancárias usam ResolveFinanceScopeForTarget;
+	// com o dono restrito a nenhum CNPJ e ativo fora do escopo, o middleware
+	// deixa o repositório responder 404 opaco (não o 403 do RequireFinanceScope).
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		rec := httptest.NewRecorder()
+		path := "/v1/finance/bank-accounts?company_id=" + provisioned.CompanyID.String()
+		var body string
+		if method == http.MethodPost {
+			path = "/v1/finance/bank-accounts"
+			body = `{"company_id":"` + provisioned.CompanyID.String() + `","name":"Sem escopo","kind":"checking","bank_code":null,"branch":null,"account_number":null,"opening_balance_cents":0,"opening_balance_at":"2026-12-16"}`
+		}
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		if method == http.MethodPost {
+			req.Header.Set("Idempotency-Key", "fin274-wiring-restricted")
+		}
+		dev.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"code":"FINANCE_REFERENCE_NOT_FOUND"`) {
+			t.Fatalf("montagem dev restrita: %s %s = %d %s; esperava 404 FINANCE_REFERENCE_NOT_FOUND", method, path, rec.Code, rec.Body.String())
+		}
 	}
 }

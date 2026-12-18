@@ -150,3 +150,43 @@ HELP_OK: 41 páginas, índice 5321 bytes gzip, desktop validado pelo manifesto.
 As três falhas de login do primeiro reteste não se reproduziram com `-p 1`. A migração 0086 e a homologação permanecem pendentes de verificação na etapa correspondente.
 
 **Veredito do segundo reteste: APROVADA para Caddy/Frontend.** Os dois P2 foram fechados. Somente este parecer foi atualizado, sem alteração de código, commit, push ou deploy.
+
+## Reteste da exposição do snapshot em aprovações — 17/12/2026
+
+Base `59b318f`, com 59 linhas adicionadas no working tree em `approval_http.go` e `approval_replay_decision_integration_test.go`. A função `approvalResponse` usa os dois campos carregados do pedido. Ela não consulta a tolerância vigente nem converte ponteiros nulos em zero. A mesma representação atende lista, detalhe e replay, além de criação e decisão nas rotas que já a usam. Os campos novos contêm centavos e nível. A revisão do diff confirmou que autorização, escopo, resolução de nomes e os identificadores existentes seguem pelo mesmo caminho. Nenhum campo de identidade foi adicionado. [Resposta](../../internal/modules/finance/approval_http.go#L256) · [Regra do ADR 0068](../adr/0068-tolerancia-caixa-por-ponto-empresa-tenant.md#L855)
+
+As três superfícies retornaram `null/null` para legado e preservaram `0/"none"` e `125/"tenant"` dos pedidos sem sintetizar valores. Pelo ADR 0068, `0/"none"` representa ausência de regra vigente. Uma regra configurada com zero mantém o nível que a forneceu (`point`, `company` ou `tenant`). [Casos HTTP](../../internal/modules/finance/approval_replay_decision_integration_test.go#L134) · [Semântica dos níveis](../adr/0068-tolerancia-caixa-por-ponto-empresa-tenant.md#L654)
+
+**P3 documental, sem bloqueio.** O contrato `finance-approvals-v1` ainda não descreve os dois campos nas representações de aprovação. Documentar presença, nulidade e a distinção entre `0/"none"` e zero configurado evita interpretação divergente no Frontend. A cobertura HTTP nova verifica `0/"none"`, mas não traz um caso de zero configurado com nível específico.
+
+### Saídas locais
+
+```text
+goose: successfully migrated database to version: 85
+PostgreSQL 16.16 (Debian 16.16-1.pgdg13+1)
+amparius_app|f|f
+> git -c core.safecrlf=false diff --check
+> gofmt -l (dois arquivos Go em revisão)
+gofmt -l OK
+> go build ./...
+go build ./... OK
+> go vet ./...
+go vet ./... OK
+> node scripts/help/build.mjs --check
+HELP_OK: 41 páginas, índice 5321 bytes gzip, desktop validado pelo manifesto.
+> go test -p 1 ./internal/modules/finance -count=1 -timeout 65s -v -run 'Test(ApprovalReplayCarriesDecisionPostgres|ApprovalCashActionabilityPostgres|Approval.*Names|CashCloseOfflineApprovalHTTP_CAIXA02)'
+--- PASS: TestApprovalCashActionabilityPostgres (0.90s)
+--- PASS: TestApprovalNamesHTTP (0.76s)
+--- PASS: TestApprovalNames (0.44s)
+--- PASS: TestApprovalReplayCarriesDecisionPostgres (0.93s)
+    --- PASS: TestApprovalReplayCarriesDecisionPostgres/legacy (0.03s)
+    --- PASS: TestApprovalReplayCarriesDecisionPostgres/zero (0.04s)
+    --- PASS: TestApprovalReplayCarriesDecisionPostgres/tenant (0.04s)
+--- PASS: TestCashCloseOfflineApprovalHTTP_CAIXA02 (1.09s)
+ok  github.com/alltomatos/amparius/internal/modules/finance  4.328s
+> go test -p 1 ./internal/modules/finance/... ./internal/modules/identity -count=1 -timeout 175s
+ok  github.com/alltomatos/amparius/internal/modules/finance  125.298s
+ok  github.com/alltomatos/amparius/internal/modules/identity  52.211s
+```
+
+**Veredito: APROVADA para integração com o Frontend.** Nenhum P1 ou P2 na correção. Somente este parecer foi atualizado. HML e a ativação da 0086 estão fora deste reteste. Sem alteração de código, commit, push ou deploy.

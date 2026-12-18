@@ -267,6 +267,8 @@ func approvalResponse(item Approval, decision *ApprovalDecision) map[string]any 
 		"requested_by":    item.RequestedBy,
 		"requested_at":    item.RequestedAt.UTC().Format(time.RFC3339Nano),
 	}
+	response["tolerance_applied_cents"] = item.ToleranceAppliedCents
+	response["tolerance_applied_level"] = item.ToleranceAppliedLevel
 	// requested_by_name/decided_by_name são opcionais: só aparecem quando o
 	// nome resolve no tenant. Ausência não é erro (fail-open de exibição); a
 	// decisão e a segregação de funções continuam por id.

@@ -131,6 +131,63 @@ func TestApprovalReplayCarriesDecisionPostgres(t *testing.T) {
 	pendingCashClose(first, cashID)
 	pendingCashClose(post(cashKey, cashBody), cashID)
 
+	get := func(path string) map[string]any {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer token")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		var payload map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); rec.Code != http.StatusOK || err != nil {
+			t.Fatalf("GET %s: %d %s (%v)", path, rec.Code, rec.Body, err)
+		}
+		return payload
+	}
+	const approvalsPath = "/v1/finance/approvals"
+	for _, tc := range []struct {
+		name         string
+		cents, level any
+	}{
+		{"legacy", nil, nil},
+		{"zero", float64(0), "none"},
+		{"tenant", float64(125), "tenant"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, key := cashID, cashKey
+			if tc.level != nil {
+				key = "snapshot-" + uuid.NewString()
+				mustExec(`
+					INSERT INTO finance.approval (tenant_id,company_id,kind,subject_type,subject_id,amount,
+						expected_amount,counted_amount,difference_amount,reason_code,requested_by,idempotency_key,
+						tolerance_applied_cents,tolerance_applied_level)
+					SELECT tenant_id,company_id,kind,subject_type,subject_id,amount,
+						expected_amount,counted_amount,difference_amount,reason_code,requested_by,$3,$4,$5
+					FROM finance.approval WHERE tenant_id=$1 AND id=$2`,
+					tenantID, cashID, key, int64(tc.cents.(float64)), tc.level)
+			}
+			replay := post(key, cashBody)
+			id = replay["approval_id"].(string)
+			assertSnapshot := func(surface string, payload map[string]any) {
+				t.Helper()
+				cents, hasCents := payload["tolerance_applied_cents"]
+				level, hasLevel := payload["tolerance_applied_level"]
+				if !hasCents || !hasLevel || cents != tc.cents || level != tc.level {
+					t.Fatalf("%s snapshot: %v, want %v/%v", surface, payload, tc.cents, tc.level)
+				}
+			}
+			assertSnapshot("replay", replay)
+			assertSnapshot("detail", get(approvalsPath+"/"+id))
+			for _, raw := range get(approvalsPath)["items"].([]any) {
+				item := raw.(map[string]any)
+				if item["approval_id"] == id {
+					assertSnapshot("list", item)
+					return
+				}
+			}
+			t.Fatalf("approval %s missing from list", id)
+		})
+	}
+
 	if _, _, err := f.repo.DecideApproval(ctxA, uuid.MustParse(cashID), owner, activeCompany, "approved", ""); !errors.Is(err, finance.ErrCashCloseAuthorIndeterminate) {
 		t.Fatalf("aprovar pedido offline deveria ser ErrCashCloseAuthorIndeterminate, veio %v", err)
 	}

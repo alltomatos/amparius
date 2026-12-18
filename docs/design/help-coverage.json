@@ -147,6 +147,15 @@
     },
     {
       "app": "erp-web",
+      "screenId": "erp.finance.cash.tolerance",
+      "helpId": "erp-financeiro-caixa-tolerancia",
+      "kind": "screen",
+      "status": "published",
+      "specRef": "#276",
+      "note": "Configuração e consulta da tolerância de fechamento de caixa."
+    },
+    {
+      "app": "erp-web",
       "screenId": "erp.finance.cash.points",
       "helpId": "erp-financeiro-pontos-caixa",
       "kind": "screen",

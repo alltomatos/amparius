@@ -1,4 +1,6 @@
 {
+  "finance.approvals.field_tolerance": "Tolerância aplicada",
+  "finance.approvals.author_indeterminate": "A aprovação está suspensa porque não foi possível confirmar a autoria do fechamento.",
   "finance.approvals.field_bank_account": "Conta bancária",
   "finance.approvals.account_unavailable": "Conta indisponível",
   "finance.approvals.denied": "Você não tem permissão para ver aprovações financeiras.",

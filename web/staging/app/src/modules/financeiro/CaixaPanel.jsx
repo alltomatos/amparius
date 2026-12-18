@@ -20,6 +20,8 @@ import { CashSessionsTable } from "./CashSessionsTable.jsx";
 import { CashSessionDetail } from "./CashSessionDetail.jsx";
 import { accessScope } from "../configuracoes/access-api.js";
 import { CashPointsPanel } from "./CashPointsPanel.jsx";
+import { CashTolerancePanel } from "./CashTolerancePanel.jsx";
+import { configureTolerance } from "./cash-tolerances.js";
 import { CashDialogLoader } from "./CashDialogLoader.jsx";
 
 export function CaixaPanel({ ctx, detailId }) {
@@ -49,6 +51,7 @@ function CaixaView({ user, api, detailId, ctx, scope, showPoints, togglePoints }
   const [status, setStatus] = useState("all");
   const [selectedId, setSelectedId] = useState(detailId || null);
   const [openDialog, setOpenDialog] = useState(false);
+  const [showTolerance, setShowTolerance] = useState(false);
   const [notice, setNotice] = useState(null);
   const openTriggerRef = useRef(null);
 
@@ -115,6 +118,12 @@ function CaixaView({ user, api, detailId, ctx, scope, showPoints, togglePoints }
         {showPoints && <CashPointsPanel ctx={ctx} scope={scope} canWrite={canWrite} />}
       </div>}
 
+      {scope && (user.effectivePermissions?.includes("finance:read") || user.effectivePermissions?.includes(configureTolerance)) && <div class="grid min-w-0 gap-3">
+        <div><Button type="button" variant="outline" aria-expanded={showTolerance}
+          onClick={() => setShowTolerance(!showTolerance)}>Tolerância</Button></div>
+        {showTolerance && <CashTolerancePanel ctx={ctx} scope={scope} />}
+      </div>}
+
       <CashSessionsTable
         tenantId={user.companyId}
         userId={user.id}
@@ -137,6 +146,7 @@ function CaixaView({ user, api, detailId, ctx, scope, showPoints, togglePoints }
           tenantId={user.companyId}
           userId={user.id}
           api={api}
+          ctx={ctx}
           sessionId={selectedId}
           canWrite={canWrite}
           onChanged={handleChanged}

@@ -2,7 +2,7 @@
 help_id: erp-financeiro-aprovacoes
 title: Aprovações: fila, detalhe e decisão
 locale: pt-BR
-version: 8
+version: 9
 app: erp-web
 module: finance
 screen_id: erp.finance.approvals
@@ -164,6 +164,12 @@ originou o pedido, o servidor recusa a decisão e nada é alterado.
 O motivo digitado é gravado com a decisão. Ele aparece no Caixa, no painel do
 fechamento vinculado, para quem vai concluir a operação; a fila e o detalhe de
 Aprovações ainda não o exibem.
+
+**Tolerância aplicada e autoria**
+
+O fechamento e o pedido exibem a tolerância aplicada e a origem registradas. **Sem registro** indica que o histórico não tem esse dado. O valor zero com **Sem regra vigente** indica que a política foi avaliada e nenhuma regra se aplicou.
+
+Outra pessoa autorizada deve decidir o pedido. Quando a autoria do fechamento não puder ser confirmada, a decisão fica bloqueada. Consulte o [guia Tolerância de caixa](erp-financeiro-caixa-tolerancia.md).
 
 ## Estados
 

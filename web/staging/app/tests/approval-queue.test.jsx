@@ -232,3 +232,19 @@ it.each([
   expect(screen.queryByText("raw-bank-account-id")).toBeNull();
   expect(listBankAccounts).toHaveBeenCalledWith({ company_id: pending.company_id, limit: 100, offset: 0 }, expect.anything());
 });
+
+it("exibe snapshot da aprovação e bloqueia a decisão com autoria indeterminada", async () => {
+  const api = mount({
+    detailId: "a1", permissions: [read, "finance:approve_cash"],
+    rows: [{ ...pending, kind: "cash_close", subject_id: "uuid-bruto", requested_by_name: "Nome pessoal",
+      tolerance_applied_cents: 0n, tolerance_applied_level: "none", actionable: false,
+      blocked_reason: "CASH_CLOSE_AUTHOR_INDETERMINATE" }],
+  });
+  expect(await screen.findByText(/0,00.*Sem regra vigente/)).toBeVisible();
+  expect(screen.getByText(/aprovação está suspensa/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Aprovar" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Rejeitar" })).toBeDisabled();
+  expect(screen.queryByText("uuid-bruto")).toBeNull();
+  expect(screen.queryByText("Nome pessoal")).toBeNull();
+  expect(api.decideApproval).not.toHaveBeenCalled();
+});

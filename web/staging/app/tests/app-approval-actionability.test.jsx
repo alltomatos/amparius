@@ -98,8 +98,10 @@ it("aplica os motivos vindos da API na lista e no detalhe", async () => {
       location.hash = route + "?id=" + item.approval_id;
       const back = await screen.findByRole("link", { name: /voltar/i });
       await waitFor(() => expect(screen.queryByRole("table")).toBeNull());
-      if (reasons[index]) await screen.findByText(item.subject_id);
-      else await waitFor(() => expect(screen.getByRole("button", { name: "Aprovar" })).toBeEnabled());
+      if (reasons[index]) {
+        await screen.findByText(reasons[index][1]);
+        expect(screen.queryByText(item.subject_id)).toBeNull();
+      } else await waitFor(() => expect(screen.getByRole("button", { name: "Aprovar" })).toBeEnabled());
       back.focus();
       await check(screen, reasons[index]?.[1]);
     }

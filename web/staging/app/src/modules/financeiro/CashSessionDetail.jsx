@@ -9,6 +9,8 @@
 // O esperado é calculado pelo servidor (abertura + entradas − saídas + baixas
 // em dinheiro) e a diferença é persistida no fechamento: a tela mostra, nunca
 // "resolve" por conta própria.
+import { ToleranceSnapshot, blockedOffline, indeterminateAuthor } from "./ToleranceSnapshot.jsx";
+import { readCashCloseSnapshot } from "./cash-tolerances.js";
 import { useMessages } from "../../i18n.js";
 import messages from "../../locales/finance.pt-BR.json";
 import { useRef, useState } from "preact/hooks";
@@ -49,7 +51,7 @@ function SummaryItem({ label, children, hint }) {
  * @param onChanged chamado após movimento/fechamento, com o id da sessão.
  * @param onHide fecha o detalhe (a lista continua onde estava).
  */
-export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, onChanged, onHide }) {
+export function CashSessionDetail({ tenantId, userId, api, ctx, sessionId, canWrite, onChanged, onHide }) {
   const t = useMessages(messages);
   const MOVEMENT_KIND_LABEL = { in: t("finance.detail.in"), out: t("finance.detail.out") };
   const [movementOpen, setMovementOpen] = useState(false);
@@ -69,6 +71,12 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
   });
 
   const session = detail.data;
+  const snapshot = useQuery({
+    queryKey: ["finance", "cash-session", tenantId, userId, sessionId, "tolerance"],
+    queryFn: ({ signal }) => readCashCloseSnapshot(ctx, sessionId, signal),
+    enabled: Boolean(ctx?.fetchImpl && session?.status === "closed"),
+    retry: false,
+  });
   const isOpen = !!session && session.status === "open";
   // A API verifica o operador em cada escrita, inclusive quando a UI tem
   // dados incompletos sobre quem abriu a sessão.
@@ -164,6 +172,11 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
             </span>
           </div>
 
+          {snapshot.data && !snapshot.isError && <ToleranceSnapshot record={snapshot.data} />}
+          {snapshot.isError && <div role="alert" class="flex flex-wrap items-center gap-2">
+            Não foi possível consultar a tolerância aplicada.
+            <Button type="button" variant="outline" onClick={() => snapshot.refetch()}>Tentar novamente</Button>
+          </div>}
           <dl class="grid gap-4 sm:grid-cols-3">
             <SummaryItem label={t("finance.detail.opening")}>{formatCents(session.openingAmountCents)}</SummaryItem>
             <SummaryItem label={t("finance.detail.income")}>{formatCents(session.movementInCents)}</SummaryItem>
@@ -229,9 +242,9 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
                         ? t("finance.detail.approval_unknown_hint")
                         : t("finance.detail.approval_pending_hint")}
               </p> : null}
-              {approvalItem && approvalItem.note ? (
-                <p class="text-sm text-muted-foreground">{t("finance.detail.approval_note")} {approvalItem.note}</p>
-              ) : null}
+              {approvalItem && <ToleranceSnapshot record={approvalItem} />}
+              {approvalItem?.note && <p class="text-sm text-muted-foreground">{t("finance.detail.approval_note")} {approvalItem.note}</p>}
+              {approvalItem?.blocked_reason === indeterminateAuthor && <p>{blockedOffline}</p>}
               {approvalUnknown ? (
                 <div role="alert" class="flex items-center justify-between gap-3 text-sm">
                   <span class="text-muted-foreground">{t("finance.detail.approval_error")}</span>
@@ -372,6 +385,8 @@ export function CashSessionDetail({ tenantId, userId, api, sessionId, canWrite, 
         approval={approvalEffective && approvalItem
           ? {
               id: session.approvalId,
+              tolerance_applied_cents: approvalItem.tolerance_applied_cents,
+              tolerance_applied_level: approvalItem.tolerance_applied_level,
               countedAmountCents: approvalItem.counted_amount_cents,
               differenceAmountCents: approvalItem.difference_amount_cents,
             }

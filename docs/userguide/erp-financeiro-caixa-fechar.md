@@ -2,7 +2,7 @@
 help_id: erp-financeiro-caixa-fechar
 title: Fechar caixa com valor contado
 locale: pt-BR
-version: 7
+version: 8
 app: erp-web
 module: finance
 screen_id: erp.finance.cash.close
@@ -64,6 +64,12 @@ O foco vai para o botão de confirmação ao entrar no segundo passo e volta ao
 campo do valor ao retornar. Repetir o envio reusa a mesma chave e não fecha duas
 vezes. No fechamento aprovado, o valor contado fica desabilitado; a chave do
 close definitivo é nova, como o pedido de aprovação exige.
+
+**Tolerância aplicada e autoria**
+
+O fechamento e o pedido exibem a tolerância aplicada e a origem registradas. **Sem registro** indica que o histórico não tem esse dado. O valor zero com **Sem regra vigente** indica que a política foi avaliada e nenhuma regra se aplicou.
+
+Outra pessoa autorizada deve decidir o pedido. Quando a autoria do fechamento não puder ser confirmada, a decisão fica bloqueada. Consulte o [guia Tolerância de caixa](erp-financeiro-caixa-tolerancia.md).
 
 ## Estados
 

@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 import { useMessages } from "../../i18n.js";
 import messages from "../../locales/finance-approvals.pt-BR.json";
 import { bankAccountLabel, bankAccountsKey, loadBankAccounts } from "./bank-accounts.js";
+import { blockedOffline, indeterminateAuthor, toleranceLabel } from "./ToleranceSnapshot.jsx";
 import { formatCents } from "./format.js";
 import { formatPaymentDate, TITLE_LIST } from "./title-settlement.js";
 
@@ -23,6 +24,7 @@ const decisions = ["approved", "rejected"];
 const statuses = ["pending", ...decisions];
 const errorKeys = {
   COMPANY_NOT_ALLOWED: "error_company_not_allowed",
+  CASH_CLOSE_AUTHOR_INDETERMINATE: "author_indeterminate",
   SELF_APPROVAL_NOT_ALLOWED: "error_self_approval",
   APPROVAL_ALREADY_DECIDED: "error_already_decided",
 };
@@ -36,6 +38,7 @@ const blockedReasonKeys = {
   cash_batch_missing: "batch_missing",
 };
 const pageSize = 20;
+const cashApproval = (row) => row.kind === "cash_close" || row.kind === "cash_batch";
 const abbreviated = (id) => id ? id.slice(0, 8) : "—";
 const typeLabel = (row, t) => t(kindKeys[row.kind]?.[0] || "kind_other");
 const detailLink = (row) => APPROVAL_QUEUE + "?id=" + encodeURIComponent(row.approval_id);
@@ -56,7 +59,8 @@ function DecisionButtons({ row, user, blocked, onDecision, t }) {
   if (row.status !== "pending") return null;
   const permission = kindKeys[row.kind]?.[1];
   const unavailable = row.actionable === false;
-  const reason = unavailable ? t(blockedReasonKeys[row.blocked_reason] ?? "not_decidable_reason")
+  const reason = unavailable ? row.blocked_reason === indeterminateAuthor ? blockedOffline
+    : t(blockedReasonKeys[row.blocked_reason] ?? "not_decidable_reason")
     : !permission || !user.effectivePermissions.includes(permission)
     ? t("error_cannot_decide")
     : row.requested_by === user.id ? t("self_reason")
@@ -102,7 +106,7 @@ function Queue({ ctx, user, scope, detailId, titleId, fromPayable, t }) {
     enabled: online && Boolean(list.data) && !list.isError && Boolean(api.listCompanies),
     retry: false,
   });
-  const companyName = (id) => companies.data?.items.find((item) => item.id === id)?.legalName || abbreviated(id);
+  const companyName = (id) => companies.data?.items.find((item) => item.id === id)?.legalName || "—";
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -212,9 +216,15 @@ function Queue({ ctx, user, scope, detailId, titleId, fromPayable, t }) {
         {[
           ["field_type", typeLabel(row, t)], ["field_amount", formatCents(row.amount_cents)],
           ...(accountId ? [["field_bank_account", accountName]] : []),
-          ["field_company", companyName(row.company_id)], ["field_reference", row.subject_id],
-          ["field_requested_by", row.requested_by_name || abbreviated(row.requested_by)], ["field_requested_at", formatPaymentDate(row.requested_at)],
-          ...(row.decided_by ? [["field_decided_by", row.decided_by_name || abbreviated(row.decided_by)], ["field_decided_at", formatPaymentDate(row.decided_at)]] : []),
+          ["field_company", companyName(row.company_id)],
+          ...(cashApproval(row)
+            ? [["field_tolerance", toleranceLabel(row.tolerance_applied_cents, row.tolerance_applied_level)]]
+            : [["field_reference", row.subject_id], ["field_requested_by", row.requested_by_name || abbreviated(row.requested_by)]]),
+          ["field_requested_at", formatPaymentDate(row.requested_at)],
+          ...(row.decided_by ? [
+            ...(!cashApproval(row) ? [["field_decided_by", row.decided_by_name || abbreviated(row.decided_by)]] : []),
+            ["field_decided_at", formatPaymentDate(row.decided_at)],
+          ] : []),
           ...[["field_expected", row.expected_amount_cents], ["field_counted", row.counted_amount_cents], ["field_difference", row.difference_amount_cents]]
             .filter(([, value]) => value != null).map(([key, value]) => [key, formatCents(value)]),
         ].map(([label, value]) => <div key={label}><dt class="font-medium">{t(label)}</dt><dd class="break-all">{value}</dd></div>)}
@@ -242,7 +252,7 @@ function Queue({ ctx, user, scope, detailId, titleId, fromPayable, t }) {
           <TableCell><Badge variant="outline">{typeLabel(item, t)}</Badge></TableCell>
           <TableCell>{formatCents(item.amount_cents)}{item.difference_amount_cents != null && <div>{t("difference_inline", { value: formatCents(item.difference_amount_cents) })}</div>}</TableCell>
           <TableCell>{companyName(item.company_id)}</TableCell>
-          <TableCell>{item.requested_by_name || abbreviated(item.requested_by)}<div>{formatPaymentDate(item.requested_at)}</div></TableCell>
+          <TableCell>{!cashApproval(item) && (item.requested_by_name || abbreviated(item.requested_by))}<div>{formatPaymentDate(item.requested_at)}</div></TableCell>
           <TableCell>{renderStatus(item)}</TableCell>
           <TableCell><a class="underline" href={detailLink(item)}>{t("view_detail")}</a>{renderActions(item)}</TableCell>
         </TableRow>)}</TableBody>

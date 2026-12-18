@@ -176,6 +176,10 @@ export function writeErrorMessage(err, t = defaultText) {
       return t("finance.cash.not_opener");
     case "IDEMPOTENCY_CONFLICT":
       return t("finance.cash.conflict");
+    case "CASH_CLOSE_AUTHOR_INDETERMINATE":
+      return "A aprovação está suspensa porque não foi possível confirmar a autoria do fechamento.";
+    case "SELF_APPROVAL_NOT_ALLOWED":
+      return "Quem realizou ou solicitou o fechamento não pode decidir sobre a própria aprovação.";
     case "APPROVAL_NOT_GRANTED":
       return t("finance.cash.approval_not_granted");
     case "APPROVAL_ALREADY_USED":

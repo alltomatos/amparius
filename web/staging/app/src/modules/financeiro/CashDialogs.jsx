@@ -1,3 +1,4 @@
+import { ToleranceSnapshot, blockedOffline, indeterminateAuthor } from "./ToleranceSnapshot.jsx";
 import { HelpButton } from "../../help.js";
 // Diálogos de escrita do caixa (Financeiro, fatia 5): abrir sessão, registrar
 // movimento e fechar com confirmação de diferença.
@@ -478,7 +479,11 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
           differenceCents: detail && detail.difference_amount_cents !== null && detail.difference_amount_cents !== undefined
             ? detail.difference_amount_cents
             : (created.differenceCents === null ? freshDifference : created.differenceCents),
-          note: detail && typeof detail.note === "string" ? detail.note : "",
+          tolerance_applied_cents: (detail ?? err.details)?.tolerance_applied_cents,
+          tolerance_applied_level: (detail ?? err.details)?.tolerance_applied_level,
+          note: detail?.note,
+          blocked: detail?.actionable === false,
+          blockedReason: detail?.blocked_reason,
         });
         // O close definitivo com approval_id usa uma chave nova (ADR 0058
         // §6.1); a chave do 409 fica com o pedido de aprovação.
@@ -583,7 +588,10 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
                   onInput={(event) => setCounted(event.currentTarget.value)}
                 />
                 {concluding ? (
-                  <p class="text-xs text-muted-foreground">{t("finance.dialog.approval_counted_locked")}</p>
+                  <div class="grid gap-1">
+                    <p class="text-xs text-muted-foreground">{t("finance.dialog.approval_counted_locked")}</p>
+                    <ToleranceSnapshot record={approval} />
+                  </div>
                 ) : null}
               </div>
 
@@ -632,9 +640,9 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
                       : t("finance.dialog.approval_plain")}
                 </p>
               )}
-              {approvalState.note ? (
-                <p class="text-sm text-muted-foreground">{t("finance.dialog.approval_note")} {approvalState.note}</p>
-              ) : null}
+              <ToleranceSnapshot record={approvalState} />
+              {approvalState.note && <p class="text-sm text-muted-foreground">{t("finance.dialog.approval_note")} {approvalState.note}</p>}
+              {approvalState.blockedReason === indeterminateAuthor && <p>{blockedOffline}</p>}
               <a
                 class={buttonVariants({ variant: "outline", size: "sm" }) + " w-fit"}
                 href={"#/m/financeiro/aprovacoes?id=" + encodeURIComponent(approvalState.id)}
@@ -690,7 +698,7 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
               </Button>
             )}
             {step === "receipt" ? null : step === "approval" ? (
-              approvalState && approvalState.status === "approved" ? (
+              approvalState && !approvalState.blocked && approvalState.status === "approved" ? (
                 <Button type="button" onClick={() => send(approvalState.countedCents, approvalState.id, approvalState.differenceCents ?? undefined)} disabled={saving}>
                   {saving ? t("finance.dialog.closing") : t("finance.dialog.approval_conclude")}
                 </Button>

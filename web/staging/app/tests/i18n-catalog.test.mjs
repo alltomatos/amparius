@@ -9,7 +9,7 @@ for (const [base, prefix] of [["login", "login."], ["shell", ""], ["finance", "f
   test(`os catálogos de ${base} têm as mesmas chaves e parâmetros`, () => {
     const fallback = catalog(`${base}.pt-BR`);
     if (base === "finance") {
-      Object.assign(fallback, catalog("finance-approvals.pt-BR"));
+      Object.assign(fallback, catalog("finance-approvals.pt-BR"), catalog("finance-cash-tolerance.pt-BR"));
       // #269: o fallback de Pagamentos tem cobertura própria em payments-panel.test.jsx.
       for (const key of Object.keys(fallback)) {
         // #273: centro de custo tem textos pt-BR nesta entrega.

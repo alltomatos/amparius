@@ -205,26 +205,69 @@ func lockActiveCashPointForOpening(ctx context.Context, tx pgx.Tx, tenantID, poi
 	return nil
 }
 
-// resolveCashToleranceCents devolve a tolerância vigente em centavos para o
-// escopo ('session'/'batch') no dia civil de America/Sao_Paulo do instante
-// informado. A conversão acontece aqui, não no chamador: o instante cru
-// (inclusive time.Now().UTC()) é absoluto, e usar o dia UTC faria a
-// tolerância virar às 21:00 BRT (ADR 0058 §2.2). Sem linha vigente o limite
-// é 0 (falha fechada, ADR 0058 §6.1/L11).
-func resolveCashToleranceCents(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, scope string, onDate time.Time) (int64, error) {
-	var cents int64
-	err := tx.QueryRow(ctx, `
-		SELECT (amount * 100)::bigint FROM finance.cash_tolerance
-		WHERE tenant_id=$1 AND scope=$2
-		  AND valid_from <= (($3::timestamptz) AT TIME ZONE 'America/Sao_Paulo')::date
-		  AND (valid_to IS NULL OR valid_to >= (($3::timestamptz) AT TIME ZONE 'America/Sao_Paulo')::date)
-		ORDER BY valid_from DESC, id DESC LIMIT 1`, tenantID, scope, onDate).
-		Scan(&cents)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, nil
+// resolveCashToleranceCents devolve a tolerância vigente em centavos e o
+// nível que respondeu ('point'|'company'|'tenant'|'none') para o escopo
+// ('session'/'batch') no dia civil de America/Sao_Paulo do instante
+// informado (ADR 0068 D1/D4). A conversão de fuso acontece aqui, não no
+// chamador: o instante cru (inclusive time.Now().UTC()) é absoluto, e usar
+// o dia UTC faria a tolerância virar às 21:00 BRT (ADR 0058 §2.2).
+//
+// Precedência ponto → empresa → tenant: cada nível é tentado isoladamente,
+// em ordem; uma linha expirada/ausente num nível NÃO é tratada como "zero
+// naquele nível" — a resolução simplesmente passa para o próximo nível como
+// se a linha não existisse (ADR 0068 D1, "sem fallback parcial dentro do
+// nível"). companyID/pointID são uuid.Nil quando não se aplicam (ex.: lote
+// nunca tem pointID). Enquanto granularEnabled=false (flag
+// CASH_TOLERANCE_GRANULAR_ENABLED desligada, ADR 0068 "rollout"), os níveis
+// ponto/empresa nunca são consultados — só o tenant-wide, mesmo
+// comportamento de antes desta fatia. Sem nenhuma linha vigente, o limite é
+// 0 e o nível é "none" (falha fechada, ADR 0058 §6.1/L11).
+func resolveCashToleranceCents(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, scope string, onDate time.Time, companyID, pointID uuid.UUID, granularEnabled bool) (int64, string, error) {
+	queryLevel := func(companyFilter, pointFilter *uuid.UUID) (int64, bool, error) {
+		var cents int64
+		err := tx.QueryRow(ctx, `
+			SELECT (amount * 100)::bigint FROM finance.cash_tolerance
+			WHERE tenant_id=$1 AND scope=$2
+			  AND company_id IS NOT DISTINCT FROM $3
+			  AND point_id IS NOT DISTINCT FROM $4
+			  AND valid_from <= (($5::timestamptz) AT TIME ZONE 'America/Sao_Paulo')::date
+			  AND (valid_to IS NULL OR valid_to >= (($5::timestamptz) AT TIME ZONE 'America/Sao_Paulo')::date)
+			ORDER BY valid_from DESC, id DESC LIMIT 1`,
+			tenantID, scope, companyFilter, pointFilter, onDate).
+			Scan(&cents)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, false, nil
+		}
+		if err != nil {
+			return 0, false, err
+		}
+		return cents, true, nil
 	}
+
+	if granularEnabled && scope == "session" && pointID != uuid.Nil {
+		cents, found, err := queryLevel(&companyID, &pointID)
+		if err != nil {
+			return 0, "", err
+		}
+		if found {
+			return cents, "point", nil
+		}
+	}
+	if granularEnabled && companyID != uuid.Nil {
+		cents, found, err := queryLevel(&companyID, nil)
+		if err != nil {
+			return 0, "", err
+		}
+		if found {
+			return cents, "company", nil
+		}
+	}
+	cents, found, err := queryLevel(nil, nil)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	return cents, nil
+	if found {
+		return cents, "tenant", nil
+	}
+	return 0, "none", nil
 }

@@ -21,6 +21,9 @@ import (
 // FinanceOperationalService é o contrato autenticado do financeiro usado pela
 // jornada online da #76: título e baixa idempotente.
 type FinanceOperationalService interface {
+	ListCashTolerances(context.Context, cashToleranceInput, *string) (cashToleranceList, error)
+	CreateCashTolerance(context.Context, cashToleranceInput) (CashTolerance, error)
+	EndCashTolerance(context.Context, uuid.UUID, cashTolerancePatch) (CashTolerance, error)
 	CreateBankAccount(context.Context, string, BankAccount) (BankAccount, bool, error)
 	ListBankAccounts(context.Context, uuid.UUID, string, int, int) ([]BankAccount, error)
 	ListTitleCostCenterHistory(context.Context, uuid.UUID, int, int) ([]CostCenterHistoryItem, *int, error)
@@ -85,6 +88,9 @@ func AuthenticatedRoutes(service FinanceOperationalService, grants ...auth.Effec
 		h.thresholdGrants = grants[0]
 	}
 	return []httpserver.AuthenticatedRoute{
+		{Pattern: "GET /v1/finance/cash-tolerances", AuthorizeInHandler: true, Handler: h.available(h.listCashTolerances)},
+		{Pattern: "POST /v1/finance/cash-tolerances", AuthorizeInHandler: true, Handler: h.available(h.createCashTolerance)},
+		{Pattern: "PATCH /v1/finance/cash-tolerances/{id}", AuthorizeInHandler: true, Handler: h.available(h.endCashTolerance)},
 		{Pattern: "GET /v1/finance/titles/{id}/cost-center-history", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listTitleCostCenterHistory)},
 		{Pattern: "GET /v1/finance/bank-accounts", Permission: auth.PermissionFinanceRead, Handler: h.available(h.listBankAccounts)},
 		{Pattern: "POST /v1/finance/bank-accounts", Permission: auth.PermissionFinanceWrite, Handler: h.available(h.createBankAccount)},
@@ -476,6 +482,10 @@ func writeFinanceProductionServiceError(w http.ResponseWriter, r *http.Request, 
 		writeFinanceProductionError(w, r, http.StatusConflict, "BANK_ACCOUNT_COMPANY_REQUIRED", "título sem empresa vinculada não aceita conta bancária")
 	case errors.Is(err, ErrFinanceAmountLimitExceeded):
 		writeFinanceProductionError(w, r, http.StatusConflict, "FINANCE_AMOUNT_LIMIT_EXCEEDED", "valor excede o limite monetário suportado")
+	case errors.Is(err, errCashTolerancePermission):
+		writeFinanceProductionError(w, r, http.StatusForbidden, "PERMISSION_DENIED", "permissão insuficiente")
+	case errors.Is(err, errCashToleranceOverlap):
+		writeFinanceProductionError(w, r, http.StatusConflict, "CASH_TOLERANCE_OVERLAP", "vigência de tolerância sobreposta")
 	case errors.Is(err, ErrFinanceScopeDenied):
 		writeFinanceProductionError(w, r, http.StatusForbidden, "FINANCE_SCOPE_DENIED", "empresa fora do escopo financeiro do usuário")
 	case errors.Is(err, ErrFinanceScopeUnavailable):
@@ -513,6 +523,8 @@ func writeFinanceProductionServiceError(w http.ResponseWriter, r *http.Request, 
 		writeFinanceProductionError(w, r, http.StatusConflict, "APPROVAL_ALREADY_DECIDED", "aprovação já decidida")
 	case errors.Is(err, ErrSelfApprovalNotAllowed):
 		writeFinanceProductionError(w, r, http.StatusForbidden, "SELF_APPROVAL_NOT_ALLOWED", "quem solicitou a aprovação não pode decidi-la")
+	case errors.Is(err, ErrCashCloseAuthorIndeterminate):
+		writeFinanceProductionError(w, r, http.StatusForbidden, "CASH_CLOSE_AUTHOR_INDETERMINATE", "autoria do fechamento de caixa não determinável para decisão")
 	case errors.Is(err, ErrApprovalRequesterMismatch):
 		writeFinanceProductionError(w, r, http.StatusForbidden, "APPROVAL_REQUESTER_MISMATCH", "somente quem solicitou a aprovação pode retomar a baixa com ela")
 	case errors.Is(err, ErrInvalidAmount), errors.Is(err, ErrInvalidIdempotencyKey), errors.Is(err, ErrTenantMismatch), errors.Is(err, ErrInvalidHTTPFinanceRequest), errors.Is(err, ErrInvalidReasonCode), errors.Is(err, ErrInvalidDuplicateQuery):

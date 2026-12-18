@@ -107,8 +107,8 @@ func TestCashBatch_CAIXA02(t *testing.T) {
 			"DELETE FROM finance.cash_movement WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM finance.payment WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM finance.cash_session WHERE tenant_id = ANY($1::uuid[])",
-			"DELETE FROM finance.cash_point WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM finance.cash_tolerance WHERE tenant_id = ANY($1::uuid[])",
+			"DELETE FROM finance.cash_point WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM finance.approval_decision WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM finance.approval WHERE tenant_id = ANY($1::uuid[])",
 			"DELETE FROM outbox.event WHERE tenant_id = ANY($1::uuid[])",
@@ -186,7 +186,15 @@ func TestCashBatch_CAIXA02(t *testing.T) {
 		UserID: u1, OpeningAmountCents: 10000, PointID: pointA1.ID}); !errors.Is(err, finance.ErrCashSessionAlreadyOpen) {
 		t.Fatalf("duas sessões no mesmo ponto deveriam conflitar, veio %v", err)
 	}
-	second, err := repository.OpenCashSession(ctxA, "open-u1-3", finance.CashSession{
+	switchRepository, err := finance.NewRepository(database, finance.WithOutboxEvents(outboxRepository), finance.WithCashToleranceGranularEnabled(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adminPool.Exec(ctx, `INSERT INTO finance.cash_tolerance(tenant_id,company_id,point_id,scope,amount,valid_from)
+		VALUES ($1,$2,$3,'session',0,'2020-01-01'), ($1,$2,$4,'session',2,'2020-01-01')`, tenantA, companyA, pointA1.ID, pointA2.ID); err != nil {
+		t.Fatal(err)
+	}
+	second, err := switchRepository.OpenCashSession(ctxA, "open-u1-3", finance.CashSession{
 		UserID: u1, OpeningAmountCents: 5000, PointID: pointA2.ID})
 	if err != nil {
 		t.Fatalf("trocar de ponto deveria abrir nova sessão: %v", err)
@@ -197,6 +205,10 @@ func TestCashBatch_CAIXA02(t *testing.T) {
 	}
 	if previous.Status != "closed" || previous.DifferenceAmountCents == nil || *previous.DifferenceAmountCents != 0 {
 		t.Fatalf("sessão anterior deveria fechar sem diferença: %+v", previous)
+	}
+	if previous.ToleranceAppliedCents == nil || *previous.ToleranceAppliedCents != 0 ||
+		previous.ToleranceAppliedLevel == nil || *previous.ToleranceAppliedLevel != "point" {
+		t.Fatalf("point switch should preserve the old point's explicit zero tolerance: %+v", previous)
 	}
 	openSessions, _, err := repository.ListCashSessionPage(ctxA, finance.CashSessionFilter{Status: "open"})
 	if err != nil {
@@ -347,6 +359,10 @@ func TestCashBatch_CAIXA02(t *testing.T) {
 		t.Fatalf("snapshot da aprovação incorreto: %+v / %+v", pending, approval)
 	}
 	requesterID, deciderID := uuid.New(), uuid.New()
+	if _, err := adminPool.Exec(ctx, `INSERT INTO finance.cash_tolerance(tenant_id, scope, amount, valid_from)
+		VALUES ($1,'batch',5,'2020-01-01')`, tenantA); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := repository.DecideApproval(ctxA, approval.ID, approval.RequestedBy, companyA, "approved", ""); err == nil {
 		t.Fatal("segregação: requisitante não decide a própria aprovação")
 	}
@@ -357,8 +373,12 @@ func TestCashBatch_CAIXA02(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if approvedBatch.Status != "closed" {
+	if approvedBatch.Status != "closed" || approvedBatch.ToleranceAppliedCents == nil || *approvedBatch.ToleranceAppliedCents != 0 ||
+		approvedBatch.ToleranceAppliedLevel == nil || *approvedBatch.ToleranceAppliedLevel != "none" {
 		t.Fatalf("aprovação deveria fechar o lote: %+v", approvedBatch)
+	}
+	if _, err := adminPool.Exec(ctx, `DELETE FROM finance.cash_tolerance WHERE tenant_id=$1 AND scope='batch'`, tenantA); err != nil {
+		t.Fatal(err)
 	}
 	_ = requesterID
 
@@ -421,7 +441,8 @@ func TestCashBatch_CAIXA02(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result, _, err := repository.CloseCashBatch(ctxA, toleranceBatch.ID, countedTolerance.Version, uuid.New()); err != nil || result.Status != "closed" {
+	if result, _, err := repository.CloseCashBatch(ctxA, toleranceBatch.ID, countedTolerance.Version, uuid.New()); err != nil || result.Status != "closed" || result.ToleranceAppliedCents == nil || *result.ToleranceAppliedCents != 500 ||
+		result.ToleranceAppliedLevel == nil || *result.ToleranceAppliedLevel != "tenant" {
 		t.Fatalf("dentro da tolerância deveria fechar direto: %v / %+v", err, result)
 	}
 
@@ -605,31 +626,24 @@ func TestCashBatch_CAIXA02(t *testing.T) {
 		t.Fatalf("sessão com aprovação de fechamento pendente deveria ficar fora do lote, veio %v", err)
 	}
 	offlineRequester, offlineDecider := uuid.New(), uuid.New()
-	offlineApproval, err := repository.RequestCashCloseApproval(ctxA,
-		"offline-close-"+offlineSession.ID.String(), offlineSession.ID, offlineRequester)
-	if err != nil {
-		t.Fatalf("criar pedido cash_close após o sync: %v", err)
-	}
-	if offlineApproval.Kind != "cash_close" || offlineApproval.SubjectID != offlineSession.ID ||
-		offlineApproval.CompanyID != companyA ||
-		offlineApproval.ExpectedAmountCents == nil || *offlineApproval.ExpectedAmountCents != 200000 ||
-		offlineApproval.CountedAmountCents == nil || *offlineApproval.CountedAmountCents != 180000 ||
-		offlineApproval.DifferenceAmountCents == nil || *offlineApproval.DifferenceAmountCents != -20000 {
-		t.Fatalf("pedido cash_close divergente do estado persistido: %+v", offlineApproval)
-	}
-	if _, _, err := repository.DecideApproval(ctxA, offlineApproval.ID, offlineDecider, companyA, "approved", ""); err != nil {
-		t.Fatalf("aprovar pedido cash_close após o sync: %v", err)
+	offlineApprovalID := seedLegacyCashCloseApproval(t, adminPool, tenantA, companyA, offlineSession.ID, offlineRequester, "offline-close-"+offlineSession.ID.String())
+	// ADR 0068 D5.1: autoria indeterminada no fluxo offline/relay é sempre
+	// bloqueada nesta fatia, antes do INSERT da decisão — a sessão
+	// sincronizada 'closed' nunca está no estado 'open'/vinculado que a
+	// guarda exige, então a decisão não é aceita de ninguém.
+	if _, _, err := repository.DecideApproval(ctxA, offlineApprovalID, offlineDecider, companyA, "approved", ""); !errors.Is(err, finance.ErrCashCloseAuthorIndeterminate) {
+		t.Fatalf("decisão offline deveria ser ErrCashCloseAuthorIndeterminate, veio %v", err)
 	}
 	linked, err := repository.GetCashSessionByID(ctxA, offlineSession.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if linked.ApprovalID != offlineApproval.ID {
-		t.Fatalf("decisão aprovada deveria vincular approval_id à sessão: %+v", linked)
+	if linked.ApprovalID != uuid.Nil {
+		t.Fatalf("decisão bloqueada não deveria vincular approval_id à sessão: %+v", linked)
 	}
-	if _, err := repository.CreateCashBatch(ctxA, "batch-offline-approved", finance.CashBatchRequest{
-		SessionIDs: []uuid.UUID{offlineSession.ID}}); err != nil {
-		t.Fatalf("sessão com cash_close aprovado deveria entrar no lote: %v", err)
+	if _, err := repository.CreateCashBatch(ctxA, "batch-offline-blocked", finance.CashBatchRequest{
+		SessionIDs: []uuid.UUID{offlineSession.ID}}); !errors.Is(err, finance.ErrCashBatchSessionIneligible) {
+		t.Fatalf("sessão sem decisão aceita deveria continuar fora do lote, veio %v", err)
 	}
 
 	// AC-25/AC-26: importação cria no máximo um movimento 'in' com o dinheiro

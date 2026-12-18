@@ -56,6 +56,15 @@ var (
 	// mesmo que outro operador com finance:write conheça o id. Checado em
 	// código antes de consumir a aprovação (não há gatilho de banco para isto).
 	ErrApprovalRequesterMismatch = errors.New("somente quem solicitou a aprovação pode retomar a baixa com ela")
+	// ErrCashCloseAuthorIndeterminate é a guarda pré-INSERT de cash_close (ADR
+	// 0068 D5.1): a decisão só é aceita quando a sessão está 'open',
+	// requires_approval, vinculada exatamente a este pedido e na mesma empresa
+	// do ponto — a jornada online, única com autoria determinável nesta fatia.
+	// Qualquer outro estado (sessão fechada/offline, vínculo quebrado ou
+	// trocado, empresa divergente) responde este erro único, sem distinguir o
+	// motivo ao chamador (403 CASH_CLOSE_AUTHOR_INDETERMINATE), tanto para
+	// aprovar quanto para rejeitar.
+	ErrCashCloseAuthorIndeterminate = errors.New("autoria do fechamento de caixa não determinável para decisão")
 )
 
 // PaymentThreshold é o teto vigente de baixa a pagar sem aprovação (ADR 0058
@@ -74,7 +83,13 @@ type PaymentThreshold struct {
 // no banco (migration 0060) para não exigir afrouxar CHECK nas fatias
 // seguintes.
 type Approval struct {
+	ToleranceAppliedCents                           *int64
+	ToleranceAppliedLevel                           *string
 	ID, TenantID, CompanyID, SubjectID, RequestedBy uuid.UUID
+	// PerformedBy é quem efetivamente executou o fechamento que originou o
+	// pedido (ADR 0068 D5.1): igual a RequestedBy nas jornadas online/lote
+	// desta fatia; uuid.Nil em pedidos legados/offline sem essa gravação.
+	PerformedBy uuid.UUID
 	// BankAccountID é a conta escolhida no pedido de liberação de pagamento
 	// AP (#274 §3.4); uuid.Nil quando ausente/legado/pedido de caixa.
 	BankAccountID                                 uuid.UUID
@@ -121,20 +136,23 @@ type ApprovalDecision struct {
 const approvalColumns = `id,tenant_id,company_id,kind,subject_type,subject_id,(amount*100)::bigint,
 	(expected_amount*100)::bigint,(counted_amount*100)::bigint,(difference_amount*100)::bigint,
 	reason_code,requested_by,requested_at,idempotency_key,
-	COALESCE(bank_account_id,'00000000-0000-0000-0000-000000000000'::uuid)`
+	COALESCE(bank_account_id,'00000000-0000-0000-0000-000000000000'::uuid),
+	COALESCE(performed_by,'00000000-0000-0000-0000-000000000000'::uuid), tolerance_applied_cents, tolerance_applied_level`
 
 // approvalQualifiedColumns é o mesmo conjunto qualificado para consultas com
 // LEFT JOIN em finance.approval_decision (id/tenant_id colidiriam sem alias).
 const approvalQualifiedColumns = `a.id,a.tenant_id,a.company_id,a.kind,a.subject_type,a.subject_id,(a.amount*100)::bigint,
 	(a.expected_amount*100)::bigint,(a.counted_amount*100)::bigint,(a.difference_amount*100)::bigint,
 	a.reason_code,a.requested_by,a.requested_at,a.idempotency_key,
-	COALESCE(a.bank_account_id,'00000000-0000-0000-0000-000000000000'::uuid)`
+	COALESCE(a.bank_account_id,'00000000-0000-0000-0000-000000000000'::uuid),
+	COALESCE(a.performed_by,'00000000-0000-0000-0000-000000000000'::uuid), a.tolerance_applied_cents, a.tolerance_applied_level`
 
 func scanApproval(row pgx.Row) (Approval, error) {
 	var item Approval
 	err := row.Scan(&item.ID, &item.TenantID, &item.CompanyID, &item.Kind, &item.SubjectType, &item.SubjectID,
 		&item.AmountCents, &item.ExpectedAmountCents, &item.CountedAmountCents, &item.DifferenceAmountCents,
-		&item.ReasonCode, &item.RequestedBy, &item.RequestedAt, &item.IdempotencyKey, &item.BankAccountID)
+		&item.ReasonCode, &item.RequestedBy, &item.RequestedAt, &item.IdempotencyKey, &item.BankAccountID,
+		&item.PerformedBy, &item.ToleranceAppliedCents, &item.ToleranceAppliedLevel)
 	return item, err
 }
 
@@ -149,6 +167,7 @@ func scanApprovalWithDecision(row pgx.Row, tenantID uuid.UUID) (ApprovalWithDeci
 	err := row.Scan(&item.ID, &item.TenantID, &item.CompanyID, &item.Kind, &item.SubjectType, &item.SubjectID,
 		&item.AmountCents, &item.ExpectedAmountCents, &item.CountedAmountCents, &item.DifferenceAmountCents,
 		&item.ReasonCode, &item.RequestedBy, &item.RequestedAt, &item.IdempotencyKey, &item.BankAccountID,
+		&item.PerformedBy, &item.ToleranceAppliedCents, &item.ToleranceAppliedLevel,
 		&decisionID, &decision, &decidedBy, &decidedAt, &note)
 	if err != nil {
 		return ApprovalWithDecision{}, err
@@ -174,6 +193,7 @@ func scanApprovalWithDecisionAndActionability(row pgx.Row, tenantID uuid.UUID) (
 	if err := row.Scan(&item.ID, &item.TenantID, &item.CompanyID, &item.Kind, &item.SubjectType, &item.SubjectID,
 		&item.AmountCents, &item.ExpectedAmountCents, &item.CountedAmountCents, &item.DifferenceAmountCents,
 		&item.ReasonCode, &item.RequestedBy, &item.RequestedAt, &item.IdempotencyKey, &item.BankAccountID,
+		&item.PerformedBy, &item.ToleranceAppliedCents, &item.ToleranceAppliedLevel,
 		&decisionID, &decision, &decidedBy, &decidedAt, &note,
 		&blockedReason, &item.Consumed); err != nil {
 		return ApprovalWithDecision{}, err
@@ -212,30 +232,23 @@ const (
 const approvalCashJoins = `
 		LEFT JOIN finance.cash_session cs
 			ON a.kind = 'cash_close' AND cs.tenant_id = a.tenant_id AND cs.id = a.subject_id
+		LEFT JOIN finance.cash_point cp ON cp.tenant_id = cs.tenant_id AND cp.id = cs.point_id
 		LEFT JOIN finance.cash_batch cb
 			ON a.kind = 'cash_batch' AND cb.tenant_id = a.tenant_id AND cb.id = a.subject_id`
+
+const cashCloseApprovalEligible = `COALESCE(a.subject_type = 'cash_session' AND cs.status = 'open'
+		AND cs.requires_approval AND cs.approval_id = a.id AND cp.company_id = a.company_id, false)`
 
 const approvalCashActionabilityColumns = `
 			CASE
 				WHEN a.kind = 'cash_close' THEN
 					CASE
-						WHEN cs.id IS NULL THEN 'cash_session_missing'
-						WHEN cs.status = 'closed' THEN
-							CASE
-								WHEN NOT cs.requires_approval THEN 'cash_session_not_pending'
-								WHEN cs.approval_id IS NOT NULL THEN 'cash_session_already_linked'
-								WHEN (cs.expected_amount*100)::bigint IS DISTINCT FROM (a.expected_amount*100)::bigint
-								  OR (cs.counted_amount*100)::bigint IS DISTINCT FROM (a.counted_amount*100)::bigint
-								  OR (cs.difference_amount*100)::bigint IS DISTINCT FROM (a.difference_amount*100)::bigint
-									THEN 'amount_snapshot_changed'
-								ELSE NULL
-							END
-						WHEN cs.status = 'open' AND cs.approval_id = a.id THEN NULL
-						ELSE 'cash_session_not_pending'
+						WHEN ` + cashCloseApprovalEligible + ` THEN NULL
+						ELSE 'CASH_CLOSE_AUTHOR_INDETERMINATE'
 					END
 				WHEN a.kind = 'cash_batch' THEN
 					CASE
-						WHEN cb.id IS NOT NULL AND cb.status = 'pending_approval' THEN NULL
+						WHEN a.subject_type = 'cash_batch' AND cb.id IS NOT NULL AND cb.status = 'pending_approval' THEN NULL
 						WHEN cb.id IS NOT NULL THEN 'cash_batch_not_pending'
 						ELSE 'cash_batch_missing'
 					END
@@ -438,14 +451,8 @@ func approvalByKey(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, key strin
 		WHERE a.tenant_id=$1 AND a.idempotency_key=$2`, tenantID, key), tenantID)
 }
 
-// RequestCashCloseApproval cria (ou repete, por idempotência) o pedido
-// kind='cash_close' de uma sessão que o relay sincronizou já 'closed' com
-// requires_approval=true e approval_id nulo (ADR 0058 §6.1, B3 da CAIXA-02).
-// O pedido deriva expected/counted/difference e a empresa do estado persistido
-// da sessão/ponto — nunca do corpo — e não altera a sessão: o vínculo em
-// approval_id acontece na decisão aprovada (DecideApproval). Repetir a mesma
-// chave com a mesma sessão devolve o mesmo pedido; conteúdo diferente é
-// ErrIdempotencyConflict.
+// RequestCashCloseApproval only replays an existing cash-close request.
+// New offline requests are suspended until relay authorship can be verified.
 func (r *Repository) RequestCashCloseApproval(ctx context.Context, idempotencyKeyValue string, sessionID, requestedBy uuid.UUID) (ApprovalWithDecision, error) {
 	tenantID, err := db.TenantFromContext(ctx)
 	if err != nil {
@@ -470,7 +477,7 @@ func (r *Repository) RequestCashCloseApproval(ctx context.Context, idempotencyKe
 		}
 		existing, err := approvalByKey(ctx, tx, tenantID, key)
 		if err == nil {
-			if existing.Kind != "cash_close" || existing.SubjectID != sessionID {
+			if existing.Kind != "cash_close" || existing.SubjectType != "cash_session" || existing.SubjectID != sessionID {
 				return ErrIdempotencyConflict
 			}
 			if sessionCompany == nil || existing.CompanyID != *sessionCompany {
@@ -489,57 +496,7 @@ func (r *Repository) RequestCashCloseApproval(ctx context.Context, idempotencyKe
 			return err
 		}
 
-		var status string
-		var requiresApproval bool
-		var linkedApproval uuid.UUID
-		var pointCompany uuid.UUID
-		var expectedCents, countedCents, differenceCents *int64
-		err = tx.QueryRow(ctx, `
-			SELECT s.status, s.requires_approval,
-				COALESCE(s.approval_id, '00000000-0000-0000-0000-000000000000'::uuid),
-				COALESCE(p.company_id, '00000000-0000-0000-0000-000000000000'::uuid),
-				(s.expected_amount*100)::bigint, (s.counted_amount*100)::bigint, (s.difference_amount*100)::bigint
-			FROM finance.cash_session s
-			JOIN finance.cash_point p ON p.tenant_id = s.tenant_id AND p.id = s.point_id
-			WHERE s.tenant_id=$1 AND s.id=$2`, tenantID, sessionID).
-			Scan(&status, &requiresApproval, &linkedApproval, &pointCompany, &expectedCents, &countedCents, &differenceCents)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if status != "closed" || !requiresApproval || linkedApproval != uuid.Nil ||
-			expectedCents == nil || countedCents == nil || differenceCents == nil {
-			return ErrCashSessionApprovalNotPending
-		}
-		if pointCompany == uuid.Nil {
-			return ErrCashPointCompanyRequired
-		}
-		if sessionCompany == nil || pointCompany != *sessionCompany {
-			return ErrFinanceScopeDenied
-		}
-
-		approval, err := requestCashCloseApproval(ctx, tx, tenantID, pointCompany, sessionID, requestedBy, key,
-			*expectedCents, *countedCents, *differenceCents)
-		if err != nil {
-			return err
-		}
-		if _, auditErr := audit.AppendTx(ctx, tx, audit.Entry{
-			Action:         "finance.cash_close.approval_requested",
-			ResourceType:   "finance.approval",
-			ResourceID:     approval.ID,
-			Outcome:        audit.OutcomeSuccess,
-			Detail:         []byte(fmt.Sprintf(`{"session_id":%q,"expected_cents":%d,"counted_cents":%d,"difference_cents":%d}`, sessionID, *expectedCents, *countedCents, *differenceCents)),
-			RetentionUntil: time.Now().UTC().Add(financeAuditRetention),
-		}); auditErr != nil {
-			return auditErr
-		}
-		if err := fillApprovalCashActionability(ctx, tx, tenantID, &approval); err != nil {
-			return err
-		}
-		result = ApprovalWithDecision{Approval: approval}
-		return nil
+		return ErrCashCloseAuthorIndeterminate
 	})
 	if err != nil {
 		return ApprovalWithDecision{}, err
@@ -651,9 +608,6 @@ func (r *Repository) DecideApproval(ctx context.Context, approvalID, decidedBy, 
 		if approval.CompanyID != decidedByCompanyID {
 			return ErrCompanyNotAllowed
 		}
-		if approval.RequestedBy == decidedBy {
-			return ErrSelfApprovalNotAllowed
-		}
 		var existingCount int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM finance.approval_decision WHERE tenant_id=$1 AND approval_id=$2`, tenantID, approvalID).Scan(&existingCount); err != nil {
 			return err
@@ -662,6 +616,19 @@ func (r *Repository) DecideApproval(ctx context.Context, approvalID, decidedBy, 
 			return ErrApprovalAlreadyDecided
 		}
 
+		if approval.Kind == "cash_batch" && approval.SubjectType != "cash_batch" {
+			return ErrCashCloseAuthorIndeterminate
+		}
+		if approval.Kind == "cash_close" {
+			if approval.SubjectType != "cash_session" {
+				return ErrCashCloseAuthorIndeterminate
+			}
+			if err := guardCashCloseDecisionAuthor(ctx, tx, tenantID, approval, decidedBy); err != nil {
+				return err
+			}
+		} else if approval.RequestedBy == decidedBy {
+			return ErrSelfApprovalNotAllowed
+		}
 		noteValue := optionalString(note)
 		decisionRow := tx.QueryRow(ctx, `
 			INSERT INTO finance.approval_decision (tenant_id,approval_id,decision,decided_by,note)
@@ -682,15 +649,7 @@ func (r *Repository) DecideApproval(ctx context.Context, approvalID, decidedBy, 
 		// libera as sessões (AC-34). O lote é lido sob o tenant/empresa do
 		// decisor pela RLS.
 		if approval.Kind == "cash_batch" {
-			if err := applyCashBatchDecision(ctx, tx, tenantID, approval.SubjectID, decidedBy, decision); err != nil {
-				return err
-			}
-		}
-		// Fechamento de caixa sincronizado pelo relay: a aprovação vincula a
-		// sessão 'closed' + requires_approval ao pedido no mesmo commit; só
-		// então o gatilho do lote aceita a sessão (ADR 0058 §6.1, B3).
-		if approval.Kind == "cash_close" {
-			if err := applyCashCloseDecision(ctx, tx, tenantID, approval, decision); err != nil {
+			if err := applyCashBatchDecision(ctx, tx, tenantID, approval, decidedBy, decision); err != nil {
 				return err
 			}
 		}
@@ -735,72 +694,32 @@ func (r *Repository) DecideApproval(ctx context.Context, approvalID, decidedBy, 
 	return items[0].Approval, *items[0].Decision, nil
 }
 
-// applyCashCloseDecision aplica a decisão de um pedido cash_close no mesmo
-// commit (ADR 0058 §6.1/§8). Aprovado, a sessão sincronizada 'closed' +
-// requires_approval sem approval_id recebe o vínculo (validando tenant,
-// empresa do ponto e o snapshot aprovado); a sessão 'open' do fluxo online já
-// vinculada ao mesmo pedido permanece intacta. Rejeitado, nada muda: a sessão
-// continua fora do lote porque o gatilho exige decisão aprovada e vínculo.
-func applyCashCloseDecision(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, approval Approval, decision string) error {
-	if decision != "approved" {
-		return nil
-	}
-	if _, err := requireCashSessionScope(ctx, tx, tenantID, approval.SubjectID); err != nil {
-		return err
-	}
-	var status string
-	var requiresApproval bool
-	var linkedApproval uuid.UUID
-	var pointCompany uuid.UUID
-	var expectedCents, countedCents, differenceCents *int64
+// guardCashCloseDecisionAuthor é a guarda pré-INSERT de cash_close (ADR 0068
+// D5.1/"Camada Go — guarda antes do INSERT"), chamada por DecideApproval antes
+// de qualquer INSERT em finance.approval_decision, para aprovação e rejeição.
+// Só a jornada online tem autoria determinável nesta fatia: a sessão trava
+// FOR UPDATE e precisa estar 'open', requires_approval, com approval_id
+// vinculado exatamente a este pedido e na mesma empresa do ponto. Qualquer
+// desvio (sessão fechada/offline, vínculo ausente/trocado, empresa
+// divergente) responde ErrCashCloseAuthorIndeterminate, sem diferenciar o
+// motivo. Só com a jornada confirmada se compara decidedBy contra
+// RequestedBy/PerformedBy para ErrSelfApprovalNotAllowed.
+func guardCashCloseDecisionAuthor(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, approval Approval, decidedBy uuid.UUID) error {
+	var eligible bool
 	err := tx.QueryRow(ctx, `
-		SELECT s.status, s.requires_approval,
-			COALESCE(s.approval_id, '00000000-0000-0000-0000-000000000000'::uuid),
-			COALESCE(p.company_id, '00000000-0000-0000-0000-000000000000'::uuid),
-			(s.expected_amount*100)::bigint, (s.counted_amount*100)::bigint, (s.difference_amount*100)::bigint
-		FROM finance.cash_session s
-		JOIN finance.cash_point p ON p.tenant_id = s.tenant_id AND p.id = s.point_id
-		WHERE s.tenant_id=$1 AND s.id=$2
-		FOR UPDATE OF s`, tenantID, approval.SubjectID).
-		Scan(&status, &requiresApproval, &linkedApproval, &pointCompany, &expectedCents, &countedCents, &differenceCents)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrApprovalNotGranted
+		SELECT `+cashCloseApprovalEligible+`
+		FROM finance.approval a
+		JOIN finance.cash_session cs ON cs.tenant_id=a.tenant_id AND cs.id=a.subject_id
+		JOIN finance.cash_point cp ON cp.tenant_id=cs.tenant_id AND cp.id=cs.point_id
+		WHERE a.tenant_id=$1 AND a.id=$2
+		FOR UPDATE OF cs`, tenantID, approval.ID).Scan(&eligible)
+	if err != nil || !eligible {
+		return ErrCashCloseAuthorIndeterminate
 	}
-	if err != nil {
-		return err
+	if decidedBy == approval.RequestedBy || (approval.PerformedBy != uuid.Nil && decidedBy == approval.PerformedBy) {
+		return ErrSelfApprovalNotAllowed
 	}
-	if pointCompany != approval.CompanyID {
-		return ErrApprovalNotGranted
-	}
-	switch status {
-	case "closed":
-		if !requiresApproval || linkedApproval != uuid.Nil {
-			return ErrApprovalNotGranted
-		}
-		if expectedCents == nil || countedCents == nil || differenceCents == nil ||
-			approval.ExpectedAmountCents == nil || approval.CountedAmountCents == nil || approval.DifferenceAmountCents == nil ||
-			*expectedCents != *approval.ExpectedAmountCents ||
-			*countedCents != *approval.CountedAmountCents ||
-			*differenceCents != *approval.DifferenceAmountCents {
-			return ErrApprovalNotGranted
-		}
-		_, err := tx.Exec(ctx, `UPDATE finance.cash_session
-			SET approval_id=$3, version=version+1, updated_at=statement_timestamp()
-			WHERE tenant_id=$1 AND id=$2 AND status='closed'
-			  AND requires_approval AND approval_id IS NULL`,
-			tenantID, approval.SubjectID, approval.ID)
-		return err
-	case "open":
-		// Fluxo online: CloseCashSession já vinculou o pedido no mesmo commit
-		// que respondeu 409 CASH_TOLERANCE_EXCEEDED e ainda não gravou os
-		// totais na sessão (isso só acontece no close efetivo).
-		if linkedApproval != approval.ID {
-			return ErrApprovalNotGranted
-		}
-		return nil
-	default:
-		return ErrApprovalNotGranted
-	}
+	return nil
 }
 
 // approvedDecision devolve a decisão de um pedido, se houver; (ApprovalDecision{}, pgx.ErrNoRows) quando ainda não decidido.
@@ -902,6 +821,7 @@ func (r *Repository) ListApprovals(ctx context.Context, status, kind string, sub
 				(a.expected_amount*100)::bigint,(a.counted_amount*100)::bigint,(a.difference_amount*100)::bigint,
 				a.reason_code,a.requested_by,a.requested_at,a.idempotency_key,
 				COALESCE(a.bank_account_id,'00000000-0000-0000-0000-000000000000'::uuid),
+				COALESCE(a.performed_by,'00000000-0000-0000-0000-000000000000'::uuid), a.tolerance_applied_cents, a.tolerance_applied_level,
 				d.id, d.decision, d.decided_by, d.decided_at, COALESCE(d.note,''),
 				`+approvalCashActionabilityColumns+`,
 				EXISTS(SELECT 1 FROM finance.payment p WHERE p.tenant_id = a.tenant_id AND p.approval_id = a.id)

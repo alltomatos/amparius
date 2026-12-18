@@ -105,6 +105,8 @@ type Payment struct {
 	ApprovalID uuid.UUID
 }
 type CashSession struct {
+	ToleranceAppliedCents                                          *int64
+	ToleranceAppliedLevel                                          *string
 	ID, TenantID, UserID                                           uuid.UUID
 	OpenedAt, ClosedAt                                             *time.Time
 	OpeningAmountCents                                             int64
@@ -174,6 +176,10 @@ type Repository struct {
 	partyNames       PartyNameResolver
 	partyExists      PartyExistenceResolver
 	outboxEvents     *outbox.Repository
+	// cashToleranceGranularEnabled é o valor de CASH_TOLERANCE_GRANULAR_ENABLED
+	// (ADR 0068, "rollout"): default false (zero value), nunca publica nem
+	// resolve tolerância por ponto/empresa — só tenant-wide.
+	cashToleranceGranularEnabled bool
 }
 
 type RepositoryOption func(*Repository)
@@ -225,6 +231,16 @@ func WithPartyExistenceResolver(resolver PartyExistenceResolver) RepositoryOptio
 func WithOutboxEvents(events *outbox.Repository) RepositoryOption {
 	return func(repo *Repository) {
 		repo.outboxEvents = events
+	}
+}
+
+// WithCashToleranceGranularEnabled liga a tolerância de caixa granular por
+// ponto/empresa (ADR 0068). Default (sem esta opção) é desligado: só
+// tolerância tenant-wide é publicada/resolvida e a rota granular fica
+// indisponível (CASH_TOLERANCE_GRANULAR_ENABLED=false).
+func WithCashToleranceGranularEnabled(enabled bool) RepositoryOption {
+	return func(repo *Repository) {
+		repo.cashToleranceGranularEnabled = enabled
 	}
 }
 

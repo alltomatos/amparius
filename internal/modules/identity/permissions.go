@@ -173,6 +173,49 @@ func (r *Repository) hasAnyEffectivePermission(ctx context.Context, tenantID, us
 	return exists, nil
 }
 
+// HasEffectivePermissionAnywhere implementa
+// platformauth.EffectivePermissionAnywhereChecker (ADR 0068 D5.2): responde
+// se o usuário tem module_code/action concedida em algum vínculo×concessão
+// do tenant, sem se restringir à empresa ativa da sessão nem só às
+// concessões genuinamente globais. É usada exclusivamente para o passo 1
+// ("ausência da ação em qualquer empresa/vínculo") — o resultado nunca
+// autoriza por si uma operação em um alvo específico; isso continua sendo
+// decidido por AllowsEffectiveForCompany/AllowsEffectiveWithoutCompany.
+func (r *Repository) HasEffectivePermissionAnywhere(ctx context.Context, tenantID, userID uuid.UUID, moduleCode, action string) (bool, error) {
+	return r.hasEffectivePermissionAnywhere(ctx, tenantID, userID, moduleCode, action)
+}
+
+func (r *Repository) hasEffectivePermissionAnywhere(ctx context.Context, tenantID, userID uuid.UUID, moduleCode, action string) (bool, error) {
+	if tenantID == uuid.Nil || userID == uuid.Nil || moduleCode == "" || action == "" {
+		return false, fmt.Errorf("parâmetros de descoberta de permissão efetiva inválidos")
+	}
+	ctxTenant, err := db.TenantFromContext(ctx)
+	if err != nil {
+		return false, err
+	}
+	if ctxTenant != tenantID {
+		return false, fmt.Errorf("tenant do contexto diverge do tenant solicitado")
+	}
+	var exists bool
+	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1
+				  FROM identity.user_group AS ug
+				  JOIN identity.group_permission AS gp
+				    ON gp.tenant_id = ug.tenant_id AND gp.group_id = ug.group_id
+				 WHERE ug.tenant_id = $1 AND ug.user_id = $2
+				   AND gp.module_code = $3 AND gp.action = $4
+				   AND gp.record_scope <> 'own'
+				   AND (gp.company_id IS NULL OR ug.company_id IS NULL OR gp.company_id = ug.company_id)
+			)`, tenantID, userID, moduleCode, action).Scan(&exists)
+	})
+	if err != nil {
+		return false, fmt.Errorf("verificar permissão efetiva em qualquer empresa: %w", err)
+	}
+	return exists, nil
+}
+
 // ListEffectivePermissions implementa
 // platformauth.EffectivePermissionLister: devolve as permissões efetivas do
 // usuário na empresa do contexto, com a empresa em que cada concessão

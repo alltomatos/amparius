@@ -193,6 +193,40 @@ func (s *Service) AllowsEffectiveWithoutCompany(ctx context.Context, principal P
 	return EffectivePermission{Allowed: true, RecordScope: RecordScopeAll}, nil
 }
 
+// EffectivePermissionAnywhereChecker responde se o usuário tem
+// module_code/action concedida em algum vínculo×concessão do tenant, sem se
+// restringir à empresa ativa da sessão (ADR 0068 D5.2, passo 1: "ausência da
+// ação em qualquer empresa/vínculo"). Implementado por
+// internal/modules/identity sob RLS.
+type EffectivePermissionAnywhereChecker interface {
+	HasEffectivePermissionAnywhere(ctx context.Context, tenantID, userID uuid.UUID, moduleCode, action string) (bool, error)
+}
+
+// AllowsEffectiveAnywhere resolve o passo 1 do ADR 0068 D5.2: existe a
+// permissão em algum lugar do tenant (qualquer vínculo×concessão
+// compatível), sem autorizar por si nenhuma operação em um alvo específico.
+// Quando não há resolver de permissão efetiva configurado (RolePolicy
+// estático), cai no mesmo AllowsEffective de sempre — não há noção de
+// "em algum lugar" fora do modelo de grupos.
+func (s *Service) AllowsEffectiveAnywhere(ctx context.Context, principal Principal, permission Permission) (bool, error) {
+	if s == nil || !principal.MFAAuthenticated || principal.TenantID == uuid.Nil || principal.UserID == uuid.Nil || permission == "" {
+		return false, nil
+	}
+	checker, ok := s.permissions.(EffectivePermissionAnywhereChecker)
+	if !ok {
+		return s.policy.Allows(principal.Roles, permission), nil
+	}
+	moduleCode, action, ok := splitPermission(permission)
+	if !ok {
+		return false, nil
+	}
+	exists, err := checker.HasEffectivePermissionAnywhere(ctx, principal.TenantID, principal.UserID, moduleCode, action)
+	if err != nil {
+		return false, fmt.Errorf("%w: %v", ErrGroupResolutionFailed, err)
+	}
+	return exists, nil
+}
+
 type recordScopeContextKey struct{}
 
 // WithRecordScope fixa o alcance de registro já resolvido (ADR 0056 §1) no

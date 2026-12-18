@@ -2,6 +2,7 @@ package finance_test
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -61,7 +62,11 @@ func TestApprovalReplayCarriesDecisionPostgres(t *testing.T) {
 		req.Header.Set("Idempotency-Key", idempotencyKey)
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
-		if rec.Code != http.StatusCreated {
+		want := http.StatusCreated
+		if strings.Contains(body, "cash_session_id") {
+			want = http.StatusOK
+		}
+		if rec.Code != want {
 			t.Fatalf("POST approvals (%s): %d %s", idempotencyKey, rec.Code, rec.Body.String())
 		}
 		var payload map[string]any
@@ -82,10 +87,10 @@ func TestApprovalReplayCarriesDecisionPostgres(t *testing.T) {
 			t.Fatalf("replay pendente status=%v, quer pending", payload["status"])
 		}
 		actionable, ok := payload["actionable"]
-		if !ok || actionable != true {
-			t.Fatalf("replay pendente deveria trazer actionable=true: %v", payload)
+		if !ok || actionable != false {
+			t.Fatalf("replay pendente deveria trazer actionable=false: %v", payload)
 		}
-		if _, ok := payload["blocked_reason"]; ok {
+		if payload["blocked_reason"] != "CASH_CLOSE_AUTHOR_INDETERMINATE" {
 			t.Fatalf("replay pendente não deveria trazer blocked_reason: %v", payload)
 		}
 	}
@@ -114,31 +119,31 @@ func TestApprovalReplayCarriesDecisionPostgres(t *testing.T) {
 		}
 	}
 
-	// 1) cash_close aprovado.
+	// 1) cash_close offline/relay: ADR 0068 D5.1 bloqueia sempre a decisão
+	// (autoria indeterminada nesta fatia), aprovar ou rejeitar, antes do
+	// INSERT; o pedido continua pendente e o replay por chave segue trazendo
+	// o mesmo id sem decisão.
 	cashKey := "replay-close-approved-" + uuid.NewString()
 	cashBody := `{"cash_session_id":"` + f.sessionAApproval.String() + `"}`
+	seedLegacyCashCloseApproval(t, f.pool, tenantID, activeCompany, f.sessionAApproval, requesterID, cashKey)
 	first := post(cashKey, cashBody)
 	cashID := first["approval_id"].(string)
 	pendingCashClose(first, cashID)
 	pendingCashClose(post(cashKey, cashBody), cashID)
 
-	if _, _, err := f.repo.DecideApproval(ctxA, uuid.MustParse(cashID), owner, activeCompany, "approved", ""); err != nil {
-		t.Fatalf("aprovar pedido: %v", err)
+	if _, _, err := f.repo.DecideApproval(ctxA, uuid.MustParse(cashID), owner, activeCompany, "approved", ""); !errors.Is(err, finance.ErrCashCloseAuthorIndeterminate) {
+		t.Fatalf("aprovar pedido offline deveria ser ErrCashCloseAuthorIndeterminate, veio %v", err)
 	}
 	replayed, err := f.repo.RequestCashCloseApproval(ctxA, cashKey, f.sessionAApproval, requesterID)
 	if err != nil {
 		t.Fatalf("replay no repositório: %v", err)
 	}
-	if replayed.Decision == nil || replayed.Decision.Decision != "approved" || replayed.Decision.DecidedBy != owner {
-		t.Fatalf("replay no repositório não trouxe a decisão aprovada: %+v", replayed.Decision)
+	if replayed.Decision != nil {
+		t.Fatalf("replay no repositório não deveria trazer decisão (bloqueada): %+v", replayed.Decision)
 	}
-	if replayed.Actionable != nil || replayed.BlockedReason != nil {
-		t.Fatalf("replay decidido no repositório não deveria preencher aplicabilidade: actionable=%v reason=%v",
-			replayed.Actionable, replayed.BlockedReason)
-	}
-	decided(post(cashKey, cashBody), cashID, "approved", owner)
+	pendingCashClose(post(cashKey, cashBody), cashID)
 
-	// 2) cash_close rejeitado.
+	// 2) cash_close offline/relay rejeitado: mesmo bloqueio, para rejeição.
 	rejectSession := uuid.New()
 	mustExec(`INSERT INTO finance.cash_session
 		(id,tenant_id,user_id,opening_amount,status,point_id,opened_at,closed_at,
@@ -147,13 +152,14 @@ func TestApprovalReplayCarriesDecisionPostgres(t *testing.T) {
 		rejectSession, tenantID, owner, f.pointA)
 	rejectKey := "replay-close-rejected-" + uuid.NewString()
 	rejectBody := `{"cash_session_id":"` + rejectSession.String() + `"}`
+	seedLegacyCashCloseApproval(t, f.pool, tenantID, activeCompany, rejectSession, requesterID, rejectKey)
 	rejectFirst := post(rejectKey, rejectBody)
 	rejectID := rejectFirst["approval_id"].(string)
 	pendingCashClose(rejectFirst, rejectID)
-	if _, _, err := f.repo.DecideApproval(ctxA, uuid.MustParse(rejectID), owner, activeCompany, "rejected", "sem comprovante"); err != nil {
-		t.Fatalf("rejeitar pedido: %v", err)
+	if _, _, err := f.repo.DecideApproval(ctxA, uuid.MustParse(rejectID), owner, activeCompany, "rejected", "sem comprovante"); !errors.Is(err, finance.ErrCashCloseAuthorIndeterminate) {
+		t.Fatalf("rejeitar pedido offline deveria ser ErrCashCloseAuthorIndeterminate, veio %v", err)
 	}
-	decided(post(rejectKey, rejectBody), rejectID, "rejected", owner)
+	pendingCashClose(post(rejectKey, rejectBody), rejectID)
 
 	// 3) payment_release: replay preserva id e, antes da decisão, é pendente
 	// sem os campos (kind fora de caixa); depois de aprovado, traz a decisão.

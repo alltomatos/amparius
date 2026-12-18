@@ -164,7 +164,7 @@ func TestResolveCashToleranceCentsUsesSaoPauloCivilDay(t *testing.T) {
 		var cents int64
 		var err error
 		if txErr := repository.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-			cents, err = resolveCashToleranceCents(ctx, tx, tenantID, "session", at)
+			cents, _, err = resolveCashToleranceCents(ctx, tx, tenantID, "session", at, uuid.Nil, uuid.Nil, false)
 			return err
 		}); txErr != nil {
 			t.Fatalf("resolver tolerância em %s: %v", at.Format(time.RFC3339), txErr)

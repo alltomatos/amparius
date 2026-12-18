@@ -332,6 +332,7 @@ func TestCashSessionHTTPPostgres(t *testing.T) {
 	closed := request("POST", path+"/close", "a", "close", closeBody, 200, "")
 	assertFields(closed, map[string]string{
 		"status": `"closed"`, "expected_amount_cents": "14500", "counted_amount_cents": "14470",
+		"tolerance_applied_cents": "100000", "tolerance_applied_level": `"tenant"`,
 		"difference_amount_cents": "-30", "closed_by": fmt.Sprintf("%q", user), "note": `"contagem de teste"`,
 	})
 	assertFields(request("POST", path+"/close", "a", "close", closeBody, 200, ""), map[string]string{"closed_at": string(closed["closed_at"])})

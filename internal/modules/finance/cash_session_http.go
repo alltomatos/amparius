@@ -81,11 +81,13 @@ func (h productionHandler) closeCashSession(w http.ResponseWriter, r *http.Reque
 	})
 	if errors.Is(err, ErrCashToleranceExceeded) {
 		writeFinanceProductionJSON(w, http.StatusConflict, map[string]any{
-			"code":        "CASH_TOLERANCE_EXCEEDED",
-			"message":     "diferença de caixa acima da tolerância exige aprovação",
-			"approval_id": approval.ID,
-			"details":     cashSessionProductionResponse(item),
-			"traceId":     observability.TraceIDFromContext(r.Context()),
+			"code":                    "CASH_TOLERANCE_EXCEEDED",
+			"message":                 "diferença de caixa acima da tolerância exige aprovação",
+			"approval_id":             approval.ID,
+			"tolerance_applied_cents": approval.ToleranceAppliedCents,
+			"tolerance_applied_level": approval.ToleranceAppliedLevel,
+			"details":                 cashSessionProductionResponse(item),
+			"traceId":                 observability.TraceIDFromContext(r.Context()),
 		})
 		return
 	}
@@ -289,5 +291,7 @@ func cashSessionProductionResponse(item CashSession) map[string]any {
 	response["point_id"] = optionalID(item.PointID)
 	response["requires_approval"] = item.RequiresApproval
 	response["approval_id"] = optionalID(item.ApprovalID)
+	response["tolerance_applied_cents"] = item.ToleranceAppliedCents
+	response["tolerance_applied_level"] = item.ToleranceAppliedLevel
 	return response
 }

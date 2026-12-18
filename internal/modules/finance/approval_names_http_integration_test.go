@@ -194,19 +194,13 @@ func TestApprovalNamesHTTP(t *testing.T) {
 
 	// Rota de criação por sessão de caixa sincronizada: 201 com nome e replay.
 	cashKey := "names-http-cash-" + uuid.NewString()
-	createdCash := do(http.MethodPost, "/v1/finance/approvals", "requester", cashKey,
-		`{"cash_session_id":"`+session.ID.String()+`"}`, http.StatusCreated)
-	assertNames("criação por sessão", createdCash, "Solicitante HTTP", "")
-	cashApprovalID, _ := createdCash["approval_id"].(string)
-	if cashApprovalID == "" {
-		t.Fatalf("criação por sessão sem approval_id: %v", createdCash)
-	}
+	cashApprovalID := seedLegacyCashCloseApproval(t, admin, tenantID, companyID, session.ID, requesterID, cashKey).String()
 	replayedCash := do(http.MethodPost, "/v1/finance/approvals", "requester", cashKey,
-		`{"cash_session_id":"`+session.ID.String()+`"}`, http.StatusCreated)
+		`{"cash_session_id":"`+session.ID.String()+`"}`, http.StatusOK)
 	if got, _ := replayedCash["approval_id"].(string); got != cashApprovalID {
-		t.Fatalf("replay por sessão devolveu outro pedido: %v x %s", replayedCash, cashApprovalID)
+		t.Fatalf("unexpected cash approval: %v, want %s", got, cashApprovalID)
 	}
-	assertNames("replay por sessão", replayedCash, "Solicitante HTTP", "")
+	assertNames("cash approval replay", replayedCash, "Solicitante HTTP", "")
 
 	// Lista com resolvedor presente: presença e valor exatos por pedido.
 	list := do(http.MethodGet, "/v1/finance/approvals", "requester", "", "", http.StatusOK)

@@ -82,7 +82,9 @@ type AuthenticatedRoute struct {
 	Pattern        string
 	Permission     auth.Permission
 	PermissionFunc auth.PermissionResolver
-	Handler        http.Handler
+	// AuthorizeInHandler keeps session checks and delegates target authorization.
+	AuthorizeInHandler bool
+	Handler            http.Handler
 	// AllowWithoutCompany marca a rota de configuração permitida na sessão
 	// restrita do estado "sem empresa" (#260-A2). Toda rota sem esta marca é
 	// operacional: a sessão sem empresa recebe 409 TENANT_COMPANY_NOT_REGISTERED.
@@ -164,6 +166,11 @@ func (s *Server) routes(options Options) {
 		}
 		if route.AllowWithoutCompany {
 			handler := auth.RequireConfiguration(options.Authenticator, route.Permission, s.logger)(rateLimiter.wrapPostAuth(observeRoute(route.Handler)))
+			s.mux.Handle(route.Pattern, rateLimiter.wrapPreAuth(handler))
+			continue
+		}
+		if route.AuthorizeInHandler {
+			handler := auth.RequireAuthenticated(options.Authenticator, s.logger)(rateLimiter.wrapPostAuth(observeRoute(route.Handler)))
 			s.mux.Handle(route.Pattern, rateLimiter.wrapPreAuth(handler))
 			continue
 		}

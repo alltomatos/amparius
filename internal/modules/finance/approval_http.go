@@ -151,7 +151,7 @@ func (h approvalHandler) requestApproval(w http.ResponseWriter, r *http.Request)
 			writeApprovalServiceError(w, r, err)
 			return
 		}
-		writeFinanceProductionJSON(w, http.StatusCreated, approvalResponse(approval.Approval, approval.Decision))
+		writeFinanceProductionJSON(w, http.StatusOK, approvalResponse(approval.Approval, approval.Decision))
 		return
 	}
 	companyID := principal.CompanyID
@@ -326,6 +326,8 @@ func writeApprovalServiceError(w http.ResponseWriter, r *http.Request, err error
 		writeFinanceProductionError(w, r, http.StatusConflict, "APPROVAL_ALREADY_DECIDED", "aprovação já decidida")
 	case errors.Is(err, ErrSelfApprovalNotAllowed):
 		writeFinanceProductionError(w, r, http.StatusForbidden, "SELF_APPROVAL_NOT_ALLOWED", "quem solicitou a aprovação não pode decidi-la")
+	case errors.Is(err, ErrCashCloseAuthorIndeterminate):
+		writeFinanceProductionError(w, r, http.StatusForbidden, "CASH_CLOSE_AUTHOR_INDETERMINATE", "autoria do fechamento de caixa não determinável para decisão")
 	case errors.Is(err, ErrCompanyNotAllowed):
 		writeFinanceProductionError(w, r, http.StatusForbidden, "COMPANY_NOT_ALLOWED", "aprovador não tem permissão para decidir pedido de outra empresa")
 	case errors.Is(err, ErrInvalidApprovalDecision):

@@ -92,7 +92,25 @@ func TestApprovalCashActionabilityPostgres(t *testing.T) {
 
 	aOpen := insertApproval("cash_close", "cash_session", "cash_difference", f.sessionAOpen, activeCompany, "100.00", "90.00", "-10.00")
 
+	mustExec(`UPDATE finance.cash_session SET approval_id=$3, requires_approval=false
+		WHERE tenant_id=$1 AND id=$2`, tenantID, f.sessionAOpen, aOpen)
+	aWrongCompany := insertApproval("cash_close", "cash_session", "cash_difference", f.sessionBOpen, activeCompany, "100.00", "90.00", "-10.00")
+	mustExec(`UPDATE finance.cash_session SET approval_id=$3, requires_approval=true
+		WHERE tenant_id=$1 AND id=$2`, tenantID, f.sessionBOpen, aWrongCompany)
+	aWrongSubject := insertApproval("cash_close", "cash_batch", "cash_difference", f.sessionAOpen, activeCompany, "100.00", "90.00", "-10.00")
+
 	aMissing := insertApproval("cash_close", "cash_session", "cash_difference", uuid.New(), activeCompany, "100.00", "90.00", "-10.00")
+
+	var openKey string
+	if err := f.pool.QueryRow(f.ctx, `SELECT idempotency_key FROM finance.approval WHERE tenant_id=$1 AND id=$2`,
+		tenantID, aOpen).Scan(&openKey); err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := f.repo.RequestCashCloseApproval(ctxA, openKey, f.sessionAOpen, owner)
+	if err != nil || replayed.Actionable == nil || *replayed.Actionable ||
+		replayed.BlockedReason == nil || *replayed.BlockedReason != "CASH_CLOSE_AUTHOR_INDETERMINATE" {
+		t.Fatalf("replay of ineligible online approval: %+v (%v)", replayed, err)
+	}
 
 	// Casos de cash_batch: pending_approval, fechado e inexistente.
 	batchPendingID := uuid.New()
@@ -161,11 +179,13 @@ func TestApprovalCashActionabilityPostgres(t *testing.T) {
 		}
 	}
 	trueValue, falseValue := true, false
-	assertRepo(aOk, &trueValue, "")
-	assertRepo(aLinked, &falseValue, "cash_session_already_linked")
-	assertRepo(aMismatch, &falseValue, "amount_snapshot_changed")
-	assertRepo(aOpen, &falseValue, "cash_session_not_pending")
-	assertRepo(aMissing, &falseValue, "cash_session_missing")
+	assertRepo(aOk, &falseValue, "CASH_CLOSE_AUTHOR_INDETERMINATE")
+	assertRepo(aLinked, &falseValue, "CASH_CLOSE_AUTHOR_INDETERMINATE")
+	assertRepo(aMismatch, &falseValue, "CASH_CLOSE_AUTHOR_INDETERMINATE")
+	assertRepo(aOpen, &falseValue, "CASH_CLOSE_AUTHOR_INDETERMINATE")
+	assertRepo(aWrongCompany, &falseValue, "CASH_CLOSE_AUTHOR_INDETERMINATE")
+	assertRepo(aWrongSubject, &falseValue, "CASH_CLOSE_AUTHOR_INDETERMINATE")
+	assertRepo(aMissing, &falseValue, "CASH_CLOSE_AUTHOR_INDETERMINATE")
 	assertRepo(aBatchPending, &trueValue, "")
 	assertRepo(aBatchClosed, &falseValue, "cash_batch_not_pending")
 	assertRepo(aBatchMissing, &falseValue, "cash_batch_missing")
@@ -317,11 +337,13 @@ func TestApprovalCashActionabilityPostgres(t *testing.T) {
 			t.Fatalf("JSON de %s blocked_reason=%v, quer %q", id, item.BlockedReason, wantReason)
 		}
 	}
-	assertHTTP(aOk, &trueValue, "")
-	assertHTTP(aLinked, &falseValue, "cash_session_already_linked")
-	assertHTTP(aMismatch, &falseValue, "amount_snapshot_changed")
-	assertHTTP(aOpen, &falseValue, "cash_session_not_pending")
-	assertHTTP(aMissing, &falseValue, "cash_session_missing")
+	assertHTTP(aOk, &falseValue, "CASH_CLOSE_AUTHOR_INDETERMINATE")
+	assertHTTP(aLinked, &falseValue, "CASH_CLOSE_AUTHOR_INDETERMINATE")
+	assertHTTP(aMismatch, &falseValue, "CASH_CLOSE_AUTHOR_INDETERMINATE")
+	assertHTTP(aOpen, &falseValue, "CASH_CLOSE_AUTHOR_INDETERMINATE")
+	assertHTTP(aWrongCompany, &falseValue, "CASH_CLOSE_AUTHOR_INDETERMINATE")
+	assertHTTP(aWrongSubject, &falseValue, "CASH_CLOSE_AUTHOR_INDETERMINATE")
+	assertHTTP(aMissing, &falseValue, "CASH_CLOSE_AUTHOR_INDETERMINATE")
 	assertHTTP(aBatchPending, &trueValue, "")
 	assertHTTP(aBatchClosed, &falseValue, "cash_batch_not_pending")
 	assertHTTP(aBatchMissing, &falseValue, "cash_batch_missing")
@@ -333,31 +355,13 @@ func TestApprovalCashActionabilityPostgres(t *testing.T) {
 	// já traz actionable=true e o pedido aparece assim na lista.
 	rec := cashDo(t, mux, http.MethodPost, "/v1/finance/approvals",
 		fmt.Sprintf(`{"cash_session_id":%q}`, f.sessionAApproval))
-	if rec.Code != http.StatusCreated {
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "CASH_CLOSE_AUTHOR_INDETERMINATE") {
 		t.Fatalf("POST approvals: %d %s", rec.Code, rec.Body.String())
 	}
-	var created approvalJSON
-	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
-		t.Fatalf("criação não JSON: %v", err)
-	}
-	if created.Actionable == nil || !*created.Actionable || created.BlockedReason != nil {
-		t.Fatalf("criação deveria trazer actionable=true sem blocked_reason: %+v", created)
-	}
-	httpItems = listHTTP()
-	assertHTTP(uuid.MustParse(created.ApprovalID), &trueValue, "")
 
-	// Decisão: aplicada de verdade (200) e sem os campos de estado, que só
-	// valem para pedido pendente.
 	rec = cashDo(t, mux, http.MethodPost, "/v1/finance/approvals/"+aOk.String()+"/decision", `{"decision":"approved"}`)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("decisão: %d %s", rec.Code, rec.Body.String())
-	}
-	var decided approvalJSON
-	if err := json.Unmarshal(rec.Body.Bytes(), &decided); err != nil {
-		t.Fatalf("decisão não JSON: %v", err)
-	}
-	if decided.Actionable != nil || decided.BlockedReason != nil {
-		t.Fatalf("decisão não deveria emitir actionable/blocked_reason: %+v", decided)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "CASH_CLOSE_AUTHOR_INDETERMINATE") {
+		t.Fatalf("decisão: %d %s, esperado 403 CASH_CLOSE_AUTHOR_INDETERMINATE", rec.Code, rec.Body.String())
 	}
 }
 

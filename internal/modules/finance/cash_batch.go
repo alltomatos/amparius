@@ -36,6 +36,8 @@ var (
 // CashBatch é o documento de conferência da tesouraria (ADR 0058 §6.2). Não é
 // receita: não cria título, pagamento nem documento fiscal.
 type CashBatch struct {
+	ToleranceAppliedCents   *int64
+	ToleranceAppliedLevel   *string
 	ID, TenantID, CompanyID uuid.UUID
 	DestinationSessionID    uuid.UUID
 	Status                  string
@@ -96,13 +98,13 @@ const cashBatchColumns = `id, tenant_id, company_id,
 	(expected_amount * 100)::bigint, (counted_amount * 100)::bigint, (difference_amount * 100)::bigint,
 	COALESCE(close_note, ''), COALESCE(closed_by, '00000000-0000-0000-0000-000000000000'::uuid),
 	closed_at, imported_at, requires_approval,
-	COALESCE(approval_id, '00000000-0000-0000-0000-000000000000'::uuid), version`
+	COALESCE(approval_id, '00000000-0000-0000-0000-000000000000'::uuid), version, tolerance_applied_cents, tolerance_applied_level`
 
 func scanCashBatch(row pgx.Row) (CashBatch, error) {
 	var item CashBatch
 	err := row.Scan(&item.ID, &item.TenantID, &item.CompanyID, &item.DestinationSessionID, &item.Status,
 		&item.ExpectedCents, &item.CountedCents, &item.DifferenceCents, &item.CloseNote, &item.ClosedBy,
-		&item.ClosedAt, &item.ImportedAt, &item.RequiresApproval, &item.ApprovalID, &item.Version)
+		&item.ClosedAt, &item.ImportedAt, &item.RequiresApproval, &item.ApprovalID, &item.Version, &item.ToleranceAppliedCents, &item.ToleranceAppliedLevel)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = ErrNotFound
 	}
@@ -1096,7 +1098,8 @@ func (r *Repository) CloseCashBatch(ctx context.Context, id uuid.UUID, expectedV
 			}
 		}
 
-		toleranceCents, err := resolveCashToleranceCents(ctx, tx, tenantID, "batch", time.Now())
+		toleranceCents, toleranceLevel, err := resolveCashToleranceCents(ctx, tx, tenantID, "batch", time.Now(),
+			companyID, uuid.Nil, r.cashToleranceGranularEnabled)
 		if err != nil {
 			return err
 		}
@@ -1109,13 +1112,13 @@ func (r *Repository) CloseCashBatch(ctx context.Context, id uuid.UUID, expectedV
 			case errors.Is(lookupErr, pgx.ErrNoRows):
 				approval, err = scanApproval(tx.QueryRow(ctx, `
 					INSERT INTO finance.approval (tenant_id,company_id,kind,subject_type,subject_id,amount,
-						expected_amount,counted_amount,difference_amount,reason_code,requested_by,idempotency_key)
+						expected_amount,counted_amount,difference_amount,reason_code,requested_by,idempotency_key,performed_by,tolerance_applied_cents,tolerance_applied_level)
 					VALUES ($1,$2,'cash_batch','cash_batch',$3,$4::numeric,$5::numeric,$6::numeric,$7::numeric,
-						'batch_difference',$8,$9)
+						'batch_difference',$8,$9,$8,$10,$11)
 					RETURNING `+approvalColumns,
 					tenantID, companyID, id, centsToNumericMust(absInt64(differenceTotal)),
 					centsToNumericMust(expectedTotal), centsToNumericMust(countedTotal),
-					centsToNumericMust(differenceTotal), userID, key))
+					centsToNumericMust(differenceTotal), userID, key, toleranceCents, toleranceLevel))
 				if err != nil {
 					return err
 				}
@@ -1148,9 +1151,9 @@ func (r *Repository) CloseCashBatch(ctx context.Context, id uuid.UUID, expectedV
 		if _, err := tx.Exec(ctx, `UPDATE finance.cash_batch SET
 			status='closed', closed_at=statement_timestamp(), closed_by=$3,
 			expected_amount=$4::numeric, counted_amount=$5::numeric, difference_amount=$6::numeric,
-			version=version+1, updated_at=statement_timestamp()
+			tolerance_applied_cents=$7, tolerance_applied_level=$8, version=version+1, updated_at=statement_timestamp()
 			WHERE tenant_id=$1 AND id=$2`, tenantID, id, userID,
-			centsToNumericMust(expectedTotal), centsToNumericMust(countedTotal), centsToNumericMust(differenceTotal)); err != nil {
+			centsToNumericMust(expectedTotal), centsToNumericMust(countedTotal), centsToNumericMust(differenceTotal), toleranceCents, toleranceLevel); err != nil {
 			return err
 		}
 		result, err = r.getCashBatchTx(ctx, tx, tenantID, id)
@@ -1377,7 +1380,8 @@ func (r *Repository) ImportCashBatch(ctx context.Context, id, destinationID, use
 // applyCashBatchDecision aplica, no mesmo commit da decis�o, a transi��o do
 // lote: aprova��o fecha; rejei��o volta a rascunho, limpa a aprova��o e
 // libera as sess�es para outro lote, sem apagar itens (AC-34).
-func applyCashBatchDecision(ctx context.Context, tx pgx.Tx, tenantID, batchID, decidedBy uuid.UUID, decision string) error {
+func applyCashBatchDecision(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, approval Approval, decidedBy uuid.UUID, decision string) error {
+	batchID := approval.SubjectID
 	batchCompany, err := requireCashBatchScope(ctx, tx, tenantID, batchID)
 	if err != nil {
 		return err
@@ -1400,9 +1404,9 @@ func applyCashBatchDecision(ctx context.Context, tx pgx.Tx, tenantID, batchID, d
 	if decision == "approved" {
 		_, err := tx.Exec(ctx, `UPDATE finance.cash_batch SET
 			status='closed', closed_at=COALESCE(closed_at, statement_timestamp()),
-			closed_by=COALESCE(closed_by, $3),
+			closed_by=COALESCE(closed_by, $3), tolerance_applied_cents=$4, tolerance_applied_level=$5,
 			version=version+1, updated_at=statement_timestamp()
-			WHERE tenant_id=$1 AND id=$2`, tenantID, batchID, decidedBy)
+			WHERE tenant_id=$1 AND id=$2`, tenantID, batchID, decidedBy, approval.ToleranceAppliedCents, approval.ToleranceAppliedLevel)
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE finance.cash_batch_item

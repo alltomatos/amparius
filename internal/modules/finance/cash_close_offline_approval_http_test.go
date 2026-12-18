@@ -263,8 +263,19 @@ func TestCashCloseOfflineApprovalHTTP_CAIXA02(t *testing.T) {
 	// 2. Pedido de aprovação do financeiro para a sessão já sincronizada,
 	// derivando o snapshot do estado persistido e nunca do corpo.
 	approvalKey := "approval-" + uuid.NewString()
+	request(http.MethodPost, "/v1/finance/approvals", "owner", approvalKey,
+		`{"cash_session_id":"`+syncedID.String()+`"}`, http.StatusForbidden, "CASH_CLOSE_AUTHOR_INDETERMINATE")
+	var createdRequests, successfulAudits int
+	if err := admin.QueryRow(ctxA, `SELECT
+		(SELECT count(*) FROM finance.approval WHERE tenant_id=$1 AND subject_id=$2),
+		(SELECT count(*) FROM audit.log WHERE tenant_id=$1 AND action='finance.cash_close.approval_requested' AND outcome='success')`,
+		tenantID, syncedID).Scan(&createdRequests, &successfulAudits); err != nil || createdRequests != 0 || successfulAudits != 0 {
+		t.Fatalf("denied offline creation wrote %d requests and %d success audits: %v", createdRequests, successfulAudits, err)
+	}
+
+	offlineApprovalID := seedLegacyCashCloseApproval(t, admin, tenantID, companyID, syncedID, ownerID, approvalKey)
 	created := request(http.MethodPost, "/v1/finance/approvals", "owner", approvalKey,
-		`{"cash_session_id":"`+syncedID.String()+`"}`, http.StatusCreated, "")
+		`{"cash_session_id":"`+syncedID.String()+`"}`, http.StatusOK, "")
 	var approval struct {
 		ApprovalID    string `json:"approval_id"`
 		Kind          string `json:"kind"`
@@ -275,21 +286,23 @@ func TestCashCloseOfflineApprovalHTTP_CAIXA02(t *testing.T) {
 		CountedCents  int64  `json:"counted_amount_cents"`
 		Difference    int64  `json:"difference_amount_cents"`
 		Status        string `json:"status"`
+		Actionable    *bool  `json:"actionable"`
+		BlockedReason string `json:"blocked_reason"`
 	}
 	if err := json.Unmarshal(created.Body.Bytes(), &approval); err != nil {
 		t.Fatalf("pedido de aprovação inválido: %s", created.Body)
 	}
-	if approval.ApprovalID == "" || approval.Kind != "cash_close" || approval.SubjectType != "cash_session" ||
+	if approval.ApprovalID != offlineApprovalID.String() || approval.Kind != "cash_close" || approval.SubjectType != "cash_session" ||
 		approval.SubjectID != syncedID.String() || approval.CompanyID != companyID.String() ||
 		approval.ExpectedCents != 2000 || approval.CountedCents != 1800 || approval.Difference != -200 ||
-		approval.Status != "pending" {
+		approval.Status != "pending" || approval.Actionable == nil || *approval.Actionable || approval.BlockedReason != "CASH_CLOSE_AUTHOR_INDETERMINATE" {
 		t.Fatalf("pedido cash_close divergente do estado persistido: %s", created.Body)
 	}
 	approvalID := uuid.MustParse(approval.ApprovalID)
 
 	// Repetir a chave devolve o mesmo pedido; corpo divergente conflita.
 	replayed := request(http.MethodPost, "/v1/finance/approvals", "owner", approvalKey,
-		`{"cash_session_id":"`+syncedID.String()+`"}`, http.StatusCreated, "")
+		`{"cash_session_id":"`+syncedID.String()+`"}`, http.StatusOK, "")
 	if !strings.Contains(replayed.Body.String(), approval.ApprovalID) {
 		t.Fatalf("replay deveria devolver o mesmo pedido: %s", replayed.Body)
 	}
@@ -299,55 +312,35 @@ func TestCashCloseOfflineApprovalHTTP_CAIXA02(t *testing.T) {
 	request(http.MethodPost, "/v1/finance/approvals", "owner", "approval-bad-"+uuid.NewString(),
 		`{"cash_session_id":"`+syncedID.String()+`","amount_cents":1}`, http.StatusBadRequest, "VALIDATION_ERROR")
 
-	// 3. Segregação: quem pediu não decide, mesmo tendo approve_cash.
+	// 3-4. ADR 0068 D5.1: autoria indeterminada no fluxo offline/relay é
+	// sempre bloqueada nesta fatia, para o solicitante e para um terceiro —
+	// a guarda pré-INSERT nem chega a comparar decisor contra solicitante
+	// porque a sessão não está 'open'/vinculada ao fluxo online.
 	request(http.MethodPost, "/v1/finance/approvals/"+approvalID.String()+"/decision", "owner", "",
-		`{"decision":"approved"}`, http.StatusForbidden, "SELF_APPROVAL_NOT_ALLOWED")
+		`{"decision":"approved"}`, http.StatusForbidden, "CASH_CLOSE_AUTHOR_INDETERMINATE")
+	request(http.MethodPost, "/v1/finance/approvals/"+approvalID.String()+"/decision", "approver", "",
+		`{"decision":"approved"}`, http.StatusForbidden, "CASH_CLOSE_AUTHOR_INDETERMINATE")
 
-	// 4. Outro usuário aprova; o vínculo entra no mesmo commit.
-	decided := request(http.MethodPost, "/v1/finance/approvals/"+approvalID.String()+"/decision", "approver", "",
-		`{"decision":"approved"}`, http.StatusOK, "")
-	if !strings.Contains(decided.Body.String(), `"status":"approved"`) {
-		t.Fatalf("decisão aprovada não refletida: %s", decided.Body)
-	}
-	session := request(http.MethodGet, cashSessions+"/"+syncedID.String(), "owner", "", "", http.StatusOK, "")
-	var linked struct {
-		RequiresApproval bool    `json:"requires_approval"`
-		ApprovalID       *string `json:"approval_id"`
-		Status           string  `json:"status"`
-	}
-	if err := json.Unmarshal(session.Body.Bytes(), &linked); err != nil {
-		t.Fatal(err)
-	}
-	if !linked.RequiresApproval || linked.Status != "closed" || linked.ApprovalID == nil || *linked.ApprovalID != approvalID.String() {
-		t.Fatalf("sessão deveria estar vinculada à aprovação aprovada: %s", session.Body)
-	}
+	// A sessão permanece fora do lote: a decisão não foi aceita, logo não há
+	// vínculo aprovado.
+	request(http.MethodPost, "/v1/finance/cash-batches", "owner", "batch-after-"+uuid.NewString(),
+		`{"session_ids":["`+syncedID.String()+`"]}`, http.StatusConflict, "CASH_BATCH_SESSION_INELIGIBLE")
 
-	// 5. O gatilho valida_cash_batch_item passa a aceitar a sessão no lote.
-	batch := request(http.MethodPost, "/v1/finance/cash-batches", "owner", "batch-after-"+uuid.NewString(),
-		`{"session_ids":["`+syncedID.String()+`"]}`, http.StatusCreated, "")
-	if !strings.Contains(batch.Body.String(), syncedID.String()) {
-		t.Fatalf("lote deveria conter a sessão aprovada: %s", batch.Body)
-	}
-
-	// 6. Sessão rejeitada permanece fora do lote.
+	// 6. Rejeição offline também é bloqueada (403 único, aprovar ou rejeitar).
 	rejectedID := openSyncedSession(3000, 3000, 2800)
-	rejectedApproval := request(http.MethodPost, "/v1/finance/approvals", "owner", "approval-reject-"+uuid.NewString(),
-		`{"cash_session_id":"`+rejectedID.String()+`"}`, http.StatusCreated, "")
-	var rejected struct {
-		ApprovalID string `json:"approval_id"`
-	}
-	if err := json.Unmarshal(rejectedApproval.Body.Bytes(), &rejected); err != nil || rejected.ApprovalID == "" {
-		t.Fatalf("pedido da sessão rejeitada inválido: %s", rejectedApproval.Body)
-	}
-	request(http.MethodPost, "/v1/finance/approvals/"+rejected.ApprovalID+"/decision", "approver", "",
-		`{"decision":"rejected"}`, http.StatusOK, "")
+	rejectedApproval := seedLegacyCashCloseApproval(t, admin, tenantID, companyID, rejectedID, ownerID, "approval-reject-"+uuid.NewString())
+	request(http.MethodPost, "/v1/finance/approvals/"+rejectedApproval.String()+"/decision", "approver", "",
+		`{"decision":"rejected"}`, http.StatusForbidden, "CASH_CLOSE_AUTHOR_INDETERMINATE")
 	request(http.MethodPost, "/v1/finance/cash-batches", "owner", "batch-rejected-"+uuid.NewString(),
 		`{"session_ids":["`+rejectedID.String()+`"]}`, http.StatusConflict, "CASH_BATCH_SESSION_INELIGIBLE")
 
-	// Pedido repetido depois de aprovado não reabre a pendência (a sessão já
-	// tem approval_id) e uma nova sessão aberta não usa este caminho.
-	request(http.MethodPost, "/v1/finance/approvals", "owner", "approval-again-"+uuid.NewString(),
-		`{"cash_session_id":"`+syncedID.String()+`"}`, http.StatusConflict, "CASH_SESSION_APPROVAL_NOT_PENDING")
+	// O pedido original (nunca decidido, pois a decisão foi bloqueada antes do
+	// INSERT) continua reusável pela mesma Idempotency-Key original.
+	again := request(http.MethodPost, "/v1/finance/approvals", "owner", approvalKey,
+		`{"cash_session_id":"`+syncedID.String()+`"}`, http.StatusOK, "")
+	if !strings.Contains(again.Body.String(), approval.ApprovalID) {
+		t.Fatalf("replay pela chave original deveria devolver o mesmo pedido: %s", again.Body)
+	}
 
 	// 7. Fluxo online (pK2PIlMh): o 409 mantém a sessão aberta; repetir a
 	// mesma diferença reusa o pedido em vez de criar outro; aprovado, o close
@@ -363,8 +356,9 @@ func TestCashCloseOfflineApprovalHTTP_CAIXA02(t *testing.T) {
 	}
 	onlineID := uuid.MustParse(online.ID)
 
+	firstKey := "online-close-1-" + uuid.NewString()
 	firstClose := request(http.MethodPost, cashSessions+"/"+onlineID.String()+"/close", "owner",
-		"online-close-1-"+uuid.NewString(), `{"counted_amount_cents":1800}`, http.StatusConflict, "CASH_TOLERANCE_EXCEEDED")
+		firstKey, `{"counted_amount_cents":1800}`, http.StatusConflict, "CASH_TOLERANCE_EXCEEDED")
 	var first struct {
 		ApprovalID string `json:"approval_id"`
 		Details    struct {
@@ -378,6 +372,17 @@ func TestCashCloseOfflineApprovalHTTP_CAIXA02(t *testing.T) {
 	if first.Details.Status != "open" || !first.Details.RequiresApproval {
 		t.Fatalf("sessão deveria continuar aberta e exigindo aprovação: %s", firstClose.Body)
 	}
+
+	if !strings.Contains(firstClose.Body.String(), `"tolerance_applied_cents":0`) ||
+		!strings.Contains(firstClose.Body.String(), `"tolerance_applied_level":"none"`) {
+		t.Fatalf("missing initial snapshot: %s", firstClose.Body)
+	}
+	if _, err := admin.Exec(ctxA, `INSERT INTO finance.cash_tolerance(tenant_id,scope,amount,valid_from)
+		VALUES ($1,'session',5,'2020-01-01')`, tenantID); err != nil {
+		t.Fatal(err)
+	}
+	request(http.MethodPost, cashSessions+"/"+onlineID.String()+"/close", "owner", firstKey,
+		`{"counted_amount_cents":1900}`, http.StatusConflict, "IDEMPOTENCY_CONFLICT")
 
 	secondClose := request(http.MethodPost, cashSessions+"/"+onlineID.String()+"/close", "owner",
 		"online-close-2-"+uuid.NewString(), `{"counted_amount_cents":1800}`, http.StatusConflict, "CASH_TOLERANCE_EXCEEDED")
@@ -397,6 +402,12 @@ func TestCashCloseOfflineApprovalHTTP_CAIXA02(t *testing.T) {
 
 	request(http.MethodPost, "/v1/finance/approvals/"+first.ApprovalID+"/decision", "approver", "",
 		`{"decision":"approved"}`, http.StatusOK, "")
+
+	afterDecision := request(http.MethodPost, cashSessions+"/"+onlineID.String()+"/close", "owner",
+		firstKey, `{"counted_amount_cents":1800}`, http.StatusConflict, "CASH_TOLERANCE_EXCEEDED")
+	if !strings.Contains(afterDecision.Body.String(), first.ApprovalID) {
+		t.Fatalf("changed tolerance discarded the approved snapshot: %s", afterDecision.Body)
+	}
 
 	detail := request(http.MethodGet, "/v1/finance/approvals/"+first.ApprovalID, "owner", "", "", http.StatusOK, "")
 	if !strings.Contains(detail.Body.String(), `"status":"approved"`) {
@@ -419,9 +430,20 @@ func TestCashCloseOfflineApprovalHTTP_CAIXA02(t *testing.T) {
 		t.Fatalf("sessão não concluiu com o snapshot aprovado: %s", closed.Body)
 	}
 
-	// 8. Sessão com pedidos duplicados no mesmo snapshot (estado deixado pelo
-	// bug antigo em hml): um rejeitado mais novo não pode esconder o aprovado.
-	// Repetir o fechamento reusa o aprovado, religa a sessão e permite concluir.
+	if !strings.Contains(closed.Body.String(), `"tolerance_applied_cents":0`) ||
+		!strings.Contains(closed.Body.String(), `"tolerance_applied_level":"none"`) {
+		t.Fatalf("close lost the original policy: %s", closed.Body)
+	}
+	if _, err := admin.Exec(ctxA, `DELETE FROM finance.cash_tolerance WHERE tenant_id=$1 AND scope='session'`, tenantID); err != nil {
+		t.Fatal(err)
+	}
+
+	// 8. Sessão com pedido pendente aberto pelo fluxo online (status 'open',
+	// requires_approval, vinculada): decisão de terceiro continua permitida
+	// (regressão), e autoaprovação continua recusada por
+	// SELF_APPROVAL_NOT_ALLOWED — a guarda cash_close só vira
+	// CASH_CLOSE_AUTHOR_INDETERMINATE quando a sessão NÃO está nesse estado
+	// online íntegro (coberto acima pelas sessões sincronizadas 'closed').
 	legacyOpen := request(http.MethodPost, cashSessions, "owner", "legacy-open-"+uuid.NewString(),
 		`{"opening_amount_cents":1500,"point_id":"`+pointID.String()+`"}`, http.StatusCreated, "")
 	var legacy struct {
@@ -431,65 +453,88 @@ func TestCashCloseOfflineApprovalHTTP_CAIXA02(t *testing.T) {
 		t.Fatalf("abertura da sessão legada inválida: %s", legacyOpen.Body)
 	}
 	legacyID := uuid.MustParse(legacy.ID)
-	legacyFirst := request(http.MethodPost, cashSessions+"/"+legacyID.String()+"/close", "owner",
-		"legacy-close-1-"+uuid.NewString(), `{"counted_amount_cents":1400}`, http.StatusConflict, "CASH_TOLERANCE_EXCEEDED")
-	var legacyApproval struct {
-		ApprovalID string `json:"approval_id"`
+	var legacyApprovalID uuid.UUID
+	if err := admin.QueryRow(ctxA, `
+		INSERT INTO finance.approval (tenant_id,company_id,kind,subject_type,subject_id,amount,
+			expected_amount,counted_amount,difference_amount,reason_code,requested_by,idempotency_key,performed_by)
+		VALUES ($1,$2,'cash_close','cash_session',$3,1,15,14,-1,'cash_difference',$4,$5,$4)
+		RETURNING id`, tenantID, companyID, legacyID, ownerID, "legacy-pending-"+uuid.NewString()).Scan(&legacyApprovalID); err != nil {
+		t.Fatal(err)
 	}
-	if err := json.Unmarshal(legacyFirst.Body.Bytes(), &legacyApproval); err != nil || legacyApproval.ApprovalID == "" {
-		t.Fatalf("409 da sessão legada sem approval_id: %s", legacyFirst.Body)
+	legacyPath := cashSessions + "/" + legacyID.String() + "/close"
+	legacyFirst := request(http.MethodPost, legacyPath, "owner", "legacy-check-"+uuid.NewString(),
+		`{"counted_amount_cents":1400}`, http.StatusConflict, "CASH_TOLERANCE_EXCEEDED")
+	if !strings.Contains(legacyFirst.Body.String(), legacyApprovalID.String()) ||
+		!strings.Contains(legacyFirst.Body.String(), `"tolerance_applied_cents":null`) ||
+		!strings.Contains(legacyFirst.Body.String(), `"tolerance_applied_level":null`) {
+		t.Fatalf("missing legacy snapshot representation: %s", legacyFirst.Body)
 	}
-	request(http.MethodPost, "/v1/finance/approvals/"+legacyApproval.ApprovalID+"/decision", "approver", "",
+
+	// Autoaprovação pelo solicitante online continua recusada por segregação
+	// de funções, não por autoria indeterminada.
+	request(http.MethodPost, "/v1/finance/approvals/"+legacyApprovalID.String()+"/decision", "owner", "",
+		`{"decision":"approved"}`, http.StatusForbidden, "SELF_APPROVAL_NOT_ALLOWED")
+
+	request(http.MethodPost, "/v1/finance/approvals/"+legacyApprovalID.String()+"/decision", "approver", "",
 		`{"decision":"approved"}`, http.StatusOK, "")
 
-	var latestRejected uuid.UUID
-	for i := 0; i < 2; i++ {
-		var rejectedID uuid.UUID
-		if err := admin.QueryRow(ctx, `
-			INSERT INTO finance.approval
-				(tenant_id, company_id, kind, subject_type, subject_id, amount,
-				 expected_amount, counted_amount, difference_amount, reason_code, requested_by, idempotency_key)
-			VALUES ($1,$2,'cash_close','cash_session',$3,100,1500,1400,-100,'cash_difference',$4,$5)
-			RETURNING id`,
-			tenantID, companyID, legacyID, ownerID, "legacy-rejected-"+uuid.NewString()).Scan(&rejectedID); err != nil {
-			t.Fatalf("inserir pedido rejeitado legado: %v", err)
-		}
-		if _, err := admin.Exec(ctx, `
-			INSERT INTO finance.approval_decision (tenant_id, approval_id, decision, decided_by, note)
-			VALUES ($1,$2,'rejected',$3,'limpeza do teste')`, tenantID, rejectedID, approverID); err != nil {
-			t.Fatalf("inserir decisão rejeitada legada: %v", err)
-		}
-		latestRejected = rejectedID
-	}
-	if _, err := admin.Exec(ctx, `UPDATE finance.cash_session SET approval_id=$3 WHERE tenant_id=$1 AND id=$2`,
-		tenantID, legacyID, latestRejected); err != nil {
-		t.Fatalf("vincular sessão ao rejeitado legado: %v", err)
-	}
-
-	legacyRetry := request(http.MethodPost, cashSessions+"/"+legacyID.String()+"/close", "owner",
-		"legacy-close-2-"+uuid.NewString(), `{"counted_amount_cents":1400}`, http.StatusConflict, "CASH_TOLERANCE_EXCEEDED")
-	if !strings.Contains(legacyRetry.Body.String(), legacyApproval.ApprovalID) {
-		t.Fatalf("reuso deveria preferir o pedido aprovado %s: %s", legacyApproval.ApprovalID, legacyRetry.Body)
-	}
-	var linkedAfter string
-	if err := database.WithTenantTx(ctxA, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT approval_id::text FROM finance.cash_session WHERE tenant_id=$1 AND id=$2`,
-			tenantID, legacyID).Scan(&linkedAfter)
-	}); err != nil {
-		t.Fatalf("ler vínculo da sessão legada: %v", err)
-	}
-	if linkedAfter != legacyApproval.ApprovalID {
-		t.Fatalf("sessão deveria ser religada ao aprovado %s, está em %s", legacyApproval.ApprovalID, linkedAfter)
-	}
 	request(http.MethodPost, cashSessions+"/"+legacyID.String()+"/close", "owner",
 		"legacy-close-3-"+uuid.NewString(),
-		`{"counted_amount_cents":1400,"approval_id":"`+legacyApproval.ApprovalID+`"}`, http.StatusOK, "")
+		`{"counted_amount_cents":1400,"approval_id":"`+legacyApprovalID.String()+`"}`, http.StatusOK, "")
 	legacyClosed := request(http.MethodGet, cashSessions+"/"+legacyID.String(), "owner", "", "", http.StatusOK, "")
-	if !strings.Contains(legacyClosed.Body.String(), `"status":"closed"`) {
-		t.Fatalf("sessão legada deveria concluir com o pedido aprovado: %s", legacyClosed.Body)
+	if !strings.Contains(legacyClosed.Body.String(), `"status":"closed"`) ||
+		!strings.Contains(legacyClosed.Body.String(), `"tolerance_applied_cents":null`) ||
+		!strings.Contains(legacyClosed.Body.String(), `"tolerance_applied_level":null`) {
+		t.Fatalf("legacy close should preserve the absent snapshot: %s", legacyClosed.Body)
 	}
+
+	rejectOpen := request(http.MethodPost, cashSessions, "owner", "online-reject-open-"+uuid.NewString(),
+		`{"opening_amount_cents":2000,"point_id":"`+pointID.String()+`"}`, http.StatusCreated, "")
+	var rejectSession struct{ ID string }
+	if err := json.Unmarshal(rejectOpen.Body.Bytes(), &rejectSession); err != nil || rejectSession.ID == "" {
+		t.Fatalf("open for rejection: %s (%v)", rejectOpen.Body, err)
+	}
+	rejectPath := cashSessions + "/" + rejectSession.ID + "/close"
+	initialRejected := request(http.MethodPost, rejectPath, "owner", "online-reject-1-"+uuid.NewString(),
+		`{"counted_amount_cents":1800}`, http.StatusConflict, "CASH_TOLERANCE_EXCEEDED")
+	var rejectedSnapshot struct {
+		ApprovalID string `json:"approval_id"`
+	}
+	if err := json.Unmarshal(initialRejected.Body.Bytes(), &rejectedSnapshot); err != nil || rejectedSnapshot.ApprovalID == "" {
+		t.Fatalf("request for rejection: %s (%v)", initialRejected.Body, err)
+	}
+	request(http.MethodPost, "/v1/finance/approvals/"+rejectedSnapshot.ApprovalID+"/decision", "approver", "",
+		`{"decision":"rejected"}`, http.StatusOK, "")
+	if _, err := admin.Exec(ctxA, `INSERT INTO finance.cash_tolerance(tenant_id,scope,amount,valid_from)
+		VALUES ($1,'session',5,'2020-01-01')`, tenantID); err != nil {
+		t.Fatal(err)
+	}
+	afterReject := request(http.MethodPost, rejectPath, "owner", "online-reject-2-"+uuid.NewString(),
+		`{"counted_amount_cents":1800}`, http.StatusConflict, "CASH_TOLERANCE_EXCEEDED")
+	if !strings.Contains(afterReject.Body.String(), rejectedSnapshot.ApprovalID) {
+		t.Fatalf("changed tolerance discarded the rejected snapshot: %s", afterReject.Body)
+	}
+	request(http.MethodPost, rejectPath, "owner", "online-reject-3-"+uuid.NewString(),
+		`{"counted_amount_cents":1800,"approval_id":"`+rejectedSnapshot.ApprovalID+`"}`, http.StatusConflict, "APPROVAL_NOT_GRANTED")
+
 }
 
 func itoa(value int64) string {
 	return strconv.FormatInt(value, 10)
+}
+
+func seedLegacyCashCloseApproval(t *testing.T, pool *pgxpool.Pool, tenant, company, session, requester uuid.UUID, key string) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	err := pool.QueryRow(context.Background(), `
+		INSERT INTO finance.approval (tenant_id,company_id,kind,subject_type,subject_id,amount,
+			expected_amount,counted_amount,difference_amount,reason_code,requested_by,idempotency_key)
+		SELECT tenant_id,$2,'cash_close','cash_session',id,abs(difference_amount),
+			expected_amount,counted_amount,difference_amount,'cash_difference',$4,$5
+		FROM finance.cash_session WHERE tenant_id=$1 AND id=$3
+		RETURNING id`, tenant, company, session, requester, key).Scan(&id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
 }

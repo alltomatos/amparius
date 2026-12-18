@@ -506,10 +506,12 @@ func TestCashScopeMutationsPostgres(t *testing.T) {
 
 	// Aprovação global do fechamento de A é permitida e o replay no escopo
 	// restrito a B é negado sem novo pedido.
+	// Existing offline requests can be replayed globally, but not after scope narrows.
 	key := "a2-close-global-" + uuid.NewString()
+	approvalID := seedLegacyCashCloseApproval(t, f.pool, f.tenant.TenantID, f.tenant.CompanyID, f.sessionAApproval, f.tenant.OwnerUserID, key)
 	approval, err := f.repo.RequestCashCloseApproval(globalB, key, f.sessionAApproval, f.tenant.OwnerUserID)
-	if err != nil {
-		t.Fatalf("aprovação global de A: %v", err)
+	if err != nil || approval.ID != approvalID {
+		t.Fatalf("replay global de A: %v / %v", approval.ID, err)
 	}
 	approvalsAfter := count(`SELECT count(*) FROM finance.approval WHERE tenant_id=$1`)
 	if _, err := f.repo.RequestCashCloseApproval(restrictedB, key, f.sessionAApproval, f.tenant.OwnerUserID); err == nil {

@@ -250,11 +250,13 @@ func (h productionHandler) closeCashBatch(w http.ResponseWriter, r *http.Request
 	batch, approval, err := h.service.CloseCashBatch(r.Context(), id, *payload.ExpectedVersion, userID)
 	if errors.Is(err, ErrCashToleranceExceeded) {
 		writeFinanceProductionJSON(w, http.StatusConflict, map[string]any{
-			"code":        "CASH_TOLERANCE_EXCEEDED",
-			"message":     "diferença do lote acima da tolerância exige aprovação",
-			"approval_id": approval.ID,
-			"details":     cashBatchResponse(batch),
-			"traceId":     observability.TraceIDFromContext(r.Context()),
+			"code":                    "CASH_TOLERANCE_EXCEEDED",
+			"message":                 "diferença do lote acima da tolerância exige aprovação",
+			"approval_id":             approval.ID,
+			"tolerance_applied_cents": approval.ToleranceAppliedCents,
+			"tolerance_applied_level": approval.ToleranceAppliedLevel,
+			"details":                 cashBatchResponse(batch),
+			"traceId":                 observability.TraceIDFromContext(r.Context()),
 		})
 		return
 	}
@@ -331,6 +333,8 @@ func cashBatchResponse(batch CashBatch) map[string]any {
 		"version":                        batch.Version,
 		"requires_approval":              batch.RequiresApproval,
 		"approval_id":                    optionalID(batch.ApprovalID),
+		"tolerance_applied_cents":        batch.ToleranceAppliedCents,
+		"tolerance_applied_level":        batch.ToleranceAppliedLevel,
 		"note":                           optionalString(batch.CloseNote),
 		"closed_by":                      optionalID(batch.ClosedBy),
 		"closed_at":                      cashBatchTime(batch.ClosedAt),

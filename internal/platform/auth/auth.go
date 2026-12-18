@@ -63,10 +63,15 @@ const (
 	// finance:write, sem segundo aprovador nesta fatia; o autor original da
 	// baixa não é bloqueado de estornar.
 	PermissionFinanceReversePayment Permission = "finance:reverse_payment"
-	PermissionFuneralRead           Permission = "funeral:read"
-	PermissionFuneralWrite          Permission = "funeral:write"
-	PermissionInventoryRead         Permission = "inventory:read"
-	PermissionInventoryWrite        Permission = "inventory:write"
+	// PermissionFinanceConfigureCashTolerance configura a tolerância de caixa
+	// por ponto/empresa/tenant (ADR 0068 D5.2, issue #276): permissão própria,
+	// nunca combinada com finance:write; GET de tolerância exige apenas
+	// finance:read, sem nenhuma checagem desta.
+	PermissionFinanceConfigureCashTolerance Permission = "finance:configure_cash_tolerance"
+	PermissionFuneralRead                   Permission = "funeral:read"
+	PermissionFuneralWrite                  Permission = "funeral:write"
+	PermissionInventoryRead                 Permission = "inventory:read"
+	PermissionInventoryWrite                Permission = "inventory:write"
 
 	// Permissões finas de administração de acesso (ADR 0056 §2, RBAC-01B).
 	// São as mesmas concedidas ao grupo access_manager na migration 0048 e a

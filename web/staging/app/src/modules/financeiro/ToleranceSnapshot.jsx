@@ -1,21 +1,31 @@
+import { translator, useMessages } from "../../i18n.js";
+import messages from "../../locales/finance-cash-tolerance.pt-BR.json";
 import { formatCents } from "./format.js";
 
-export const toleranceLevels = {
-  point: "Ponto de caixa",
-  company: "Empresa",
-  tenant: "Organização",
-  none: "Sem regra vigente",
-};
+const levels = new Set(["point", "company", "tenant", "none"]);
+const defaultText = translator(messages);
 
 export const indeterminateAuthor = "CASH_CLOSE_AUTHOR_INDETERMINATE";
-export const blockedOffline = "A aprovação está suspensa porque não foi possível confirmar a autoria do fechamento.";
 
-export function toleranceLabel(cents, level) {
-  return cents == null || !Object.hasOwn(toleranceLevels, level)
-    ? "Sem registro"
-    : formatCents(cents) + " · " + toleranceLevels[level];
+// `t` recebe a chave completa do catálogo (finance.tolerance.*); sem ele usa pt-BR.
+export function toleranceLabel(cents, level, t = defaultText) {
+  return cents == null || !levels.has(level)
+    ? t("finance.tolerance.unrecorded")
+    : formatCents(cents) + " · " + t("finance.tolerance.level." + level);
+}
+
+export function useToleranceText() {
+  const t = useMessages(messages);
+  return {
+    label: (cents, level) => toleranceLabel(cents, level, t),
+    open: () => t("finance.tolerance.open"),
+    blocked: () => t("finance.tolerance.author_indeterminate"),
+  };
 }
 
 export function ToleranceSnapshot({ record }) {
-  return <p class="text-sm">Tolerância aplicada: {toleranceLabel(record?.tolerance_applied_cents, record?.tolerance_applied_level)}</p>;
+  const text = useToleranceText();
+  const t = useMessages(messages);
+  const value = text.label(record?.tolerance_applied_cents, record?.tolerance_applied_level);
+  return <p class="text-sm">{t("finance.tolerance.applied", { value })}</p>;
 }

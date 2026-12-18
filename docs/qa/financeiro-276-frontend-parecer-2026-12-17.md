@@ -67,3 +67,66 @@ QA_POSTS= 0
 - A CI do GitHub não foi usada como gate.
 
 Os arquivos temporários da sonda foram removidos. Nenhuma alteração na implementação, commit, push ou deploy.
+
+---
+
+# Revisão das correções pós-HML do c51e946 (18/12/2026)
+
+Escopo: working tree sem commit, 12 arquivos em `web/staging/app` (`git diff --stat`: 128 inserções, 31 remoções). Parecer do Testador de origem: `docs/qa/hml-276-tolerancia-c51e946-2026-12-18.md`.
+
+## Veredito
+
+**Aprovado para nova publicação em HML (commit das correções), sem P1 e sem P2.** Os testes locais passaram. Três P3 e as pendências de navegador real ficam para o reteste do Testador.
+
+## Conferência das correções
+
+| Item | Evidência | Estado |
+| --- | --- | --- |
+| "Ir para Aprovações" fecha o modal Fechar caixa | `CashDialogs.jsx`: `onClick={() => onOpenChange(false)}` no link. Teste novo: segue o link, `dialog` some, `closeCashSession` chamado 1 vez, foco no botão de origem. | Corrigido |
+| Foco após Esc no modal | Teste novo "devolve o foco ao botão de origem ao fechar o modal com Esc". | Corrigido |
+| Foco após "Voltar sem enviar" | `CashTolerancePanel.jsx`: `saveRef` e efeito sobre `review` devolvem o foco a Salvar. Asserção nova no teste da revisão. | Corrigido |
+| Textos fixos movidos ao catálogo | `ToleranceSnapshot.jsx` sem literais (`levels` virou `Set`; `useToleranceText`). `CaixaPanel` usa `finance.tolerance.open`. `cash.js` usa `finance.cash.author_indeterminate` e `finance.cash.self_approval`. Chaves existem em pt-BR e es-419. | Corrigido |
+| Motivo quebra linha na fila de Aprovações | `ApprovalQueue.jsx`: `min-w-0 max-w-full whitespace-normal break-words`. | Corrigido por classes; sem captura |
+
+## Saídas dos testes locais (rodadas por mim, 18/12/2026 00:17)
+
+```text
+> npm test   (web/staging/app)
+check-ui-imports: nenhum import proibido.
+# tests 70   # pass 70   # fail 0
+Test Files  41 passed (41)
+Tests  530 passed (530)
+> node --test web/staging/client-api.test.mjs web/staging/client-api-tenant-scope.test.mjs
+# tests 78   # pass 78   # fail 0
+> npm run build
+financeiro       89.2     90.0      0.8
+CSS compartilhado: 9.1 KB / teto 11.0 KB (folga 1.9 KB)
+Gate de bundle: OK
+> npm run help:check
+HELP_OK: 42 páginas, índice 5433 bytes gzip, desktop validado pelo manifesto.
+> git diff --check
+sem erros de espaço em branco (apenas avisos LF/CRLF do Git)
+```
+
+## Ajuda
+
+`git diff --name-only` lista só `web/staging/app/src` (locales e módulos) e `web/staging/app/tests`. Nenhum arquivo de ajuda, guia ou manifesto foi alterado, e `HELP_OK` confirma. A mudança é de rótulos de interface; os textos de tolerância no catálogo mantêm o mesmo conteúdo em pt-BR. Não há texto de ajuda alterado sem guia/manifesto.
+
+## P3 (não bloqueiam)
+
+1. **Folga do bundle do Financeiro caiu para 0,8 KB** (89,2/90,0). Próxima fatia do Financeiro provavelmente estoura o teto; planejar divisão ou ajuste do teto antes.
+2. **Teste de paridade es-419 verifica só a existência das chaves.** Não renderiza `ToleranceSnapshot`/fila em es-419. Sugestão: um teste de render com `Language.Provider` es-419 como em `finance-i18n-es419.test.jsx`. A revisão do texto es-419 segue com o Testador, como o Líder registrou.
+3. **Quebra de linha do motivo só tem prova por classe CSS.** Sem teste nem captura em 320/375 px.
+
+## Não provado
+
+- **320/375 px, teclado completo e foco em navegador real.** Os testes de foco são jsdom. No uso real, o link muda o hash e a tela de Aprovações monta; o foco no botão de origem do teste não é garantia nesse caminho. Reteste do Testador em HML.
+- **CSP no navegador.** O build imprimiu só `CSP Select`; a comparação de hash do Caddyfile não foi refeita.
+- **Backend:** 403 por empresa-alvo e `CASH_CLOSE_AUTHOR_INDETERMINATE` reais; sem backend rodando aqui.
+- A CI do GitHub não foi usada como gate.
+
+## Follow-ups já registrados (concordo, não bloqueiam)
+
+Leitor da Filial vê "Abrir caixa" (decisão por empresa é do servidor); 404 do GET com `company_id` (Go); indicador de capacidade de escrita por empresa (L1, `can_write`); revisão es-419; 320/375 px e teclado (Testador).
+
+Nenhuma alteração na implementação, commit, push ou deploy. Só este arquivo foi atualizado.

@@ -610,6 +610,44 @@ describe("CashSessionDetail", () => {
     expect(api.closeCashSession).toHaveBeenCalledTimes(1);
   });
 
+  it("devolve o foco ao botão de origem ao fechar o modal com Esc", async () => {
+    const user = userEvent.setup();
+    renderDetail(fakeApi());
+    const trigger = await screen.findByRole("button", { name: "Fechar caixa" });
+    await user.click(trigger);
+    await dialog();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it("fecha o modal ao seguir para Aprovações e devolve o foco ao botão de origem", async () => {
+    const user = userEvent.setup();
+    const api = fakeApi();
+    api.closeCashSession.mockRejectedValueOnce({
+      status: 409,
+      code: "CASH_TOLERANCE_EXCEEDED",
+      approvalId: "a-9",
+      details: { difference_amount_cents: -1950 },
+    });
+    renderDetail(api);
+
+    const trigger = await screen.findByRole("button", { name: "Fechar caixa" });
+    await user.click(trigger);
+    const form = within(await dialog());
+    await user.type(form.getByLabelText("Valor contado (R$)"), "780,50");
+    await user.click(form.getByRole("button", { name: "Fechar caixa" }));
+    await user.click(form.getByRole("button", { name: "Confirmar fechamento" }));
+    const link = await form.findByRole("link", { name: "Ir para Aprovações" });
+    // Impede a navegação real do jsdom; o pedido a-9 já existe no servidor.
+    link.addEventListener("click", (event) => event.preventDefault());
+    await user.click(link);
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.closeCashSession).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
   it("sessão aberta com pedido pendente mostra o estado e não oferece novo fechamento", async () => {
     const api = fakeApi({
       getCashSession: vi.fn().mockResolvedValue(

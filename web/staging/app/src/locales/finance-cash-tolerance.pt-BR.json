@@ -49,5 +49,12 @@
   "finance.tolerance.confirm.action": "Confirmar e salvar",
   "finance.tolerance.confirm.back": "Voltar sem enviar",
   "finance.tolerance.read_only": "Você pode consultar as regras, mas não alterá-las nesta origem.",
-  "finance.tolerance.open": "Tolerância"
+  "finance.tolerance.open": "Tolerância",
+  "finance.tolerance.level.point": "Ponto de caixa",
+  "finance.tolerance.level.company": "Empresa",
+  "finance.tolerance.level.tenant": "Organização",
+  "finance.tolerance.level.none": "Sem regra vigente",
+  "finance.tolerance.unrecorded": "Sem registro",
+  "finance.tolerance.applied": "Tolerância aplicada: {value}",
+  "finance.tolerance.author_indeterminate": "A aprovação está suspensa porque não foi possível confirmar a autoria do fechamento."
 }

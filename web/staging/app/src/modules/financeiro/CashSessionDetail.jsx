@@ -9,7 +9,7 @@
 // O esperado é calculado pelo servidor (abertura + entradas − saídas + baixas
 // em dinheiro) e a diferença é persistida no fechamento: a tela mostra, nunca
 // "resolve" por conta própria.
-import { ToleranceSnapshot, blockedOffline, indeterminateAuthor } from "./ToleranceSnapshot.jsx";
+import { ToleranceSnapshot, indeterminateAuthor, useToleranceText } from "./ToleranceSnapshot.jsx";
 import { readCashCloseSnapshot } from "./cash-tolerances.js";
 import { useMessages } from "../../i18n.js";
 import messages from "../../locales/finance.pt-BR.json";
@@ -53,6 +53,7 @@ function SummaryItem({ label, children, hint }) {
  */
 export function CashSessionDetail({ tenantId, userId, api, ctx, sessionId, canWrite, onChanged, onHide }) {
   const t = useMessages(messages);
+  const toleranceText = useToleranceText();
   const MOVEMENT_KIND_LABEL = { in: t("finance.detail.in"), out: t("finance.detail.out") };
   const [movementOpen, setMovementOpen] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
@@ -244,7 +245,7 @@ export function CashSessionDetail({ tenantId, userId, api, ctx, sessionId, canWr
               </p> : null}
               {approvalItem && <ToleranceSnapshot record={approvalItem} />}
               {approvalItem?.note && <p class="text-sm text-muted-foreground">{t("finance.detail.approval_note")} {approvalItem.note}</p>}
-              {approvalItem?.blocked_reason === indeterminateAuthor && <p>{blockedOffline}</p>}
+              {approvalItem?.blocked_reason === indeterminateAuthor && <p>{toleranceText.blocked()}</p>}
               {approvalUnknown ? (
                 <div role="alert" class="flex items-center justify-between gap-3 text-sm">
                   <span class="text-muted-foreground">{t("finance.detail.approval_error")}</span>

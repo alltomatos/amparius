@@ -343,5 +343,14 @@
   "finance.tolerance.confirm.action": "Confirmar y guardar",
   "finance.tolerance.confirm.back": "Volver sin enviar",
   "finance.tolerance.read_only": "Puede consultar las reglas, pero no modificarlas en este origen.",
-  "finance.tolerance.open": "Tolerancia"
+  "finance.tolerance.open": "Tolerancia",
+  "finance.tolerance.level.point": "Punto de caja",
+  "finance.tolerance.level.company": "Empresa",
+  "finance.tolerance.level.tenant": "Organización",
+  "finance.tolerance.level.none": "Sin regla vigente",
+  "finance.tolerance.unrecorded": "Sin registro",
+  "finance.tolerance.applied": "Tolerancia aplicada: {value}",
+  "finance.tolerance.author_indeterminate": "La aprobación está suspendida porque no se pudo confirmar quién realizó el cierre.",
+  "finance.cash.author_indeterminate": "La aprobación está suspendida porque no se pudo confirmar quién realizó el cierre.",
+  "finance.cash.self_approval": "Quien realizó o solicitó el cierre no puede decidir sobre su propia aprobación."
 }

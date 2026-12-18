@@ -9,7 +9,7 @@ import { accessScope } from "../configuracoes/access-api.js";
 import { parseAmountToCents } from "./cash.js";
 import { formatCents, formatDueDate } from "./format.js";
 import { configureTolerance, listCashTolerances, saveCashTolerance } from "./cash-tolerances.js";
-import { toleranceLabel } from "./ToleranceSnapshot.jsx";
+import { useToleranceText } from "./ToleranceSnapshot.jsx";
 
 const dateInSaoPaulo = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo" }).format(new Date());
 const selectClass = "min-w-0 w-full rounded-md border bg-background p-2";
@@ -29,6 +29,7 @@ async function probeGranular(ctx, companyId, onDate, signal) {
 
 export function CashTolerancePanel({ ctx, scope }) {
   const translate = useMessages(messages);
+  const toleranceText = useToleranceText();
   const t = (key, values) => translate("finance.tolerance." + key, values);
   const cache = useQueryClient();
   const prefix = ["finance", "cash-tolerances", scope.tenantId, scope.userId, scope.companyId];
@@ -50,6 +51,8 @@ export function CashTolerancePanel({ ctx, scope }) {
   const pending = useRef(false);
   const formRef = useRef(null);
   const opener = useRef(null);
+  const saveRef = useRef(null);
+  const hadReview = useRef(false);
   const initialDate = useRef(onDate);
   const capability = useQuery({
     queryKey: [...prefix, "company"],
@@ -106,6 +109,14 @@ export function CashTolerancePanel({ ctx, scope }) {
     if (editing) formRef.current?.querySelector("input")?.focus();
     else if (opener.current?.isConnected) opener.current.focus();
   }, [editing]);
+  // "Voltar sem enviar" remove o botão focado: devolve o foco a Salvar, de onde a revisão partiu.
+  useEffect(() => {
+    if (review) hadReview.current = true;
+    else if (hadReview.current) {
+      hadReview.current = false;
+      if (saveRef.current?.isConnected) saveRef.current.focus();
+    }
+  }, [review]);
 
   const errorText = (error) => ({ CASH_TOLERANCE_OVERLAP: t("err.overlap"), VERSION_CONFLICT: t("err.version") })[error?.code]
     || ({ 400: t("err.400"), 401: t("err.401"), 403: t("err.403"), 404: t("err.404") })[error?.status];
@@ -231,12 +242,12 @@ export function CashTolerancePanel({ ctx, scope }) {
       <div><Button type="button" variant="outline" onClick={() => list.refetch()}>{t("retry")}</Button></div>
     </div>}
     {ready && <>
-      <p class="text-sm">{t("effective", { value: toleranceLabel(list.data.effective?.amount_cents, list.data.effective?.level) })}</p>
+      <p class="text-sm">{t("effective", { value: toleranceText.label(list.data.effective?.amount_cents, list.data.effective?.level) })}</p>
       {!rows.length && <p class="text-sm">{t("none")}</p>}
       {rows.length > 0 && <ul class="grid gap-2">
         {rows.map((item) => <li key={item.id} class="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2">
           <div class="min-w-0">
-            <p>{toleranceLabel(item.amount_cents, level)}</p>
+            <p>{toleranceText.label(item.amount_cents, level)}</p>
             <p class="text-sm text-muted-foreground">{rangeText(item.valid_from, item.valid_to)} · {t("version", { version: item.version })}</p>
           </div>
           {canWrite && <Button type="button" variant="outline" disabled={Boolean(editing)} onClick={(event) => edit(event, item)}>{t("edit")}</Button>}
@@ -271,7 +282,7 @@ export function CashTolerancePanel({ ctx, scope }) {
       </div>}
       {!review && <div class="flex flex-wrap gap-2">
         <Button type="button" variant="outline" disabled={saving} onClick={close}>{t("cancel")}</Button>
-        <Button type="submit" disabled={saving || !ready}>{saving ? t("saving") : t("save")}</Button>
+        <Button ref={saveRef} type="submit" disabled={saving || !ready}>{saving ? t("saving") : t("save")}</Button>
       </div>}
     </form>}
   </section>;

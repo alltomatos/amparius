@@ -118,6 +118,8 @@ it("pede confirmação antes de gravar regra da organização e cancela sem envi
   expect(fetchImpl.mock.calls.some(([, init]) => init.method === "POST")).toBe(false);
   fireEvent.click(group.getByRole("button", { name: "Voltar sem enviar" }));
   expect(fetchImpl.mock.calls.some(([, init]) => init.method === "POST")).toBe(false);
+  // O botão da revisão sai da tela: o foco volta a Salvar, não ao body.
+  await waitFor(() => expect(screen.getByRole("button", { name: "Salvar" })).toHaveFocus());
   fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
   fireEvent.click(await screen.findByRole("button", { name: "Confirmar e salvar" }));
   await screen.findByText("Regra salva.");
@@ -161,4 +163,15 @@ it("distingue legado, zero sem regra e origem vigente", () => {
   expect(toleranceLabel(null, null)).toBe("Sem registro");
   expect(toleranceLabel(0n, "none")).toMatch(/0,00.*Sem regra vigente/);
   expect(toleranceLabel(125n, "tenant")).toMatch(/1,25.*Organização/);
+});
+
+it("mantém paridade pt-BR e es-419 nos textos de tolerância movidos para o catálogo", async () => {
+  const pt = (await import("@/locales/finance-cash-tolerance.pt-BR.json")).default;
+  const finance = (await import("@/locales/finance.pt-BR.json")).default;
+  const es = (await import("@/locales/finance.es-419.json")).default;
+  const keys = Object.keys(pt).filter((key) => /tolerance\.(level|unrecorded|applied|author_indeterminate|open)/.test(key))
+    .concat(["finance.cash.author_indeterminate", "finance.cash.self_approval"]);
+  expect(keys.length).toBeGreaterThanOrEqual(9);
+  for (const key of keys) expect(es[key], key).toBeTruthy();
+  expect(finance["finance.cash.self_approval"]).toBeTruthy();
 });

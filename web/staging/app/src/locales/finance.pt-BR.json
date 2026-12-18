@@ -433,5 +433,7 @@
   "finance.payments.reverse.installmentBalance": "Saldo estimado da parcela após o estorno",
   "finance.payments.reverse.installmentStatus": "Situação estimada da parcela após o estorno",
   "finance.payments.reverse.previewLoading": "Consultando os saldos para estimar o efeito do estorno.",
-  "finance.payments.reverse.previewUnavailable": "Estimativa de saldo e situação indisponível. Se confirmar, o servidor validará o estorno e calculará o resultado."
+  "finance.payments.reverse.previewUnavailable": "Estimativa de saldo e situação indisponível. Se confirmar, o servidor validará o estorno e calculará o resultado.",
+  "finance.cash.author_indeterminate": "A aprovação está suspensa porque não foi possível confirmar a autoria do fechamento.",
+  "finance.cash.self_approval": "Quem realizou ou solicitou o fechamento não pode decidir sobre a própria aprovação."
 }

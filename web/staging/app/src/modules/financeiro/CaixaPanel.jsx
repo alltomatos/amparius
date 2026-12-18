@@ -9,6 +9,7 @@
 // - o cancelQueries()+clear() da troca de empresa é global (src/tenant/
 //   switch-company.js) e continua valendo: aqui só se usam as chaves escopadas.
 import { useMessages } from "../../i18n.js";
+import { useToleranceText } from "./ToleranceSnapshot.jsx";
 import messages from "../../locales/finance.pt-BR.json";
 import { useRef, useState } from "preact/hooks";
 import { QueryClientProvider, useQueryClient } from "@tanstack/preact-query";
@@ -47,6 +48,7 @@ export function CaixaPanel({ ctx, detailId }) {
 
 function CaixaView({ user, api, detailId, ctx, scope, showPoints, togglePoints }) {
   const t = useMessages(messages);
+  const toleranceText = useToleranceText();
   const client = useQueryClient();
   const [status, setStatus] = useState("all");
   const [selectedId, setSelectedId] = useState(detailId || null);
@@ -120,7 +122,7 @@ function CaixaView({ user, api, detailId, ctx, scope, showPoints, togglePoints }
 
       {scope && (user.effectivePermissions?.includes("finance:read") || user.effectivePermissions?.includes(configureTolerance)) && <div class="grid min-w-0 gap-3">
         <div><Button type="button" variant="outline" aria-expanded={showTolerance}
-          onClick={() => setShowTolerance(!showTolerance)}>Tolerância</Button></div>
+          onClick={() => setShowTolerance(!showTolerance)}>{toleranceText.open()}</Button></div>
         {showTolerance && <CashTolerancePanel ctx={ctx} scope={scope} />}
       </div>}
 

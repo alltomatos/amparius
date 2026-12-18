@@ -1,4 +1,4 @@
-import { ToleranceSnapshot, blockedOffline, indeterminateAuthor } from "./ToleranceSnapshot.jsx";
+import { ToleranceSnapshot, indeterminateAuthor, useToleranceText } from "./ToleranceSnapshot.jsx";
 import { HelpButton } from "../../help.js";
 // Diálogos de escrita do caixa (Financeiro, fatia 5): abrir sessão, registrar
 // movimento e fechar com confirmação de diferença.
@@ -369,6 +369,7 @@ export function MovementDialog({ open, onOpenChange, api, sessionId, onCreated, 
  */
 export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed, returnFocusRef, approval, onApprovalStale, onApprovalCreated }) {
   const t = useMessages(messages);
+  const toleranceText = useToleranceText();
   // approval.id existe quando a tela já sabe que o fechamento foi aprovado:
   // o diálogo vira "concluir" e envia approval_id com o valor aprovado.
   const concluding = Boolean(approval && approval.id);
@@ -642,10 +643,11 @@ export function CloseSessionDialog({ open, onOpenChange, api, session, onClosed,
               )}
               <ToleranceSnapshot record={approvalState} />
               {approvalState.note && <p class="text-sm text-muted-foreground">{t("finance.dialog.approval_note")} {approvalState.note}</p>}
-              {approvalState.blockedReason === indeterminateAuthor && <p>{blockedOffline}</p>}
+              {approvalState.blockedReason === indeterminateAuthor && <p>{toleranceText.blocked()}</p>}
               <a
                 class={buttonVariants({ variant: "outline", size: "sm" }) + " w-fit"}
                 href={"#/m/financeiro/aprovacoes?id=" + encodeURIComponent(approvalState.id)}
+                onClick={() => onOpenChange(false)}
               >
                 {t("finance.dialog.approval_queue")}
               </a>

@@ -9,7 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 import { useMessages } from "../../i18n.js";
 import messages from "../../locales/finance-approvals.pt-BR.json";
 import { bankAccountLabel, bankAccountsKey, loadBankAccounts } from "./bank-accounts.js";
-import { blockedOffline, indeterminateAuthor, toleranceLabel } from "./ToleranceSnapshot.jsx";
+import { indeterminateAuthor, toleranceLabel, useToleranceText } from "./ToleranceSnapshot.jsx";
 import { formatCents } from "./format.js";
 import { formatPaymentDate, TITLE_LIST } from "./title-settlement.js";
 
@@ -56,28 +56,30 @@ export function ApprovalQueue({ ctx, detailId: detailRoute }) {
 }
 
 function DecisionButtons({ row, user, blocked, onDecision, t }) {
+  const toleranceText = useToleranceText();
   if (row.status !== "pending") return null;
   const permission = kindKeys[row.kind]?.[1];
   const unavailable = row.actionable === false;
-  const reason = unavailable ? row.blocked_reason === indeterminateAuthor ? blockedOffline
+  const reason = unavailable ? row.blocked_reason === indeterminateAuthor ? toleranceText.blocked()
     : t(blockedReasonKeys[row.blocked_reason] ?? "not_decidable_reason")
     : !permission || !user.effectivePermissions.includes(permission)
     ? t("error_cannot_decide")
     : row.requested_by === user.id ? t("self_reason")
       : row.company_id !== user.companyId ? t("error_company_not_allowed") : "";
   const disabled = Boolean(reason) || blocked;
-  return <div class="flex flex-wrap gap-2">
+  return <div class="flex min-w-0 max-w-full flex-wrap gap-2">
     {decisions.map((value) => (
       <Button key={value} size="sm" variant="outline" disabled={disabled}
         title={reason || undefined} onClick={(event) => {
           if (!disabled) onDecision(row, value, event.currentTarget);
         }}>{t("decision_" + value)}</Button>
     ))}
-    {reason && <span class="text-sm">{unavailable && <Badge variant="secondary">{t("not_actionable")}</Badge>} {reason}</span>}
+    {reason && <span class="min-w-0 max-w-full whitespace-normal break-words text-sm">{unavailable && <Badge variant="secondary">{t("not_actionable")}</Badge>} {reason}</span>}
   </div>;
 }
 
 function Queue({ ctx, user, scope, detailId, titleId, fromPayable, t }) {
+  const toleranceText = useToleranceText();
   const api = ctx.clientAPI;
   const cache = useQueryClient();
   const [status, setStatus] = useState("pending");
@@ -218,7 +220,7 @@ function Queue({ ctx, user, scope, detailId, titleId, fromPayable, t }) {
           ...(accountId ? [["field_bank_account", accountName]] : []),
           ["field_company", companyName(row.company_id)],
           ...(cashApproval(row)
-            ? [["field_tolerance", toleranceLabel(row.tolerance_applied_cents, row.tolerance_applied_level)]]
+            ? [["field_tolerance", toleranceText.label(row.tolerance_applied_cents, row.tolerance_applied_level)]]
             : [["field_reference", row.subject_id], ["field_requested_by", row.requested_by_name || abbreviated(row.requested_by)]]),
           ["field_requested_at", formatPaymentDate(row.requested_at)],
           ...(row.decided_by ? [

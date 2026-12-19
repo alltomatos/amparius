@@ -359,10 +359,19 @@ func cashBatchMatchesRequest(ctx context.Context, tx pgx.Tx, tenantID, batchID u
 	if err := rows.Err(); err != nil {
 		return false, err
 	}
-	if len(found) != len(request.SessionIDs) {
+	// #277 P2 (parecer sobre c24d1ea): comparar por conjunto, não por
+	// contagem bruta de request.SessionIDs — repetição no corpo não pode
+	// equivaler a omissão. Um corpo com IDs repetidos no lugar de uma sessão
+	// gravada tinha o mesmo tamanho de found e passava no "found[sessionID]"
+	// sem nunca provar que toda sessão gravada também está no corpo.
+	requested := map[uuid.UUID]bool{}
+	for _, sessionID := range request.SessionIDs {
+		requested[sessionID] = true
+	}
+	if len(found) != len(requested) {
 		return false, nil
 	}
-	for _, sessionID := range request.SessionIDs {
+	for sessionID := range requested {
 		if !found[sessionID] {
 			return false, nil
 		}

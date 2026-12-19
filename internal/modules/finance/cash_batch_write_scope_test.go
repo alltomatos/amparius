@@ -433,4 +433,40 @@ func TestCashBatchWriteScopeCompanyMismatchPostgres(t *testing.T) {
 	if errors.As(err, &rejectedCompanyMismatch) {
 		t.Fatalf("replay com empresa ativa diferente não pode identificar sessão, veio %s", rejectedCompanyMismatch.SessionID())
 	}
+
+	// #277 P2 (parecer sobre c24d1ea, linha ~239): IDs repetidos no corpo do
+	// replay não podem mascarar uma sessão omitida. O lote original tem 3
+	// sessões (X, Y, Z); o replay repete X no lugar de Z, mantendo o mesmo
+	// tamanho bruto de SessionIDs que o lote gravado tinha — sem a comparação
+	// por conjunto isso passava como "mesmo corpo" e podia chegar a
+	// identificar sessão. Tem que recusar como corpo diferente, sem
+	// session_id.
+	pointDuplicate, err := repository.CreateCashPoint(ctxA, finance.CashPoint{
+		CompanyID: companyA, Code: "cws277-loja-duplicate", Name: "Loja CWS277 Duplicate", Status: "active"})
+	if err != nil {
+		t.Fatalf("criar ponto duplicate: %v", err)
+	}
+	sessionDupX := openClosed(ctxA, "cws277-s-dupx", pointDuplicate.ID, 10000)
+	sessionDupY := openClosed(ctxA, "cws277-s-dupy", pointDuplicate.ID, 10000)
+	sessionDupZ := openClosed(ctxA, "cws277-s-dupz", pointDuplicate.ID, 10000)
+	if _, err := repository.CreateCashBatch(ctxA, "cws277-batch-duplicate",
+		finance.CashBatchRequest{SessionIDs: []uuid.UUID{sessionDupX.ID, sessionDupY.ID, sessionDupZ.ID}}); err != nil {
+		t.Fatalf("criar lote original duplicate: %v", err)
+	}
+	_, err = repository.CreateCashBatch(ctxA, "cws277-batch-duplicate",
+		finance.CashBatchRequest{SessionIDs: []uuid.UUID{sessionDupX.ID, sessionDupX.ID, sessionDupY.ID}})
+	if !errors.Is(err, finance.ErrIdempotencyConflict) {
+		t.Fatalf("replay com repetição mascarando sessão omitida deveria recusar com conflito de idempotência, veio %v", err)
+	}
+	var rejectedDuplicate interface{ SessionID() uuid.UUID }
+	if errors.As(err, &rejectedDuplicate) {
+		t.Fatalf("replay com repetição mascarando sessão omitida não pode identificar sessão, veio %s", rejectedDuplicate.SessionID())
+	}
+
+	// Controle: replay legítimo com o mesmo conjunto de sessões (ordem ou
+	// repetição irrelevante) continua devolvendo o lote.
+	if _, err := repository.CreateCashBatch(ctxA, "cws277-batch-duplicate",
+		finance.CashBatchRequest{SessionIDs: []uuid.UUID{sessionDupZ.ID, sessionDupY.ID, sessionDupX.ID}}); err != nil {
+		t.Fatalf("replay legítimo com mesmo conjunto de sessões deveria devolver o lote, veio %v", err)
+	}
 }

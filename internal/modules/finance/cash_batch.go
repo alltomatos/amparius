@@ -265,17 +265,27 @@ func (r *Repository) CreateCashBatch(ctx context.Context, key string, request Ca
 			if _, err := requireCashBatchScope(ctx, tx, tenantID, existingBatch.ID); err != nil {
 				return err
 			}
-			if err := requireCashBatchSessionsScopeChecked(ctx, tx, tenantID, existingBatch.ID, existingBatch.CompanyID, true); err != nil {
+			// #277 P2: a chave/corpo/empresa ativa do replay precisam bater com
+			// o lote gravado ANTES de identificar qualquer sessão recusada —
+			// checar a sessão primeiro vazaria details.session_id de um lote
+			// cuja correspondência com este pedido ainda não foi confirmada.
+			// Empresa ativa diferente da empresa do lote é o mesmo caso de
+			// escrita do #273/#274 (requireCashBatchWriteScope), não um
+			// conflito de idempotência genérico.
+			if err := requireCashBatchWriteScope(ctx, existingBatch.CompanyID); err != nil {
 				return err
 			}
-			// Repetir a mesma chave com o mesmo conjunto de sessões devolve o
-			// mesmo lote; corpo diferente é conflito de idempotência.
 			same, err := cashBatchMatchesRequest(ctx, tx, tenantID, existingBatch.ID, request)
 			if err != nil {
 				return err
 			}
-			if !same || existingBatch.CompanyID != companyID || existingBatch.DestinationSessionID != request.DestinationSessionID {
+			if !same || existingBatch.DestinationSessionID != request.DestinationSessionID {
 				return ErrIdempotencyConflict
+			}
+			// Corpo e empresa confirmados: só agora é seguro reexaminar e,
+			// se recusada, identificar a sessão (#261-A2 item 2 / #277 P2).
+			if err := requireCashBatchSessionsScopeChecked(ctx, tx, tenantID, existingBatch.ID, existingBatch.CompanyID, true); err != nil {
+				return err
 			}
 			result, err = r.getCashBatchTx(ctx, tx, tenantID, existingBatch.ID)
 			return err

@@ -385,4 +385,52 @@ func TestCashBatchWriteScopeCompanyMismatchPostgres(t *testing.T) {
 	} else {
 		t.Fatalf("replay deveria identificar a sessão recusada: %v", err)
 	}
+
+	// #277 P2 (follow-up ao parecer sobre 6e47fa3): replay com corpo
+	// diferente da mesma chave não pode identificar sessão alguma — o
+	// conflito de idempotência tem que vencer antes de qualquer reexame de
+	// sessão. Usa uma chave nova com lote e sessões próprias, sem o ponto já
+	// movido de empresa acima.
+	pointBodyMismatch, err := repository.CreateCashPoint(ctxA, finance.CashPoint{
+		CompanyID: companyA, Code: "cws277-loja-bodymismatch", Name: "Loja CWS277 Body Mismatch", Status: "active"})
+	if err != nil {
+		t.Fatalf("criar ponto body-mismatch: %v", err)
+	}
+	sessionBodyMismatchFirst := openClosed(ctxA, "cws277-s-bm1", pointBodyMismatch.ID, 10000)
+	sessionBodyMismatchSecond := openClosed(ctxA, "cws277-s-bm2", pointBodyMismatch.ID, 10000)
+	if _, err := repository.CreateCashBatch(ctxA, "cws277-batch-bodymismatch",
+		finance.CashBatchRequest{SessionIDs: []uuid.UUID{sessionBodyMismatchFirst.ID}}); err != nil {
+		t.Fatalf("criar lote original body-mismatch: %v", err)
+	}
+	_, err = repository.CreateCashBatch(ctxA, "cws277-batch-bodymismatch",
+		finance.CashBatchRequest{SessionIDs: []uuid.UUID{sessionBodyMismatchSecond.ID}})
+	if !errors.Is(err, finance.ErrIdempotencyConflict) {
+		t.Fatalf("replay com corpo diferente deveria recusar com conflito de idempotência, veio %v", err)
+	}
+	var rejectedBodyMismatch interface{ SessionID() uuid.UUID }
+	if errors.As(err, &rejectedBodyMismatch) {
+		t.Fatalf("replay com corpo diferente não pode identificar sessão, veio %s", rejectedBodyMismatch.SessionID())
+	}
+
+	// #277 P2: replay da mesma chave/corpo com a empresa ativa diferente da
+	// empresa do lote original também não pode identificar sessão — tem que
+	// recusar com FINANCE_COMPANY_MISMATCH antes de qualquer reexame.
+	pointCompanyMismatch, err := repository.CreateCashPoint(ctxA, finance.CashPoint{
+		CompanyID: companyA, Code: "cws277-loja-companymismatch", Name: "Loja CWS277 Company Mismatch", Status: "active"})
+	if err != nil {
+		t.Fatalf("criar ponto company-mismatch: %v", err)
+	}
+	sessionCompanyMismatch := openClosed(ctxA, "cws277-s-cm", pointCompanyMismatch.ID, 10000)
+	companyMismatchRequest := finance.CashBatchRequest{SessionIDs: []uuid.UUID{sessionCompanyMismatch.ID}}
+	if _, err := repository.CreateCashBatch(ctxA, "cws277-batch-companymismatch", companyMismatchRequest); err != nil {
+		t.Fatalf("criar lote original company-mismatch: %v", err)
+	}
+	_, err = repository.CreateCashBatch(ctxA2, "cws277-batch-companymismatch", companyMismatchRequest)
+	if !errors.Is(err, finance.ErrFinanceCompanyMismatch) {
+		t.Fatalf("replay com empresa ativa diferente deveria recusar com FINANCE_COMPANY_MISMATCH, veio %v", err)
+	}
+	var rejectedCompanyMismatch interface{ SessionID() uuid.UUID }
+	if errors.As(err, &rejectedCompanyMismatch) {
+		t.Fatalf("replay com empresa ativa diferente não pode identificar sessão, veio %s", rejectedCompanyMismatch.SessionID())
+	}
 }

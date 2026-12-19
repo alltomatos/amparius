@@ -183,6 +183,18 @@ func requireCashBatchWriteScope(ctx context.Context, batchCompanyID uuid.UUID) e
 // desde a criação original (mudança de empresa do ponto, por exemplo), e o
 // replay precisa recusar em vez de devolver o lote antigo sem reexaminar.
 func requireCashBatchSessionsScope(ctx context.Context, tx pgx.Tx, tenantID, batchID, companyID uuid.UUID) error {
+	return requireCashBatchSessionsScopeChecked(ctx, tx, tenantID, batchID, companyID, false)
+}
+
+// requireCashBatchSessionsScopeChecked é requireCashBatchSessionsScope com a
+// opção de identificar a sessão recusada (identify=true): usada só no replay
+// de criação (#277 P2/P2-follow-up), onde a mesma ambiguidade de múltiplas
+// sessões da criação original persiste — o destino/itens gravados podem ter
+// deixado de ser elegíveis desde então, e o replay precisa apontar qual.
+// Demais chamadores (contagem, fechamento, cancelamento, importação) seguem
+// com identify=false: a sessão já é inequívoca a partir do pedido e details
+// fica vazio, como documentado no contrato.
+func requireCashBatchSessionsScopeChecked(ctx context.Context, tx pgx.Tx, tenantID, batchID, companyID uuid.UUID, identify bool) error {
 	rows, err := tx.Query(ctx, `
 		SELECT session_id FROM finance.cash_batch_item
 		WHERE tenant_id=$1 AND batch_id=$2 AND released_at IS NULL`, tenantID, batchID)
@@ -205,6 +217,9 @@ func requireCashBatchSessionsScope(ctx context.Context, tx pgx.Tx, tenantID, bat
 	rows.Close()
 	for _, sessionID := range sessions {
 		if err := requireCashSessionInCompany(ctx, tx, tenantID, sessionID, companyID); err != nil {
+			if identify && errors.Is(err, ErrCashBatchSessionIneligible) {
+				return cashBatchSessionRejected{sessionID: sessionID}
+			}
 			return err
 		}
 	}
@@ -215,6 +230,9 @@ func requireCashBatchSessionsScope(ctx context.Context, tx pgx.Tx, tenantID, bat
 	}
 	if destinationID != nil {
 		if err := requireCashSessionInCompany(ctx, tx, tenantID, *destinationID, companyID); err != nil {
+			if identify && errors.Is(err, ErrCashBatchSessionIneligible) {
+				return cashBatchSessionRejected{sessionID: *destinationID}
+			}
 			return err
 		}
 	}

@@ -265,7 +265,7 @@ func (r *Repository) CreateCashBatch(ctx context.Context, key string, request Ca
 			if _, err := requireCashBatchScope(ctx, tx, tenantID, existingBatch.ID); err != nil {
 				return err
 			}
-			if err := requireCashBatchSessionsScope(ctx, tx, tenantID, existingBatch.ID, existingBatch.CompanyID); err != nil {
+			if err := requireCashBatchSessionsScopeChecked(ctx, tx, tenantID, existingBatch.ID, existingBatch.CompanyID, true); err != nil {
 				return err
 			}
 			// Repetir a mesma chave com o mesmo conjunto de sessões devolve o

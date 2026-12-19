@@ -352,4 +352,37 @@ func TestCashBatchWriteScopeCompanyMismatchPostgres(t *testing.T) {
 	if cashMethodAfter.CountedCents == nil || *cashMethodAfter.CountedCents != 10500 || cashMethodAfter.Justification != "sobra de caixa" {
 		t.Fatalf("omissão na segunda chamada deveria preservar contado e justificativa, veio %+v", cashMethodAfter)
 	}
+
+	// #277 (follow-up ao parecer sobre 53acc37): recusa por sessão durante o
+	// REPLAY da criação (mesma idempotency key) também identifica a sessão em
+	// details.session_id, não só a criação original. A sessão é elegível na
+	// criação e passa a ser inelegível (ponto movido para outra empresa)
+	// antes do replay — o mesmo caso de "destino gravado deixou de ser
+	// compatível" já coberto para o destino, agora para o item do lote.
+	pointReplay, err := repository.CreateCashPoint(ctxA, finance.CashPoint{
+		CompanyID: companyA, Code: "cws277-loja-replay", Name: "Loja CWS277 Replay", Status: "active"})
+	if err != nil {
+		t.Fatalf("criar ponto replay: %v", err)
+	}
+	sessionReplay := openClosed(ctxA, "cws277-s-replay", pointReplay.ID, 10000)
+	replayRequest := finance.CashBatchRequest{SessionIDs: []uuid.UUID{sessionReplay.ID}}
+	if _, err := repository.CreateCashBatch(ctxA, "cws277-batch-replay", replayRequest); err != nil {
+		t.Fatalf("criar lote para replay: %v", err)
+	}
+	if _, err := adminPool.Exec(ctx, `UPDATE finance.cash_point SET company_id=$2 WHERE tenant_id=$1 AND id=$3`,
+		tenant, companyA2, pointReplay.ID); err != nil {
+		t.Fatalf("mover ponto replay para outra empresa: %v", err)
+	}
+	_, err = repository.CreateCashBatch(ctxA, "cws277-batch-replay", replayRequest)
+	if !errors.Is(err, finance.ErrCashBatchSessionIneligible) {
+		t.Fatalf("replay com sessão que deixou de ser elegível deveria recusar com CASH_BATCH_SESSION_INELIGIBLE, veio %v", err)
+	}
+	var rejectedReplay interface{ SessionID() uuid.UUID }
+	if errors.As(err, &rejectedReplay) {
+		if rejectedReplay.SessionID() != sessionReplay.ID {
+			t.Fatalf("replay deveria identificar a sessão %s, veio %s", sessionReplay.ID, rejectedReplay.SessionID())
+		}
+	} else {
+		t.Fatalf("replay deveria identificar a sessão recusada: %v", err)
+	}
 }

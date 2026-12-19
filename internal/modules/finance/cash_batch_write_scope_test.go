@@ -190,8 +190,8 @@ func TestCashBatchWriteScopeCompanyMismatchPostgres(t *testing.T) {
 		if err == nil {
 			t.Fatalf("%s: deveria recusar com empresa ativa divergente, veio nil", label)
 		}
-		if errors.Is(err, finance.ErrNotFound) {
-			t.Fatalf("%s: não deveria degradar para 404 (visibilidade global); veio ErrNotFound", label)
+		if !errors.Is(err, finance.ErrFinanceCompanyMismatch) {
+			t.Fatalf("%s: deveria recusar com FINANCE_COMPANY_MISMATCH, veio %v", label, err)
 		}
 	}
 
@@ -250,5 +250,106 @@ func TestCashBatchWriteScopeCompanyMismatchPostgres(t *testing.T) {
 	}
 	if len(added.Items) != 3 {
 		t.Fatalf("lote deveria ter 3 sessões após adicionar na empresa correta, veio %d", len(added.Items))
+	}
+
+	// #277 P2c: criação com mistura de sessão elegível (empresa A) e sessão de
+	// outra empresa (A2) identifica a sessão específica recusada no erro, já
+	// que a ambiguidade só existe aqui (várias sessões na mesma chamada).
+	pointA2b, err := repository.CreateCashPoint(ctxA2, finance.CashPoint{
+		CompanyID: companyA2, Code: "cws277-loja-b", Name: "Loja CWS277 A2b", Status: "active"})
+	if err != nil {
+		t.Fatalf("criar ponto A2b: %v", err)
+	}
+	sessionA2Foreign := openClosed(ctxA2, "cws277-s2f", pointA2b.ID, 10000)
+	sessionA3 := openClosed(ctxA, "cws277-s3b", pointA.ID, 10000)
+	_, err = repository.CreateCashBatch(ctxA, "cws277-batch-mixed", finance.CashBatchRequest{
+		SessionIDs: []uuid.UUID{sessionA3.ID, sessionA2Foreign.ID}})
+	if !errors.Is(err, finance.ErrCashBatchSessionIneligible) {
+		t.Fatalf("criação com sessão de outra empresa deveria recusar com CASH_BATCH_SESSION_INELIGIBLE, veio %v", err)
+	}
+	var rejected interface{ SessionID() uuid.UUID }
+	if errors.As(err, &rejected) {
+		if rejected.SessionID() != sessionA2Foreign.ID {
+			t.Fatalf("sessão recusada deveria ser %s, veio %s", sessionA2Foreign.ID, rejected.SessionID())
+		}
+	} else {
+		t.Fatalf("erro deveria identificar a sessão recusada: %v", err)
+	}
+
+	// #277 P3: replay de ImportCashBatch (lote já 'imported') com a empresa
+	// ativa errada deve recusar por FINANCE_COMPANY_MISMATCH, reexaminando a
+	// empresa a cada chamada em vez de aceitar o replay sem checagem.
+	sessionA4 := openClosed(ctxA, "cws277-s4", pointA.ID, 10000)
+	destinationA2, err := repository.OpenCashSession(ctxA, "cws277-dest2", finance.CashSession{
+		UserID: uuid.New(), OpeningAmountCents: 0, PointID: pointA.ID})
+	if err != nil {
+		t.Fatalf("abrir sessão destino2: %v", err)
+	}
+	importBatch, err := repository.CreateCashBatch(ctxA, "cws277-batch-import", finance.CashBatchRequest{
+		SessionIDs: []uuid.UUID{sessionA4.ID}})
+	if err != nil {
+		t.Fatalf("criar lote para import: %v", err)
+	}
+	counted, err := repository.CountCashBatch(ctxA, importBatch.ID, importBatch.Version,
+		[]finance.CashBatchCountInput{{Method: "cash", CountedCents: 10000}}, nil)
+	if err != nil {
+		t.Fatalf("contar lote para import: %v", err)
+	}
+	closedBatch, _, err := repository.CloseCashBatch(ctxA, importBatch.ID, counted.Version, uuid.New())
+	if err != nil {
+		t.Fatalf("fechar lote para import: %v", err)
+	}
+	imported, err := repository.ImportCashBatch(ctxA, closedBatch.ID, destinationA2.ID, uuid.New())
+	if err != nil {
+		t.Fatalf("importar lote: %v", err)
+	}
+	if imported.Status != "imported" {
+		t.Fatalf("lote deveria estar importado, veio %s", imported.Status)
+	}
+	if _, err := repository.ImportCashBatch(ctxA2, imported.ID, destinationA2.ID, uuid.New()); !errors.Is(err, finance.ErrFinanceCompanyMismatch) {
+		t.Fatalf("replay de import com empresa ativa errada deveria recusar com FINANCE_COMPANY_MISMATCH, veio %v", err)
+	}
+	rereadImported, err := repository.GetCashBatch(ctxA, imported.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rereadImported.Status != "imported" || rereadImported.Version != imported.Version {
+		t.Fatalf("lote importado não deveria mudar com o replay negado: %+v", rereadImported)
+	}
+
+	// #277 P2b: contagem incremental — segunda chamada sem a forma/justificativa
+	// preserva a contagem e a justificativa gravadas na primeira chamada.
+	sessionA5 := openClosed(ctxA, "cws277-s5", pointA.ID, 10000)
+	incrementalBatch, err := repository.CreateCashBatch(ctxA, "cws277-batch-incremental", finance.CashBatchRequest{
+		SessionIDs: []uuid.UUID{sessionA5.ID}})
+	if err != nil {
+		t.Fatalf("criar lote incremental: %v", err)
+	}
+	firstCount, err := repository.CountCashBatch(ctxA, incrementalBatch.ID, incrementalBatch.Version,
+		[]finance.CashBatchCountInput{{Method: "cash", CountedCents: 10500, Justification: "sobra de caixa"}}, nil)
+	if err != nil {
+		t.Fatalf("primeira contagem: %v", err)
+	}
+	var cashMethod finance.CashBatchMethod
+	for _, method := range firstCount.Methods {
+		if method.Method == "cash" {
+			cashMethod = method
+		}
+	}
+	if cashMethod.CountedCents == nil || *cashMethod.CountedCents != 10500 || cashMethod.Justification != "sobra de caixa" {
+		t.Fatalf("primeira contagem deveria gravar contado=10500 e justificativa, veio %+v", cashMethod)
+	}
+	secondCount, err := repository.CountCashBatch(ctxA, incrementalBatch.ID, firstCount.Version, nil, nil)
+	if err != nil {
+		t.Fatalf("segunda contagem (omissão): %v", err)
+	}
+	var cashMethodAfter finance.CashBatchMethod
+	for _, method := range secondCount.Methods {
+		if method.Method == "cash" {
+			cashMethodAfter = method
+		}
+	}
+	if cashMethodAfter.CountedCents == nil || *cashMethodAfter.CountedCents != 10500 || cashMethodAfter.Justification != "sobra de caixa" {
+		t.Fatalf("omissão na segunda chamada deveria preservar contado e justificativa, veio %+v", cashMethodAfter)
 	}
 }

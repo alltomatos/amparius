@@ -33,6 +33,22 @@ var (
 	ErrCashBatchNoItems = errors.New("lote de caixa sem sessões ativas")
 )
 
+// cashBatchSessionRejected identifica, só na criação do lote (onde várias
+// sessões são avaliadas na mesma chamada e a rejeitada seria ambígua sem
+// isso), qual sessão foi recusada por requireCashSessionInCompany. Usa o
+// mesmo padrão de financeCompanyMismatch (#273): details já é um campo livre
+// do envelope de erro, então expor details.session_id aqui não é campo novo
+// estrutural (#277 P2c). Não é usada nos demais pontos de
+// ErrCashBatchSessionIneligible (adicionar/liberar sessão, reexame de
+// decisão), onde a sessão já é inequívoca a partir do pedido.
+type cashBatchSessionRejected struct {
+	sessionID uuid.UUID
+}
+
+func (e cashBatchSessionRejected) Error() string        { return ErrCashBatchSessionIneligible.Error() }
+func (e cashBatchSessionRejected) Unwrap() error        { return ErrCashBatchSessionIneligible }
+func (e cashBatchSessionRejected) SessionID() uuid.UUID { return e.sessionID }
+
 // CashBatch é o documento de conferência da tesouraria (ADR 0058 §6.2). Não é
 // receita: não cria título, pagamento nem documento fiscal.
 type CashBatch struct {
@@ -286,14 +302,23 @@ func (r *Repository) CreateCashBatch(ctx context.Context, key string, request Ca
 		}
 		for _, sessionID := range sessionIDs {
 			if err := requireCashSessionInCompany(ctx, tx, tenantID, sessionID, companyID); err != nil {
+				if errors.Is(err, ErrCashBatchSessionIneligible) {
+					return cashBatchSessionRejected{sessionID: sessionID}
+				}
 				return err
 			}
 			if err := insertCashBatchItem(ctx, tx, tenantID, batch.ID, sessionID); err != nil {
+				if errors.Is(err, ErrCashBatchSessionIneligible) {
+					return cashBatchSessionRejected{sessionID: sessionID}
+				}
 				return fmt.Errorf("incluir sessão %s no lote: %w", sessionID, err)
 			}
 		}
 		if request.DestinationSessionID != uuid.Nil {
 			if err := requireCashSessionInCompany(ctx, tx, tenantID, request.DestinationSessionID, companyID); err != nil {
+				if errors.Is(err, ErrCashBatchSessionIneligible) {
+					return cashBatchSessionRejected{sessionID: request.DestinationSessionID}
+				}
 				return err
 			}
 		}

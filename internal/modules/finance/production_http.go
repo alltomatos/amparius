@@ -514,6 +514,14 @@ func writeFinanceProductionServiceError(w http.ResponseWriter, r *http.Request, 
 		errors.Is(err, ErrCashBatchNotCounted), errors.Is(err, ErrCashBatchJustificationRequired):
 		writeFinanceProductionError(w, r, http.StatusConflict, "CASH_BATCH_INVALID_STATE", "estado do lote de caixa não permite a operação")
 	case errors.Is(err, ErrCashBatchSessionIneligible):
+		var rejected cashBatchSessionRejected
+		if errors.As(err, &rejected) {
+			writeFinanceProductionJSON(w, http.StatusConflict, map[string]any{
+				"code": "CASH_BATCH_SESSION_INELIGIBLE", "message": "sessão inelegível para o lote de caixa",
+				"details": map[string]any{"session_id": rejected.sessionID.String()}, "traceId": observability.TraceIDFromContext(r.Context()),
+			})
+			return
+		}
 		writeFinanceProductionError(w, r, http.StatusConflict, "CASH_BATCH_SESSION_INELIGIBLE", "sessão inelegível para o lote de caixa")
 	case errors.Is(err, ErrApprovalNotGranted):
 		writeFinanceProductionError(w, r, http.StatusConflict, "APPROVAL_NOT_GRANTED", "aprovação não concedida para esta operação")

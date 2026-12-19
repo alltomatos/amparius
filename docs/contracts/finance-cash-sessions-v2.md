@@ -267,6 +267,20 @@ Regras:
   tesouraria por forma não é explicada pela soma das contagens das sessões,
   exige também `justification` da forma. Sem isso, o fechamento →
   `409 CASH_BATCH_INVALID_STATE`.
+- `POST .../count` é **incremental, nunca reenvio completo** (#277 P2b):
+  `methods`/`items` trazem só as linhas que o cliente quer gravar ou
+  atualizar nesta chamada. Forma ou item **omitido** no corpo preserva a
+  contagem/justificativa já gravada (nunca é apagado, zerado nem recalculado
+  por omissão); forma enviada atualiza `counted_amount`/`difference_amount`
+  e, só se `justification` vier não vazia (trim), substitui a justificativa —
+  `justification` ausente, vazia ou só espaços preserva a anterior da forma.
+  Item enviado só grava se `justification` vier não vazia (trim); item sem
+  texto é ignorado nesta chamada (não limpa, não falha), permitindo enviar
+  apenas as formas alteradas em cada chamada sem reenviar o conjunto inteiro.
+  Forma que deixou de ser ativa (todas as sessões que a usavam foram
+  liberadas/trocadas) é recalculada e zerada (`expected_amount=0`,
+  `counted_amount`/`justification=NULL`) na próxima composição do lote — a
+  contagem velha nunca ressuscita se a forma voltar a ficar ativa depois.
 - Fechamento exige `cabeçalho = soma dos itens ativos = soma dos métodos` em
   `expected`, `counted` e `difference`; qualquer divergência →
   `409 CASH_BATCH_INVALID_STATE` (AC-33).
@@ -368,7 +382,7 @@ Erros usam o envelope `{code, message, details, traceId}`.
 | 409 | `CASH_EXPECTED_CHANGED` | `expected_amount_cents` enviado no close sem `approval_id` diverge do esperado calculado na transação; a sessão não muda e `details` traz `status`, `expected_amount_cents`, `counted_amount_cents` e `difference_amount_cents` |
 | 409 | `CASH_TOLERANCE_EXCEEDED` | Diferença de sessão/lote acima da tolerância; corpo traz `approval_id` |
 | 409 | `CASH_BATCH_INVALID_STATE` | Transição inválida, lote importado, totais/justificativa divergentes, destino inválido |
-| 409 | `CASH_BATCH_SESSION_INELIGIBLE` | Sessão aberta, de outra empresa/tenant, já em lote ativo ou com aprovação de fechamento pendente |
+| 409 | `CASH_BATCH_SESSION_INELIGIBLE` | Sessão aberta, de outra empresa/tenant, já em lote ativo ou com aprovação de fechamento pendente. Na **criação** do lote (`POST /v1/finance/cash-batches`), onde várias sessões são avaliadas na mesma chamada, `details.session_id` identifica a sessão específica recusada (#277 P2c); nos demais pontos (adicionar/liberar sessão, reexame de decisão) a sessão já é inequívoca a partir do pedido e `details` fica vazio |
 | 409 | `REVERSAL_CASH_SESSION_IN_BATCH` | Estorno de baixa cuja sessão de caixa está em lote de conferência ativo (`cash_batch_item.released_at IS NULL`); o lote não é alterado |
 | 409 | `CASH_POINT_INACTIVE` / `CASH_POINT_CODE_CONFLICT` | Ponto inativo/inválido ou código já usado na empresa |
 | 409 | `CASH_POINT_COMPANY_REQUIRED` | Ponto de caixa sem empresa vinculada não abre sessão |

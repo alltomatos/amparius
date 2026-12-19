@@ -181,14 +181,42 @@ func TestCashBatchHTTPBlindCountAndPermissions(t *testing.T) {
 		t.Fatalf("approve_cash_batch não pode decidir fechamento de sessão: status=%d body=%s", res.Code, res.Body)
 	}
 
-	// AC-24: fechamento acima da tolerância devolve 409 com approval_id.
+	// AC-24/#277 P2a: fechamento acima da tolerância devolve 409 com
+	// approval_id e o snapshot de tolerância (tolerance_applied_cents/level)
+	// no nível raiz do envelope, fora de "details" (que carrega só o lote).
 	stub.kind = "cash_batch"
 	stub.closeTolerance = true
+	toleranceCents := int64(4200)
+	toleranceLevel := "company"
+	stub.approval.ToleranceAppliedCents = &toleranceCents
+	stub.approval.ToleranceAppliedLevel = &toleranceLevel
 	res := request("writer", http.MethodPost, "/v1/finance/cash-batches/"+batchID.String()+"/close", "close-key",
 		`{"expected_version":1}`)
 	if res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), "CASH_TOLERANCE_EXCEEDED") ||
 		!strings.Contains(res.Body.String(), stub.approval.ID.String()) {
 		t.Fatalf("fechamento acima da tolerância: status=%d body=%s", res.Code, res.Body)
+	}
+	var envelope struct {
+		Code                  string         `json:"code"`
+		ApprovalID            string         `json:"approval_id"`
+		ToleranceAppliedCents *int64         `json:"tolerance_applied_cents"`
+		ToleranceAppliedLevel *string        `json:"tolerance_applied_level"`
+		Details               map[string]any `json:"details"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("envelope inválido: %v / body=%s", err, res.Body)
+	}
+	if envelope.ApprovalID != stub.approval.ID.String() {
+		t.Fatalf("approval_id deveria estar no nível raiz do envelope, veio %q", envelope.ApprovalID)
+	}
+	if envelope.ToleranceAppliedCents == nil || *envelope.ToleranceAppliedCents != toleranceCents {
+		t.Fatalf("tolerance_applied_cents deveria estar no nível raiz, veio %v", envelope.ToleranceAppliedCents)
+	}
+	if envelope.ToleranceAppliedLevel == nil || *envelope.ToleranceAppliedLevel != toleranceLevel {
+		t.Fatalf("tolerance_applied_level deveria estar no nível raiz, veio %v", envelope.ToleranceAppliedLevel)
+	}
+	if envelope.Details == nil || envelope.Details["id"] == nil {
+		t.Fatalf("details deveria trazer o lote (ex.: id), veio %v", envelope.Details)
 	}
 
 	// Sessão nova exige ponto (v2 do contrato).

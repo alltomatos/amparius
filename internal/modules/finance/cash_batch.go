@@ -803,6 +803,9 @@ func (r *Repository) AddCashBatchSession(ctx context.Context, id uuid.UUID, expe
 		if err != nil {
 			return err
 		}
+		if err := requireCashBatchWriteScope(ctx, batchCompany); err != nil {
+			return err
+		}
 		if err := requireCashSessionInCompany(ctx, tx, tenantID, sessionID, batchCompany); err != nil {
 			return err
 		}
@@ -854,6 +857,9 @@ func (r *Repository) ReleaseCashBatchSession(ctx context.Context, id uuid.UUID, 
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		batchCompany, err := requireCashBatchScope(ctx, tx, tenantID, id)
 		if err != nil {
+			return err
+		}
+		if err := requireCashBatchWriteScope(ctx, batchCompany); err != nil {
 			return err
 		}
 		if err := requireCashSessionInCompany(ctx, tx, tenantID, sessionID, batchCompany); err != nil {
@@ -910,6 +916,9 @@ func (r *Repository) CountCashBatch(ctx context.Context, id uuid.UUID, expectedV
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		batchCompany, err := requireCashBatchScope(ctx, tx, tenantID, id)
 		if err != nil {
+			return err
+		}
+		if err := requireCashBatchWriteScope(ctx, batchCompany); err != nil {
 			return err
 		}
 		if err := requireCashBatchSessionsScope(ctx, tx, tenantID, id, batchCompany); err != nil {
@@ -997,6 +1006,9 @@ func (r *Repository) CloseCashBatch(ctx context.Context, id uuid.UUID, expectedV
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		batchCompany, err := requireCashBatchScope(ctx, tx, tenantID, id)
 		if err != nil {
+			return err
+		}
+		if err := requireCashBatchWriteScope(ctx, batchCompany); err != nil {
 			return err
 		}
 		if err := requireCashBatchSessionsScope(ctx, tx, tenantID, id, batchCompany); err != nil {
@@ -1179,6 +1191,9 @@ func (r *Repository) CancelCashBatch(ctx context.Context, id uuid.UUID, expected
 		if err != nil {
 			return err
 		}
+		if err := requireCashBatchWriteScope(ctx, batchCompany); err != nil {
+			return err
+		}
 		if err := requireCashBatchSessionsScope(ctx, tx, tenantID, id, batchCompany); err != nil {
 			return err
 		}
@@ -1241,6 +1256,9 @@ func (r *Repository) ImportCashBatch(ctx context.Context, id, destinationID, use
 	err = r.database.WithTenantTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		batchCompany, err := requireCashBatchScope(ctx, tx, tenantID, id)
 		if err != nil {
+			return err
+		}
+		if err := requireCashBatchWriteScope(ctx, batchCompany); err != nil {
 			return err
 		}
 		if err := requireCashBatchSessionsScope(ctx, tx, tenantID, id, batchCompany); err != nil {

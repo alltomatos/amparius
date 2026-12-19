@@ -160,6 +160,22 @@ func requireCashBatchScope(ctx context.Context, tx pgx.Tx, tenantID, batchID uui
 	return companyID, requireFinanceVisibility(ctx, companyID)
 }
 
+// requireCashBatchWriteScope aplica, sobre a visibilidade já resolvida por
+// requireCashBatchScope, a exigência de que a mutação de um lote existente
+// (liberar/adicionar sessão, contagem, fechamento, cancelamento e
+// importação, inclusive o replay idempotente) só prossiga com a empresa
+// ativa da sessão igual à empresa do lote — a mesma regra de escrita por
+// empresa ativa do #273/#274, nunca só visibilidade (#277 P1). Lote
+// visível de outra empresa responde 409 FINANCE_COMPANY_MISMATCH com
+// details.company_id = empresa do lote, antes de tocar qualquer estado.
+func requireCashBatchWriteScope(ctx context.Context, batchCompanyID uuid.UUID) error {
+	active, err := db.CompanyFromContext(ctx)
+	if err != nil || active != batchCompanyID {
+		return financeCompanyMismatch{companyID: batchCompanyID, message: "troque para a empresa do lote de tesouraria"}
+	}
+	return nil
+}
+
 // requireCashBatchSessionsScope valida todas as sessões referenciadas por um
 // lote (itens ativos e destino persistido) contra o escopo e a empresa do
 // lote. É chamada antes de qualquer efeito, inclusive no replay de criação

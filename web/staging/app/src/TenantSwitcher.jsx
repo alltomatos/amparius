@@ -128,6 +128,7 @@ export function TenantSwitcher({
     <div class="flex min-w-0 items-center gap-2">
       {state.status !== "empty" && state.status !== "load-error" && (
         <select
+          data-company-switcher
           aria-label={t("shell.company.switch")}
           disabled={state.status === "loading"}
           value={state.active || ""}

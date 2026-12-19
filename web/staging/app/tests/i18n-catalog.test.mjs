@@ -14,7 +14,9 @@ for (const [base, prefix] of [["login", "login."], ["shell", ""], ["finance", "f
       for (const key of Object.keys(fallback)) {
         // #273: centro de custo tem textos pt-BR nesta entrega.
         if (key.startsWith("finance.payments.") || key.startsWith("finance.costCenter.") ||
-            key.startsWith("finance.bankAccounts.") || key.startsWith("finance.cashPoints.")) delete fallback[key];
+            key.startsWith("finance.bankAccounts.") || key.startsWith("finance.cashPoints.") ||
+            // #277: lote de tesouraria só em pt-BR (es-419 adiado, decisão de 10/12/2026).
+            key.startsWith("finance.cashBatch.") || key.startsWith("finance.common.")) delete fallback[key];
       }
     }
     for (const locale of ["es-419"]) {

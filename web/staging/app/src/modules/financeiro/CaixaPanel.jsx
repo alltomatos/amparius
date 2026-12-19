@@ -11,6 +11,7 @@
 import { useMessages } from "../../i18n.js";
 import { useToleranceText } from "./ToleranceSnapshot.jsx";
 import messages from "../../locales/finance.pt-BR.json";
+import { Suspense, lazy } from "preact/compat";
 import { useRef, useState } from "preact/hooks";
 import { QueryClientProvider, useQueryClient } from "@tanstack/preact-query";
 
@@ -24,6 +25,9 @@ import { CashPointsPanel } from "./CashPointsPanel.jsx";
 import { CashTolerancePanel } from "./CashTolerancePanel.jsx";
 import { configureTolerance } from "./cash-tolerances.js";
 import { CashDialogLoader } from "./CashDialogLoader.jsx";
+
+// Lote de tesouraria: chunk próprio, só baixado ao abrir (orçamento do Financeiro).
+const CashBatchPanel = lazy(() => import("./CashBatchPanel.jsx"));
 
 export function CaixaPanel({ ctx, detailId }) {
   const [showPoints, setShowPoints] = useState(false);
@@ -54,6 +58,7 @@ function CaixaView({ user, api, detailId, ctx, scope, showPoints, togglePoints }
   const [selectedId, setSelectedId] = useState(detailId || null);
   const [openDialog, setOpenDialog] = useState(false);
   const [showTolerance, setShowTolerance] = useState(false);
+  const [showBatches, setShowBatches] = useState(false);
   const [notice, setNotice] = useState(null);
   const openTriggerRef = useRef(null);
 
@@ -118,6 +123,13 @@ function CaixaView({ user, api, detailId, ctx, scope, showPoints, togglePoints }
             onClick={togglePoints}>{t("finance.cashPoints.title")}</Button>
         </div>
         {showPoints && <CashPointsPanel ctx={ctx} scope={scope} canWrite={canWrite} />}
+      </div>}
+
+      {scope && user.effectivePermissions?.includes("finance:read") && <div class="grid min-w-0 gap-3">
+        <div><Button type="button" variant="outline" aria-expanded={showBatches}
+          onClick={() => setShowBatches(!showBatches)}>{t("finance.cashBatch.open")}</Button></div>
+        {showBatches && <Suspense fallback={<p class="text-sm text-muted-foreground" role="status">{t("finance.cashBatch.loading")}</p>}>
+          <CashBatchPanel ctx={ctx} scope={scope} user={user} /></Suspense>}
       </div>}
 
       {scope && (user.effectivePermissions?.includes("finance:read") || user.effectivePermissions?.includes(configureTolerance)) && <div class="grid min-w-0 gap-3">

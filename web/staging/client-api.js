@@ -66,6 +66,14 @@
       if (typeof payload.approval_id === "string" && payload.approval_id) {
         err.approvalId = payload.approval_id;
       }
+      // Tolerância aplicada vem na raiz do 409 CASH_TOLERANCE_EXCEEDED (nunca
+      // em details, que no lote carrega a representação do lote).
+      if ("tolerance_applied_level" in payload) {
+        err.toleranceAppliedLevel = typeof payload.tolerance_applied_level === "string"
+          ? payload.tolerance_applied_level : null;
+        err.toleranceAppliedCents = Number.isSafeInteger(payload.tolerance_applied_cents)
+          ? BigInt(payload.tolerance_applied_cents) : null;
+      }
       return err;
     }
     // Envelope dev do middleware de escopo: { error: { code, message } }.
@@ -856,6 +864,129 @@
       return cashMovementFrom(payload);
     }
 
+    // --- #277: lote de tesouraria (somente online; nada vai para fila) ---
+    //
+    // Contrato: internal/modules/finance/cash_batch_http.go. Contagem cega:
+    // `expected/counted/difference` só existem quando o servidor os devolve;
+    // aqui ausência vira null (nunca zero) para a tela não inventar valor.
+    function optionalCents(value, field) {
+      return value === undefined ? null : requireCents(value, field, { nullable: true });
+    }
+
+    function cashBatchFrom(raw) {
+      if (!raw || typeof raw !== "object" || typeof raw.id !== "string" || typeof raw.status !== "string" ||
+          !Number.isSafeInteger(raw.version) || !Array.isArray(raw.items) || !Array.isArray(raw.methods)) {
+        throw invalidReadResponse();
+      }
+      return {
+        id: raw.id,
+        companyId: raw.company_id || null,
+        destinationSessionId: raw.destination_session_id || null,
+        status: raw.status,
+        version: raw.version,
+        requiresApproval: raw.requires_approval === true,
+        approvalId: raw.approval_id || null,
+        toleranceAppliedCents: optionalCents(raw.tolerance_applied_cents, "tolerance_applied_cents"),
+        toleranceAppliedLevel: typeof raw.tolerance_applied_level === "string" ? raw.tolerance_applied_level : null,
+        note: raw.note || "",
+        closedAt: raw.closed_at || null,
+        importedAt: raw.imported_at || null,
+        counting: raw.counting !== false,
+        crossCompanyHistoricalCount: Number.isSafeInteger(raw.cross_company_historical_count)
+          ? raw.cross_company_historical_count : 0,
+        expectedCents: optionalCents(raw.expected_amount_cents, "expected_amount_cents"),
+        countedCents: optionalCents(raw.counted_amount_cents, "counted_amount_cents"),
+        differenceCents: optionalCents(raw.difference_amount_cents, "difference_amount_cents"),
+        items: raw.items.map((item) => ({
+          sessionId: item.session_id,
+          justification: item.justification || "",
+          releasedAt: item.released_at || null,
+          expectedCents: optionalCents(item.expected_amount_cents, "expected_amount_cents"),
+          countedCents: optionalCents(item.counted_amount_cents, "counted_amount_cents"),
+          differenceCents: optionalCents(item.difference_amount_cents, "difference_amount_cents"),
+        })),
+        methods: raw.methods.map((method) => ({
+          method: method.method,
+          justification: method.justification || "",
+          counted: method.status === "counted",
+          expectedCents: optionalCents(method.expected_amount_cents, "expected_amount_cents"),
+          countedCents: optionalCents(method.counted_amount_cents, "counted_amount_cents"),
+          differenceCents: optionalCents(method.difference_amount_cents, "difference_amount_cents"),
+        })),
+      };
+    }
+
+    function requireVersion(value) {
+      if (!Number.isSafeInteger(value) || value < 1) throw invalidAmountError("expected_version");
+      return value;
+    }
+
+    async function listCashBatches({ status, limit, signal } = {}) {
+      const payload = await privateRead("/v1/finance/cash-batches", { status, limit: limit || 100 }, readCentsJSON, signal);
+      if (!Array.isArray(payload?.items)) throw invalidReadResponse();
+      return payload.items.map(cashBatchFrom);
+    }
+
+    async function getCashBatch(id, signal) {
+      const payload = await privateRead("/v1/finance/cash-batches/" + requireId(id, "Lote"), undefined, readCentsJSON, signal);
+      return cashBatchFrom(payload);
+    }
+
+    async function createCashBatch({ sessionIds, destinationSessionId, idempotencyKey } = {}) {
+      if (!Array.isArray(sessionIds) || !sessionIds.length) throw invalidAmountError("session_ids");
+      const body = { session_ids: sessionIds.map((id) => String(id)) };
+      if (destinationSessionId) body.destination_session_id = String(destinationSessionId);
+      const payload = await privateWrite("/v1/finance/cash-batches", body, idempotencyHeaders(idempotencyKey), "POST", readCentsJSON);
+      return cashBatchFrom(payload);
+    }
+
+    async function addCashBatchSession(id, { sessionId, expectedVersion } = {}) {
+      const payload = await privateWrite("/v1/finance/cash-batches/" + requireId(id, "Lote") + "/sessions",
+        { session_id: requireId(sessionId, "Sessão de caixa") && String(sessionId), expected_version: requireVersion(expectedVersion) },
+        undefined, "POST", readCentsJSON);
+      return cashBatchFrom(payload);
+    }
+
+    async function releaseCashBatchSession(id, sessionId, { expectedVersion } = {}) {
+      const payload = await privateWrite(
+        "/v1/finance/cash-batches/" + requireId(id, "Lote") + "/sessions/" + requireId(sessionId, "Sessão de caixa") + "/release",
+        { expected_version: requireVersion(expectedVersion) }, undefined, "POST", readCentsJSON);
+      return cashBatchFrom(payload);
+    }
+
+    // Incremental: methods/items levam só o que mudou nesta chamada.
+    async function countCashBatch(id, { expectedVersion, methods = [], items = [] } = {}) {
+      const payload = await privateWrite("/v1/finance/cash-batches/" + requireId(id, "Lote") + "/count", {
+        expected_version: requireVersion(expectedVersion),
+        methods: methods.map((m) => {
+          const entry = { method: String(m.method), counted_amount_cents: wireCents(m.countedCents, "counted_amount_cents") };
+          if (m.justification) entry.justification = String(m.justification);
+          return entry;
+        }),
+        items: items.map((i) => ({ session_id: String(i.sessionId), justification: String(i.justification) })),
+      }, undefined, "POST", readCentsJSON);
+      return cashBatchFrom(payload);
+    }
+
+    async function closeCashBatch(id, { expectedVersion } = {}) {
+      const payload = await privateWrite("/v1/finance/cash-batches/" + requireId(id, "Lote") + "/close",
+        { expected_version: requireVersion(expectedVersion) }, undefined, "POST", readCentsJSON);
+      return cashBatchFrom(payload);
+    }
+
+    async function cancelCashBatch(id, { expectedVersion } = {}) {
+      const payload = await privateWrite("/v1/finance/cash-batches/" + requireId(id, "Lote") + "/cancel",
+        { expected_version: requireVersion(expectedVersion) }, undefined, "POST", readCentsJSON);
+      return cashBatchFrom(payload);
+    }
+
+    async function importCashBatch(id, { destinationSessionId } = {}) {
+      const body = destinationSessionId ? { destination_session_id: String(destinationSessionId) } : {};
+      const payload = await privateWrite("/v1/finance/cash-batches/" + requireId(id, "Lote") + "/import",
+        body, undefined, "POST", readCentsJSON);
+      return cashBatchFrom(payload);
+    }
+
     // --- AUTH-01D.1: login/refresh/logout do emissor próprio de tenant ---
     //
     // Estas três funções não dependem de `mode`/`configured`: o login ocorre
@@ -993,6 +1124,15 @@
       openCashSession,
       closeCashSession,
       recordCashMovement,
+      listCashBatches,
+      getCashBatch,
+      createCashBatch,
+      addCashBatchSession,
+      releaseCashBatchSession,
+      countCashBatch,
+      closeCashBatch,
+      cancelCashBatch,
+      importCashBatch,
     };
   }
 

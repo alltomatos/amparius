@@ -1303,3 +1303,34 @@ test("#275: lista e altera pontos pelo contrato, sem empresa no corpo ou chave i
   await assert.rejects(api.updateCashPointStatus("p1", { status: "active", expected_version: 1 }),
     (error) => error.status === 409 && error.code === "VERSION_CONFLICT");
 });
+
+test("#277: lote de tesouraria usa o contrato, chave idempotente só na criação e valores em BigInt", async () => {
+  const wire = {
+    id: "b1", company_id: "c", status: "draft", version: 2, items: [{ session_id: "s1", expected_amount_cents: 1000 }],
+    methods: [{ method: "cash", status: "pending" }, { method: "pix", status: "counted", counted_amount_cents: 0, expected_amount_cents: 500, difference_amount_cents: -500 }],
+    tolerance_applied_cents: null, tolerance_applied_level: null,
+  };
+  const fetch = captureFetch([mockResponse(200, { items: [wire] }), mockResponse(201, wire), mockResponse(200, wire), mockResponse(200, wire),
+    mockResponse(409, { code: "CASH_TOLERANCE_EXCEEDED", approval_id: "ap-1", tolerance_applied_level: "company", tolerance_applied_cents: 300, details: { id: "b1" } })]);
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  const list = await api.listCashBatches({ status: "draft", limit: 100 });
+  assert.equal(list.length, 1);
+  assert.match(fetch.calls[0].url, /cash-batches\?.*status=draft/);
+  const created = await api.createCashBatch({ sessionIds: ["s1", "s2"], idempotencyKey: "k-1" });
+  assert.equal(created.items[0].expectedCents, 1000n);
+  assert.equal(created.methods[0].counted, false);
+  assert.equal(created.methods[1].countedCents, 0n);
+  assert.equal(created.toleranceAppliedLevel, null);
+  assert.equal(created.toleranceAppliedCents, null);
+  assert.equal(fetch.calls[1].init.headers["Idempotency-Key"], "k-1");
+  assert.deepEqual(JSON.parse(fetch.calls[1].init.body), { session_ids: ["s1", "s2"] });
+  await api.countCashBatch("b1", { expectedVersion: 2, methods: [{ method: "pix", countedCents: 0n }], items: [] });
+  assert.deepEqual(JSON.parse(fetch.calls[2].init.body), { expected_version: 2, methods: [{ method: "pix", counted_amount_cents: 0 }], items: [] });
+  assert.equal(fetch.calls[2].init.headers["Idempotency-Key"], undefined);
+  await assert.rejects(api.closeCashBatch("b1", {}), /expected_version/);
+  assert.equal((await api.closeCashBatch("b1", { expectedVersion: 3 })).status, "draft");
+  assert.equal(JSON.parse(fetch.calls[3].init.body).expected_version, 3);
+  await assert.rejects(api.closeCashBatch("b1", { expectedVersion: 3 }), (error) =>
+    error.code === "CASH_TOLERANCE_EXCEEDED" && error.approvalId === "ap-1" && error.toleranceAppliedLevel === "company" &&
+    error.toleranceAppliedCents === 300n && error.details.id === "b1");
+});

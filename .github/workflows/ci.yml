@@ -3,7 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore: ['docs/**', '**/*.md']
   pull_request:
+    paths-ignore: ['docs/**', '**/*.md']
 
 permissions:
   contents: read
@@ -13,7 +15,45 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      go: ${{ steps.filter.outputs.go }}
+      web: ${{ steps.filter.outputs.web }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            go:
+              - '.github/workflows/ci.yml'
+              - 'cmd/**'
+              - 'internal/**'
+              - 'relay/**'
+              - '**/*.go'
+              - 'go.mod'
+              - 'go.sum'
+              - 'migrations/**'
+              - 'docker/**'
+              - 'Dockerfile'
+              - 'docker-compose.yml'
+              - 'scripts/**'
+            web:
+              - '.github/workflows/ci.yml'
+              - 'web/**'
+              - 'deploy/**'
+              - 'assets/**'
+              - 'scripts/**'
+
   go:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     name: Go (testes com PostgreSQL)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -114,6 +154,8 @@ jobs:
         run: go test ./... -count=1 -p 1 -timeout 20m
 
   web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     name: Client web (testes e build)
     runs-on: ubuntu-latest
     timeout-minutes: 15

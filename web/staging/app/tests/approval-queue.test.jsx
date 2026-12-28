@@ -12,11 +12,11 @@ const pending = {
   requested_at: "2026-12-06T00:00:00Z",
 };
 
-function mount({ permissions = [read, approve], rows = [pending], detailId, decide, listBankAccounts } = {}) {
+function mount({ permissions = [read, approve], rows = [pending], detail = rows[0], detailId, decide, listBankAccounts, extra } = {}) {
   const user = { id: "operator", companyId: "company", effectivePermissions: permissions };
   const claims = btoa(JSON.stringify({ tenant_id: "tenant", sub: user.id, company_id: user.companyId }));
   const session = { currentUser: () => user, getAccessToken: () => "header." + claims + ".signature" };
-  const api = { listApprovals: vi.fn().mockResolvedValue(rows), decideApproval: decide || vi.fn(), listBankAccounts };
+  const api = { listApprovals: vi.fn().mockResolvedValue(rows), getApproval: vi.fn().mockResolvedValue(detail), decideApproval: decide || vi.fn(), listBankAccounts, ...extra };
   const { unmount } = render(<QueryClientProvider client={new QueryClient()}>
     <ApprovalQueue ctx={{ session, clientAPI: api }} detailId={detailId} />
   </QueryClientProvider>);
@@ -84,9 +84,9 @@ it.each([
   const detail = mount({ rows: [row], detailId: "a1", decide: vi.fn().mockResolvedValue({}) });
   expect(await screen.findByText(requester)).toBeVisible();
   const confirm = await open();
-  detail.listApprovals.mockResolvedValue([{
+  detail.getApproval.mockResolvedValue({
     ...row, status: "approved", decided_by: "123456ab-cdef", decided_by_name: decidedName,
-  }]);
+  });
   fireEvent.click(confirm);
   expect(await screen.findByText(decidedName || "123456ab")).toBeVisible();
 });
@@ -94,7 +94,7 @@ it.each([
 it("3: recarrega a decisão real após conflito concorrente", async () => {
   const api = mount({ detailId: "a1", decide: vi.fn().mockRejectedValue({ status: 409, code: "APPROVAL_ALREADY_DECIDED" }) });
   const button = await open();
-  api.listApprovals.mockResolvedValue([{ ...pending, status: "rejected" }]);
+  api.getApproval.mockResolvedValue({ ...pending, status: "rejected" });
   fireEvent.click(button);
   expect(await screen.findByText("Este pedido já foi decidido por outra pessoa.")).toBeVisible();
   expect(await screen.findByText("Rejeitado")).toBeVisible();
@@ -159,11 +159,12 @@ it("9: offline bloqueia a confirmação e não reenvia ao reconectar", async () 
   expect(api.decideApproval).not.toHaveBeenCalled();
 });
 
-it("busca todos os status pelo link direto, inclusive pedidos decididos", async () => {
+it("busca pedido decidido pelo link direto sem depender da lista", async () => {
   const api = mount({ detailId: "a1&titulo=t1", rows: [{ ...pending, status: "approved", subject_type: "installment" }] });
   expect(await screen.findByText("Aprovado")).toBeVisible();
   expect(screen.getByRole("link", { name: "Voltar ao título" })).toHaveAttribute("href", "#/m/financeiro/parcelas?id=t1");
-  expect(api.listApprovals).toHaveBeenCalledWith({ status: undefined });
+  expect(api.getApproval).toHaveBeenCalledWith("a1", expect.anything());
+  expect(api.listApprovals).not.toHaveBeenCalled();
 });
 
 it("trata COMPANY_NOT_ALLOWED retornado pelo servidor", async () => {
@@ -183,18 +184,20 @@ describe.each([
     const heading = screen.getByRole("heading", { level: 2 });
     const confirm = await open();
     let finishRefetch;
-    api.listApprovals.mockImplementation(() => new Promise((resolve) => {
+    const readApproval = detailId ? api.getApproval : api.listApprovals;
+    readApproval.mockImplementation(() => new Promise((resolve) => {
       finishRefetch = resolve;
     }));
 
     try {
       fireEvent.click(confirm);
-      await waitFor(() => expect(api.listApprovals).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(readApproval).toHaveBeenCalledTimes(2));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       expect(trigger).toBeDisabled();
       await waitFor(() => expect(heading).toHaveFocus());
     } finally {
-      finishRefetch?.([{ ...pending, status: "approved" }]);
+      const approved = { ...pending, status: "approved" };
+      finishRefetch?.(detailId ? approved : [approved]);
     }
   });
 
@@ -247,4 +250,15 @@ it("exibe snapshot da aprovação e bloqueia a decisão com autoria indeterminad
   expect(screen.queryByText("uuid-bruto")).toBeNull();
   expect(screen.queryByText("Nome pessoal")).toBeNull();
   expect(api.decideApproval).not.toHaveBeenCalled();
+});
+
+it("404 no detalhe é opaco, mesmo se o pedido estiver na lista simulada", async () => {
+  const api = mount({ detailId: "a1", extra: {
+    getApproval: vi.fn().mockRejectedValue({ status: 404, message: "referência interna" }),
+  } });
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(/pedido.*(encontrado|disponível)/i);
+  expect(alert).not.toHaveTextContent("referência interna");
+  expect(screen.queryByRole("button", { name: "Aprovar" })).toBeNull();
+  expect(api.listApprovals).not.toHaveBeenCalled();
 });

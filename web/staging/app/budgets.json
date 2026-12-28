@@ -25,6 +25,12 @@
       "source": "production",
       "maxJsGzipBytes": 6000
     },
+    "lote-tesouraria": {
+      "entry": "src/modules/financeiro/CashBatchPanel.jsx",
+      "source": "production",
+      "incrementalFrom": "src/modules/financeiro/index.js",
+      "maxJsGzipBytes": 32000
+    },
     "financeiro": {
       "entry": "src/entries/financeiro.js",
       "maxJsGzipBytes": 90000

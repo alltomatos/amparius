@@ -236,7 +236,14 @@ for (const [name, flow] of flows) {
     console.error(`build: fluxo ${name} (${flow.entry}) não gerou saída na medição.`);
     process.exit(1);
   }
-  const files = closure(metaOutputs, entry, { includeDynamic: !!flow.includeDynamic });
+  let files = closure(metaOutputs, entry, { includeDynamic: !!flow.includeDynamic });
+  if (flow.incrementalFrom) {
+    const baseEntry = findEntryOutput(metaOutputs, flow.incrementalFrom);
+    if (!baseEntry) throw new Error(`build: fluxo base de ${name} não encontrado: ${flow.incrementalFrom}`);
+    const baseFiles = new Set(closure(metaOutputs, baseEntry));
+    if (baseFiles.has(absKey(entry))) throw new Error(`build: ${name} entrou no grafo estático do fluxo base`);
+    files = files.filter((file) => !baseFiles.has(file));
+  }
   if (flow.withAppEntry) {
     const shared = new Set(files.map(absKey));
     for (const file of closure(metaOutputs, entryJs)) {

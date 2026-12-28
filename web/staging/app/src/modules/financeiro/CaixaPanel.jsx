@@ -55,10 +55,13 @@ function CaixaView({ user, api, detailId, ctx, scope, showPoints, togglePoints }
   const toleranceText = useToleranceText();
   const client = useQueryClient();
   const [status, setStatus] = useState("all");
-  const [selectedId, setSelectedId] = useState(detailId || null);
+  const params = new URLSearchParams("id=" + (detailId || ""));
+  const routeId = params.get("id");
+  const batchId = routeId?.startsWith("batch:") ? routeId.slice(6) : null;
+  const [selectedId, setSelectedId] = useState(batchId ? null : routeId || null);
   const [openDialog, setOpenDialog] = useState(false);
   const [showTolerance, setShowTolerance] = useState(false);
-  const [showBatches, setShowBatches] = useState(false);
+  const [showBatches, setShowBatches] = useState(Boolean(batchId));
   const [notice, setNotice] = useState(null);
   const openTriggerRef = useRef(null);
 
@@ -129,7 +132,7 @@ function CaixaView({ user, api, detailId, ctx, scope, showPoints, togglePoints }
         <div><Button type="button" variant="outline" aria-expanded={showBatches}
           onClick={() => setShowBatches(!showBatches)}>{t("finance.cashBatch.open")}</Button></div>
         {showBatches && <Suspense fallback={<p class="text-sm text-muted-foreground" role="status">{t("finance.cashBatch.loading")}</p>}>
-          <CashBatchPanel ctx={ctx} scope={scope} user={user} /></Suspense>}
+          <CashBatchPanel ctx={ctx} scope={scope} user={user} batchId={batchId} rejectionId={params.get("rejeicao")} /></Suspense>}
       </div>}
 
       {scope && (user.effectivePermissions?.includes("finance:read") || user.effectivePermissions?.includes(configureTolerance)) && <div class="grid min-w-0 gap-3">

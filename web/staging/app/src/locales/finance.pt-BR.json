@@ -438,5 +438,6 @@
   "finance.cash.self_approval": "Quem realizou ou solicitou o fechamento não pode decidir sobre a própria aprovação.",
   "finance.common.notFound": "Não encontrado.",
   "finance.common.genericError": "Não foi possível concluir a operação. Nada foi alterado até confirmarmos; tente novamente.",
+  "finance.cashBatch.loading": "Carregando lotes de tesouraria…",
   "finance.cashBatch.open": "Lotes de tesouraria"
 }

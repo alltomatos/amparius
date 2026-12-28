@@ -37,6 +37,7 @@ function approvalsCtx({ permissions = [read, approve], rows = [pending], decide 
   const claims = btoa(JSON.stringify({ tenant_id: "tenant", sub: user.id, company_id: user.companyId }));
   const api = {
     listApprovals: vi.fn().mockResolvedValue(rows),
+    getApproval: vi.fn(async (id) => rows.find((row) => row.approval_id === id)),
     listCompanies: vi.fn().mockResolvedValue({ items: [] }),
     decideApproval: decide || vi.fn().mockResolvedValue({}),
   };

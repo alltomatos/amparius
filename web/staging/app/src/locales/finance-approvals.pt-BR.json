@@ -34,6 +34,8 @@
   "finance.approvals.error_generic": "Não foi possível registrar a decisão. Tente de novo.",
   "finance.approvals.error_load": "Não foi possível carregar os pedidos de aprovação. Tente novamente.",
   "finance.approvals.self_reason": "Você solicitou este pedido e não pode decidi-lo.",
+  "finance.approvals.cash_reference_unavailable": "Referência de caixa indisponível",
+  "finance.approvals.return_to_batch": "Voltar ao lote para recompor as sessões",
   "finance.approvals.title": "Aprovações financeiras",
   "finance.approvals.title_detail": "Pedido de aprovação",
   "finance.approvals.back_to_queue": "Voltar para a fila",

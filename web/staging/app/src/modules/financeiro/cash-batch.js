@@ -84,8 +84,8 @@ export function isCancellable(batch) {
  */
 export function toleranceView(cents, level) {
   if (level == null && cents == null) return { kind: "unknownLegacy" };
-  if (level === "none" || cents === 0n) return { kind: "none" };
-  if (level === "company" || level === "tenant") return { kind: "level", level, cents };
+  if (level === "none" && cents === 0n) return { kind: "none" };
+  if (cents != null && (level === "company" || level === "tenant")) return { kind: "level", level, cents };
   return { kind: "unknownLegacy" };
 }
 
@@ -128,6 +128,7 @@ export function destinationSessions(sessions, points, companyId, batch) {
 export function batchErrorView(err, { online = true, context = "action", resolveSession } = {}) {
   if (!online) return { key: "finance.cashBatch.offlineBlocked", values: {} };
   const code = err?.code ? String(err.code).split(".").at(-1) : "";
+  if (err?.status === 404) return { key: "finance.common.notFound", values: {} };
   switch (code) {
     case "OFFLINE":
       return { key: "finance.cashBatch.offlineBlocked", values: {}, flag: "reload" };
@@ -210,10 +211,9 @@ export function buildCountPayload(batch, draft) {
     methods.push({ method: method.method, countedCents: cents, justification });
   }
   const items = [];
-  for (const [sessionId, value] of Object.entries(draft.items || {})) {
-    const text = String(value || "").trim();
-    const current = (batch.items.find((item) => item.sessionId === sessionId) || {}).justification;
-    if (text && text !== current) items.push({ sessionId, justification: text });
+  for (const { sessionId, justification } of activeItems(batch)) {
+    const text = String(draft.items?.[sessionId] || "").trim();
+    if (text && text !== justification) items.push({ sessionId, justification: text });
   }
   return { methods, items };
 }

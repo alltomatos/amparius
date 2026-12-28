@@ -29,4 +29,3 @@ export function Feedback({ feedback, t, children }) {
 export function statusLabel(status, t) {
   return t("finance.cashBatch.status." + (BATCH_STATUSES.includes(status) ? status : "unknown"));
 }
-

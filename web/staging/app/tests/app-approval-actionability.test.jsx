@@ -33,7 +33,13 @@ it("aplica os motivos vindos da API na lista e no detalhe", async () => {
     { ...pending, approval_id: "legacy" },
   );
   const fetchImpl = vi.fn(async (url) => {
-    switch (new URL(url, location.origin).pathname) {
+    const { pathname } = new URL(url, location.origin);
+    const detail = pathname.match(/^\/v1\/finance\/approvals\/([^/]+)$/);
+    if (detail) {
+      const item = items.find((row) => row.approval_id === detail[1]);
+      return item ? Response.json(item) : Response.json({}, { status: 404 });
+    }
+    switch (pathname) {
       case "/v1/auth/login":
         return Response.json({ accessToken, refreshToken: "refresh", accessTokenExpiresIn: 600, user });
       case "/v1/users/me/visible-modules":

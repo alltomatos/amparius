@@ -233,6 +233,8 @@
   "finance.approvals.error_generic": "No se pudo registrar la decisión. Inténtelo de nuevo.",
   "finance.approvals.error_load": "No se pudieron cargar las solicitudes de aprobación. Inténtelo de nuevo.",
   "finance.approvals.self_reason": "Usted presentó esta solicitud y no puede decidirla.",
+  "finance.approvals.cash_reference_unavailable": "Referencia de caja no disponible",
+  "finance.approvals.return_to_batch": "Volver al lote para volver a seleccionar las sesiones",
   "finance.approvals.title": "Aprobaciones financieras",
   "finance.approvals.title_detail": "Solicitud de aprobación",
   "finance.approvals.back_to_queue": "Volver a la cola",

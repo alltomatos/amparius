@@ -10,6 +10,8 @@ import { useMessages } from "../../i18n.js";
 import messages from "../../locales/finance-approvals.pt-BR.json";
 import { bankAccountLabel, bankAccountsKey, loadBankAccounts } from "./bank-accounts.js";
 import { indeterminateAuthor, toleranceLabel, useToleranceText } from "./ToleranceSnapshot.jsx";
+import { activeItems } from "./cash-batch.js";
+import { batchKey, useBatchReconciliation, useSessionLabels } from "./cash-batch-data.js";
 import { formatCents } from "./format.js";
 import { formatPaymentDate, TITLE_LIST } from "./title-settlement.js";
 
@@ -39,6 +41,8 @@ const blockedReasonKeys = {
 };
 const pageSize = 20;
 const cashApproval = (row) => row.kind === "cash_close" || row.kind === "cash_batch";
+const isBatch = (row) => row?.kind === "cash_batch";
+const isRequester = (row, userId) => row.requested_by === userId || (cashApproval(row) && row.performed_by === userId);
 const abbreviated = (id) => id ? id.slice(0, 8) : "—";
 const typeLabel = (row, t) => t(kindKeys[row.kind]?.[0] || "kind_other");
 const detailLink = (row) => APPROVAL_QUEUE + "?id=" + encodeURIComponent(row.approval_id);
@@ -64,7 +68,7 @@ function DecisionButtons({ row, user, blocked, onDecision, t }) {
     : t(blockedReasonKeys[row.blocked_reason] ?? "not_decidable_reason")
     : !permission || !user.effectivePermissions.includes(permission)
     ? t("error_cannot_decide")
-    : row.requested_by === user.id ? t("self_reason")
+    : isRequester(row, user.id) ? t("self_reason")
       : row.company_id !== user.companyId ? t("error_company_not_allowed") : "";
   const disabled = Boolean(reason) || blocked;
   return <div class="flex min-w-0 max-w-full flex-wrap gap-2">
@@ -76,6 +80,33 @@ function DecisionButtons({ row, user, blocked, onDecision, t }) {
     ))}
     {reason && <span class="min-w-0 max-w-full whitespace-normal break-words text-sm">{unavailable && <Badge variant="secondary">{t("not_actionable")}</Badge>} {reason}</span>}
   </div>;
+}
+
+function CashApprovalReference({ row, ctx, scope, online, t, compact }) {
+  const api = ctx.clientAPI;
+  const batch = useQuery({
+    queryKey: batchKey(scope, "detail", row.subject_id),
+    queryFn: ({ signal }) => api.getCashBatch(row.subject_id, signal),
+    enabled: online && isBatch(row) && Boolean(row.subject_id && api.getCashBatch),
+    retry: false,
+  });
+  const points = useQuery({
+    queryKey: batchKey(scope, "points"),
+    queryFn: ({ signal }) => api.listCashPoints({ signal }),
+    enabled: online && Boolean(api.listCashPoints),
+    retry: false,
+  });
+  const ids = isBatch(row)
+    ? (row.status === "rejected" ? batch.data?.items || [] : activeItems(batch.data)).map((item) => item.sessionId)
+    : [row.subject_id];
+  const visibleIds = compact ? ids.slice(0, 1) : ids;
+  const labels = useSessionLabels(ctx, scope, visibleIds, new Map((points.isError ? [] : points.data || [])
+    .map((point) => [point.id, point])), { enabled: online });
+  const references = [...new Set(visibleIds.map(labels).filter(Boolean).map((parts) => {
+    const date = row.kind === "cash_close" ? parts.abertura : parts.fechamento;
+    return [parts.ponto, date !== "—" && date].filter(Boolean).join(" · ");
+  }).filter(Boolean))];
+  return references.join("; ") || t("cash_reference_unavailable");
 }
 
 function Queue({ ctx, user, scope, detailId, titleId, fromPayable, t }) {
@@ -95,17 +126,26 @@ function Queue({ ctx, user, scope, detailId, titleId, fromPayable, t }) {
   const sending = useRef(false);
   const trigger = useRef(null);
   const prefix = ["finance-approvals", scope.tenantId, scope.companyId, scope.userId];
-  const queryStatus = detailId ? "" : status;
+  const queryStatus = status;
   const list = useQuery({
     queryKey: [...prefix, queryStatus],
     queryFn: () => api.listApprovals({ status: queryStatus || undefined }),
     retry: false,
-    enabled: online,
+    enabled: online && !detailId,
   });
+  const detail = useQuery({
+    queryKey: [...prefix, "detail", detailId],
+    queryFn: ({ signal }) => api.getApproval(detailId, signal),
+    retry: false,
+    enabled: online && Boolean(detailId),
+  });
+  const source = detailId ? detail : list;
+  const reconcile = useBatchReconciliation(online, () => source.refetch({ throwOnError: true }));
+  const row = detail.isSuccess ? detail.data : null;
   const companies = useQuery({
     queryKey: [...prefix, "companies"],
     queryFn: () => api.listCompanies(),
-    enabled: online && Boolean(list.data) && !list.isError && Boolean(api.listCompanies),
+    enabled: online && Boolean(source.data) && !source.isError && Boolean(api.listCompanies),
     retry: false,
   });
   const companyName = (id) => companies.data?.items.find((item) => item.id === id)?.legalName || "—";
@@ -120,8 +160,8 @@ function Queue({ ctx, user, scope, detailId, titleId, fromPayable, t }) {
     };
   }, []);
   useEffect(() => {
-    if (list.error?.status === 429) throttle(list.error);
-  }, [list.error]);
+    if (source.error?.status === 429) throttle(source.error);
+  }, [source.error]);
   useEffect(() => {
     if (!retryAt) return;
     const timer = setTimeout(() => setRetryAt(0), Math.max(0, retryAt - Date.now()));
@@ -140,14 +180,15 @@ function Queue({ ctx, user, scope, detailId, titleId, fromPayable, t }) {
   }
 
   const rows = list.data || [];
-  const target = rows.find((row) => row.approval_id === confirmation?.id);
-  const blocked = !online || retryAt > 0 || busy || list.isError || list.isFetching;
+  const target = detailId ? (row?.approval_id === confirmation?.id ? row : null)
+    : rows.find((item) => item.approval_id === confirmation?.id);
+  const blocked = !online || retryAt > 0 || busy || reconcile.blocked || source.isError || source.isFetching;
   const cannotConfirm = blocked || target?.status !== "pending" || target.actionable === false;
   async function submit(event) {
     event.preventDefault();
     const active = accessScope(ctx);
-    if (sending.current || cannotConfirm || !navigator.onLine ||
-        target.company_id !== scope.companyId || target.requested_by === scope.userId ||
+    if (sending.current || cannotConfirm || !reconcile.canSend() ||
+        target.company_id !== scope.companyId || isRequester(target, scope.userId) ||
         !ctx.session.currentUser?.()?.effectivePermissions?.includes(kindKeys[target.kind]?.[1]) ||
         active?.tenantId !== scope.tenantId || active?.companyId !== scope.companyId || active?.userId !== scope.userId) return;
     sending.current = true;
@@ -157,14 +198,16 @@ function Queue({ ctx, user, scope, detailId, titleId, fromPayable, t }) {
       await api.decideApproval(target.approval_id, { decision: confirmation.value, note: note.trim() || undefined });
       setConfirmation(null);
       setFeedback(t("feedback_" + confirmation.value));
-      await cache.invalidateQueries({ queryKey: prefix });
+      await refresh();
     } catch (error) {
       if (error.status === 429) throttle(error);
       setFeedback(t(errorKeys[error.code] ||
         { 429: LIMITED, 403: "error_forbidden", 404: "error_not_found" }[error.status] || "error_generic"));
       if ([403, 404, 409].includes(error.status)) {
         setConfirmation(null);
-        await cache.invalidateQueries({ queryKey: prefix });
+        await refresh();
+      } else if (!error.status || error.status >= 500) {
+        await reconcile.reconcile();
       }
     } finally {
       sending.current = false;
@@ -172,20 +215,25 @@ function Queue({ ctx, user, scope, detailId, titleId, fromPayable, t }) {
     }
   }
 
-  const row = detailId && rows.find((item) => item.approval_id === detailId);
+  async function refresh() {
+    await Promise.all([
+      cache.invalidateQueries({ queryKey: prefix }),
+      cache.invalidateQueries({ queryKey: batchKey(scope) }),
+    ]);
+  }
   const accountId = row?.kind === "payment_release" ? row.bank_account_id : null;
   const accountCompany = row?.company_id;
   const canLoadAccount = Boolean(accountId && accountCompany && api.listBankAccounts);
   const accounts = useQuery({
     queryKey: bankAccountsKey(scope.tenantId, scope.userId, scope.companyId, accountCompany, "all"),
     queryFn: ({ signal }) => loadBankAccounts(api, accountCompany, { status: null }, signal),
-    enabled: online && canLoadAccount && !list.isError,
+    enabled: online && canLoadAccount && !source.isError,
     retry: false,
   });
   const account = accounts.isError ? null : accounts.data?.find((item) => item.id === accountId);
   const accountName = account ? bankAccountLabel(account) : online && canLoadAccount && accounts.isPending
     ? t("loading") : t("account_unavailable");
-  if (list.error?.status === 403) return <p role="alert">{t("denied")}</p>;
+  if (source.error?.status === 403) return <p role="alert">{t("denied")}</p>;
   const filtered = rows.filter((item) => (!status || item.status === status) &&
     (!kind || item.kind === kind) && (!activeOnly || item.company_id === scope.companyId));
   if (status === "pending") filtered.sort((a, b) => (a.actionable === false) - (b.actionable === false));
@@ -207,12 +255,14 @@ function Queue({ ctx, user, scope, detailId, titleId, fromPayable, t }) {
     {detailId && <a class="underline" href={APPROVAL_QUEUE}>{t("back_to_queue")}</a>}
     {!online && <p role="status">{t("offline")}</p>}
     {feedback && !confirmation && <p role="status" tabIndex={-1}>{feedback}</p>}
-    {list.isError && <div role="alert">
-      <p>{list.error.status === 429 ? t(LIMITED) : t("error_load")}</p>
-      <Button variant="outline" disabled={!online || retryAt > 0 || list.isFetching} onClick={() => list.refetch()}>{t("retry")}</Button>
-    </div>}
-    {online && list.isPending && <p class="animate-pulse rounded bg-muted p-3" aria-busy="true">{t("loading")}</p>}
-    {list.data && !list.isError && (detailId ? row ? <div class="grid gap-3">
+    {source.isError && (detailId && source.error.status === 404 ? <p role="alert">{t("not_found")}</p> : <div role="alert">
+      <p>{source.error.status === 429 ? t(LIMITED) : t("error_load")}</p>
+      <Button variant="outline" disabled={!online || retryAt > 0 || source.isFetching} onClick={() => reconcile.reconcile()}>{t("retry")}</Button>
+    </div>)}
+    {reconcile.failed && source.error?.status === 404 && online && <Button variant="outline"
+      onClick={() => reconcile.reconcile()}>{t("retry")}</Button>}
+    {online && source.isPending && <p class="animate-pulse rounded bg-muted p-3" aria-busy="true">{t("loading")}</p>}
+    {source.data && !source.isError && (detailId ? row ? <div class="grid gap-3">
       <div>{renderStatus(row)}</div>
       <dl class="grid gap-2 sm:grid-cols-2">
         {[
@@ -220,7 +270,8 @@ function Queue({ ctx, user, scope, detailId, titleId, fromPayable, t }) {
           ...(accountId ? [["field_bank_account", accountName]] : []),
           ["field_company", companyName(row.company_id)],
           ...(cashApproval(row)
-            ? [["field_tolerance", toleranceText.label(row.tolerance_applied_cents, row.tolerance_applied_level)]]
+            ? [["field_reference", <CashApprovalReference row={row} ctx={ctx} scope={scope} online={online} t={t} />],
+              ["field_tolerance", toleranceText.label(row.tolerance_applied_cents, row.tolerance_applied_level)]]
             : [["field_reference", row.subject_id], ["field_requested_by", row.requested_by_name || abbreviated(row.requested_by)]]),
           ["field_requested_at", formatPaymentDate(row.requested_at)],
           ...(row.decided_by ? [
@@ -235,6 +286,10 @@ function Queue({ ctx, user, scope, detailId, titleId, fromPayable, t }) {
         {decisions.includes(row.status) && <p>{t(row.status + "_hint")}</p>}
         <a class="underline" href={titleId ? (fromPayable ? "#/m/financeiro/contas-a-pagar" : TITLE_LIST) + "?id=" + encodeURIComponent(titleId) : TITLE_LIST}>{titleId ? t("back_to_title") : t("go_to_installments")}</a>
       </div>}
+      {isBatch(row) && row.status === "rejected" && row.subject_id && <a class="underline"
+        href={"#/m/financeiro/caixa?id=batch:" + encodeURIComponent(row.subject_id) + "&rejeicao=" + encodeURIComponent(row.approval_id)}>
+        {t("return_to_batch")}
+      </a>}
       {renderActions(row)}
     </div> : <p>{t("not_found")}</p> : <>
       <div class="flex flex-wrap items-center gap-3">
@@ -254,7 +309,9 @@ function Queue({ ctx, user, scope, detailId, titleId, fromPayable, t }) {
           <TableCell><Badge variant="outline">{typeLabel(item, t)}</Badge></TableCell>
           <TableCell>{formatCents(item.amount_cents)}{item.difference_amount_cents != null && <div>{t("difference_inline", { value: formatCents(item.difference_amount_cents) })}</div>}</TableCell>
           <TableCell>{companyName(item.company_id)}</TableCell>
-          <TableCell>{!cashApproval(item) && (item.requested_by_name || abbreviated(item.requested_by))}<div>{formatPaymentDate(item.requested_at)}</div></TableCell>
+          <TableCell>{cashApproval(item)
+            ? <CashApprovalReference row={item} ctx={ctx} scope={scope} online={online} t={t} compact />
+            : item.requested_by_name || abbreviated(item.requested_by)}<div>{formatPaymentDate(item.requested_at)}</div></TableCell>
           <TableCell>{renderStatus(item)}</TableCell>
           <TableCell><a class="underline" href={detailLink(item)}>{t("view_detail")}</a>{renderActions(item)}</TableCell>
         </TableRow>)}</TableBody>

@@ -461,9 +461,9 @@
       return privateWrite("/v1/finance/approvals/" + requireId(id, "Pedido de aprovação") + "/decision", { decision, note });
     }
 
-    async function getApproval(id) {
+    async function getApproval(id, signal) {
       const payload = await privateRead(
-        "/v1/finance/approvals/" + requireId(id, "Pedido de aprovação"), undefined, readCentsJSON);
+        "/v1/finance/approvals/" + requireId(id, "Pedido de aprovação"), undefined, readCentsJSON, signal);
       if (!payload?.approval_id) throw invalidReadResponse();
       return payload;
     }
@@ -769,10 +769,10 @@
       return request(path, { method, body, headers, privateRead: true, readJSON });
     }
 
-    async function listCashSessions({ status, cursor, limit } = {}) {
+    async function listCashSessions({ status, cursor, limit, signal } = {}) {
       const payload = await privateRead("/v1/finance/cash-sessions", {
         status, cursor, limit: limit || 50,
-      }, readCentsJSON);
+      }, readCentsJSON, signal);
       if (!Array.isArray(payload?.items) ||
           (payload.next_cursor != null && typeof payload.next_cursor !== "string")) {
         throw invalidReadResponse();
@@ -783,9 +783,9 @@
     // GET /v1/finance/cash-sessions/{id} responde a reconciliação completa
     // (mesmo handler de /reconciliation): esperado, entradas, saídas e baixas
     // por meio de pagamento.
-    async function getCashSession(id) {
+    async function getCashSession(id, signal) {
       const safeId = requireId(id, "Sessão de caixa");
-      const payload = await privateRead("/v1/finance/cash-sessions/" + safeId, undefined, readCentsJSON);
+      const payload = await privateRead("/v1/finance/cash-sessions/" + safeId, undefined, readCentsJSON, signal);
       const session = cashSessionFrom(payload);
       const byMethod = {};
       const raw = payload && payload.payments_by_method_cents;

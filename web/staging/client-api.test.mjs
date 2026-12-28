@@ -1334,3 +1334,22 @@ test("#277: lote de tesouraria usa o contrato, chave idempotente só na criaçã
     error.code === "CASH_TOLERANCE_EXCEEDED" && error.approvalId === "ap-1" && error.toleranceAppliedLevel === "company" &&
     error.toleranceAppliedCents === 300n && error.details.id === "b1");
 });
+
+test("#277: preserva nível e centavos do snapshot recebido por HTTP", async () => {
+  const { toleranceView } = await import("./app/src/modules/financeiro/cash-batch.js");
+  const snapshots = [
+    [null, null, { kind: "unknownLegacy" }],
+    [0, "none", { kind: "none" }],
+    [0, "company", { kind: "level", level: "company", cents: 0n }],
+    [0, "tenant", { kind: "level", level: "tenant", cents: 0n }],
+  ];
+  const fetch = captureFetch(snapshots.map(([cents, level]) => mockResponse(200, {
+    id: "b1", status: "closed", version: 2, items: [], methods: [],
+    tolerance_applied_cents: cents, tolerance_applied_level: level,
+  })));
+  const api = createClientAPI({ apiBase: "http://api", accessToken: "tok", fetch });
+  for (const [, , expected] of snapshots) {
+    const batch = await api.getCashBatch("b1");
+    assert.deepEqual(toleranceView(batch.toleranceAppliedCents, batch.toleranceAppliedLevel), expected);
+  }
+});

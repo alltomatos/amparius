@@ -2,7 +2,7 @@
 // (import() por rota — orçamento do Financeiro). Operação EXCLUSIVAMENTE
 // online: nenhum envio é enfileirado; ao reconectar a tela relê o servidor.
 import { useEffect, useId, useRef, useState } from "preact/hooks";
-import { useQuery, useQueryClient } from "@tanstack/preact-query";
+import { useQuery } from "@tanstack/preact-query";
 import { Badge } from "../../components/ui/badge.jsx";
 import { Button } from "../../components/ui/button.jsx";
 import { formatDateTime } from "./format.js";
@@ -22,6 +22,7 @@ function BatchList({ ctx, scope, canWrite, online, reconnected, onOpen, onNew, n
   const headingId = useId();
   const query = useQuery({
     queryKey: batchKey(scope, "list", status),
+    staleTime: 0,
     enabled: online,
     queryFn: ({ signal }) => api.listCashBatches({ status: status || undefined, limit: BATCH_LIST_LIMIT, signal }),
     retry: false,
@@ -39,7 +40,7 @@ function BatchList({ ctx, scope, canWrite, online, reconnected, onOpen, onNew, n
     </div>
     {!canWrite && <p class="text-sm text-muted-foreground">{t("finance.cashBatch.readOnly")}</p>}
     {!online && <p role="status">{t("finance.cashBatch.offlineBlocked")}</p>}
-    {reconnected && online && <p role="status">{t("finance.cashBatch.reconnected")}</p>}
+    {reconnected && online && query.isSuccess && !query.isFetching && <p role="status">{t("finance.cashBatch.reconnected")}</p>}
     {notice && <Feedback feedback={{ kind: "status", key: notice }} t={t} />}
     <label class="grid max-w-xs gap-1 text-sm">{t("finance.cashBatch.list.filter")}
       <select class="rounded-md border bg-background p-2" value={status}
@@ -78,21 +79,16 @@ function BatchList({ ctx, scope, canWrite, online, reconnected, onOpen, onNew, n
   </section>;
 }
 
-export default function CashBatchPanel({ ctx, scope, user }) {
+export default function CashBatchPanel({ ctx, scope, user, batchId, rejectionId }) {
   const t = useBatchText();
   const online = useBatchOnline();
-  const client = useQueryClient();
-  const [view, setView] = useState({ name: "list" });
+  const [view, setView] = useState(() => batchId ? { name: "detail", id: batchId, rejectionId } : { name: "list" });
   const [notice, setNotice] = useState(null);
   const canWrite = hasPermission(user, WRITE_PERMISSION);
   const wasOnline = useRef(online);
   const [reconnected, setReconnected] = useState(false);
   useEffect(() => {
-    // Reconciliação no servidor: ao reconectar, relê tudo antes de novo envio.
-    if (online && !wasOnline.current) {
-      setReconnected(true);
-      void client.invalidateQueries({ queryKey: ["finance", "cash-batch"] });
-    }
+    if (online && !wasOnline.current) setReconnected(true);
     if (!online) setReconnected(false);
     wasOnline.current = online;
   }, [online]);
@@ -103,7 +99,7 @@ export default function CashBatchPanel({ ctx, scope, user }) {
       onCreated={(batch) => { setNotice("finance.cashBatch.list.created"); setView({ name: "detail", id: batch.id }); }} />;
   }
   if (view.name === "detail") {
-    return <CashBatchDetail {...common} batchId={view.id} notice={notice}
+    return <CashBatchDetail {...common} batchId={view.id} rejectionId={view.rejectionId} notice={notice}
       onBack={() => { setNotice(null); setView({ name: "list" }); }} />;
   }
   return <BatchList {...common} notice={notice}

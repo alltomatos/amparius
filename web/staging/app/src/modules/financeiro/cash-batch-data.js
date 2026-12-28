@@ -74,14 +74,14 @@ export function useBatchReconciliation(online, refresh) {
   const reader = useRef(refresh);
   reader.current = refresh;
 
-  async function reconcile() {
+  async function reconcile(refresh = reader.current) {
     required.current = true;
     setBlocked(true);
     setFailed(false);
     const attempt = ++generation.current;
     if (navigator.onLine === false) return;
     try {
-      await reader.current();
+      await refresh();
       if (attempt !== generation.current || navigator.onLine === false) return;
       required.current = false;
       setBlocked(false);

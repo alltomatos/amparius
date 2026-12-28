@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/preact-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/preact";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/preact";
 import userEvent from "@testing-library/user-event";
 import { ApprovalQueue } from "@/modules/financeiro/ApprovalQueue";
 
@@ -12,12 +12,12 @@ const pending = {
   requested_at: "2026-12-06T00:00:00Z",
 };
 
-function mount({ permissions = [read, approve], rows = [pending], detail = rows[0], detailId, decide, listBankAccounts, extra } = {}) {
+function mount({ permissions = [read, approve], rows = [pending], detail = rows[0], detailId, decide, listBankAccounts, extra, client = new QueryClient() } = {}) {
   const user = { id: "operator", companyId: "company", effectivePermissions: permissions };
   const claims = btoa(JSON.stringify({ tenant_id: "tenant", sub: user.id, company_id: user.companyId }));
   const session = { currentUser: () => user, getAccessToken: () => "header." + claims + ".signature" };
   const api = { listApprovals: vi.fn().mockResolvedValue(rows), getApproval: vi.fn().mockResolvedValue(detail), decideApproval: decide || vi.fn(), listBankAccounts, ...extra };
-  const { unmount } = render(<QueryClientProvider client={new QueryClient()}>
+  const { unmount } = render(<QueryClientProvider client={client}>
     <ApprovalQueue ctx={{ session, clientAPI: api }} detailId={detailId} />
   </QueryClientProvider>);
   return { ...api, unmount };
@@ -261,4 +261,41 @@ it("404 no detalhe é opaco, mesmo se o pedido estiver na lista simulada", async
   expect(alert).not.toHaveTextContent("referência interna");
   expect(screen.queryByRole("button", { name: "Aprovar" })).toBeNull();
   expect(api.listApprovals).not.toHaveBeenCalled();
+});
+
+it.each([200, 404])("reabrir pedido pendente em cache exige GET e aplica a resposta %s", async (status) => {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false } } });
+  const detail = { ...pending, kind: "cash_batch", subject_id: "lote" };
+  const options = { detailId: detail.approval_id, detail, client, permissions: [read, "finance:approve_cash_batch"] };
+  const first = mount(options);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Aprovar" })).toBeEnabled());
+  first.unmount();
+
+  const response = Promise.withResolvers();
+  const getApproval = vi.fn(() => response.promise);
+  const second = mount({ ...options, extra: { getApproval } });
+  await waitFor(() => expect(getApproval).toHaveBeenCalledExactlyOnceWith("a1", expect.anything()));
+  for (const name of ["Aprovar", "Rejeitar"]) {
+    const button = screen.getByRole("button", { name });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+  }
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  await act(async () => {
+    if (status === 404) response.reject({ status, message: "referência interna" });
+    else response.resolve({ ...detail, status: "rejected", decided_by: "outro-decisor" });
+  });
+  if (status === 404) {
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^Pedido de aprovação não encontrado\.$/);
+    expect(screen.queryByRole("link", { name: /recompor/ })).toBeNull();
+  } else {
+    expect(await screen.findByText("Rejeitado")).toBeVisible();
+    expect(screen.getByRole("link", { name: /recompor/ })).toHaveAttribute(
+      "href", "#/m/financeiro/caixa?id=batch:lote&rejeicao=a1",
+    );
+  }
+  expect(screen.queryByRole("button", { name: "Aprovar" })).toBeNull();
+  expect(second.listApprovals).not.toHaveBeenCalled();
+  expect(second.decideApproval).not.toHaveBeenCalled();
 });

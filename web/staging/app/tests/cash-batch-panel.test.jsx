@@ -142,20 +142,37 @@ async function openDetail(ctx) {
 }
 
 it("detalhe: contagem cega, envia só o que mudou e fecha só com tudo contado", async () => {
-  const counted = batch({ methods: [{ method: "cash", counted: true, justification: "", expectedCents: 1000n, countedCents: 1000n, differenceCents: 0n }] });
-  const ctx = fixture({ countCashBatch: vi.fn().mockResolvedValue(counted), closeCashBatch: vi.fn().mockResolvedValue(batch({ status: "closed", version: 5 })) });
+  const pix = { method: "pix", counted: true, justification: "Já gravada", expectedCents: 0n, countedCents: 0n, differenceCents: 0n };
+  const initial = batch({ methods: [...batch().methods, pix] });
+  const counted = batch({ version: 6, methods: [{ method: "cash", counted: true, justification: "", expectedCents: 1000n, countedCents: 1000n, differenceCents: 0n }, pix] });
+  const read = Promise.withResolvers();
+  const ctx = fixture({
+    getCashBatch: vi.fn().mockResolvedValueOnce(initial).mockReturnValueOnce(read.promise),
+    countCashBatch: vi.fn().mockResolvedValue({ ...counted, version: 4 }),
+    closeCashBatch: vi.fn().mockResolvedValue(batch({ status: "closed", version: 7 })),
+  });
   await openDetail(ctx);
   expect(screen.getByText("a contar")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Fechar lote" }).disabled).toBe(true);
   fireEvent.input(screen.getByLabelText("Contagem de Dinheiro"), { target: { value: "10,00" } });
+  const unsent = screen.getByLabelText("Justificativa de Pix");
+  fireEvent.input(unsent, { target: { value: pix.justification } });
   fireEvent.click(screen.getByRole("button", { name: "Lançar contagem" }));
   await waitFor(() => expect(ctx.clientAPI.countCashBatch).toHaveBeenCalled());
   const [, body] = ctx.clientAPI.countCashBatch.mock.calls[0];
   expect(body.expectedVersion).toBe(3);
   expect(body.methods).toEqual([{ method: "cash", countedCents: 1000n, justification: "" }]);
-  await waitFor(() => expect(screen.getByRole("button", { name: "Fechar lote" }).disabled).toBe(false));
+  await waitFor(() => expect(ctx.clientAPI.getCashBatch).toHaveBeenCalledTimes(2));
+  expect(screen.getByText("a contar")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Lançar contagem" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Fechar lote" })).toBeDisabled();
+  expect(ctx.clientAPI.closeCashBatch).not.toHaveBeenCalled();
+  await act(async () => read.resolve(counted));
+  await waitFor(() => expect(screen.getByLabelText("Editar contagem de Dinheiro")).toHaveValue(""));
+  expect(unsent).toHaveValue(pix.justification);
   await closeBatch();
   expect(await screen.findByText("Lote fechado.")).toBeTruthy();
+  expect(ctx.clientAPI.closeCashBatch).toHaveBeenCalledWith(counted.id, { expectedVersion: 6 });
 });
 
 it("fechar acima da tolerância abre o pedido pelo approval_id da raiz (null/null)", async () => {
@@ -281,9 +298,12 @@ it("liberar uma sessão descarta sua justificativa e preserva a da sessão ativa
   const items = batch().items.map((item) => ({ ...item, differenceCents: 10n }));
   const initial = batch({ items });
   const released = batch({ version: 4, items: [{ ...items[0], releasedAt: "2026-12-04T20:00:00Z" }, items[1]] });
-  const ctx = fixture({ getCashBatch: vi.fn().mockResolvedValue(initial),
+  const recovered = { ...released, version: 7 };
+  const ctx = fixture({
+    getCashBatch: vi.fn().mockResolvedValueOnce(initial).mockRejectedValueOnce({ status: 503 }).mockResolvedValue(recovered),
     releaseCashBatchSession: vi.fn().mockResolvedValue(released),
-    countCashBatch: vi.fn().mockResolvedValue(released) });
+    countCashBatch: vi.fn().mockResolvedValue(recovered),
+  });
   await openDetail(ctx);
   const notes = screen.getAllByRole("textbox", { name: /Justificativa.*Loja/ });
   expect(notes).toHaveLength(2);
@@ -293,10 +313,19 @@ it("liberar uma sessão descarta sua justificativa e preserva a da sessão ativa
   const dialog = await screen.findByRole("dialog");
   fireEvent.click(within(dialog).getByRole("button", { name: /Liberar/ }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(ctx.clientAPI.getCashBatch).toHaveBeenCalledTimes(2);
+  const save = screen.getByRole("button", { name: "Lançar contagem" });
+  expect(save).toBeDisabled();
+  expect(screen.getByRole("textbox", { name: /Justificativa.*Loja 1/ })).toHaveValue("liberada");
+  fireEvent.submit(save.closest("form"));
+  expect(ctx.clientAPI.countCashBatch).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+  await waitFor(() => expect(save).toBeEnabled());
+  expect(screen.queryByRole("textbox", { name: /Justificativa.*Loja 1/ })).toBeNull();
   expect(screen.getByRole("textbox", { name: /Justificativa.*Loja 2/ })).toHaveValue("preservada");
-  fireEvent.click(screen.getByRole("button", { name: "Lançar contagem" }));
+  fireEvent.click(save);
   expect(ctx.clientAPI.countCashBatch).toHaveBeenCalledWith(initial.id, {
-    expectedVersion: 4, methods: [], items: [{ sessionId: items[1].sessionId, justification: "preservada" }],
+    expectedVersion: 7, methods: [], items: [{ sessionId: items[1].sessionId, justification: "preservada" }],
   });
 });
 
@@ -358,4 +387,75 @@ it("reabertura resolve sessão histórica e destino fora da lista e mostra o val
   expect(ctx.clientAPI.getCashSession).toHaveBeenCalledWith(old.id, expect.anything());
   expect(ctx.clientAPI.getCashSession).toHaveBeenCalledWith(target.id, expect.anything());
   expect(document.body.textContent).not.toMatch(UUID);
+});
+
+it("adicionar sessão aguarda o GET e usa os métodos e a versão lidos, preservando a edição", async () => {
+  const initial = batch();
+  const read = Promise.withResolvers();
+  const added = { ...initial, version: 4, items: [...initial.items, { sessionId: third.id, releasedAt: null }] };
+  const readBatch = { ...added, version: 6, methods: [...initial.methods, { method: "pix", counted: false }] };
+  const ctx = fixture({
+    listCashSessions: vi.fn().mockResolvedValue({ items: [...sessions, third] }),
+    getCashBatch: vi.fn().mockResolvedValueOnce(initial).mockReturnValueOnce(read.promise).mockResolvedValue(readBatch),
+    addCashBatchSession: vi.fn().mockResolvedValue(added),
+    countCashBatch: vi.fn().mockResolvedValue(readBatch),
+  });
+  await openDetail(ctx);
+  const field = screen.getByLabelText("Contagem de Dinheiro");
+  fireEvent.input(field, { target: { value: "7,50" } });
+  const picker = screen.getByLabelText("Sessão fechada");
+  await waitFor(() => expect(picker).toBeEnabled());
+  fireEvent.change(picker, { target: { value: third.id } });
+  fireEvent.click(screen.getByRole("button", { name: "Adicionar sessão" }));
+
+  expect(ctx.clientAPI.addCashBatchSession).toHaveBeenCalledWith(initial.id, { sessionId: third.id, expectedVersion: 3 });
+  await waitFor(() => expect(ctx.clientAPI.getCashBatch).toHaveBeenCalledTimes(2));
+  const save = screen.getByRole("button", { name: "Lançar contagem" });
+  expect(save).toBeDisabled();
+  fireEvent.submit(save.closest("form"));
+  expect(ctx.clientAPI.countCashBatch).not.toHaveBeenCalled();
+
+  await act(async () => read.resolve(readBatch));
+  expect(await screen.findByLabelText("Contagem de Pix")).toBeVisible();
+  expect(field).toHaveValue("7,50");
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  expect(ctx.clientAPI.countCashBatch).toHaveBeenCalledWith(initial.id, {
+    expectedVersion: 6, items: [], methods: [{ method: "cash", countedCents: 750n, justification: "" }],
+  });
+});
+
+it("importação recusada relê o destino removido e exige escolher outro antes de reenviar", async () => {
+  const current = batch({ status: "closed" });
+  const dest = { ...sessions[0], id: "dest-1", status: "open" };
+  const other = { ...sessions[1], id: "dest-2", status: "open" };
+  const read = Promise.withResolvers();
+  let openResults = [dest, other];
+  const ctx = fixture({
+    listCashSessions: vi.fn(async ({ status }) => ({ items: status === "open" ? openResults : sessions })),
+    getCashBatch: vi.fn().mockResolvedValueOnce(current).mockReturnValueOnce(read.promise),
+    importCashBatch: vi.fn().mockImplementationOnce(async () => {
+      openResults = [other];
+      throw { status: 404, code: "FINANCE_REFERENCE_NOT_FOUND" };
+    }).mockResolvedValue({ ...current, status: "imported", destinationSessionId: other.id }),
+  });
+  await openDetail(ctx);
+  const picker = screen.getByLabelText("Sessão de destino (aberta)");
+  const submit = screen.getByRole("button", { name: "Importar para sessão de destino" });
+  await waitFor(() => expect(picker).toBeEnabled());
+  fireEvent.change(picker, { target: { value: dest.id } });
+  fireEvent.click(submit);
+  await waitFor(() => expect(ctx.clientAPI.getCashBatch).toHaveBeenCalledTimes(2));
+  expect(submit).toBeDisabled();
+
+  await act(async () => read.resolve(current));
+  expect(await screen.findByText(/A sessão de destino não está mais disponível/)).toBeVisible();
+  expect(picker.value).toBe("");
+  expect(submit).toBeDisabled();
+  fireEvent.click(submit);
+  expect(ctx.clientAPI.importCashBatch).toHaveBeenCalledExactlyOnceWith(current.id, { destinationSessionId: dest.id });
+
+  fireEvent.change(picker, { target: { value: other.id } });
+  fireEvent.click(submit);
+  expect(ctx.clientAPI.importCashBatch).toHaveBeenNthCalledWith(2, current.id, { destinationSessionId: other.id });
 });

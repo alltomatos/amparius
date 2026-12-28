@@ -137,6 +137,7 @@ function Queue({ ctx, user, scope, detailId, titleId, fromPayable, t }) {
     queryKey: [...prefix, "detail", detailId],
     queryFn: ({ signal }) => api.getApproval(detailId, signal),
     retry: false,
+    refetchOnMount: "always",
     enabled: online && Boolean(detailId),
   });
   const source = detailId ? detail : list;
@@ -182,7 +183,8 @@ function Queue({ ctx, user, scope, detailId, titleId, fromPayable, t }) {
   const rows = list.data || [];
   const target = detailId ? (row?.approval_id === confirmation?.id ? row : null)
     : rows.find((item) => item.approval_id === confirmation?.id);
-  const blocked = !online || retryAt > 0 || busy || reconcile.blocked || source.isError || source.isFetching;
+  const awaitingDetail = detailId && (!detail.isFetchedAfterMount || detail.fetchStatus !== "idle");
+  const blocked = !online || retryAt > 0 || busy || reconcile.blocked || source.isError || source.isFetching || awaitingDetail;
   const cannotConfirm = blocked || target?.status !== "pending" || target.actionable === false;
   async function submit(event) {
     event.preventDefault();

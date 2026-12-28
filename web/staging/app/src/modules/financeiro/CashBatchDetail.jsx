@@ -120,7 +120,7 @@ export function CashBatchDetail({ ctx, scope, canWrite, online, reconnected, bat
     return t("finance.cashBatch.session.unknown");
   }
 
-  async function run(fn, { context = "action", done } = {}) {
+  async function run(fn, { context = "action", reread = false, done } = {}) {
     if (sending.current || !writable || !reconcile.canSend()) return false;
     if (!online || navigator.onLine === false) {
       setFeedback({ kind: "error", key: "finance.cashBatch.offlineBlocked", values: {} });
@@ -133,8 +133,12 @@ export function CashBatchDetail({ ctx, scope, canWrite, online, reconnected, bat
     try {
       const result = await fn();
       if (!mounted.current) return false;
-      client.setQueryData(key, result);
       void client.invalidateQueries({ queryKey: batchKey(scope, "list") });
+      if (reread) {
+        await reconcile.reconcile(() => query.refetch({ throwOnError: true }));
+      } else {
+        client.setQueryData(key, result);
+      }
       if (mounted.current) {
         ok = true;
         done?.(result);
@@ -153,7 +157,9 @@ export function CashBatchDetail({ ctx, scope, canWrite, online, reconnected, bat
         const view = batchErrorView(err, { online: navigator.onLine !== false, context });
         setFeedback({ kind: "error", ...view });
         // Conflito/estado inválido/resposta incerta: relê, nunca reenvia.
-        if (view.flag === "reload" || !err.status || err.status >= 500) await reconcile.reconcile();
+        if (view.flag === "reload" || !err.status || err.status >= 500 || (context === "import" && err.status === 404)) {
+          await reconcile.reconcile();
+        }
       }
     } finally {
       sending.current = false;
@@ -189,7 +195,16 @@ export function CashBatchDetail({ ctx, scope, canWrite, online, reconnected, bat
       return;
     }
     void run(() => api.countCashBatch(batchId, { expectedVersion: batch.version, ...payload }), {
-      done: () => { setDraft({ methods: {}, items: {} }); setFeedback({ kind: "status", key: "finance.cashBatch.count.saved", values: {} }); },
+      reread: true,
+      done: () => {
+        const sentMethods = new Set(payload.methods.map((method) => method.method));
+        const sentItems = new Set(payload.items.map((item) => item.sessionId));
+        setDraft((current) => ({
+          methods: Object.fromEntries(Object.entries(current.methods).filter(([method]) => !sentMethods.has(method))),
+          items: Object.fromEntries(Object.entries(current.items).filter(([id]) => !sentItems.has(id))),
+        }));
+        setFeedback({ kind: "status", key: "finance.cashBatch.count.saved", values: {} });
+      },
     });
   }
 
@@ -205,6 +220,7 @@ export function CashBatchDetail({ ctx, scope, canWrite, online, reconnected, bat
     if (!canAdd) return;
     void run(() => api.addCashBatchSession(batchId, { sessionId: addSessionId, expectedVersion: batch.version }), {
       context: "add",
+      reread: true,
       done: () => { setAddSessionId(""); setFeedback({ kind: "status", key: "finance.cashBatch.addSession.added", values: {} }); },
     });
   }
@@ -212,6 +228,7 @@ export function CashBatchDetail({ ctx, scope, canWrite, online, reconnected, bat
   async function release(sessionId) {
     if (!editable || !sessions.some((item) => item.sessionId === sessionId)) return false;
     const ok = await run(() => api.releaseCashBatchSession(batchId, sessionId, { expectedVersion: batch.version }), {
+      reread: true,
       done: () => setFeedback({ kind: "status", key: "finance.cashBatch.release.released", values: {} }),
     });
     if (mounted.current) setConfirm(null);
@@ -229,7 +246,7 @@ export function CashBatchDetail({ ctx, scope, canWrite, online, reconnected, bat
 
   function importBatch() {
     if (!canImport) return;
-    void run(() => api.importCashBatch(batchId, { destinationSessionId: destination }));
+    void run(() => api.importCashBatch(batchId, { destinationSessionId: destination }), { context: "import" });
   }
 
   const loadFailure = useMemo(() => query.isError ? { kind: "error", ...batchErrorView(query.error, { online }) } : null, [query.error, online]);
